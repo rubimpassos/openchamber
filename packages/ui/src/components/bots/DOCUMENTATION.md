@@ -2,8 +2,8 @@
 
 ## Ownership
 
-This module owns the project Bots page: bot identity and navigation, editable
-definitions, demand admission, an item's conversation workspace and work context,
+This module owns the Bots page: the global list of bots, bot identity and
+navigation, editable definitions, demand admission, an item's conversation workspace and work context,
 archive, repository-policy review, identities, the sidebar's Bots section and
 the Bot panel of the context zone. The chat column (`components/chat`) owns the transcript, composer and
 lead digest shown inside the workspace. `BotRenderArtifactView` draws a retained
@@ -79,9 +79,34 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
 - A photo is downsampled in the browser to a JPEG of about 96px under the
   definition's size cap, and saved with the definition. A failed pick leaves the
   draft unchanged. Files over 10 MB and other types are refused before decoding.
-- On a desktop the project picker sits at the top of the bot navigation and the
-  snapshot follows the project while any view is open, because the navigation
-  shows every item's state. On a phone it follows only while a list is shown.
+- The page opens on the Bots tab: every bot of the runtime with New and Edit,
+  naming no project. A bot with no project access is listed and edited like any
+  other. Only `/api/bots` is needed to list, open, create, edit or delete a bot;
+  a project snapshot that is missing, slow or failed never blocks them.
+- The work project is where the page shows and starts work. Its picker is drawn
+  in two places only: the row that heads the Items, Audit, Rules and Archive
+  tabs (`BotsWork`), and the Work block of a bot's page (`BotPage`). The page
+  frame, the bot navigation, the bot list and the editor never draw it. Run now
+  and New demand sit in those blocks, and a demand form names its project above
+  the form, so work never starts in a project the user cannot see.
+- `BotsProject` stays mounted when the work project changes. An open editor
+  keeps its bot, its draft and its scroll; only the option lists it reads are
+  read again. A demand form or an item belongs to the project it was opened in
+  (`View.projectId`); when that is no longer the work project the page returns
+  to where the view was opened from. A snapshot read for the previous project
+  is dropped when it arrives.
+- The editor reads its option lists (identities, MCP tools, models, agents,
+  custom providers) from the work project, passed as `catalog`. It grants
+  nothing, is never saved and never appears in the editor. A bot's projects are
+  set only in the editor's Projects tab. With no registered project the
+  Connectors, Models and Execution tabs say a project is needed; Mission and
+  Projects still edit and save.
+- Identities are global. The Identities tab and the editor's dialog send the
+  work project only to address the request, so they show no picker.
+- With no project the work tabs and a bot's Work block say a project is needed.
+- On a desktop the snapshot follows the work project while the page is open,
+  so returning from the editor reaches current work. On a phone it refreshes
+  on work events only while a list is shown.
 
 - Definitions expose the editable server configuration, including independent
   stage models and MCP rules. Machine approvals never enter a config write.
@@ -115,24 +140,35 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   entry for that exact session ID. Missing addresses disable the link, including
   before detail loads and in archive views without a valid projection. An initial
   detail failure grants no navigation authority.
-- The page body owns vertical scroll on both layouts. A project or view-identity
-  change starts it at the top before paint, including the phone's project picker.
+- The page body owns vertical scroll on both layouts. A view-identity change
+  starts it at the top before paint, and so does a work-project change on a list
+  or a bot's page; an open editor keeps its place.
   Bot, editor and item IDs, archive mode, create mode and the selected list tab
   define navigation; resource refreshes and edits within the same form preserve
   scroll. A conversation has no page scroll: the chat column and the work context
   body each scroll inside it.
 - Policy approval requires a reviewed fingerprint and visible content. Missing
   reviewable people content blocks approval rather than trusting an empty list.
-- `useUIStore.botsPageTarget` is a one-shot `{ projectId, itemId?, botId? }`
-  navigation target, consumed after the project snapshot resolves. `botId` opens
-  the exact definition for managed scheduled rows. Runtime switches retire the
-  target, and main-page transitions close Bots atomically.
+- `useUIStore.botsPageTarget` is a one-shot navigation target:
+  `{ projectId, itemId?, botId? }` or `{ newBot: true, projectId? }`. An item
+  target makes its project the work project and is consumed when that snapshot
+  resolves; a project that is not registered consumes it at once as unavailable
+  and leaves the bot list usable. `botId` opens the exact definition for managed
+  scheduled rows as soon as the global list is read, and `newBot` opens an empty
+  editor at once; neither waits for a snapshot, and both work when their project
+  is not registered or absent. A registered project in a bot target becomes the
+  work project and nothing more. Runtime switches retire the target, and
+  main-page transitions close Bots atomically.
 
 - Definitions are global (`fetchBotDefinitions`/`saveBotDefinitions`, written
-  whole at their revision; `BOT_DEFINITIONS_CHANGED` keeps the draft and reloads).
-  The project page keeps items, audit, rules and archive for its project and
-  writes only `{ concurrency, retentionDays }` to the project config. The editor
-  edits project access (Projects), connectors in one tab (own identity, which
+  whole at their revision). The first save or removal uses the revision the
+  editor opened with, even after a background refresh. `BOT_DEFINITIONS_CHANGED`
+  keeps the draft and reloads; a second explicit action can use the fresh list.
+  The work tabs keep items, audit, rules and archive for the work project and
+  write only `{ concurrency, retentionDays }` to the project config. New demands
+  start beside the project picker in Items or in the bot's Work section. The
+  global list and editor have no project-specific item rows in their navigation.
+  The editor edits project access (Projects), connectors in one tab (own identity, which
   acts as the bot, and MCP rules, which act as whoever configured the MCP, each
   saying what the bot does without it) and the required-artifacts list (slug IDs
   kept stable once created). Request errors are translated sentences per code.
@@ -148,10 +184,26 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   session in the item's worktree.
 - The Bot panel (`BotPanel`, context mode `bot`) is offered for a bot session
   (main chat or item conversation) and opens once by itself per directory. It
-  declares its width (340px, 300 to 480) and keeps it per panel. Home groups
-  needs-you work (reason as a sentence, the pending question, Open chat, Resume,
-  Stop) and working items (Open chat, Take over) and the schedule; Artifacts is
-  the shared list above.
+  declares its width (340px, 300 to 480) and keeps it per panel. Home shows the
+  bot's photo and name, then three groups and the schedule; Artifacts is the
+  shared list above.
+- Home says Needs you only for an item whose `question` the server lists. Such
+  an item shows the question, leads with Open chat, and shows a wait reason only
+  when the app has a sentence for its code, because a question's own wait reason
+  is the question text. Every other `needs-you` or `waiting-answer` item is
+  Paused: the reason as a sentence, then Resume, Open chat and Stop. Neither
+  group repeats the item state on its tiles; Working tiles keep it.
+- Resume is offered only where the server's resume moves the item
+  (`describeBotReason().resumable` in `hooks/useBotPanel.ts`): never once a stop
+  was requested (`BOT_STOP_REQUESTED`, `BOT_STOP_HAS_UNSETTLED_EFFECTS`), where
+  resume returns without doing anything, and never for
+  `BOT_DISPATCH_OUTCOME_UNKNOWN`, which has nothing to send again. Stop stays on
+  every waiting tile.
+- A tile says a thing once. When an action fails with the code the item already
+  waits on, as a refused stop does (`BOT_STOP_HAS_UNSETTLED_EFFECTS`), the wait
+  reason carries the sentence and no error line repeats it under the actions.
+- A sentence about an unconfirmed result says the result is unknown. It never
+  says the action was half done or did not happen.
 
 ## Decisions
 
@@ -167,11 +219,44 @@ lifecycle. A second answer field duplicated that and could answer for a person
 the chat never asked; the coordinator now accepts the answer the chat relays
 with the exact question key.
 
-### Why the project picker moved into the bot navigation
+### Why Needs you follows the question payload and not the item state
 
-Bot navigation, conversation and work context already fill the page. Keeping
-`ProjectRailPage`'s project column as well left the conversation narrower than
-a readable line on a laptop. The picker is the one the phone already used.
+`needs-you` is the server's state for every stop, including a budget limit, a
+requested stop and a start it could not confirm. Grouping by state told people a
+bot needed an answer when it had asked nothing, and offered Resume where the
+server ignores it. The `question` the server lists is the one fact that says an
+answer is owed, so it decides the group, and the wait reason decides the actions.
+
+### Why the project picker sits in the work blocks and not in the page frame
+
+Bots are global, and a picker at the top of the bot navigation (and above the
+phone's page) made the bot list and the editor read as one project's settings.
+It also keyed the whole page by project, so changing it closed an open editor
+and dropped its draft. The picker now heads only what it scopes: the work tabs
+and a bot's Work block. A project column (`ProjectRailPage`) stays rejected
+too, because it left the conversation narrower than a readable line.
+
+### Why one mounted page and not a page keyed by project
+
+Keying by project reset every view with the project, which is right for an item
+and wrong for a bot's editor. The page stays mounted, and the two views that
+belong to a project carry its ID and step back when it is no longer shown. Each
+project read already hides the previous project's data (`useBotResource`).
+
+### Why the editor reads option lists from the work project and not from a picker of its own
+
+MCP tools, models, agents and custom providers are listed per directory, and
+the identity routes are addressed by project, so the editor needs some project
+to read from. A picker in the editor would again read as "this bot belongs to
+this project", and reading from a project the bot has access to would change
+the lists while the Projects tab is edited. The work project is one the user
+chose and stays put while the editor is open.
+
+### Why Run now left the bot list
+
+A run starts in one project. On a global list the button would start it in a
+project the row does not name. It sits in the bot's Work block beside the
+picker and the access the bot has there.
 
 ### Why the workspace loads the chat column on demand
 
@@ -282,7 +367,11 @@ action instead of editing the server-managed scheduled definition.
 
 Focused tests cover the HTTP boundary, membership, read authority, evidence,
 atomic page transitions, managed targets, archive waits, real form-to-HTTP
-bot creation/editing, the photo round-trip and removal, bot-page navigation,
+bot creation/editing, the global bot list with a bot that has no access, an
+editor that survives a work-project change, a late snapshot of a replaced
+project, bot and item targets for an unregistered project, the page with no
+project, run-now from a bot's Work block, the photo round-trip and removal,
+bot-page navigation,
 conversation failure and retry, the page lists by kind, a page's preparation,
 cancel and retry, and the phone's conversation and work-context views. No unit test mounts the chat column inside
 the workspace: a ready conversation with its digest, sending, and an opened page
