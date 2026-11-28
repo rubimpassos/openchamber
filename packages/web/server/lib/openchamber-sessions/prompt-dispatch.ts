@@ -5,7 +5,7 @@ import { expandSnippets } from '../snippets/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
 import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
-import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
 import { hasMessage } from './contracts.js';
 import type { SessionClient } from './opencode-client-contract.js';
 import type { SessionMetadata } from './session-metadata-store.js';
@@ -13,6 +13,9 @@ import type { SessionDispatchAdmission } from './dispatch-admission.js';
 import type { SessionServiceDependencies } from './routes.js';
 
 export interface ModelSelection { providerID: string; modelID: string }
+export class SessionSelectionError extends OpenChamberControlError {
+  override readonly name = 'SessionSelectionError';
+}
 export interface Selection {
   model: ModelSelection | null;
   agent: string | null | undefined;
@@ -70,14 +73,19 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
   }: DispatchInput): Promise<DispatchResult> => {
     let { model, agent, variant } = await select({
       client, sessionID, directory, projectId, requestedModel, requestedAgent, requestedVariant, reuseSessionSelection,
+    }).catch((cause: unknown) => {
+      throw new SessionSelectionError(
+        cause instanceof Error ? cause.message : 'Failed to select session configuration',
+        Number(controlErrorFields(cause)?.statusCode) || 500,
+      );
     });
     const expandedPrompt = expandSnippets(prompt, directory);
     if (isAutoModel(model)) {
-      if (!resolveAutoSelection) throw new OpenChamberControlError('Auto routing is not available on this server. Choose a model.', 400);
+      if (!resolveAutoSelection) throw new SessionSelectionError('Auto routing is not available on this server. Choose a model.', 400);
       const routed = await resolveAutoSelection({
         sessionId: sessionID, directory, model: AUTO_MODEL_REF, agent: agent ?? null, requestText: expandedPrompt,
       });
-      if (routed === null) throw new TypeError("Cannot read properties of null (reading 'model')");
+      if (routed === null) throw new SessionSelectionError('Auto routing could not choose a model.', 503);
       model = { providerID: routed.model.providerID, modelID: routed.model.id };
       variant = routed.model.variant ?? undefined;
       agent = routed.agent || agent;

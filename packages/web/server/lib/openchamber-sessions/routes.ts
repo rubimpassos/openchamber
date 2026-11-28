@@ -51,7 +51,7 @@ import type { createFeatureRoutesRuntime } from '../server-frame/feature-routes-
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { createWorktreeBootstrapStore } from '../git/worktree-bootstrap-storage.js';
 import type { SessionDispatchAdmission } from './dispatch-admission.js';
-import { createPromptDispatch } from './prompt-dispatch.js';
+import { createPromptDispatch, SessionSelectionError } from './prompt-dispatch.js';
 import type { ModelSelection, Selection, SessionSelectionInput, GoalInput, DispatchResult } from './prompt-dispatch.js';
 import { createSessionGoal as createDefaultSessionGoal } from '../session-goal/create.js';
 
@@ -790,28 +790,28 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     if (requestedAgent && agents && agents.length > 0) {
       const agent = agents.find((entry) => entry?.id === requestedAgent) || null;
       if (!agent && notReadyReason) {
-        throw new OpenChamberControlError(`Session selection is not ready: ${notReadyReason}`, 503);
+        throw new SessionSelectionError(`Session selection is not ready: ${notReadyReason}`, 503);
       }
       if (!agent) {
-        throw new OpenChamberControlError(`Unknown agent '${requestedAgent}' for ${directory}`, 400);
+        throw new SessionSelectionError(`Unknown agent '${requestedAgent}' for ${directory}`, 400);
       }
       if (!isPrimaryAgentMode(agent.mode)) {
-        throw new OpenChamberControlError(`Agent '${requestedAgent}' is a subagent and cannot receive a prompt directly`, 400);
+        throw new SessionSelectionError(`Agent '${requestedAgent}' is a subagent and cannot receive a prompt directly`, 400);
       }
     }
 
-    if (requestedModel && requireModelMatch && models.length === 0) throw new OpenChamberControlError(`Session selection is not ready: ${notReadyReason ?? 'the model catalog is unavailable'}`, 503);
+    if (requestedModel && requireModelMatch && models.length === 0) throw new SessionSelectionError(`Session selection is not ready: ${notReadyReason ?? 'the model catalog is unavailable'}`, 503);
     if (requestedModel && models.length > 0) {
       const entry = findCatalogModel(models, requestedModel.providerID, requestedModel.modelID);
       if (!entry) {
-        throw new OpenChamberControlError(
+        throw new SessionSelectionError(
           `Unknown model '${requestedModel.providerID}/${requestedModel.modelID}' for ${directory}`,
           400,
         );
       }
       if (requestedVariant
         && !resolveVariant(models, requestedModel.providerID, requestedModel.modelID, requestedVariant)) {
-        throw new OpenChamberControlError(
+        throw new SessionSelectionError(
           `Unknown variant '${requestedVariant}' for model '${requestedModel.providerID}/${requestedModel.modelID}'`,
           400,
         );
@@ -836,7 +836,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     let variant = requestedVariant, reusedModel = false;
     let selectionInputs: Awaited<ReturnType<typeof fetchSelectionInputs<SessionSettings | null>>> | null = null;
     const readSelectionInputs = async () => {
-      selectionInputs ??= await fetchSelectionInputs({ client, readSettingsFromDiskMigrated });
+      selectionInputs ??= await fetchSelectionInputs({ client, readSettingsFromDiskMigrated, waitForAgents: !model || !agent });
       return selectionInputs;
     };
     if (reuseSessionSelection && (!model || !agent)) {
@@ -981,7 +981,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return sessionArchive.unarchive(parsed.ids);
   };
 
-  // `options` come from this server, never from a request body.
   const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, onSessionCreated, metadata }: CreateOptions = {}, onCreated = () => {}) => {
     const title = asNonEmptyString(payload.title);
     const prompt = asNonEmptyString(payload.prompt);
@@ -1372,7 +1371,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         details.sessionId = targetSessionID;
         details.directory = directory;
       }
-      throw new OpenChamberControlError(
+      throw new (error instanceof SessionSelectionError ? SessionSelectionError : OpenChamberControlError)(
         error instanceof Error ? error.message : `Failed to ${action} session`,
         statusCode,
         details,

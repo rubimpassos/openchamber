@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchSelectionInputs } from './selection-inputs.js';
 
 const agents = [{ id: 'build', mode: 'primary' }];
@@ -21,6 +21,24 @@ const coldLocation = ({ activation = Promise.resolve() } = {}) => {
 const read = (client) => fetchSelectionInputs({ client, readSettingsFromDiskMigrated: async () => ({}) });
 
 describe('fetchSelectionInputs', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('shares the readiness deadline with the initial model read', async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const entered = Promise.withResolvers();
+    const modelReply = Promise.withResolvers();
+    const client = { model: { list: () => { entered.resolve(); return modelReply.promise; } },
+      agent: { list: async () => ({ data: [] }) }, config: { get: async () => [] } };
+    const pending = fetchSelectionInputs({ client, readSettingsFromDiskMigrated: async () => ({}), waitForAgents: true });
+    await entered.promise;
+    await vi.advanceTimersByTimeAsync(9_950);
+    modelReply.resolve({ data: [] });
+    const [inputs] = await Promise.all([pending, vi.runAllTimersAsync()]);
+    expect(inputs.agents).toEqual([]);
+    expect(Date.now() - startedAt).toBe(10_000);
+  });
+
   it('reads the agents of a new location after its plugins have activated', async () => {
     const inputs = await read(coldLocation());
     expect(inputs.agents).toEqual(agents);

@@ -8,6 +8,7 @@ const asList = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) 
 interface SelectionInputDependencies<Settings> {
   client: OpenCodeClient;
   readSettingsFromDiskMigrated: () => Promise<Settings>;
+  readonly waitForAgents?: boolean;
 }
 
 interface SelectionConfig {
@@ -20,19 +21,25 @@ const pluginActivationFailure = (cause: unknown) => {
   return fields?._tag === 'ServiceUnavailableError' && Object(cause).service === 'plugin' ? asNonEmptyString(fields.message) : null;
 };
 
-export const fetchSelectionInputs = async <Settings>({ client, readSettingsFromDiskMigrated }: SelectionInputDependencies<Settings>) => {
+export const fetchSelectionInputs = async <Settings>({ client, readSettingsFromDiskMigrated, waitForAgents = false }: SelectionInputDependencies<Settings>) => {
   const settings = await readSettingsFromDiskMigrated();
-  const requestDeadline = () => ({ signal: AbortSignal.timeout(10_000) });
+  const deadline = Date.now() + 10_000;
+  const options = { signal: AbortSignal.timeout(10_000) };
   let notReadyReason: string | null = null;
-  const modelsAfterPluginActivation = await client.model.list(undefined, requestDeadline()).then((response) => asList(response?.data)).catch((cause: unknown) => {
+  const modelsAfterPluginActivation = await client.model.list(undefined, options).then((response) => asList(response?.data)).catch((cause: unknown) => {
     notReadyReason = pluginActivationFailure(cause);
     return [];
   });
-  const options = requestDeadline();
-  const [agents, configEntries] = await Promise.all([
+  const readAgentConfiguration = () => Promise.all([
     client.agent.list(undefined, options).then((response) => asList(response?.data)).catch(() => null),
     client.config.get(undefined, options).then((response) => asList(response)).catch(() => null),
   ]);
+  let [agents, configEntries] = await readAgentConfiguration();
+  while (waitForAgents && !notReadyReason && agents?.length === 0 && configEntries !== null && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(100, deadline - Date.now())));
+    if (Date.now() >= deadline) break;
+    [agents, configEntries] = await readAgentConfiguration();
+  }
   if (configEntries === null) return { settings, models: modelsAfterPluginActivation, agents, config: null, notReadyReason };
 
   const config: SelectionConfig = { defaultAgent: null, defaultModel: null };

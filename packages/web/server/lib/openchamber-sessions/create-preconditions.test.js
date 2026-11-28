@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createOpenChamberSessionService } from './routes.js';
 import { getWorktreeBootstrapStatus } from '../git/service.js';
 import { createOpenCodeClient } from './opencode-client.js';
+import { SessionSelectionError } from './prompt-dispatch.js';
 
 const directory = '/fixture/worktree';
 const bound = { providerID: 'example', id: 'build-model', variant: 'high' };
@@ -76,6 +77,58 @@ const coldLocation = (f) => {
 const request = { projectId: 'test', worktree: { name: 'task' }, prompt: 'Only the test double receives this' };
 
 describe('session creation preconditions', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('sends a configured model without an agent after a transient cold catalog gap', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.records.set('ses_bot', { id: 'ses_bot', location: { directory } });
+    f.sdk.agent.list.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] });
+    const sent = f.service.send('ses_bot', { directory, model: 'example/recent-model', prompt: request.prompt });
+    await Promise.all([
+      expect(sent).resolves.toMatchObject({ agent: 'build', model: { providerID: 'example', modelID: recent.id }, promptDispatched: true }),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(f.delivered).toMatchObject([{ id: 'ses_bot', agent: 'build', model: recent }]);
+    expect(f.sdk.session.prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails selection within its deadline without sending when the agent catalog stays empty', async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const f = fixture();
+    f.records.set('ses_bot', { id: 'ses_bot', location: { directory } });
+    f.sdk.agent.list.mockResolvedValue({ data: [] });
+    const sent = f.service.send('ses_bot', { directory, model: 'example/recent-model', prompt: request.prompt });
+    await Promise.all([
+      expect(sent).rejects.toBeInstanceOf(SessionSelectionError),
+      expect(sent).rejects.toMatchObject({ statusCode: 503, message: 'Session selection is not ready: agent configuration is unavailable' }),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(Date.now() - startedAt).toBe(10_000);
+    expect(f.delivered).toEqual([]);
+    expect(f.sdk.session.switchModel).not.toHaveBeenCalled();
+  });
+
+  it('keeps a prompt transport failure uncertain and never repeats delivery', async () => {
+    const f = fixture();
+    f.records.set('ses_bot', { id: 'ses_bot', location: { directory } });
+    f.sdk.session.prompt.mockRejectedValue(new Error('Lost prompt response'));
+    const sent = f.service.send('ses_bot', { directory, model: 'example/recent-model', prompt: request.prompt });
+    await expect(sent).rejects.not.toBeInstanceOf(SessionSelectionError);
+    await expect(sent).rejects.toMatchObject({ statusCode: 500, message: 'Lost prompt response' });
+    expect(f.sdk.session.prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([{ model: 'example/removed-model' }, { model: 'example/recent-model', agent: 'removed-agent' }])(
+    'refuses a missing requested selection before sending: %o', async (selection) => {
+      const f = fixture();
+      f.records.set('ses_bot', { id: 'ses_bot', location: { directory } });
+      const sent = f.service.send('ses_bot', { directory, ...selection, prompt: request.prompt });
+      await expect(sent).rejects.toBeInstanceOf(SessionSelectionError);
+      expect(f.delivered).toEqual([]);
+    });
+
   it('uses the configured model for an explicit agent even when the saved default agent is missing', async () => {
     const f = fixture({
       readSettingsFromDiskMigrated: async () => ({ defaultAgent: 'deleted-agent', defaultModel: 'example/recent-model' }),
@@ -158,14 +211,13 @@ describe('session creation preconditions', () => {
     expect(f.records.size).toBe(0);
   });
 
-  it.each(['plugins that did not activate', 'empty agents', 'failed agents', 'failed config', 'missing default agent'])(
+  it.each(['plugins that did not activate', 'failed agents', 'failed config', 'missing default agent'])(
     'creates nothing after %s and lets the caller retry the checkout', async (failure) => {
       const f = fixture();
       if (failure === 'plugins that did not activate') {
         f.sdk.model.list.mockRejectedValueOnce({ _tag: 'ServiceUnavailableError', service: 'plugin', message: 'Location plugins did not finish activating' });
         f.sdk.agent.list.mockResolvedValueOnce({ data: [] });
-      } else if (failure === 'empty agents') f.sdk.agent.list.mockResolvedValueOnce({ data: [] });
-      else if (failure === 'failed agents') f.sdk.agent.list.mockRejectedValueOnce(new Error('starting'));
+      } else if (failure === 'failed agents') f.sdk.agent.list.mockRejectedValueOnce(new Error('starting'));
       else if (failure === 'failed config') f.sdk.config.get.mockRejectedValueOnce(new Error('starting'));
       else f.sdk.agent.list.mockResolvedValueOnce({ data: [agents[1]] });
 

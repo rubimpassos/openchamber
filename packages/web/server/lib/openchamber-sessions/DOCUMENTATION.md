@@ -49,6 +49,13 @@ worktree policy remain in the service.
 - Link URLs determine service and thread kind because an agent-supplied kind can be wrong. Native GitHub issue and pull entries exist only for github.com; discussions remain external entries that every UI can retain. Provider thread patterns canonicalize tab and query URLs so repeated links name one thread.
 - Tracker matching follows registry order. A tracker that fails to load leaves its links usable as external entries. Unlinking accepts canonical thread URLs and case-insensitive identifiers; an ambiguous identifier removes nothing and requests a URL. `#N` identifies GitHub entries, while GitLab merge requests use `!N`.
 - Explicit agent and model validation precedes session, worktree, and goal side effects. An empty catalogue is not authoritative absence and cannot reject an otherwise valid explicit choice. A new session's defaults require directory-scoped inputs to become ready within their deadline.
+- Default selection re-reads a successful empty agent catalogue within a shared
+  10-second model/agent/config deadline. Failed reads, plugin activation errors,
+  and missing agents in a nonempty catalogue still fail without retrying dispatch.
+- `SessionSelectionError` identifies a dispatch selection failure before admission,
+  goal setup, selection writes, or prompt delivery. The send service retains this
+  private error type; transport errors after selection are never classified by
+  their message or HTTP status as proof that a prompt was not sent.
 - Catalogue id wins over upstream `modelID` regardless of catalogue order so a base reference cannot select a derived entry accidentally. Saved upstream names remain accepted. Hidden-model keys and selection objects use catalogue ids, including the selection object's `modelID` field.
 - Selection precedence matches the composer. A named agent's model binding outranks defaults; an existing session retains its selection when dispatch supplies no replacement. Project defaults outrank global defaults, and a chat's Chats defaults take the project's place; legacy agent display names still resolve to agent ids.
 - A nonempty catalogue skips configured models it no longer offers. An empty catalogue preserves configured models and saved variants. Hidden models are skipped for remembered and fallback picks, while explicit configured defaults stay valid; an all-hidden catalogue still supplies a fallback model.
@@ -71,6 +78,13 @@ worktree policy remain in the service.
 - Archive rollback reads occupied entries and archived-tree traversal reads a nonempty parent queue. Their occupancy checks expose invariant failures without asserting away missing values.
 
 ## Decisions
+
+### Why wait for an empty agent catalogue within selection
+
+The first model read can finish before a cold worktree's agent registry is ready.
+Selection waits for successful reads to become usable before applying the existing
+default precedence. Retrying the whole send could duplicate a prompt or repeat
+mutations, so only catalogue reads repeat, within the original selection deadline.
 
 ### Why metadata is an internal creation option
 
