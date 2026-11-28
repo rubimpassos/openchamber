@@ -16,6 +16,10 @@ const reasonKeys = {
   BOT_GOAL_TOKEN_BUDGET: 'bots.reason.BOT_GOAL_TOKEN_BUDGET',
   BOT_PENDING_HUMAN_LIMIT: 'bots.reason.BOT_PENDING_HUMAN_LIMIT',
   BOT_STOP_REQUESTED: 'bots.reason.BOT_STOP_REQUESTED',
+  BOT_STOP_HAS_UNSETTLED_EFFECTS: 'bots.reason.BOT_STOP_HAS_UNSETTLED_EFFECTS',
+  BOT_DISPATCH_OUTCOME_UNKNOWN: 'bots.reason.BOT_DISPATCH_OUTCOME_UNKNOWN',
+  BOT_STAGE_PROMPT_NOT_SENT: 'bots.reason.BOT_STAGE_PROMPT_NOT_SENT',
+  BOT_STAGE_OUTPUT_INVALID: 'bots.reason.BOT_STAGE_OUTPUT_INVALID',
   BOT_ARTIFACTS_MISSING: 'bots.reason.BOT_ARTIFACTS_MISSING',
   BOT_PUBLICATION_BRANCH_REQUIRED: 'bots.reason.BOT_PUBLICATION_BRANCH_REQUIRED',
   BOT_TOOL_OPERATION_PENDING: 'bots.reason.BOT_TOOL_OPERATION_PENDING',
@@ -27,12 +31,15 @@ const reasonKeys = {
 } as const satisfies Record<string, I18nKey>;
 const isExplainedReason = (code: string): code is keyof typeof reasonKeys => Object.hasOwn(reasonKeys, code);
 
-export type BotReasonText = { readonly key: I18nKey; readonly params?: { readonly code: string } };
+const resumeDoesNothing: ReadonlySet<string> = new Set(['BOT_STOP_REQUESTED', 'BOT_STOP_HAS_UNSETTLED_EFFECTS', 'BOT_DISPATCH_OUTCOME_UNKNOWN']);
+
+export type BotReasonText = { readonly key: I18nKey; readonly params?: { readonly code: string }; readonly explained: boolean; readonly resumable: boolean };
 
 export function describeBotReason(reason: string): BotReasonText {
   const code = /^[A-Za-z0-9_]+$/.test(reason) ? reason : reason.match(/\bBOT_[A-Z0-9_]+\b/)?.[0];
-  if (!code) return { key: 'bots.reason.unspecified' };
-  return isExplainedReason(code) ? { key: reasonKeys[code] } : { key: 'bots.reason.unknown', params: { code } };
+  if (!code) return { key: 'bots.reason.unspecified', explained: false, resumable: true };
+  return isExplainedReason(code) ? { key: reasonKeys[code], explained: true, resumable: !resumeDoesNothing.has(code) }
+    : { key: 'bots.reason.unknown', params: { code }, explained: false, resumable: true };
 }
 
 const actionFailureKey = (failure: BotsApiError): I18nKey => {

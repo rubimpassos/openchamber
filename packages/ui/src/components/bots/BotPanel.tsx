@@ -29,16 +29,19 @@ type ItemActions = ReturnType<typeof useBotItemActions>;
 const waitsOnPerson = (item: BotWorkItem) => item.state === 'needs-you' || item.state === 'waiting-answer';
 const hasEnded = (item: BotWorkItem) => item.state === 'done' || item.state === 'failed' || item.state === 'stopped';
 
-function ItemTile({ item, failure, children }: { readonly item: BotWorkItem; readonly failure: I18nKey | null; readonly children: React.ReactNode }) {
+function ItemTile({ item, failure, showState, children }: {
+  readonly item: BotWorkItem; readonly failure: I18nKey | null; readonly showState: boolean; readonly children: React.ReactNode;
+}) {
   const { t } = useI18n();
   const project = useProjectsStore((state) => state.projects.find((entry) => entry.id === item.projectId));
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   return <li className="oc-tile min-w-0 space-y-2 rounded-lg p-3">
     <p className="line-clamp-2 break-words typography-ui-label text-foreground" dir="auto" title={item.title}>{item.title}</p>
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 typography-meta text-muted-foreground">
-      {project ? <><span className="min-w-0 truncate" dir="auto">{project.label?.trim() || formatDirectoryName(project.path, homeDirectory || undefined)}</span><span aria-hidden="true">·</span></> : null}
-      <BotStateLabel state={item.state} />
-    </p>
+    {project || showState ? <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 typography-meta text-muted-foreground">
+      {project ? <span className="min-w-0 truncate" dir="auto">{project.label?.trim() || formatDirectoryName(project.path, homeDirectory || undefined)}</span> : null}
+      {project && showState ? <span aria-hidden="true">·</span> : null}
+      {showState ? <BotStateLabel state={item.state} /> : null}
+    </p> : null}
     {children}
     {failure ? <p role="alert" className="typography-meta text-[var(--status-error-text)]">{t(failure)}</p> : null}
   </li>;
@@ -64,11 +67,16 @@ function DisabledHint({ hint, children }: { readonly hint: string; readonly chil
 function WaitingItem({ item, actions }: { readonly item: BotWorkItem; readonly actions: ItemActions }) {
   const { t } = useI18n();
   const [confirmingStop, setConfirmingStop] = React.useState(false);
-  const reason = item.wait ? describeBotReason(item.wait.reason) : null;
-  return <ItemTile item={item} failure={actions.failureFor(item)}>
-    {reason ? <p className="typography-meta text-foreground">{t(reason.key, reason.params)}</p> : null}
-    {item.question ? <div className="oc-tile-inset space-y-1 rounded-md p-2 typography-meta">
-      {item.question.questions.map((question, index) => <p key={index} className="whitespace-pre-wrap break-words text-foreground" dir="auto">{question}</p>)}
+  const { question } = item;
+  const reason = describeBotReason(item.wait?.reason ?? '');
+  const resume = item.state === 'needs-you' && reason.resumable
+    ? <Button size="sm" variant={question ? 'outline' : 'default'} disabled={actions.busy} onClick={() => void actions.resume(item)}>{t('bots.resume')}</Button> : null;
+  const openChat = <OpenChatButton item={item} primary={question !== null} />;
+  const failure = actions.failureFor(item);
+  return <ItemTile item={item} failure={failure === reason.key ? null : failure} showState={false}>
+    {question && !reason.explained ? null : <p className="typography-meta text-foreground">{t(reason.key, reason.params)}</p>}
+    {question ? <div className="oc-tile-inset space-y-1 rounded-md p-2 typography-meta">
+      {question.questions.map((asked, index) => <p key={index} className="whitespace-pre-wrap break-words text-foreground" dir="auto">{asked}</p>)}
       <p className="text-muted-foreground">{t('bots.panel.asksInChat')}</p>
     </div> : null}
     {confirmingStop ? <div className="space-y-2">
@@ -78,8 +86,7 @@ function WaitingItem({ item, actions }: { readonly item: BotWorkItem; readonly a
         <Button size="sm" variant="ghost" onClick={() => setConfirmingStop(false)}>{t('settings.common.actions.cancel')}</Button>
       </div>
     </div> : <div className="flex flex-wrap gap-1.5">
-      {item.state === 'needs-you' ? <Button size="sm" disabled={actions.busy} onClick={() => void actions.resume(item)}>{t('bots.resume')}</Button> : null}
-      <OpenChatButton item={item} primary={item.state !== 'needs-you'} />
+      {question ? <>{openChat}{resume}</> : <>{resume}{openChat}</>}
       <Button size="sm" variant="ghost" disabled={actions.busy} onClick={() => setConfirmingStop(true)}>{t('bots.stop')}</Button>
     </div>}
   </ItemTile>;
@@ -88,7 +95,7 @@ function WaitingItem({ item, actions }: { readonly item: BotWorkItem; readonly a
 function WorkingItem({ item, actions, canTakeOver }: { readonly item: BotWorkItem; readonly actions: ItemActions; readonly canTakeOver: boolean }) {
   const { t } = useI18n();
   const takeOver = <Button size="sm" variant="outline" disabled={actions.busy || !item.worktree} onClick={() => void actions.takeOver(item)}>{t('bots.panel.takeOver')}</Button>;
-  return <ItemTile item={item} failure={actions.failureFor(item)}>
+  return <ItemTile item={item} failure={actions.failureFor(item)} showState>
     <div className="flex flex-wrap gap-1.5">
       <OpenChatButton item={item} primary={false} />
       {!canTakeOver ? null : item.worktree ? takeOver : <DisabledHint hint={t('bots.panel.takeOver.noWorktree')}>{takeOver}</DisabledHint>}
@@ -117,18 +124,23 @@ function BotPanelHome({ data, actions }: { readonly data: BotPanelData; readonly
   const { t } = useI18n();
   const recent = [...data.items].sort((a, b) => b.updatedAt - a.updatedAt);
   const waiting = recent.filter(waitsOnPerson);
+  const asking = waiting.filter((item) => item.question !== null);
+  const paused = waiting.filter((item) => item.question === null);
   const working = recent.filter((item) => !waitsOnPerson(item) && !hasEnded(item));
   return <>
     <SettingsSection contentClassName="space-y-0">
-      {data.bot ? <div className="flex min-w-0 items-center gap-2.5">
-        <BotAvatar name={data.bot.name} avatar={data.bot.avatar} size="md" />
+      {data.bot ? <div className="flex min-w-0 items-center gap-3">
+        <BotAvatar name={data.bot.name} avatar={data.bot.avatar} size="lg" />
         <h2 className="min-w-0 truncate typography-ui-header oc-ui-start-align" dir="auto" title={data.bot.name}>{data.bot.name}</h2>
       </div> : <p className="typography-meta text-muted-foreground">{t('bots.panel.botMissing')}</p>}
     </SettingsSection>
-    <SettingsSection title={t('bots.attention')}>
-      {waiting.length ? <ul className="space-y-2">{waiting.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
+    {asking.length || !paused.length ? <SettingsSection title={t('bots.attention')}>
+      {asking.length ? <ul className="space-y-2">{asking.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
         : <p className="typography-meta text-muted-foreground">{t('bots.panel.needsYou.empty')}</p>}
-    </SettingsSection>
+    </SettingsSection> : null}
+    {paused.length ? <SettingsSection title={t('bots.panel.paused')}>
+      <ul className="space-y-2">{paused.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
+    </SettingsSection> : null}
     <SettingsSection title={t('bots.panel.working')}>
       {working.length ? <ul className="space-y-2">{working.map((item) => <WorkingItem key={botWorkItemKey(item)} item={item} actions={actions} canTakeOver={data.available.takeOver} />)}</ul>
         : <p className="typography-meta text-muted-foreground">{t('bots.panel.working.empty')}</p>}

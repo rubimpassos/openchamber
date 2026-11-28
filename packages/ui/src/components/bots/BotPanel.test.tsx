@@ -28,6 +28,7 @@ let bot = configuredBot();
 let items: BotWorkItem[] = [];
 let chatsAnswer: (() => Response) | null = null;
 let takeOverAnswer: () => Response | Promise<Response> = () => Response.json({});
+let stopAnswer: () => Response = () => Response.json({});
 let posts: string[] = [];
 let artifactReads: string[] = [];
 let chatsReadWaiters: (() => void)[] = [];
@@ -42,7 +43,7 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
   const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
   if (init?.method === 'POST' && path.includes('/bots/')) {
     posts.push(path);
-    return path.endsWith('/take-over') ? takeOverAnswer() : Response.json({});
+    return path.endsWith('/take-over') ? takeOverAnswer() : path.endsWith('/stop') ? stopAnswer() : Response.json({});
   }
   if (path === '/api/bots/bot-1/chats') {
     for (const settle of chatsReadWaiters.splice(0)) settle();
@@ -72,6 +73,7 @@ let renderObserver: MutationObserver | null = null;
 beforeEach(() => {
   bot = configuredBot(); items = []; chatsAnswer = null; posts = []; artifactReads = []; chatsReadWaiters = []; artifactReadWaiters = [];
   takeOverAnswer = () => Response.json({});
+  stopAnswer = () => Response.json({});
   useProjectsStore.setState({ projects });
   useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
   useSessionUIStore.getState().setCurrentSession('ses_before', '/before');
@@ -109,19 +111,23 @@ const button = (within: ParentNode, label: string) => {
   if (!(found instanceof HTMLButtonElement)) throw new Error(`Missing button: ${label}`);
   return found;
 };
+const buttonLabels = (within: ParentNode) => [...within.querySelectorAll('button')].map((entry) => entry.textContent);
 const open = async (item: { projectId: string; itemId: string } | null = null) => {
   await act(async () => root.render(<I18nProvider><BotPanelView scope={{ botId: 'bot-1', item }} /></I18nProvider>));
   await waitFor(() => document.querySelector('section') !== null || document.querySelector('[role="alert"]') !== null);
 };
 
 describe('Bot panel home', () => {
-  test('sets what waits on the person apart from running work and says why each item waits', async () => {
-    // Given a bot with a waiting item, a running one and a finished one, on a daily schedule.
+  test('keeps Needs you for the bot\'s questions and lists other stops as paused, apart from running work', async () => {
+    // Given a bot with a question, a paused item, a running one and a finished one, on a daily schedule.
     bot = { ...configuredBot(), schedule: { kind: 'daily', time: '09:00', weekdays: [1], cron: '0 9 * * 1-5' } };
     items = [
+      workItem({ itemId: 'item-ask', title: 'Choose the API version', state: 'waiting-answer', updatedAt: 4,
+        wait: { reason: 'Which API version should the parser target?', since: 1, channel: 'ui', people: [] },
+        question: { questionKey: 'question-1', questions: ['Which API version should the parser target?'] },
+        conversation: { sessionId: 'ses_ask', directory: '/host/project', createdAt: 1 } }),
       workItem({ itemId: 'item-wait', title: 'Raise the token limit', state: 'needs-you', updatedAt: 3,
-        wait: { reason: 'BOT_DAILY_TOKEN_BUDGET', since: 1, channel: 'ui', people: [] },
-        question: { questionKey: 'question-1', questions: ['Which API version should the parser target?'] } }),
+        wait: { reason: 'BOT_DAILY_TOKEN_BUDGET', since: 1, channel: 'ui', people: [] } }),
       workItem({ itemId: 'item-work', title: 'Repair parser', state: 'fixing', updatedAt: 2 }),
       workItem({ itemId: 'item-done', title: 'Old cleanup', state: 'done', updatedAt: 1, finishedAt: 1 }),
     ];
@@ -129,19 +135,92 @@ describe('Bot panel home', () => {
     // When the panel opens on Home.
     await open();
 
-    // Then each group holds its own items, with the project, the reason in the app's words and the pending question.
-    const waiting = section('Needs you').textContent ?? '';
-    expect(waiting).toContain('Raise the token limit');
-    expect(waiting).toContain('Parser service');
-    expect(waiting).toContain("The bot reached its daily token limit. Raise the limit in the bot's settings or resume tomorrow.");
-    expect(waiting).toContain('Which API version should the parser target?');
-    expect(waiting).toContain('The bot asks its questions in its chat. Answer there.');
-    expect(waiting).not.toContain('Repair parser');
+    // Then only the question is under Needs you, with its project and where to answer it.
+    const asking = section('Needs you').textContent ?? '';
+    expect(asking).toContain('Choose the API version');
+    expect(asking).toContain('Parser service');
+    expect(asking).toContain('Which API version should the parser target?');
+    expect(asking).toContain('The bot asks its questions in its chat. Answer there.');
+    expect(asking).not.toContain('The bot stopped');
+    expect(asking).not.toContain('Raise the token limit');
+    // And the item that asked nothing is paused, with the reason in the app's words and no Needs you mark.
+    const paused = section('Paused').textContent ?? '';
+    expect(paused).toContain('Raise the token limit');
+    expect(paused).toContain("The bot reached its daily token limit. Raise the limit in the bot's settings or resume tomorrow.");
+    expect(tile('Raise the token limit').textContent).not.toContain('Needs you');
     expect(section('Working').textContent).toContain('Repair parser');
     expect(text()).not.toContain('Old cleanup');
     expect(text()).toContain(bot.name);
     expect(section('Automations').textContent).toContain('Runs every day at 09:00.');
     expect(document.querySelector('textarea')).toBeNull();
+
+    // When the person takes the question's first action.
+    expect(buttonLabels(tile('Choose the API version'))).toEqual(['Open chat', 'Stop item']);
+    await act(async () => button(tile('Choose the API version'), 'Open chat').click());
+
+    // Then the item's chat, where the answer goes, is on screen.
+    expect(useSessionUIStore.getState().currentSessionId).toBe('ses_ask');
+  });
+
+  test('offers no resume and claims no question when the app could not confirm a step started', async () => {
+    // Given an item paused on an unconfirmed start, with no question from the bot.
+    items = [workItem({ itemId: 'item-unknown', title: 'Index the docs', state: 'needs-you',
+      wait: { reason: 'BOT_DISPATCH_OUTCOME_UNKNOWN', since: 1, channel: 'ui', people: [] } })];
+
+    // When the panel opens.
+    await open();
+
+    // Then nothing says the item needs an answer, and it is paused with the cause and Stop as its own action.
+    expect(text()).not.toContain('Needs you');
+    const paused = tile('Index the docs');
+    expect(section('Paused').contains(paused)).toBe(true);
+    expect(paused.textContent).toContain('The app could not confirm that this step started, so the work is paused. The bot asked no question, so there is nothing to answer. Stop the item if it should not continue.');
+    expect(paused.textContent).not.toContain('Open the chat to see what happened.');
+    expect(buttonLabels(paused)).toEqual(['Open chat', 'Stop item']);
+  });
+
+  test('offers no resume after a stop was requested and says once why a refused stop did not happen', async () => {
+    // Given an item whose stop was requested, on a server that refuses to finish the stop and records why the item waits.
+    const stopping = workItem({ itemId: 'item-stopping', title: 'Publish the fix', state: 'needs-you',
+      wait: { reason: 'BOT_STOP_REQUESTED', since: 1, channel: 'ui', people: [] } });
+    items = [stopping];
+    stopAnswer = () => {
+      items = [{ ...stopping, wait: { reason: 'BOT_STOP_HAS_UNSETTLED_EFFECTS', since: 2, channel: 'ui', people: [] } }];
+      return Response.json({ code: 'BOT_STOP_HAS_UNSETTLED_EFFECTS', error: 'Unsettled effects' }, { status: 409 });
+    };
+    await open();
+
+    // Then the item promises no resume.
+    expect(buttonLabels(tile('Publish the fix'))).toEqual(['Open chat', 'Stop item']);
+    expect(tile('Publish the fix').textContent).not.toContain('Resume to continue');
+
+    // When the person stops it and confirms.
+    const unsettled = 'The item is not stopped yet. An action the bot started has no confirmed result, so the app cannot tell whether it happened. The checkout is kept. Stop the item again to retry.';
+    await act(async () => button(tile('Publish the fix'), 'Stop item').click());
+    const refused = waitFor(() => tile('Publish the fix').querySelector('[role="alert"]') === null && (tile('Publish the fix').textContent ?? '').includes(unsettled));
+    await act(async () => button(tile('Publish the fix'), 'Stop item').click());
+    await refused;
+
+    // Then the item says once why it is not stopped, and Stop stays.
+    expect(posts).toEqual([`${itemsRoute}/item-stopping/stop`]);
+    expect((tile('Publish the fix').textContent ?? '').split(unsettled)).toHaveLength(2);
+    expect(buttonLabels(tile('Publish the fix'))).toEqual(['Open chat', 'Stop item']);
+  });
+
+  test('says the app could not read a finished step\'s report and points at no chat', async () => {
+    // Given an item paused because the model's report could not be read, with no question from the bot.
+    items = [workItem({ itemId: 'item-report', title: 'Summarise the incident', state: 'needs-you',
+      wait: { reason: 'BOT_STAGE_OUTPUT_INVALID', since: 1, channel: 'ui', people: [] } })];
+
+    // When the panel opens.
+    await open();
+
+    // Then it is paused with that cause, without the code or a pointer to the chat.
+    const paused = tile('Summarise the incident');
+    expect(section('Paused').contains(paused)).toBe(true);
+    expect(paused.textContent).toContain('The model finished this step, but the app could not read its report, so the work is paused. The bot asked no question, so there is nothing to answer. Stop the item if it should not continue.');
+    expect(paused.textContent).not.toContain('BOT_STAGE_OUTPUT_INVALID');
+    expect(paused.textContent).not.toContain('Open the chat to see what happened.');
   });
 
   test('names an unknown reason by its code and never repeats the server\'s own words', async () => {
@@ -160,10 +239,12 @@ describe('Bot panel home', () => {
     expect(text()).not.toContain('GitHub merged before revocation was confirmed');
   });
 
-  test('resumes a waiting item and reads the bot\'s work again', async () => {
-    // Given an item that needs the person.
-    items = [workItem({ itemId: 'item-wait', title: 'Raise the token limit', state: 'needs-you' })];
+  test('resumes a paused item and reads the bot\'s work again', async () => {
+    // Given an item paused because OpenCode could not start its step.
+    items = [workItem({ itemId: 'item-wait', title: 'Raise the token limit', state: 'needs-you',
+      wait: { reason: 'BOT_STAGE_PROMPT_NOT_SENT', since: 1, channel: 'ui', people: [] } })];
     await open();
+    expect(tile('Raise the token limit').textContent).toContain('OpenCode could not start this step. Resume to try again, or stop this item.');
 
     // When they resume it.
     const reread = nextChatsRead();
