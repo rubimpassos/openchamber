@@ -47,20 +47,18 @@ export function BotsNav({ bots, items, place, onNavigate }: {
   </div>;
 }
 
-export function BotsShell({ layout, picker, nav, footer, full = false, scrollRef, children }: {
-  readonly layout: 'page' | 'mobile'; readonly picker?: React.ReactNode; readonly nav?: React.ReactNode; readonly footer?: React.ReactNode;
+export function BotsShell({ layout, nav, full = false, scrollRef, children }: {
+  readonly layout: 'page' | 'mobile'; readonly nav: React.ReactNode;
   readonly full?: boolean; readonly scrollRef?: React.Ref<HTMLDivElement>; readonly children: React.ReactNode;
 }) {
   const { t } = useI18n();
   if (layout === 'mobile') {
     return full ? <div key="full" className="flex h-full min-h-0 flex-col">{children}</div>
-      : <div key="pages" ref={scrollRef} className="h-full min-h-0 space-y-4 overflow-y-auto px-4 py-4">{picker}{children}</div>;
+      : <div key="pages" ref={scrollRef} className="h-full min-h-0 space-y-4 overflow-y-auto px-4 py-4">{children}</div>;
   }
   return <div className="absolute inset-0 z-10 flex bg-background">
     <nav aria-label={t('bots.title')} className="flex w-60 shrink-0 flex-col border-e border-border/50">
-      {picker ? <div className="p-2 pb-0">{picker}</div> : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">{nav}</div>
-      {footer ? <div className="p-2">{footer}</div> : null}
     </nav>
     <div className="flex min-w-0 flex-1 flex-col">
       {full ? children : <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-4"><div className="mx-auto w-full max-w-3xl">{children}</div></div>}

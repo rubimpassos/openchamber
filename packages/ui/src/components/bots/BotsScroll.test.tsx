@@ -62,23 +62,27 @@ async function waitFor(read: () => boolean): Promise<void> {
   throw new Error('Expected Bots view did not appear');
 }
 
-async function openList(): Promise<void> {
+async function openList({ work = false } = {}): Promise<void> {
   await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider><BotsView layout="mobile" onLeave={() => {}} /></I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
   await waitFor(() => !control('New bot').disabled);
+  if (work) {
+    await act(async () => control('Items').click());
+    await waitFor(() => !control('New demand').disabled);
+  }
 }
 
 describe('mobile Bots view scroll ownership', () => {
   for (const label of ['Edit', 'New bot', 'New demand']) {
     test(`starts ${label} at the mobile page top after a scrolled list`, async () => {
       // Given the real mobile page is scrolled in the list.
-      await openList();
+      await openList({ work: label === 'New demand' });
       const owner = body();
       owner.scrollTop = 180;
 
       // When navigation replaces the list with an editor or create form.
       await act(async () => control(label).click());
 
-      // Then the same owning page starts at its top, including the project picker.
+      // Then the same owning page starts at its top.
       expect(body()).toBe(owner);
       expect(owner.scrollTop).toBe(0);
     });
@@ -87,7 +91,7 @@ describe('mobile Bots view scroll ownership', () => {
   for (const label of ['Edit', 'New demand']) {
     test(`returns from ${label} to the list top`, async () => {
       // Given the editor or create form has been scrolled.
-      await openList();
+      await openList({ work: label === 'New demand' });
       await act(async () => control(label).click());
       const owner = body();
       owner.scrollTop = 240;
@@ -136,7 +140,7 @@ describe('mobile Bots view scroll ownership', () => {
 
   test('opens an item as one full view with a visible way back to the list top', async () => {
     // Given a scrolled list.
-    await openList();
+    await openList({ work: true });
     body().scrollTop = 180;
 
     // When an item opens.
@@ -151,7 +155,7 @@ describe('mobile Bots view scroll ownership', () => {
 
   test('covers the conversation with the work context and returns to it', async () => {
     // Given an open item on a phone-width view.
-    await openList();
+    await openList({ work: true });
     await act(async () => control('Repair parser').click());
 
     // When the work context opens.
@@ -167,7 +171,7 @@ describe('mobile Bots view scroll ownership', () => {
 
   test('preserves work context scroll while refreshing the same item', async () => {
     // Given a scrolled work context whose next read has a newer item revision.
-    await openList();
+    await openList({ work: true });
     await act(async () => control('Repair parser').click());
     await act(async () => control('Work context').click());
     const owner = container.querySelector('[data-bot-context-body]');

@@ -17,6 +17,7 @@ const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { BotsProject } = await import('./BotsProject');
+const { BotsView } = await import('./BotsPage');
 const { BotItemDetail } = await import('./BotItemDetail');
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { createWebAPIs } = await import('../../../../web/src/api/index');
@@ -34,6 +35,12 @@ let reread = deferred<void>();
 let wrote: BotDefinition[] | null = null;
 let settingsWrite: z.infer<typeof json> | null = null;
 let conversationAsks = 0;
+let ran: string[] = [];
+/** Holds the first project's snapshot until a test releases it; `lateAnswer` settles once it was sent. */
+let held: ReturnType<typeof deferred<void>> | null = null;
+let lateAnswer = deferred<void>();
+const docs = { id: 'project-2', path: '/srv/manual', label: 'Docs' };
+const docsItem = botItem({ id: 'item-docs', title: 'Fix docs' });
 const json = z.json();
 const globalEdit = z.object({ definitions: z.array(botDefinitionSchema), expectedRevision: z.number().int() }).strict();
 // A 1x1 JPEG header is enough for the client schema; the server inspects real bytes.
@@ -42,11 +49,16 @@ const archived = botItem({ id: 'item-old', title: 'Old repair', state: 'done', f
 
 function handle(request: Request): Response | Promise<Response> {
   const path = new URL(request.url).pathname;
-  const projectBots = () => bots.filter((bot) => bot.projects[project.id] !== undefined);
+  const projectId = decodeURIComponent(path.split('/')[3] ?? '');
+  const projectBots = () => bots.filter((bot) => bot.projects[projectId] !== undefined);
   if (path === '/api/bots' && request.method === 'PUT') return request.json().then((body) => {
     const edit = globalEdit.parse(body);
-    if (changedElsewhere || edit.expectedRevision !== revision) {
-      changedElsewhere = false; revision += 1;
+    if (changedElsewhere) {
+      changedElsewhere = false;
+      revision += 1;
+      bots = [...bots, member({ id: 'shared-bot', name: 'Shared bot' })];
+    }
+    if (edit.expectedRevision !== revision) {
       return Response.json({ code: 'BOT_DEFINITIONS_CHANGED', error: 'Bot definitions changed' }, { status: 409 });
     }
     bots = edit.definitions; wrote = bots; revision += 1;
@@ -59,23 +71,28 @@ function handle(request: Request): Response | Promise<Response> {
     saved.resolve();
     return Response.json({ config: { concurrency: 2, retentionDays: 90, definitions: projectBots() } });
   });
+  if (path.endsWith('/run') && request.method === 'POST') { ran.push(path); return Response.json({}); }
   if (path.endsWith('/conversation')) { conversationAsks += 1; return Response.json({}, { status: 503 }); }
   if (path.endsWith('/archive')) return Response.json({ items: [archived] });
   if (path.endsWith(`/items/${archived.id}`)) return Response.json({ item: archived, reports: {}, snapshot: null, sessionDirectories: { ses_old: '/repo' } });
   if (path.endsWith('/items/item-1')) return Response.json({ item: botItem(), reports: {}, snapshot: null });
   if (path.endsWith('/identities')) return Response.json({ identities: [{ id: 'jira-1', revision: 1, kind: 'jira-service', configured: true, label: 'Jira triage' }] });
-  if (path.endsWith('/bots')) return Response.json({ config: { concurrency: 2, retentionDays: 90, definitions: projectBots() }, revision: 1, items: [botItem()], presets: [] });
+  if (path.endsWith('/bots')) {
+    const snapshot = () => Response.json({ config: { concurrency: 2, retentionDays: 90, definitions: projectBots() }, revision: 1, items: [projectId === docs.id ? docsItem : botItem()], presets: [] });
+    if (projectId !== project.id || !held) return snapshot();
+    return held.promise.then(() => { held = null; lateAnswer.resolve(); return snapshot(); });
+  }
   return Response.json({});
 }
 
 beforeEach(() => {
   bots = [member()]; presets = []; revision = 1; changedElsewhere = false; wrote = null; settingsWrite = null;
-  saved = deferred<void>(); reread = deferred<void>(); conversationAsks = 0;
+  saved = deferred<void>(); reread = deferred<void>(); conversationAsks = 0; ran = []; held = null; lateAnswer = deferred<void>();
   useUIStore.getState().closeMainSurfaces();
   useProjectsStore.setState({ projects: registered, activeProjectId: project.id });
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
-afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); useUIStore.getState().closeMainSurfaces(); });
+afterEach(async () => { held?.resolve(); await act(async () => root.unmount()); document.body.replaceChildren(); useUIStore.getState().closeMainSurfaces(); });
 afterAll(async () => { await server.stop(true); await dom.restore(); });
 
 const button = (label: string) => {
@@ -121,7 +138,24 @@ const openEditor = async () => {
   await until(() => [...document.querySelectorAll('button')].some((entry) => entry.textContent === 'Edit'));
   await act(async () => button('Edit').click());
 };
+/** The bot list is back on screen after an editor closed. */
+const listed = () => [...document.querySelectorAll('article button')].some((entry) => entry.textContent === 'Edit');
 const save = async () => { await act(async () => { button('Save changes').click(); await saved.promise; }); };
+/** The real desktop page, which chooses the work project itself. */
+const openPage = async (ready: () => boolean = () => !button('New bot').disabled) => {
+  await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider><BotsView layout="page" onLeave={() => {}} /></I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
+  await waitFor(ready);
+};
+const projectPicker = () => document.querySelector('[role="combobox"][aria-label="Project"]');
+const tile = (name: string) => {
+  const element = [...document.querySelectorAll('article')].find((entry) => entry.textContent?.includes(name));
+  if (!element) throw new Error(`Missing bot: ${name}`);
+  return element;
+};
+const editBot = async (name: string) => {
+  const edit = [...tile(name).querySelectorAll('button')].find((entry) => entry.textContent === 'Edit');
+  await act(async () => edit?.click());
+};
 
 describe('Bots navigation and forms', () => {
   test('opens other main surfaces in one transition and retires the bot target', () => {
@@ -166,7 +200,7 @@ describe('Bots navigation and forms', () => {
     // When the user explicitly saves the form.
     await act(async () => button('Save changes').click());
     await saved.promise;
-    await waitFor(() => document.body.textContent?.includes('Parser bot') === true && document.body.textContent.includes('Run now'));
+    await waitFor(() => listed() && document.body.textContent?.includes('Parser bot') === true);
 
     // Then the server receives all defaults and the saved bot can be edited.
     expect(wrote).toHaveLength(1);
@@ -196,7 +230,7 @@ describe('Bots navigation and forms', () => {
     // When the user saves the replacement list.
     await act(async () => button('Save changes').click());
     await saved.promise;
-    await waitFor(() => document.body.textContent?.includes('Run now') === true);
+    await waitFor(listed);
 
     // Then the HTTP write contains only the chosen destination and reopening retains it.
     expect(wrote?.[0]?.discord.channels).toEqual([{ guildId: '223456789012345678', channelId: '887654321098765432' }]);
@@ -218,7 +252,7 @@ describe('Bots navigation and forms', () => {
     await input('Mission', 'Maintain the repository carefully');
     await act(async () => button('Save changes').click());
     await saved.promise;
-    await waitFor(() => document.body.textContent?.includes('Run now') === true);
+    await waitFor(listed);
 
     // Then the photo is written back with the definition.
     expect(wrote?.[0]?.avatar).toBe(photo);
@@ -229,7 +263,7 @@ describe('Bots navigation and forms', () => {
     await act(async () => button('Use initials').click());
     await act(async () => button('Save changes').click());
     await saved.promise;
-    await waitFor(() => document.body.textContent?.includes('Run now') === true);
+    await waitFor(listed);
 
     // Then the definition records the removal and the initials stand in.
     expect(wrote?.[0]?.avatar).toBeNull();
@@ -343,12 +377,18 @@ describe('Bots navigation and forms', () => {
     expect(value('Mission')).toBe('Repair parser regressions only');
     expect(document.body.textContent).not.toContain('BOT_DEFINITIONS_CHANGED');
     expect(document.body.textContent).not.toContain('Bot definitions changed');
+
+    await waitFor(() => Boolean(document.querySelector('nav button[title="Shared bot"]')) && !button('Save changes').disabled);
+    await save();
+    expect(wrote?.[0]?.mission).toBe('Repair parser regressions only');
   });
 
   test('saves the project limits without sending the bot list', async () => {
-    // Given the project settings are open on the overview.
+    // Given the project settings are open beside that project's work.
     await act(async () => root.render(<I18nProvider><BotsProject project={project} onLeave={() => {}} /></I18nProvider>));
     await waitFor(() => !button('New bot').disabled);
+    await act(async () => button('Items').click());
+    await waitFor(() => !button('Configure').disabled);
     await act(async () => button('Configure').click());
 
     // When the user saves them.
@@ -362,7 +402,7 @@ describe('Bots navigation and forms', () => {
   test('opens a bot page from the navigation and starts a demand for that bot', async () => {
     // Given two bots, the second of which has the listed work.
     bots = [{ ...configuredBot(), id: 'bot-0', name: 'Docs bot' }, member()];
-    await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><I18nProvider><BotsProject project={project} onLeave={() => {}} /></I18nProvider></RuntimeAPIContext.Provider>));
+    await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider><BotsProject project={project} onLeave={() => {}} /></I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
     await waitFor(() => !button('New bot').disabled);
 
     // When its row in the bot navigation is opened.
@@ -374,6 +414,14 @@ describe('Bots navigation and forms', () => {
     expect(document.querySelector('h2')?.textContent).toBe('Repository bot');
     expect(document.body.textContent).toContain('Maintain the repository');
     expect(document.body.textContent).toContain('Repair parser');
+
+    // When it is told to run now.
+    await waitFor(() => !button('Run now').disabled);
+    await act(async () => button('Run now').click());
+    await waitFor(() => ran.length > 0);
+
+    // Then the run starts in the project the Work block names.
+    expect(ran).toEqual(['/api/projects/project-1/bots/bot-1/run']);
 
     // When a demand starts from that page.
     const start = [...document.querySelectorAll('button')].filter((entry) => entry.textContent === 'New demand' && !entry.closest('nav'))[0];
@@ -397,6 +445,132 @@ describe('Bots navigation and forms', () => {
     // Then its stage session stays reachable at the server's address and no conversation is asked for.
     expect(document.body.textContent).toContain('Stage sessions');
     expect(conversationAsks).toBe(0);
+  });
+
+  test('lists every bot without a project and keeps the project picker out of the page frame and the editor', async () => {
+    // Given bots that work in the shown project, in another project and nowhere.
+    bots = [member(), { ...configuredBot(), id: 'bot-docs', name: 'Docs bot', projects: { [docs.id]: 'read' } }, { ...configuredBot(), id: 'bot-idle', name: 'Idle bot' }];
+
+    // When the page opens.
+    await openPage();
+
+    // Then all three are listed for editing and nothing on the page names a project.
+    expect([...document.querySelectorAll('article')].map((entry) => entry.querySelector('button')?.textContent)).toEqual(['Repository bot', 'Docs bot', 'Idle bot']);
+    expect(projectPicker()).toBeNull();
+    expect([...document.querySelectorAll('button')].some((entry) => entry.textContent === 'New demand')).toBe(false);
+    expect(document.querySelector('nav button[title="Repair parser"]')).toBeNull();
+
+    // When the page of the bot with no access anywhere opens.
+    await act(async () => tile('Idle bot').querySelector('button')?.click());
+
+    // Then its work block names the project it would work in and offers no run there.
+    expect(projectPicker()?.textContent).toBe('Parser');
+    expect(document.body.textContent).toContain(copy['bots.config.projects.access.none']);
+    expect(button('Run now').disabled).toBe(true);
+
+    // When that bot is edited.
+    await act(async () => button('Edit').click());
+
+    // Then its editor opens, still without a project to choose.
+    expect(value('Name')).toBe('Idle bot');
+    expect(projectPicker()).toBeNull();
+  });
+
+  test('keeps the editor and its draft when the work project is replaced', async () => {
+    // Given an edited draft while the page works in the first project.
+    await openPage();
+    await editBot('Repository bot');
+    await input('Mission', 'Repair parser regressions only');
+    const field = document.querySelector('[aria-label="Mission"]');
+
+    // When that project is removed and the page has to work in the other one.
+    await act(async () => useProjectsStore.setState({ projects: [docs], activeProjectId: docs.id }));
+
+    // Then the same editor holds the same bot and draft, and saving writes it to the global list.
+    expect(document.querySelector('[aria-label="Mission"]')).toBe(field);
+    expect(value('Mission')).toBe('Repair parser regressions only');
+    await save();
+    expect(wrote?.map((bot) => [bot.id, bot.mission])).toEqual([['bot-1', 'Repair parser regressions only']]);
+  });
+
+  test('shows the chosen project and ignores a late answer for the one it replaced', async () => {
+    // Given the first project's snapshot is still on its way when its work is asked for.
+    held = deferred<void>();
+    await openPage();
+    await act(async () => button('Items').click());
+
+    // When the user picks the other project and the first answer arrives afterwards.
+    await choose('Project', 'Docs');
+    await until(() => document.body.textContent?.includes('Fix docs') === true);
+    await act(async () => { held?.resolve(); await lateAnswer.promise; });
+    const refresh = document.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
+    await act(async () => refresh?.click());
+    await waitFor(() => refresh?.disabled === false);
+
+    // Then only the chosen project's work is shown.
+    expect(document.body.textContent).toContain('Fix docs');
+    expect(document.body.textContent).not.toContain('Repair parser');
+  });
+
+  test('waits for the project to confirm the chosen bot before opening a demand', async () => {
+    held = deferred<void>();
+    await openPage();
+
+    await act(async () => tile('Repository bot').querySelector('button')?.click());
+    expect(button('New demand').disabled).toBe(true);
+    await act(async () => { held?.resolve(); await lateAnswer.promise; });
+    await waitFor(() => !button('New demand').disabled);
+    await act(async () => button('New demand').click());
+    expect(document.querySelector('button[aria-label="Bots"]')?.textContent).toContain('Repository bot');
+  });
+
+  test('opens a linked bot whose link names a project that is no longer registered', async () => {
+    // Given a managed scheduled row that points at a bot through a removed project.
+    useUIStore.getState().setBotsPageTarget({ projectId: 'project-gone', botId: 'bot-1' });
+
+    // When the page opens.
+    await openPage(() => document.querySelector('input[aria-label="Name"]') !== null);
+
+    // Then the bot's editor opens, because the bot does not belong to that project.
+    expect(value('Name')).toBe('Repository bot');
+    expect(useUIStore.getState().botsPageTarget).toBeNull();
+  });
+
+  test('says a linked item is unavailable when its project is not registered and still lists the bots', async () => {
+    // Given a link to an item of a removed project.
+    useUIStore.getState().setBotsPageTarget({ projectId: 'project-gone', itemId: 'item-1' });
+
+    // When the page opens.
+    await openPage();
+    await until(() => [...document.querySelectorAll('[role="alert"]')].some((entry) => entry.textContent === 'Unavailable'));
+
+    // Then the link is spent and the global list is usable.
+    expect(useUIStore.getState().botsPageTarget).toBeNull();
+    expect(tile('Repository bot')).toBeDefined();
+  });
+
+  test('lists and edits bots with no project at all', async () => {
+    // Given no project to work in.
+    await act(async () => root.render(<I18nProvider><BotsProject project={undefined} onLeave={() => {}} /></I18nProvider>));
+    await waitFor(() => !button('New bot').disabled);
+
+    // When project work is asked for.
+    await act(async () => button('Items').click());
+
+    // Then the page says what is missing.
+    expect(document.body.textContent).toContain('Add a project to use bots.');
+
+    // When a bot is edited from the list.
+    await act(async () => button('Bots').click());
+    await editBot('Repository bot');
+    await act(async () => button('Connectors').click());
+
+    // Then the inventories that need a project say so, and the mission still saves globally.
+    expect(document.body.textContent).toContain('Add a project to use bots.');
+    await act(async () => button('Mission').click());
+    await input('Mission', 'Maintain every repository');
+    await save();
+    expect(wrote?.[0]?.mission).toBe('Maintain every repository');
   });
 
   test('opens the exact managed bot target once', async () => {

@@ -162,7 +162,8 @@ export interface UIStore {
   isScheduledTasksDialogOpen: boolean;
   isSuggestedTasksPageOpen: boolean;
   isBotsPageOpen: boolean;
-  botsPageTarget: { readonly projectId: string; readonly itemId?: string; readonly botId?: string; readonly newBot?: true } | null;
+  botsPageTarget: { readonly projectId: string; readonly itemId?: string; readonly botId?: string; readonly newBot?: undefined }
+    | { readonly projectId?: string; readonly newBot: true; readonly itemId?: undefined; readonly botId?: undefined } | null;
   isArchivePageOpen: boolean;
   isIntegrationsCatalogOpen: boolean;
   archivePageOpenCount: number;

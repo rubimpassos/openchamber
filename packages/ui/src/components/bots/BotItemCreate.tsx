@@ -17,7 +17,8 @@ export function BotItemCreate({ projectId, bots, botId: preferredBotId, initial,
   readonly initial?: Omit<CreateBotItem, 'botId'>; readonly onCreated: (item: BotItem) => void; readonly onClose: () => void;
 }) {
   const { t } = useI18n();
-  const [botId, setBotId] = React.useState((bots.find((bot) => bot.enabled && bot.id === preferredBotId) ?? bots.find((bot) => bot.enabled))?.id ?? '');
+  const [botId, setBotId] = React.useState(preferredBotId ?? bots.find((bot) => bot.enabled)?.id ?? '');
+  const canSubmit = bots.some((bot) => bot.id === botId && bot.enabled);
   const [detailed, setDetailed] = React.useState(Boolean(initial));
   const [source, setSource] = React.useState<BotSource>(initial?.source ?? { kind: 'manual', id: crypto.randomUUID() });
   const [title, setTitle] = React.useState(initial?.title ?? '');
@@ -31,7 +32,7 @@ export function BotItemCreate({ projectId, bots, botId: preferredBotId, initial,
   return <div className="@container space-y-4">
     <div className="flex items-center justify-between gap-3">
       <Button size="sm" variant="ghost" disabled={action.busy} onClick={onClose}>{t('bots.back')}</Button>
-      <Button size="sm" disabled={action.busy || !botId || !title.trim() || !source.id.trim()} onClick={() => void submit()}>{t('bots.newItem')}</Button>
+      <Button size="sm" disabled={action.busy || !canSubmit || !title.trim() || !source.id.trim()} onClick={() => void submit()}>{t('bots.newItem')}</Button>
     </div>
     <div className="min-h-5 typography-meta text-[var(--status-error-text)]" role="alert">{action.error}</div>
     <SettingsSection title={t('bots.newItem')} divider={false} contentClassName="space-y-4">

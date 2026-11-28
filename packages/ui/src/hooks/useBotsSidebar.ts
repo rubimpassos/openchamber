@@ -207,7 +207,7 @@ export function useBotSidebarActions(refresh: () => void, onNavigate?: () => voi
 
   const newBot = () => {
     const projectId = useProjectsStore.getState().activeProjectId;
-    useUIStore.getState().setBotsPageTarget(projectId ? { projectId, newBot: true } : null);
+    useUIStore.getState().setBotsPageTarget(projectId ? { projectId, newBot: true } : { newBot: true });
     if (mobile) mobile.openBots(); else useUIStore.getState().setBotsPageOpen(true);
     onNavigate?.();
   };
