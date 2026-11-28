@@ -3,6 +3,8 @@ import { readDispatchOutcome } from '../dispatch-results/runtime.js';
 import { scanPermissions } from '../suggested-tasks/runtime.js';
 import { mcpToolAliasName } from '../agent-tool/mcp-alias.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { SessionSelectionError } from '../openchamber-sessions/prompt-dispatch.js';
+import { BotServiceError } from './services/contracts.js';
 import type { DispatchOutcome } from '../dispatch-results/runtime.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
 import type { SessionActivityProbe } from '../opencode/session-activity.js';
@@ -144,8 +146,15 @@ export const createBotStageSessions = ({ sessionService, clientFor, permissionAu
       input.goal = true;
       input.goalTokenBudget = request.bot.goalTokenBudget;
     }
-    const result = await sessionService.send(sessionId, input);
-    if (!result.promptDispatched) throw new Error('Bot prompt admission was not confirmed');
+    try {
+      const result = await sessionService.send(sessionId, input);
+      if (!result.promptDispatched) throw new Error('Bot prompt admission was not confirmed');
+    } catch (failure) {
+      if (failure instanceof SessionSelectionError) {
+        throw new BotServiceError('BOT_STAGE_PROMPT_NOT_SENT', 'OpenCode could not select the model or agent for this step.', 'refused');
+      }
+      throw failure;
+    }
     return { id: sessionId, sessionId };
   };
   const outcome = async (request: OutcomeRequest): Promise<StageOutcome | null> => {

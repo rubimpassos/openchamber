@@ -78,7 +78,7 @@ export const createBotDriver = async (root, options = {}) => {
     },
     message: { async list({ sessionID }) { return { data: records.get(sessionID) ?? [] }; } },
     model: { async list() { return { data: controls.availableModels }; } },
-    agent: { async list() { return { data: [{ id: 'build', mode: 'primary' }] }; } },
+    agent: { async list() { return { data: controls.availableAgents ?? [{ id: 'build', mode: 'primary' }] }; } },
     config: { async get() { return []; } },
     command: { async list() { return { data: [] }; } },
   };
@@ -93,7 +93,7 @@ export const createBotDriver = async (root, options = {}) => {
   });
   const unavailable = async () => { throw Object.assign(new Error('Isolated bot adapter is unavailable'), { code: 'BOT_ISOLATION_UNAVAILABLE' }); };
   const stages = createBotStageSessions({ sessionService, clientFor: () => client,
-    readSessionDefaults: async () => ({ providerID: 'test', modelID: 'model', agent: 'build' }),
+    readSessionDefaults: async () => ({ providerID: 'test', modelID: 'model', agent: options.stageAgent === false ? undefined : 'build' }),
     readTokenSnapshot: async () => controls.stageTokens,
     permissionAutoAcceptRuntime: { async setSessionPolicy(...args) { calls.modes.push(args); } },
     sessionKnowledgeRuntime: knowledge, activityProbe: { async fetchActiveSessionStatuses() { return {}; }, async hasWorkingChildren() { return false; } },

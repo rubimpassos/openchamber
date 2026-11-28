@@ -87,6 +87,65 @@ it('keeps Stop blocked by an unrelated uncertain effect without reconciling clea
   expect(driver.calls.removed).toEqual([]);
 });
 
+it('stops a local investigation after its recorded outcome confirms the prompt landed', async () => {
+  const driver = await fixture();
+  driver.controls.failStage = 'investigation';
+  const item = await driver.admit();
+  await driver.runtime.pump('project');
+  const before = (await driver.runtime.detail('project', item.id)).item;
+  expect(before.effects.find((effect) => effect.kind === 'session.prompt')).toMatchObject({ state: 'outcome-unknown' });
+  await expect(driver.runtime.stopItem('project', item.id)).rejects.toMatchObject({ code: 'BOT_STOP_HAS_UNSETTLED_EFFECTS' });
+  driver.complete('investigation');
+
+  const result = await driver.restart().stopItem('project', item.id);
+
+  expect(result.item.state).toBe('stopped');
+  expect(result.item.effects.find((effect) => effect.kind === 'session.prompt')).toMatchObject({ state: 'succeeded' });
+  expect(driver.calls.prompts).toHaveLength(1);
+  expect(driver.calls.removed).toEqual([item.id]);
+});
+
+it('allows resuming after confirmed failure to select an agent without retrying an uncertain send', async () => {
+  const driver = await fixture({ stageAgent: false });
+  const item = await driver.admit();
+  driver.controls.availableAgents = [{ id: 'test-subagent', mode: 'subagent' }];
+  await driver.runtime.pump('project');
+  const before = (await driver.runtime.detail('project', item.id)).item;
+  expect(before).toMatchObject({ state: 'needs-you', wait: { reason: 'BOT_STAGE_PROMPT_NOT_SENT' } });
+  expect(before.effects.find((effect) => effect.kind === 'session.prompt')).toMatchObject({ state: 'refused' });
+  expect(driver.calls.prompts).toEqual([]);
+
+  driver.controls.availableAgents = [{ id: 'build', mode: 'primary' }];
+  const resumed = await driver.restart().resume('project', item.id);
+
+  expect(resumed.item.state).toBe('merging');
+  expect(resumed.item.sessions.investigation).not.toBe(before.sessions.investigation);
+  expect(driver.calls.prompts.filter((prompt) => prompt.sessionID === resumed.item.sessions.investigation)).toHaveLength(1);
+});
+
+it('reads a finished isolated investigation before shutting down its space on Stop', async () => {
+  const driver = await fixture({ bot: { isolated: true } });
+  const { create, dispatch, reconcile, stop } = driver.stages;
+  let spaceRunning = true;
+  const hostFixture = (request) => ({ ...request, bot: { ...request.bot, isolated: false } });
+  driver.stages.create = (request, created) => create(hostFixture(request), created);
+  driver.stages.dispatch = (request) => dispatch(hostFixture(request));
+  driver.stages.reconcile = (kind, request, sessionId) => spaceRunning
+    ? reconcile(kind, hostFixture(request), sessionId) : Promise.reject(new Error('Space is stopped'));
+  driver.stages.stop = async (request) => { await stop(hostFixture(request)); spaceRunning = false; };
+  driver.controls.failStage = 'investigation';
+  const item = await driver.admit();
+  await driver.runtime.pump('project');
+  driver.complete('investigation');
+
+  const stopped = await driver.runtime.stopItem('project', item.id);
+
+  expect(stopped.item.state).toBe('stopped');
+  expect(spaceRunning).toBe(false);
+  expect(driver.calls.prompts).toHaveLength(1);
+  expect(driver.calls.removed).toEqual([item.id]);
+});
+
 for (const action of ['stop-item', 'shutdown']) {
   it(`interrupts an active proof before waiting for the project owner during ${action}`, async () => {
     // Given a proof that cannot finish until its coordinator cancels it.

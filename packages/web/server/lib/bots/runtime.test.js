@@ -288,6 +288,20 @@ describe('bot coordinator with actual session owner and disk journals', () => {
     expect(Object.keys(settled.sessions)).toEqual(['investigation']);
   });
 
+  it('starts a new investigation when the user resumes after an unreadable report', async () => {
+    const driver = await fixture({ questions: [{ question: 'Invalid question format' }] });
+    const item = await driver.admit();
+    await driver.runtime.pump('project');
+    const before = (await driver.runtime.detail('project', item.id)).item;
+    expect(before.wait?.reason).toBe('BOT_STAGE_OUTPUT_INVALID');
+    driver.controls.questions = [];
+
+    const result = await driver.runtime.resume('project', item.id);
+
+    expect(result.item.sessions.investigation).not.toBe(before.sessions.investigation);
+    expect(result.item.state).toBe('merging');
+  });
+
   it('keeps read failures distinct from successful empty data', async () => {
     const driver = await fixture();
     const item = await driver.admit();

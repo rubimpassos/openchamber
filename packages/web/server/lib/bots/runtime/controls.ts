@@ -3,7 +3,7 @@ import { withSourceControlFileLock } from '../../source-control/file-lock.js';
 import { hasSourceControlStringCode as hasSourceControlErrorCode } from '../../source-control/input-guards.js';
 import { TERMINAL_ITEM_STATES } from '../schema.js';
 import { pendingToolSchema, stageInterruptionSchema, text } from './input-contracts.js';
-import { checkoutRequestSchema } from './journal.js';
+import { checkoutRequestSchema, runSchema } from './journal.js';
 import { runtimeError as error } from './errors.js';
 import type { BotEffect, BotItem } from '../schema.js';
 import type { RuntimeBot } from './contracts.js';
@@ -71,10 +71,16 @@ export const createRuntimeControls = (
         const run = execution.data.runs?.[runId];
         const dispatched = ['create', 'prompt'].every((suffix) => item.effects.some((effect) =>
           effect.key === `${itemId}:${runId}:${suffix}` && effect.state === 'succeeded'));
-        if (run && dispatched && !execution.data.outcomes?.[runId]
+        const promptRefused = item.effects.some((effect) => effect.key === `${itemId}:${runId}:prompt`
+          && effect.kind === 'session.prompt' && effect.state === 'refused' && effect.code === 'BOT_STAGE_PROMPT_NOT_SENT');
+        if (run && promptRefused) {
+          await saveData(projectId, itemId, { round: round + 1 });
+        } else if (run && dispatched && !execution.data.outcomes?.[runId]
           && !item.effects.some((effect) => ['dispatching', 'outcome-unknown'].includes(effect.state))) {
           const outcome = await stages.outcome({ ...run, sessionId: text.parse(stage ? item.sessions[stage] : undefined) });
-          if (outcome && outcome.state !== 'completed') await saveData(projectId, itemId, { round: round + 1 });
+          if (outcome && (outcome.state !== 'completed' || item.wait?.reason === 'BOT_STAGE_OUTPUT_INVALID')) {
+            await saveData(projectId, itemId, { round: round + 1 });
+          }
         }
       }
       if (execution.data.pendingTool) {
@@ -88,8 +94,29 @@ export const createRuntimeControls = (
     await pump(projectId);
     return detail(projectId, itemId);
   };
+  const settleStagePrompts = async (projectId: string, item: BotItem, isolated: boolean) => {
+    const itemId = item.id;
+    const execution = await journal.read(projectId, itemId);
+    for (const [runId, run] of Object.entries(execution.data.runs ?? {})) {
+      const key = `${itemId}:${runId}:prompt`;
+      const effect = item.effects.find((entry) => entry.key === key && entry.kind === 'session.prompt');
+      if ((effect?.state !== 'dispatching' && effect?.state !== 'outcome-unknown') || run.bot.isolated !== isolated) continue;
+      const sessionId = item.sessions[run.stage];
+      if (!sessionId) continue;
+      const captured = runSchema.extend({ sessionId: text }).parse(execution.operations[key]);
+      if (captured.sessionId !== sessionId || captured.projectId !== projectId || captured.itemId !== itemId || captured.bot.id !== item.botId
+        || captured.directory !== item.worktree || captured.stage !== run.stage) continue;
+      try {
+        await effects.recover({ projectId, itemId, key, reconcile: () => stages.reconcile('session.prompt', captured, sessionId) });
+      } catch (failure) {
+        if (!hasSourceControlErrorCode(failure) || (failure.code !== ('code' in effect ? effect.code : undefined) && failure.code !== 'BOT_OUTCOME_UNKNOWN'
+          && failure.code !== 'BOT_RECONCILIATION_UNAVAILABLE')) throw failure;
+      }
+    }
+  };
   const finishStop = async (projectId: string, project: RuntimeProject, bot: RuntimeBot, item: BotItem) => {
     const itemId = item.id;
+    await settleStagePrompts(projectId, item, true);
     const stops = await Promise.allSettled([
       ...Object.values(item.sessions).map((sessionId) => stages.stop({ bot, sessionId: text.parse(sessionId), directory: text.parse(item.worktree) })),
       conversations.stop(projectId, itemId),
@@ -109,8 +136,13 @@ export const createRuntimeControls = (
       }
     }
     if (execution.data.pendingQuestion) current = await refuseUnsentQuestion(projectId, itemId, execution.data.pendingQuestion, 'BOT_STOP_REQUESTED');
+    await settleStagePrompts(projectId, current, false);
+    current = await itemFor(projectId, itemId);
     if (current.effects.some((effect) => ['dispatching', 'outcome-unknown', 'prepared'].includes(effect.state)
-      && (effect.key !== `${itemId}:cleanup` || effect.kind !== 'worktree.remove'))) throw error('BOT_STOP_HAS_UNSETTLED_EFFECTS');
+      && (effect.key !== `${itemId}:cleanup` || effect.kind !== 'worktree.remove'))) {
+      await needsYou(projectId, itemId, 'BOT_STOP_HAS_UNSETTLED_EFFECTS');
+      throw error('BOT_STOP_HAS_UNSETTLED_EFFECTS');
+    }
     if (execution.data.pendingQuestion) await questions.answered({ projectId, itemId });
     if (current.worktree && !execution.data.takenOver) await cleanup(projectId, project, bot, current);
     return { item: await transition(projectId, itemId, 'stopped') };
