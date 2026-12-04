@@ -23,6 +23,7 @@ import { isChatDirectoryForHome } from '@/lib/chatDirectories';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGitBranchLabel } from '@/stores/useGitStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { acceptsArchiveShortcut, acceptsRenameShortcut } from './headerSessionShortcuts';
 import { archiveUndoToastOptions, collectSessionSubtreeIds } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
 import { streamPerfCount } from '@/stores/utils/streamDebug';
 
@@ -726,12 +727,11 @@ export const Header: React.FC = () => {
 
   useKeybinds({
     rename_current_session: () => {
-      if (!currentSessionId || isMobile) return false;
+      if (!currentSessionId || isMobile || !acceptsRenameShortcut(currentSessionId)) return false;
       beginHeaderSessionRename();
     },
     archive_current_session: () => {
-      if (!currentSessionId || isMobile) return false;
-      if (useGlobalSessionsStore.getState().entityById.get(currentSessionId)?.time.archived) return false;
+      if (!currentSessionId || isMobile || !acceptsArchiveShortcut(currentSessionId)) return false;
       void runHeaderRetentionAction('archive', currentSessionId);
     },
   });

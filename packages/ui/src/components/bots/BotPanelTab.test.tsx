@@ -101,6 +101,19 @@ describe('Bot panel tab', () => {
     expect(botPanelOpen()).toBe(false);
   });
 
+  test('keeps the chat visible on a narrow window without removing the Bot tab', async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    try {
+      await show('ses_item');
+
+      expect(botTab()).toBeDefined();
+      expect(botPanelOpen()).toBe(false);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+    }
+  });
+
   test('comes back open when it was open as the bot session was left', async () => {
     // Given a bot session whose panel is on screen.
     await show('ses_main');

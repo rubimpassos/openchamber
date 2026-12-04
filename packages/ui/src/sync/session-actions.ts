@@ -38,6 +38,7 @@ import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
 import { mergeSessionDirectoryMetadata, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
+import { isBotWorkerSession } from "@/lib/bots/sessionMetadata"
 import { findWorktreeHoldingDirectory } from "@/lib/worktrees/worktreePaths"
 import { createMessageQueueTarget, useMessageQueueStore } from "@/stores/messageQueueStore"
 import { followSessionTabMove } from "@/lib/sessionTabs"
@@ -49,7 +50,7 @@ import { waitForOpenCodeStartup } from "./opencode-startup-gate"
 import { getAllSyncSessionMap, getDirectoryState, registerSessionDirectory } from "./sync-refs"
 import { useGlobalSessionStatusStore } from "./global-session-status"
 import { recordSendFailure } from "./send-failure-log"
-import { draftFromContextPayload, readContextPart, type ContextCarrierPart } from "@/lib/messages/contextParts"
+import type { ContextCarrierPart } from "@/lib/messages/contextParts"
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore"
 import { materializeSessionSnapshots } from "./materialization"
 import { buildOrphanedAnswerMessage, orphanedAnswerPairs, type OrphanedQuestion } from "@/lib/questions/orphanedQuestions"
@@ -89,7 +90,8 @@ import { mergeMessages } from "./optimistic"
 import { trackPromptInFlight } from "./prompts-in-flight"
 import { messagesBefore, messagesFrom } from "./message-ordering"
 import { deleteChatDirectory } from "@/lib/chatDirectories"
-import { createChatDraftIdentity, type ChatDraftIdentity } from "@/lib/chatDraftPersistence"
+import { createChatDraftIdentity } from "@/lib/chatDraftPersistence"
+import { contextCarriersForMessage, restoreContextPartsToInput, restoreFilePartsToInput } from "./restore-message-input"
 import { LOCATION_SCOPED_FORM_SESSION_ID } from "./location-scoped-forms"
 import { cancelSessionTitleGeneration } from "./session-title-generation"
 import { recordSessionActionFailure } from "./session-action-failures"
@@ -789,44 +791,6 @@ function getSessionReplyDirectory(sessionId?: string): string | undefined {
     ? useSessionUIStore.getState().getDirectoryForSession(sessionId)
     : null
   return directory ?? dir()
-}
-
-function restoreFilePartsToInput(fileParts: readonly FilePart[], target: ChatDraftIdentity | null): void {
-  useInputStore.getState().clearAttachedFiles(target)
-  for (const filePart of fileParts) {
-    if (!filePart.url) continue
-    useInputStore.getState().addRestoredAttachment({
-      url: filePart.url,
-      mimeType: filePart.mime,
-      filename: filePart.filename ?? "attachment",
-    }, target)
-  }
-}
-
-function contextCarriersForMessage(messages: readonly Message[], messageID: string): ContextCarrierPart[] {
-  const index = messages.findIndex((message) => message.id === messageID)
-  if (index < 0) return []
-  const carriers: ContextCarrierPart[] = []
-  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-    const candidate = messages[cursor]
-    if (candidate.role !== "synthetic") break
-    carriers.unshift({ metadata: candidate.metadata })
-  }
-  return carriers
-}
-
-function restoreContextPartsToInput(
-  parts: readonly ContextCarrierPart[],
-  target: InlineCommentDraftTarget,
-): void {
-  const store = useInlineCommentDraftStore.getState()
-  store.clearDrafts(target)
-  for (const part of parts) {
-    const payload = readContextPart(part)
-    if (!payload) continue
-    const draft = draftFromContextPayload(payload)
-    if (draft) store.addDraft(target, draft, { written: true })
-  }
 }
 
 function resolveSessionOwnedDirectory(session: Session): string | null {
@@ -2767,6 +2731,10 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   }
   const { store, directory } = dirStoreForSession(sessionId)
   const state = store.getState()
+  if (isBotWorkerSession(state.session.find((session) => session.id === sessionId)
+    ?? useGlobalSessionsStore.getState().entityById.get(sessionId))) {
+    throw new Error("The bot owns this worker session.")
+  }
 
   const localTarget = state.message[sessionId]?.find((message) => message.id === messageId)
   const targetMessage = localTarget

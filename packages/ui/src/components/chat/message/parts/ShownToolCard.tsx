@@ -15,6 +15,9 @@ import { GeneratedImages } from './GeneratedImages';
 import { ShownPage } from './ShownPage';
 import { SecretForgetCard, SecretRequestCard, SecretRunCard } from './SecretRequestCard';
 import { usePageAsk } from '@/hooks/usePageAsk';
+import { isBotSetupProposal } from '@/lib/bots/setup-call';
+
+const BotSetupCard = React.lazy(() => import('@/components/bots/BotSetupCard').then((module) => ({ default: module.BotSetupCard })));
 
 export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPopup?: (content: ToolPopupContent) => void }) {
   const runId = React.useMemo(() => proposedWorkflowRunId(part.tool, part.state), [part.tool, part.state]);
@@ -22,6 +25,7 @@ export function ShownToolCard({ part, onShowPopup }: { part: ToolPart; onShowPop
   const secret = React.useMemo(() => requestedSecret(part.tool, part.state), [part.tool, part.state]);
   const secretRun = React.useMemo(() => requestedSecretRun(part.tool, part.state), [part.tool, part.state]);
   const secretForget = React.useMemo(() => requestedSecretForget(part.tool, part.state), [part.tool, part.state]);
+  if (isBotSetupProposal(part.tool, part.state)) return <React.Suspense fallback={null}><BotSetupCard part={part} /></React.Suspense>;
   if (runId) return <WorkflowRunCard sessionId={part.sessionID} runId={runId} />;
   if (images.length > 0) return <GeneratedImages part={part} paths={images} onShowPopup={onShowPopup} />;
   if (secret) return <SecretRequestCard part={part} request={secret} />;

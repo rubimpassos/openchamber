@@ -26,10 +26,28 @@ and success are distinct states, and `retry` repeats the read. Remembered
 snapshots are bounded by characters and dropped on a runtime switch; a mounted
 page holds its own copy.
 
+A target names its owner: an item (`projectId`, `itemId`) or a native work chat
+(`workSessionId`). The owner picks the route and is part of the key a snapshot
+is remembered under, so one owner's snapshot never answers the other's target.
+A work chat's target always carries the call, message included, and its
+snapshot must name all three.
+
 `useCommittedLayoutReady` notifies an owner after ready content has committed its
 DOM geometry. A staged dialog uses that boundary for measured HTML, a loaded UI
 renderer and a failed read. Render-time notification could expose provisional
 geometry; readiness never follows the loading row or iframe load alone.
+
+### Space archive lookup
+
+`useSpaceArchiveLookup` answers whether a directory is a deleted Space's
+archive, by the app's list of archives (`lib/spaces/space-archives.ts`). An
+archived chat carries no marker, so that list is the only thing that places it.
+A `null` directory asks nothing and reads nothing. A list that does not name
+the directory is read once more before the answer is `outside`, because the
+window may have read it while the Space still existed. A runtime switch during
+that read leaves the list empty, so the hook reads the new runtime's list. A
+list that cannot be read answers `unreadable` with a retry. The
+transcript's use is in `components/chat/message/parts/DOCUMENTATION.md`.
 
 ### Session activity and queued sends
 

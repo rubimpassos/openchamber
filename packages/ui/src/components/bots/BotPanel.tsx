@@ -75,10 +75,6 @@ function WaitingItem({ item, actions }: { readonly item: BotWorkItem; readonly a
   const failure = actions.failureFor(item);
   return <ItemTile item={item} failure={failure === reason.key ? null : failure} showState={false}>
     {question && !reason.explained ? null : <p className="typography-meta text-foreground">{t(reason.key, reason.params)}</p>}
-    {question ? <div className="oc-tile-inset space-y-1 rounded-md p-2 typography-meta">
-      {question.questions.map((asked, index) => <p key={index} className="whitespace-pre-wrap break-words text-foreground" dir="auto">{asked}</p>)}
-      <p className="text-muted-foreground">{t('bots.panel.asksInChat')}</p>
-    </div> : null}
     {confirmingStop ? <div className="space-y-2">
       <p className="typography-meta text-[var(--status-warning-text)]">{t('bots.panel.stop.confirm')}</p>
       <div className="flex flex-wrap gap-1.5">
@@ -94,12 +90,22 @@ function WaitingItem({ item, actions }: { readonly item: BotWorkItem; readonly a
 
 function WorkingItem({ item, actions, canTakeOver }: { readonly item: BotWorkItem; readonly actions: ItemActions; readonly canTakeOver: boolean }) {
   const { t } = useI18n();
-  const takeOver = <Button size="sm" variant="outline" disabled={actions.busy || !item.worktree} onClick={() => void actions.takeOver(item)}>{t('bots.panel.takeOver')}</Button>;
+  const [confirming, setConfirming] = React.useState(false);
+  const takeOver = <Button size="sm" variant="outline" disabled={actions.busy || !item.worktree} onClick={() => setConfirming(true)}>{t('bots.panel.takeOver')}</Button>;
   return <ItemTile item={item} failure={actions.failureFor(item)} showState>
-    <div className="flex flex-wrap gap-1.5">
+    {confirming ? <div className="space-y-2">
+      <p className="typography-meta">{t('bots.panel.takeOver.confirm')}</p>
+      <div className="flex flex-wrap gap-1.5">
+        <Button size="sm" variant="destructive" disabled={actions.busy} onClick={() => void actions.takeOver(item, (session) => {
+          setConfirming(false);
+          useSessionUIStore.getState().setCurrentSession(session.sessionId, session.directory);
+        })}>{t('bots.panel.takeOver')}</Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>{t('settings.common.actions.cancel')}</Button>
+      </div>
+    </div> : <div className="flex flex-wrap gap-1.5">
       <OpenChatButton item={item} primary={false} />
       {!canTakeOver ? null : item.worktree ? takeOver : <DisabledHint hint={t('bots.panel.takeOver.noWorktree')}>{takeOver}</DisabledHint>}
-    </div>
+    </div>}
   </ItemTile>;
 }
 
@@ -134,18 +140,17 @@ function BotPanelHome({ data, actions }: { readonly data: BotPanelData; readonly
         <h2 className="min-w-0 truncate typography-ui-header oc-ui-start-align" dir="auto" title={data.bot.name}>{data.bot.name}</h2>
       </div> : <p className="typography-meta text-muted-foreground">{t('bots.panel.botMissing')}</p>}
     </SettingsSection>
-    {asking.length || !paused.length ? <SettingsSection title={t('bots.attention')}>
-      {asking.length ? <ul className="space-y-2">{asking.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
-        : <p className="typography-meta text-muted-foreground">{t('bots.panel.needsYou.empty')}</p>}
+    {asking.length ? <SettingsSection title={t('bots.attention')} className="space-y-2 pt-5">
+      <ul className="space-y-2">{asking.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
     </SettingsSection> : null}
-    {paused.length ? <SettingsSection title={t('bots.panel.paused')}>
+    {paused.length ? <SettingsSection title={t('bots.panel.paused')} className="space-y-2 pt-5">
       <ul className="space-y-2">{paused.map((item) => <WaitingItem key={botWorkItemKey(item)} item={item} actions={actions} />)}</ul>
     </SettingsSection> : null}
-    <SettingsSection title={t('bots.panel.working')}>
-      {working.length ? <ul className="space-y-2">{working.map((item) => <WorkingItem key={botWorkItemKey(item)} item={item} actions={actions} canTakeOver={data.available.takeOver} />)}</ul>
+    <SettingsSection title={t('bots.panel.working')} className="space-y-2 pt-5">
+      {working.length ? <ul className="space-y-2">{working.map((item) => <WorkingItem key={botWorkItemKey(item)} item={item} actions={actions} canTakeOver={data.available.takeOver && !data.bot?.isolated} />)}</ul>
         : <p className="typography-meta text-muted-foreground">{t('bots.panel.working.empty')}</p>}
     </SettingsSection>
-    {data.bot ? <SettingsSection title={t('bots.panel.automations')}><BotSchedule bot={data.bot} /></SettingsSection> : null}
+    {data.bot ? <SettingsSection title={t('bots.panel.automations')} className="space-y-2 pt-5"><BotSchedule bot={data.bot} /></SettingsSection> : null}
   </>;
 }
 
@@ -186,8 +191,9 @@ export function BotPanelView({ scope }: { readonly scope: BotPanelScope }) {
   return <div className="flex h-full min-h-0 flex-col">
     <ContextPanelHeaderToolbar>
       <div className="flex h-10 w-full min-w-0 shrink-0 items-center gap-1 pe-1">
-        <SortableTabsStrip className="h-7 min-w-0 flex-1" variant="active-pill" activeId={tab} onSelect={(id) => setTab(TABS.find((entry) => entry === id) ?? 'home')}
-          items={TABS.map((id) => ({ id, label: labels[id] }))} />
+         <SortableTabsStrip className="h-7 max-w-full flex-none" intrinsicWidth layoutMode="scrollable" variant="active-pill" activeId={tab} onSelect={(id) => setTab(TABS.find((entry) => entry === id) ?? 'home')}
+           items={TABS.map((id) => ({ id, label: labels[id] }))} />
+         <div className="flex-1" />
         <Tooltip>
           <TooltipTrigger asChild><Button size="sm" variant="ghost" disabled={read.busy} onClick={refresh} aria-label={t('bots.refresh')}><Icon name="refresh" /></Button></TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>{t('bots.refresh')}</TooltipContent>

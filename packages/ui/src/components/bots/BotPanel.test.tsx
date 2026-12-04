@@ -139,8 +139,7 @@ describe('Bot panel home', () => {
     const asking = section('Needs you').textContent ?? '';
     expect(asking).toContain('Choose the API version');
     expect(asking).toContain('Parser service');
-    expect(asking).toContain('Which API version should the parser target?');
-    expect(asking).toContain('The bot asks its questions in its chat. Answer there.');
+    expect(asking).not.toContain('Which API version should the parser target?');
     expect(asking).not.toContain('The bot stopped');
     expect(asking).not.toContain('Raise the token limit');
     // And the item that asked nothing is paused, with the reason in the app's words and no Needs you mark.
@@ -287,6 +286,8 @@ describe('Bot panel home', () => {
       const release = useSessionUIStore.subscribe((state) => { if (state.currentSessionId === 'ses_taken') { release(); resolve(); } });
     });
     await act(async () => button(tile('Repair parser'), 'Take over').click());
+    expect(posts).toEqual([]);
+    await act(async () => button(tile('Repair parser'), 'Take over').click());
     await opened;
 
     // Then that session is the one on screen.
@@ -301,6 +302,7 @@ describe('Bot panel home', () => {
     await open();
 
     // When the person takes the item over.
+    await act(async () => button(tile('Repair parser'), 'Take over').click());
     const failed = waitFor(() => tile('Repair parser').querySelector('[role="alert"]') !== null);
     await act(async () => button(tile('Repair parser'), 'Take over').click());
     await failed;
@@ -316,6 +318,7 @@ describe('Bot panel home', () => {
     const answer = deferred<Response>();
     takeOverAnswer = () => answer.promise;
     await open();
+    await act(async () => button(tile('Repair parser'), 'Take over').click());
     await act(async () => button(tile('Repair parser'), 'Take over').click());
 
     // When the person visits Artifacts and comes back before the answer.
@@ -350,7 +353,7 @@ describe('Bot panel home', () => {
 
     // When the server recovers and the person tries again.
     chatsAnswer = null;
-    const loaded = waitFor(() => text().includes('Nothing is waiting on you.'));
+    const loaded = waitFor(() => text().includes('No work is running.'));
     await act(async () => button(document.body, 'Try again').click());
     await loaded;
 

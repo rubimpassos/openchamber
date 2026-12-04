@@ -2,6 +2,7 @@ import React from 'react';
 
 import type { ToolPart } from '@/lib/opencode/model';
 import { toolContentShellChars } from '@/lib/opencode/toolContentShells';
+import type { SpaceArchiveAddress } from '@/lib/spaces/space-archives';
 import { getSyncSessionDirectory } from '@/sync/sync-refs';
 import { completeToolContent } from '@/sync/tool-content-completion';
 
@@ -16,8 +17,10 @@ export const useToolContentCompletion = (
   part: ToolPart,
   needed: boolean,
   storeDirectory?: string,
+  archive: SpaceArchiveAddress | null = null,
 ): ToolContentCompletion => {
   const isShell = toolContentShellChars(part) !== null;
+  const archiveDirectory = archive?.directory ?? null;
   const [attempt, setAttempt] = React.useState(0);
   const [failedAttempt, setFailedAttempt] = React.useState<number | null>(null);
   const [slowAttempt, setSlowAttempt] = React.useState<number | null>(null);
@@ -26,7 +29,7 @@ export const useToolContentCompletion = (
   React.useEffect(() => {
     if (!needed || !isShell) return;
     let active = true;
-    const directory = getSyncSessionDirectory(sessionID);
+    const directory = getSyncSessionDirectory(sessionID) ?? archiveDirectory;
     if (!directory) {
       setFailedAttempt(attempt);
       return;
@@ -40,7 +43,7 @@ export const useToolContentCompletion = (
       active = false;
       clearTimeout(slow);
     };
-  }, [attempt, isShell, messageID, needed, sessionID, storeDirectory]);
+  }, [archiveDirectory, attempt, isShell, messageID, needed, sessionID, storeDirectory]);
 
   const retry = React.useCallback(() => setAttempt((value) => value + 1), []);
   if (!isShell) return { status: 'whole' };

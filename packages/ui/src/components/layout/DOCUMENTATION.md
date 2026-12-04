@@ -113,12 +113,13 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   surface sizes like any other. Expanded zones preserve the chat's size as the
   window changes. Both leave a usable chat column or row; side tree-only zones
   shrink to the tree while the bottom zone keeps its width.
-- The Bot tab exists only while the session on screen is a bot's main chat or
-  an item conversation. `useBotPanelTab` adds and removes it before paint,
+- The Bot tab exists only while the session on screen belongs to a bot: its
+  main chat, an item conversation, or a stage session. `useBotPanelTab` adds and removes it before paint,
   mounted once by the right zone's frame whatever zone the surface is placed
   in, and takes it out of a folder the workspace leaves, so no folder shows a
   Bot panel beside an ordinary session. Entering a bot session opens the panel
-  when its zone shows nothing. A panel that was on screen in a folder and that
+  when its zone shows nothing and there is room beside the chat. A panel that
+  was on screen in a folder and that
   the user then closed, or covered with another surface, stays closed there
   until they open it again; one left open comes back with the next bot
   session, and one that never appeared because another surface was shown still

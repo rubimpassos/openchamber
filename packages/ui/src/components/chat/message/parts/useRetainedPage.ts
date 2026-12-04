@@ -3,31 +3,36 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { useBotArtifactRead } from '@/hooks/useBotArtifactRead';
-import type { BotArtifactFailure, BotArtifactRead } from '@/lib/bots/artifacts';
-import { botAutomation } from '@/lib/bots/sessionMetadata';
+import { useSpaceArchiveLookup } from '@/hooks/useSpaceArchiveLookup';
+import type { BotArtifactFailure, BotArtifactRead, NativeBotArtifactRead } from '@/lib/bots/artifacts';
+import { botAutomation, botWorkAutomation } from '@/lib/bots/sessionMetadata';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import type { Session, ToolPart } from '@/lib/opencode/model';
+import { normalizePath } from '@/lib/pathNormalization';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSession } from '@/sync/sync-context';
-import { retainedPageReference } from './retainedPage';
+import { nativePageReference, retainedPageReference, type NativePageReference } from './retainedPage';
 import { useToolContentCompletion } from './useToolContentCompletion';
 
 type RetainedPage =
     | { readonly kind: 'live' }
     | { readonly kind: 'pending' }
     | { readonly kind: 'failed'; readonly cause: BotArtifactFailure; readonly retry: (() => void) | null }
-    | { readonly kind: 'ready'; readonly data: BotArtifactRead };
+    | { readonly kind: 'ready'; readonly data: BotArtifactRead | NativeBotArtifactRead };
 
 type SessionOwner =
     | { readonly kind: 'unknown' }
-    | { readonly kind: 'ordinary' }
-    | { readonly kind: 'bot'; readonly projectId: string; readonly itemId: string };
+    | { readonly kind: 'ordinary'; readonly archivedIn: string | null }
+    | { readonly kind: 'bot'; readonly projectId: string; readonly itemId: string }
+    | { readonly kind: 'work' };
 
 const LIVE: RetainedPage = { kind: 'live' };
 const PENDING: RetainedPage = { kind: 'pending' };
 const NOT_RETAINED: RetainedPage = { kind: 'failed', cause: 'failed', retry: null };
 const UNKNOWN: SessionOwner = { kind: 'unknown' };
-const ORDINARY: SessionOwner = { kind: 'ordinary' };
+const ORDINARY: SessionOwner = { kind: 'ordinary', archivedIn: null };
+const WORK: SessionOwner = { kind: 'work' };
+const NOT_NAMED: NativePageReference = { kind: 'none' };
 
 function unreachable(value: never): never {
     throw new TypeError(`Unknown retained page state: ${JSON.stringify(value)}`);
@@ -35,8 +40,13 @@ function unreachable(value: never): never {
 
 function classifySession(session: Session | undefined): SessionOwner {
     if (!session) return UNKNOWN;
-    const found = session.metadata?.openchamber ? botAutomation(session) : null;
-    return found ? { kind: 'bot', projectId: found.projectId, itemId: found.itemId } : ORDINARY;
+    const ordinary: SessionOwner = {
+        kind: 'ordinary', archivedIn: session.time.archived === undefined ? null : normalizePath(session.directory),
+    };
+    if (!session.metadata?.openchamber) return ordinary;
+    const found = botAutomation(session);
+    if (found) return { kind: 'bot', projectId: found.projectId, itemId: found.itemId };
+    return botWorkAutomation(session) ? WORK : ordinary;
 }
 
 function useSessionOwner(sessionId: string, directory: string | undefined): SessionOwner {
@@ -48,33 +58,63 @@ function useSessionOwner(sessionId: string, directory: string | undefined): Sess
     if (isVSCodeRuntime()) return ORDINARY;
     const local = classifySession(scoped);
     switch (local.kind) {
-        case 'bot': return local;
-        case 'ordinary': return global.kind === 'bot' ? global : local;
+        case 'bot':
+        case 'work':
+            return local;
+        case 'ordinary': return global.kind === 'bot' || global.kind === 'work' ? global : local;
         case 'unknown': return global;
         default: return unreachable(local);
     }
 }
 
-export function useRetainedPage(part: ToolPart, drawn: boolean): RetainedPage {
-    const { sessionID, callID, state } = part;
+export function useRetainedPage(part: ToolPart, drawn: boolean, declared: boolean): RetainedPage {
+    const { sessionID, messageID, callID, state } = part;
     const storeDirectory = useChatTranscriptDirectory();
     const owner = useSessionOwner(sessionID, storeDirectory ?? undefined);
-    const retainable = drawn && owner.kind !== 'ordinary';
-    const reference = React.useMemo(() => (retainable ? retainedPageReference(state) : null), [retainable, state]);
-    const scope = owner.kind === 'bot' ? owner : null;
-    const needsResult = drawn && scope !== null && reference === null && state.status === 'completed';
-    const completion = useToolContentCompletion(part, needsResult, storeDirectory ?? undefined);
-    const read = useBotArtifactRead(scope && reference ? {
-        projectId: scope.projectId, itemId: scope.itemId, artifactId: reference.id,
-        call: { sessionId: sessionID, callId: callID },
-    } : null);
+    const archive = useSpaceArchiveLookup(
+        drawn && declared && owner.kind === 'ordinary' && !isVSCodeRuntime() ? owner.archivedIn : null,
+    );
+    const retaining = !drawn ? 'ordinary' : archive.kind === 'archived' ? 'archive' : owner.kind;
+    const reference = React.useMemo(
+        () => (retaining === 'bot' || retaining === 'archive' ? retainedPageReference(state) : null),
+        [retaining, state],
+    );
+    const native = React.useMemo(
+        () => (retaining === 'work' || retaining === 'archive' ? nativePageReference({ sessionID, messageID, callID, state }) : NOT_NAMED),
+        [retaining, sessionID, messageID, callID, state],
+    );
+    const named = reference !== null || native.kind !== 'none';
+    const needsResult = retaining !== 'ordinary' && retaining !== 'unknown' && !named && state.status === 'completed';
+    const completion = useToolContentCompletion(
+        part, needsResult, storeDirectory ?? undefined, archive.kind === 'archived' ? archive.address : null,
+    );
+    const read = useBotArtifactRead(
+        owner.kind === 'bot' && reference
+            ? { projectId: owner.projectId, itemId: owner.itemId, artifactId: reference.id, call: { sessionId: sessionID, callId: callID } }
+            : native.kind === 'named'
+                ? { workSessionId: sessionID, artifactId: native.artifactId, call: { sessionId: sessionID, messageId: messageID, callId: callID } }
+                : null,
+    );
     if (!drawn) return LIVE;
-    switch (owner.kind) {
+    switch (archive.kind) {
+        case 'unknown': return PENDING;
+        case 'unreadable': return { kind: 'failed', cause: 'failed', retry: archive.retry };
+        case 'outside':
+        case 'archived':
+            break;
+        default: return unreachable(archive);
+    }
+    switch (retaining) {
         case 'ordinary': return LIVE;
         case 'unknown': return PENDING;
-        case 'bot': break;
-        default: return unreachable(owner);
+        case 'bot':
+        case 'work':
+        case 'archive':
+            break;
+        default: return unreachable(retaining);
     }
+    if (retaining === 'archive' && reference !== null) return LIVE;
+    if (native.kind === 'unverified') return NOT_RETAINED;
     if (read) {
         switch (read.kind) {
             case 'loading': return PENDING;
@@ -83,17 +123,18 @@ export function useRetainedPage(part: ToolPart, drawn: boolean): RetainedPage {
             default: return unreachable(read);
         }
     }
+    const unnamed = retaining === 'bot' ? NOT_RETAINED : LIVE;
     switch (state.status) {
         case 'pending':
         case 'running':
-            return PENDING;
+            return retaining === 'bot' ? PENDING : LIVE;
         case 'error':
-            return NOT_RETAINED;
+            return unnamed;
         case 'completed':
             switch (completion.status) {
                 case 'loading': return PENDING;
                 case 'failed': return { kind: 'failed', cause: 'failed', retry: completion.retry };
-                case 'whole': return NOT_RETAINED;
+                case 'whole': return unnamed;
                 default: return unreachable(completion);
             }
         default:

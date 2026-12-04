@@ -3,7 +3,7 @@
 ## Ownership
 
 This module owns the Bots page: the global list of bots, bot identity and
-navigation, editable definitions, demand admission, an item's conversation workspace and work context,
+navigation, editable definitions, an older item's conversation workspace and work context,
 archive, repository-policy review, identities, the sidebar's Bots section and
 the Bot panel of the context zone. The chat column (`components/chat`) owns the transcript, composer and
 lead digest shown inside the workspace. `BotRenderArtifactView` draws a retained
@@ -22,6 +22,14 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
 
 ## Invariants
 
+- An ordinary session's `openchamber_bot_setup` proposal opens through
+  `BotSetupCard` in the transcript. Review loads the owner snapshot for the
+  exact proposal, session and tool call. `BotEditor` has a native read-only
+  review mode listing name, mission, projects/access, identity references and
+  manual scheduling. Create bot sends only the review ID; a stale revision
+  keeps the review visible and requires a fresh review. Runtime changes retire
+  the mounted review. No agent input supplies acceptance.
+
 - An item's conversation is `item.conversation` and nothing else. `useBotConversation`
   adopts the first address the server gives and keeps it for the visit, so a
   running or finished stage never changes the shown session. A missing
@@ -31,10 +39,16 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
 - An ended or archived item without a conversation opens as its record
   (`BotItemDetail`), with stage links bound to validated addresses. With a
   conversation it opens read-only.
-- Chat messages are ordinary input to the conversation. The page has no answer
-  field: the bot asks its questions in its chat with the session's own question
-  tools and passes the answer to the coordinator (`item.answer`). Resume and Stop
-  stay explicit controls in Work and in the Bot panel.
+- The item conversation displays the coordinator's pending question in the chat.
+  Its form submits the exact question key through the coordinator's answer
+  route. The panel links to the chat and ordinary session questions continue to
+  use their own tools. Resume and Stop stay explicit controls.
+- New work starts in the bot's main chat and opens as independent work sessions.
+  The sidebar groups them by the native session's Bot affiliation and renders
+  actual auxiliary sessions through existing session lineage. It uses the
+  normal blocking-request index and live status, including native page waits.
+  Switch chats to answer in the conversation that asked. The legacy coordinator
+  form and work context do not mount in a new work chat.
 - The workspace uses the native pinned chat column with `leadDigest`. It adds no
   transcript, composer, model, attachment, permission or render code of its own.
 - A retained page in the record is the document the conversation draws for the
@@ -65,9 +79,13 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   the dialog closes, and the read is asked again only after the close has
   completed, back in preparation, so neither the loading row nor the new answer
   resizes a dialog on screen.
-- Artifacts shows the bot's required artifacts (`definition.artifacts`), each
-  presented or pending by the `requirement` of a page, then every page the bot
-  drew, of either kind, in one list shared by Work's record and the Bot panel.
+- Artifacts lists the bot's requirements and the pages and files attached to
+  an item. The artifact dialog uses the existing renderer for pages and
+  downloads files as attachments. The source action reads the retained
+  producer's address from the artifact owner, including older stage attempts
+  and imported Space transcripts. With the local checkout gone, the artifact
+  dialog shows the retained source message without opening the old folder.
+  A failed address read leaves the artifact available.
   It is read while shown, and a failed read never reads as an empty list. The
   failed list and a failed page say which of three causes it was (the server
   could not be reached, the server is not ready, anything else) in translated
@@ -83,15 +101,12 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   naming no project. A bot with no project access is listed and edited like any
   other. Only `/api/bots` is needed to list, open, create, edit or delete a bot;
   a project snapshot that is missing, slow or failed never blocks them.
-- The work project is where the page shows and starts work. Its picker is drawn
-  in two places only: the row that heads the Items, Audit, Rules and Archive
-  tabs (`BotsWork`), and the Work block of a bot's page (`BotPage`). The page
-  frame, the bot navigation, the bot list and the editor never draw it. Run now
-  and New demand sit in those blocks, and a demand form names its project above
-  the form, so work never starts in a project the user cannot see.
+- Audit, Rules and Archive show legacy records or project configuration. Their
+  project picker never appears in the definition list or the editor. The bot
+  page opens the main chat instead of starting a demand or showing a work list.
 - `BotsProject` stays mounted when the work project changes. An open editor
   keeps its bot, its draft and its scroll; only the option lists it reads are
-  read again. A demand form or an item belongs to the project it was opened in
+  read again. An older item belongs to the project it was opened in
   (`View.projectId`); when that is no longer the work project the page returns
   to where the view was opened from. A snapshot read for the previous project
   is dropped when it arrives.
@@ -164,10 +179,9 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   whole at their revision). The first save or removal uses the revision the
   editor opened with, even after a background refresh. `BOT_DEFINITIONS_CHANGED`
   keeps the draft and reloads; a second explicit action can use the fresh list.
-  The work tabs keep items, audit, rules and archive for the work project and
-  write only `{ concurrency, retentionDays }` to the project config. New demands
-  start beside the project picker in Items or in the bot's Work section. The
-  global list and editor have no project-specific item rows in their navigation.
+  Audit, Rules and Archive keep their project scope and write only
+  `{ concurrency, retentionDays }` to project config. The global list and editor
+  have no project-specific item rows in their navigation.
   The editor edits project access (Projects), connectors in one tab (own identity, which
   acts as the bot, and MCP rules, which act as whoever configured the MCP, each
   saying what the bot does without it) and the required-artifacts list (slug IDs
@@ -179,18 +193,19 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
   on showing, on `bots-changed` and `event-stream-ready`, and when the Bots page
   closes; nothing polls. 501, `bots_unsupported` and 404 hide it; a failed read
   shows an error row with retry. Its + opens a new bot in the editor
-  (`botsPageTarget.newBot`). A chat row opens the session like a sidebar session
-  row and never opens the Bots page; a taken-over item opens its released
-  session in the item's worktree.
+  (`botsPageTarget.newBot`). Item chats include their worker sessions under
+  them. Selecting a worker reads its address from item detail and opens its
+  transcript. Take over is a separate confirmed action; it opens the released
+  session in the worktree. A pause without a pending question keeps its state
+  label but does not count as a question for the user.
 - The Bot panel (`BotPanel`, context mode `bot`) is offered for a bot session
   (main chat or item conversation) and opens once by itself per directory. It
   declares its width (340px, 300 to 480) and keeps it per panel. Home shows the
   bot's photo and name, then three groups and the schedule; Artifacts is the
   shared list above.
 - Home says Needs you only for an item whose `question` the server lists. Such
-  an item shows the question, leads with Open chat, and shows a wait reason only
-  when the app has a sentence for its code, because a question's own wait reason
-  is the question text. Every other `needs-you` or `waiting-answer` item is
+  an item leads with Open chat and leaves the question in chat. Every other
+  `needs-you` or `waiting-answer` item is
   Paused: the reason as a sentence, then Resume, Open chat and Stop. Neither
   group repeats the item state on its tiles; Working tiles keep it.
 - Resume is offered only where the server's resume moves the item
@@ -212,12 +227,11 @@ Bots server: its entry is absent, and direct view/API use reports unsupported.
 The section is global, and `fetchBotChats` already returns one bot's work across
 every project it may access, so no per-project fan-out is needed.
 
-### Why questions go through the bot's chat and not a page field
+### Why the coordinator question is shown in the chat
 
-The session already has question, form and page tools with their own answer
-lifecycle. A second answer field duplicated that and could answer for a person
-the chat never asked; the coordinator now accepts the answer the chat relays
-with the exact question key.
+The coordinator already persists the exact pending question and validates its
+answer. Drawing it in the item conversation avoids waiting for a model turn
+to relay it, or letting a separate answer field get ahead of the question.
 
 ### Why Needs you follows the question payload and not the item state
 
@@ -343,10 +357,8 @@ content disables the approval action.
 
 ### Why suggestion handoff remains with the source owner
 
-`BotItemCreate.initial` carries source identity and evidence into admission, but
-it does not reserve or convert a suggested task. The suggested-task owner must
-connect its server-owned idempotent conversion; direct UI mutation of suggestion
-status would lose the cross-feature transaction.
+The suggested-task owner must connect its own idempotent conversion; direct UI
+mutation of a suggestion would lose the cross-feature transaction.
 
 ## Coordinator integration and QA
 

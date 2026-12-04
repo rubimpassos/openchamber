@@ -52,6 +52,4 @@ export const botItemSchema = z.object({
 export type BotItem = z.infer<typeof botItemSchema>;
 export type BotState = BotItem['state'];
 export type BotConversation = z.infer<typeof botConversationSchema>;
-export type BotEvidence = z.infer<typeof botEvidenceSchema>;
-export type BotSource = z.infer<typeof botSourceSchema>;
 export const isTerminalBotItem = (item: BotItem): boolean => ['done', 'failed', 'stopped'].includes(item.state);

@@ -48,11 +48,11 @@ function RetainedBody({ part, origin, title, ask, drawing }: Host & { readonly d
 
 type Sharing = { readonly title: string; readonly share: RenderedPageShare };
 
-function RetainedPage({ data, sharing, ...host }: Host & {
-    readonly data: BotArtifactRead;
+function RetainedPage({ artifact, payload, sharing, ...host }: Host & {
+    readonly artifact: Pick<BotArtifactRead['artifact'], 'incompleteAssets'>;
+    readonly payload: Parameters<typeof retainedDrawing>[0];
     readonly sharing: Sharing | null;
 }) {
-    const { artifact, payload } = data;
     const drawing = React.useMemo(() => retainedDrawing(payload), [payload]);
     const plainPage = (
         <>
@@ -75,7 +75,7 @@ export function ShownPage({ part }: { part: ToolPart }) {
     const { t } = useI18n();
     const page = React.useMemo(() => renderedPage(part.tool, part.state), [part.tool, part.state]);
     const ask = usePageAsk(part, page?.ask);
-    const retained = useRetainedPage(part, Boolean(page && ask));
+    const retained = useRetainedPage(part, Boolean(page && ask), page?.artifactFor !== undefined);
     const origin = React.useMemo<RenderedPageOrigin>(() => ({
         sessionId: part.sessionID, callId: part.callID, partId: part.id, messageId: part.messageID,
     }), [part.sessionID, part.callID, part.id, part.messageID]);
@@ -91,8 +91,11 @@ export function ShownPage({ part }: { part: ToolPart }) {
             return <RetainedPagePending className="my-2" />;
         case 'failed':
             return <RetainedPageFailure cause={retained.cause} retry={retained.retry} className="my-2" />;
-        case 'ready':
-            return <RetainedPage {...host} data={retained.data} sharing={share ? { title: page.title, share } : null} />;
+        case 'ready': {
+            const { artifact, payload } = retained.data;
+            if (payload.version !== 1) return <RetainedPageFailure cause="failed" retry={null} className="my-2" />;
+            return <RetainedPage {...host} artifact={artifact} payload={payload} sharing={share ? { title: page.title, share } : null} />;
+        }
         default:
             return unreachable(retained);
     }

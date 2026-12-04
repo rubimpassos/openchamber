@@ -2,11 +2,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { BotChats, BotWorkItem } from '@/lib/botsApi';
-import { configuredBot } from '@/lib/bots/bots.fixture';
+import { botItem, botSession, configuredBot } from '@/lib/bots/bots.fixture';
 import { deferred, installSuggestedTasksDom } from '@/lib/test-utils/suggestedTasks.fixture';
 
 const dom = installSuggestedTasksDom();
+const originalRect = Object.getOwnPropertyDescriptor(globalThis, 'DOMRect');
+Object.defineProperty(globalThis, 'DOMRect', { value: dom.window.DOMRect, configurable: true });
 const originalFetch = globalThis.fetch;
+const pendingQuestion = { questionKey: 'question-1', questions: ['Should the work continue?'] };
 const work = (itemId: string, patch: Partial<BotWorkItem> = {}): BotWorkItem => ({
   projectId: 'project-1', itemId, title: itemId, state: 'queued', source: { kind: 'manual', id: 'source-1' }, wait: null, question: null,
   conversation: { sessionId: `ses_${itemId}`, directory: '/host/project', createdAt: 1 }, sessions: {}, worktree: null, pr: null,
@@ -37,6 +40,10 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
     return listStatus === 200 ? listAnswer({ revision: 1, definitions, presets: [] }, 200) : listAnswer(listBody, listStatus);
   }
   if (path === '/api/bots/bot-1/chats') return chatsStatus === 200 ? Response.json(chats) : Response.json({}, { status: chatsStatus });
+  if (path.endsWith('/bots/items/worker-item')) return Response.json({
+    item: botItem({ id: 'worker-item', state: 'investigating', sessions: { investigation: 'ses_worker' } }),
+    reports: {}, snapshot: null, sessionDirectories: { ses_worker: '/host/taken-worktree' },
+  });
   if (path === '/api/bots/bot-1/main' && init?.method === 'POST') {
     mainAsks += 1;
     chats = { ...chats, main: { sessionId: 'ses_main', directory: '/host/main', createdAt: 1 } };
@@ -57,8 +64,12 @@ const { BotsSidebarSection } = await import('./BotsSidebarSection');
 const { MobileBotsSection } = await import('@/apps/mobileSidebar/MobileBotsSection');
 const { MOBILE_TREE_GEOMETRY } = await import('@/apps/mobileSidebar/mobileSidebarGeometry');
 const { useBotsSidebar } = await import('@/hooks/useBotsSidebar');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { applyWaitingPageEvent, useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
 const originalProjects = useProjectsStore.getState();
 const originalSessionUI = useSessionUIStore.getState();
+const originalSessions = useGlobalSessionsStore.getState();
+const originalBlocking = useGlobalBlockingRequestsStore.getState();
 let root: Root;
 
 /** Stands in for the sidebar list: it draws the section's row only while the model has something to show. */
@@ -97,10 +108,17 @@ afterEach(async () => {
   await act(async () => root.unmount());
   useProjectsStore.setState(originalProjects, true);
   useSessionUIStore.setState(originalSessionUI, true);
+  useGlobalSessionsStore.setState(originalSessions, true);
+  useGlobalBlockingRequestsStore.setState(originalBlocking, true);
   useUIStore.getState().closeMainSurfaces();
   document.body.replaceChildren();
 });
-afterAll(async () => { globalThis.fetch = originalFetch; await dom.restore(); });
+afterAll(async () => {
+  globalThis.fetch = originalFetch;
+  if (originalRect) Object.defineProperty(globalThis, 'DOMRect', originalRect);
+  else Reflect.deleteProperty(globalThis, 'DOMRect');
+  await dom.restore();
+});
 
 const text = () => document.body.textContent ?? '';
 const button = (label: string) => {
@@ -137,10 +155,46 @@ const renderSidebar = async (phone = false) => {
 };
 
 describe('Bots sidebar section', () => {
+  for (const phone of [false, true]) test(`shows parallel native work and directs page attention on ${phone ? 'mobile' : 'desktop'}`, async () => {
+    const directory = '/host/project';
+    const native = (id: string, title: string, updated: number) => botSession(id, {
+      title, directory, time: { created: 1, updated }, metadata: { openchamber: { automation: {
+        source: 'bot', role: 'work', botId: 'bot-1', mainSessionId: 'ses_main', projectId: 'project-1',
+      } } },
+    });
+    const checkout = native('ses_checkout', 'Checkout labels', 20);
+    const discounts = native('ses_discounts', 'Discount states', 10);
+    const auxiliary = botSession('ses_wording', { title: 'Checkout wording', directory, metadata: {
+      openchamber: { kind: 'operator-child', parentID: checkout.id },
+    } });
+    await renderSidebar(phone);
+    await waitFor(() => text().includes('Repository bot'));
+    await act(async () => botRow().click());
+
+    await act(async () => {
+      useGlobalSessionsStore.getState().upsertSessions([checkout, discounts, auxiliary]);
+      applyWaitingPageEvent({ type: 'openchamber.page-waiting', properties: {
+        sessionID: checkout.id, directory, page: { id: 'call-checkout', title: 'Label decision' },
+      } }, () => directory);
+    });
+
+    expect(new Set(chatIds())).toEqual(new Set([checkout.id, discounts.id]));
+    expect(chat(checkout.id).querySelector('[aria-label="Pending question"]')).not.toBeNull();
+    expect(chat(discounts.id).querySelector('[aria-label="Pending question"]')).toBeNull();
+    await act(async () => button('Expand subsessions').click());
+    const expanded = chatIds();
+    expect(new Set(expanded)).toEqual(new Set([checkout.id, auxiliary.id, discounts.id]));
+    expect(expanded.indexOf(auxiliary.id)).toBe(expanded.indexOf(checkout.id) + 1);
+    await act(async () => chat(auxiliary.id).click());
+    await waitFor(() => useSessionUIStore.getState().currentSessionId === auxiliary.id);
+    expect(useSessionUIStore.getState().currentSessionDirectory).toBe(directory);
+  });
+
   test('lists each bot with what its work needs', async () => {
     // Given a bot with one item waiting on the user, two under way, one queued, one finished and one the user took over.
     chats.items = [
-      work('ask', { state: 'needs-you' }), work('fix', { state: 'fixing' }), work('judge', { state: 'judging' }),
+      work('ask', { state: 'needs-you', question: pendingQuestion }), work('paused', { state: 'needs-you' }),
+      work('fix', { state: 'fixing' }), work('judge', { state: 'judging' }),
       work('later', { state: 'queued' }), work('old', { state: 'done', finishedAt: 2 }),
       work('mine', { state: 'needs-you', takenOver: { sessionId: 'ses_mine', at: 2 } }),
     ];
@@ -160,7 +214,7 @@ describe('Bots sidebar section', () => {
     // Given live items of different ages, one without a conversation, and a finished one.
     chats.items = [
       work('older', { title: 'Older repair', state: 'fixing', updatedAt: 10 }),
-      work('newer', { title: 'Newer question', state: 'waiting-answer', updatedAt: 20 }),
+      work('newer', { title: 'Newer question', state: 'waiting-answer', question: pendingQuestion, updatedAt: 20 }),
       work('unstarted', { state: 'queued', conversation: null, updatedAt: 30 }),
       work('finished', { state: 'done', finishedAt: 40, updatedAt: 40 }),
     ];
@@ -173,7 +227,7 @@ describe('Bots sidebar section', () => {
     // Then the main chat leads, live conversations follow newest first, and each shows its state.
     expect(text()).toContain('Main chat');
     expect(chatIds()).toEqual(['ses_newer', 'ses_older']);
-    expect(chat('ses_newer').textContent).toBe('Newer questionWaiting for an answer');
+    expect(chat('ses_newer').textContent).toBe('Newer question');
     expect(chat('ses_newer').querySelector('[aria-label="Needs you"]')).not.toBeNull();
     expect(chat('ses_older').textContent).toBe('Older repairCorrecting');
     expect(chat('ses_older').querySelector('[aria-label="Needs you"]')).toBeNull();
@@ -205,6 +259,37 @@ describe('Bots sidebar section', () => {
     expect(useSessionUIStore.getState().currentSessionId).toBe('ses_main');
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/host/main');
     expect(chat('ses_main').getAttribute('aria-current')).toBe('page');
+    await act(async () => chat('ses_main').click());
+    expect(mainAsks).toBe(1);
+  });
+
+  test('opens an investigation through its recorded directory, without taking over the item', async () => {
+    chats.items = [work('worker-item', { state: 'investigating', sessions: { investigation: 'ses_worker' }, worktree: '/host/wrong-worktree' })];
+    await renderSidebar();
+    await waitFor(() => text().includes('Repository bot'));
+    await act(async () => botRow().click());
+
+    await act(async () => chat('ses_worker').click());
+
+    expect(useSessionUIStore.getState().currentSessionId).toBe('ses_worker');
+    expect(useSessionUIStore.getState().currentSessionDirectory).toBe('/host/taken-worktree');
+  });
+
+  test('offers worker navigation and copy link through the item context menu', async () => {
+    chats.items = [work('worker-item', { state: 'investigating', sessions: { investigation: 'ses_worker' } })];
+    await renderSidebar();
+    await waitFor(() => text().includes('Repository bot'));
+    await act(async () => botRow().click());
+
+    await act(async () => chat('ses_worker-item').dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40,
+    })));
+    await waitFor(() => document.querySelector('[role="menuitem"]') !== null);
+
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map((entry) => entry.textContent);
+    expect(labels).toContain('Open worker session');
+    expect(labels).toContain('Copy link');
+    expect(labels).not.toContain('Take over');
   });
 
   test('keeps ended work behind Show ended and opens taken-over work as the session the user took', async () => {
@@ -318,7 +403,7 @@ describe('Bots sidebar section', () => {
 
   test('draws the same section in the phone\'s drawer and closes the drawer on opening a chat', async () => {
     // Given a bot with one item waiting on the user, in the phone's list.
-    chats.items = [work('ask', { title: 'Question', state: 'needs-you' })];
+    chats.items = [work('ask', { title: 'Question', state: 'needs-you', question: pendingQuestion })];
     await renderSidebar(true);
     await waitFor(() => text().includes('Repository bot'));
     expect(botRow().textContent).toContain('1 needs you');

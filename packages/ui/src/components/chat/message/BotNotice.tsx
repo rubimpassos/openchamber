@@ -33,7 +33,7 @@ export const BotNotice = ({ notice, blockId }: Props) => {
                 markdownVariant: 'assistant',
                 maxHeightClassName: 'max-h-[60vh]',
             }}
-            actions={isVSCodeRuntime() ? undefined : (
+            actions={isVSCodeRuntime() || notice.projectId === 'bot-main' ? undefined : (
                 <Button type="button" variant="ghost" size="xs" onClick={openItem}>
                     <Icon name="external-link" className="size-3.5" />
                     {t('chat.openchamberResume.openBotItem')}

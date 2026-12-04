@@ -1,7 +1,7 @@
 import { Window } from 'happy-dom';
 import type React from 'react';
 
-import type { Session, ToolPart } from '@/lib/opencode/model';
+import type { JsonValue, Session, ToolPart } from '@/lib/opencode/model';
 import type { ThemeContextValue } from '@/contexts/theme-system-context';
 
 /** A real one-pixel PNG: the bytes a retained page must draw once its file is gone. */
@@ -114,13 +114,14 @@ export function installRetainedPageStand() {
   set('getComputedStyle', browser.getComputedStyle.bind(browser));
   set('requestAnimationFrame', browser.requestAnimationFrame.bind(browser));
   set('cancelAnimationFrame', browser.cancelAnimationFrame.bind(browser));
-  const requests: { readonly path: string; readonly body: string }[] = [];
+  const requests: { readonly path: string; readonly body: string; readonly directory: string | null }[] = [];
   const watchers = new Set<(path: string) => void>();
   let route: Route = () => undefined;
   const originalFetch = globalThis.fetch;
   set('fetch', Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
-    requests.push({ path: url.pathname, body: String(init?.body ?? '') });
+    const scope = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('x-opencode-directory');
+    requests.push({ path: url.pathname, body: String(init?.body ?? ''), directory: scope === null ? null : decodeURIComponent(scope) });
     for (const watch of watchers) watch(url.pathname);
     return route(url, init) ?? new Promise<Response>(() => {});
   }, originalFetch));
@@ -156,6 +157,24 @@ export function appears<Found>(what: string, read: () => Found | null | undefine
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     return () => observer.disconnect();
   });
+}
+
+/** The page's side of the frame: it posts what a click on the page's own button sends, and keeps the host's replies. */
+export async function pageIn(host: HTMLElement) {
+  const frame = await appears('the page frame', () => host.querySelector('iframe'));
+  const replies: JsonValue[] = [];
+  const pageWindow = { postMessage: (message: JsonValue) => { replies.push(message); } };
+  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: pageWindow });
+  // The host shows a frame once it loaded, in a render that follows the one that attached its listeners.
+  frame.dispatchEvent(new Event('load'));
+  await appears('the loaded frame', () => (frame.style.opacity === '' ? frame : null));
+  return {
+    replies,
+    submit: () => window.dispatchEvent(Object.assign(new Event('message'), { source: pageWindow, data: {
+      jsonrpc: '2.0', id: 7, method: 'ui/message',
+      params: { role: 'user', content: [{ type: 'text', text: 'Ship it' }], _meta: { 'openchamber/data': { choice: 'ship' } } },
+    } })),
+  };
 }
 
 /** The providers a page is drawn under in the app, with no part of the page renderer replaced. */

@@ -1,8 +1,11 @@
 import React from 'react';
 import { BotAvatar } from '@/components/bots/BotAvatar';
+import { BotChatMenu } from '@/components/bots/BotChatMenu';
 import { BotAttentionMark, BotChatState, BotStatusLine } from '@/components/bots/BotsSidebarSection';
+import { BotNativeSessionTree } from '@/components/bots/BotNativeSessionTree';
+import { useCollapsedSessionActivityState } from '@/components/session/sidebar/sessions/collapsedActivityState';
 import {
-  botExpansionKey, botItemNeedsYou, botItemWorking, botStatusCounts, botTitleClass, useBotChatRows, useBotSidebarActions,
+  BOT_WORKER_STAGES, botExpansionKey, botItemNeedsYou, botItemWorking, botLegacyChatActions, botStatusCounts, botTitleClass, useBotChatRows, useBotNativeChats, useBotSidebarActions,
   type BotChatTarget, type BotSidebarEntry, type BotsSidebarModel,
 } from '@/hooks/useBotsSidebar';
 import { Icon } from '@/components/icon/Icon';
@@ -37,32 +40,49 @@ function ChatRow({ target, title, titleClass, indent, lead, end, onOpen }: {
   </div>;
 }
 
-function BotChats({ entry, chats, geometry, actions }: {
+function BotChats({ entry, chats, geometry, actions, native }: {
   readonly entry: BotSidebarEntry; readonly chats: NonNullable<BotSidebarEntry['chats']>;
   readonly geometry: MobileTreeGeometry; readonly actions: Actions;
+  readonly native: ReturnType<typeof useBotNativeChats>;
 }) {
   const { t } = useI18n();
   const list = useBotChatRows(chats.items);
   const main: BotChatTarget | null = chats.main ? { sessionId: chats.main.sessionId, directory: chats.main.directory } : null;
   return <>
-    {chats.available.mainChat || main ? <ChatRow
+    {chats.available.mainChat || main ? <BotChatMenu mobile sessionId={main?.sessionId} actions={actions} row={<ChatRow
       target={main}
       title={t('bots.sidebar.mainChat')}
       titleClass={(selected) => botTitleClass({ selected, needsYou: false, working: false })}
       indent={geometry.slotLeft(1)}
       lead={<Icon name="chat-4" className="size-3.5" />}
       end={actions.openingMainOf === entry.bot.id ? <Spinner className="size-3 shrink-0 text-muted-foreground" /> : null}
-      onOpen={() => { void actions.openMainChat(entry.bot.id, main !== null); }}
-    /> : null}
-    {list.rows.map((row) => <ChatRow
-      key={row.item.itemId}
-      target={row.target}
-      title={row.item.title}
-      titleClass={(selected) => botTitleClass({ selected, needsYou: !row.item.takenOver && botItemNeedsYou(row.item), working: !row.item.takenOver && botItemWorking(row.item) })}
-      indent={geometry.textLeft(1)}
-      end={<BotChatState row={row} tooltip={false} />}
-      onOpen={() => actions.openChat(row.target)}
-    />)}
+      onOpen={() => { void actions.openMainChat(entry.bot.id, main); }}
+    />} /> : null}
+    {native.map((node) => <BotNativeSessionTree key={node.session.id} node={node} actions={actions} inset={geometry.slotLeft} mobile />)}
+    {list.rows.map((row) => {
+      const { item } = row;
+      const { worker, takeOver } = botLegacyChatActions(item, chats.available.takeOver && !entry.bot.isolated);
+      return <React.Fragment key={item.itemId}>
+        <BotChatMenu mobile sessionId={row.target.sessionId} takeOver={takeOver} actions={actions}
+          openWorker={worker ? () => void actions.openWorker(item, worker) : undefined} row={<ChatRow
+          target={row.target} title={item.title}
+          titleClass={(selected) => botTitleClass({ selected, needsYou: !item.takenOver && botItemNeedsYou(item), working: !item.takenOver && botItemWorking(item) })}
+          indent={geometry.slotLeft(1)}
+          lead={<Icon name="chat-4" className="size-3.5" />}
+          end={<BotChatState row={row} tooltip={false} />}
+          onOpen={() => actions.openChat(row.target)}
+        />} />
+        {!item.takenOver ? BOT_WORKER_STAGES.map((stage) => {
+          const sessionId = item.sessions[stage];
+          return sessionId ? <BotChatMenu mobile key={sessionId} sessionId={sessionId} actions={actions} row={<ChatRow
+            target={{ sessionId, directory: null }} indent={geometry.slotLeft(2)} title={t(`bots.${stage}`)}
+            lead={<Icon name="git-branch" className="size-3.5" />}
+            titleClass={(selected) => botTitleClass({ selected, needsYou: false, working: false })}
+            onOpen={() => void actions.openWorker(item, sessionId)}
+          />} /> : null;
+        }) : null}
+      </React.Fragment>;
+    })}
     {list.more || list.fewer || list.hasEnded ? <div className="flex w-full items-center gap-4 pe-3" style={{ paddingInlineStart: geometry.textLeft(1) }}>
       {list.more ? <button type="button" className={LINK_CLASS} style={TOUCH} onClick={list.showMore}>{t('sessions.sidebar.group.showMore')}</button> : null}
       {list.fewer ? <button type="button" className={LINK_CLASS} style={TOUCH} onClick={list.showFewer}>{t('sessions.sidebar.group.showFewer')}</button> : null}
@@ -86,19 +106,25 @@ function BotRow({ entry, expanded, onToggle, geometry, actions, onRetry }: {
   const { t } = useI18n();
   const { bot, chats } = entry;
   const counts = React.useMemo(() => botStatusCounts(chats?.items ?? []), [chats]);
+  const native = useBotNativeChats(bot.id);
+  const activity = useCollapsedSessionActivityState({ nodes: native, enabled: native.length > 0 });
+  const needsYou = counts.needsYou > 0 || activity === 'form' || activity === 'permission';
   return <>
     <div className={TILE_CLASS}>
       <button type="button" data-bot-row={bot.id} aria-expanded={expanded} className={MOBILE_ONE_LINE_ROW_CLASS} style={{ ...TOUCH, paddingInlineStart: geometry.slotLeft(0) }} onClick={onToggle}>
         <span className="-me-1 inline-flex size-3.5 shrink-0 items-center justify-center"><FileTreeChevron expanded={expanded} /></span>
         <BotAvatar name={bot.name} avatar={bot.avatar} />
-        <span dir="auto" className={cn(TITLE_CLASS, botTitleClass({ needsYou: counts.needsYou > 0, working: counts.working > 0 }))}>{bot.name}</span>
-        {counts.needsYou > 0 ? <BotAttentionMark tooltip={false} /> : null}
+        <span dir="auto" className={cn(TITLE_CLASS, botTitleClass({ needsYou, working: counts.working > 0 || activity === 'active' }))}>{bot.name}</span>
+        {needsYou ? <BotAttentionMark tooltip={false} /> : null}
         <BotStatusLine counts={counts} />
       </button>
     </div>
     {expanded ? chats
-      ? <BotChats entry={entry} chats={chats} geometry={geometry} actions={actions} />
-      : <FailedRow label={t('bots.sidebar.chatsFailed')} indent={geometry.textLeft(1)} onRetry={onRetry} /> : null}
+      ? <BotChats entry={entry} chats={chats} geometry={geometry} actions={actions} native={native} />
+      : <>
+        {native.map((node) => <BotNativeSessionTree key={node.session.id} node={node} actions={actions} inset={geometry.slotLeft} mobile />)}
+        <FailedRow label={t('bots.sidebar.chatsFailed')} indent={geometry.textLeft(1)} onRetry={onRetry} />
+      </> : null}
   </>;
 }
 

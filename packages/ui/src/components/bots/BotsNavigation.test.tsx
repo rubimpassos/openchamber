@@ -16,6 +16,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { BotsProject } = await import('./BotsProject');
 const { BotsView } = await import('./BotsPage');
 const { BotItemDetail } = await import('./BotItemDetail');
@@ -35,7 +36,7 @@ let reread = deferred<void>();
 let wrote: BotDefinition[] | null = null;
 let settingsWrite: z.infer<typeof json> | null = null;
 let conversationAsks = 0;
-let ran: string[] = [];
+let openedMain: string[] = [];
 /** Holds the first project's snapshot until a test releases it; `lateAnswer` settles once it was sent. */
 let held: ReturnType<typeof deferred<void>> | null = null;
 let lateAnswer = deferred<void>();
@@ -71,7 +72,14 @@ function handle(request: Request): Response | Promise<Response> {
     saved.resolve();
     return Response.json({ config: { concurrency: 2, retentionDays: 90, definitions: projectBots() } });
   });
-  if (path.endsWith('/run') && request.method === 'POST') { ran.push(path); return Response.json({}); }
+  if (path.endsWith('/main') && request.method === 'POST') {
+    openedMain.push(path);
+    return Response.json({ session: { sessionId: 'ses_main', directory: project.path, createdAt: 1 } });
+  }
+  if (path === '/api/session/ses_main') return Response.json({ data: {
+    id: 'ses_main', title: 'Repository bot', location: { directory: project.path, project: { id: project.id, directory: project.path } },
+    time: { created: 1, updated: 1 },
+  } });
   if (path.endsWith('/conversation')) { conversationAsks += 1; return Response.json({}, { status: 503 }); }
   if (path.endsWith('/archive')) return Response.json({ items: [archived] });
   if (path.endsWith(`/items/${archived.id}`)) return Response.json({ item: archived, reports: {}, snapshot: null, sessionDirectories: { ses_old: '/repo' } });
@@ -87,9 +95,10 @@ function handle(request: Request): Response | Promise<Response> {
 
 beforeEach(() => {
   bots = [member()]; presets = []; revision = 1; changedElsewhere = false; wrote = null; settingsWrite = null;
-  saved = deferred<void>(); reread = deferred<void>(); conversationAsks = 0; ran = []; held = null; lateAnswer = deferred<void>();
+  saved = deferred<void>(); reread = deferred<void>(); conversationAsks = 0; openedMain = []; held = null; lateAnswer = deferred<void>();
   useUIStore.getState().closeMainSurfaces();
   useProjectsStore.setState({ projects: registered, activeProjectId: project.id });
+  useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
 afterEach(async () => { held?.resolve(); await act(async () => root.unmount()); document.body.replaceChildren(); useUIStore.getState().closeMainSurfaces(); });
@@ -387,7 +396,7 @@ describe('Bots navigation and forms', () => {
     // Given the project settings are open beside that project's work.
     await act(async () => root.render(<I18nProvider><BotsProject project={project} onLeave={() => {}} /></I18nProvider>));
     await waitFor(() => !button('New bot').disabled);
-    await act(async () => button('Items').click());
+    await act(async () => button('Audit').click());
     await waitFor(() => !button('Configure').disabled);
     await act(async () => button('Configure').click());
 
@@ -399,7 +408,7 @@ describe('Bots navigation and forms', () => {
     expect(wrote).toBeNull();
   });
 
-  test('opens a bot page from the navigation and starts a demand for that bot', async () => {
+  test('opens the selected bot’s main conversation from its configuration page', async () => {
     // Given two bots, the second of which has the listed work.
     bots = [{ ...configuredBot(), id: 'bot-0', name: 'Docs bot' }, member()];
     await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider><BotsProject project={project} onLeave={() => {}} /></I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
@@ -409,26 +418,14 @@ describe('Bots navigation and forms', () => {
     const row = document.querySelector<HTMLButtonElement>('nav button[title="Repository bot"]');
     await act(async () => row?.click());
 
-    // Then the page names the bot, its purpose and its work, and marks it current.
+    // Then the page names the bot and its purpose and keeps work in the sidebar.
     expect(row?.getAttribute('aria-current')).toBe('page');
     expect(document.querySelector('h2')?.textContent).toBe('Repository bot');
     expect(document.body.textContent).toContain('Maintain the repository');
-    expect(document.body.textContent).toContain('Repair parser');
-
-    // When it is told to run now.
-    await waitFor(() => !button('Run now').disabled);
-    await act(async () => button('Run now').click());
-    await waitFor(() => ran.length > 0);
-
-    // Then the run starts in the project the Work block names.
-    expect(ran).toEqual(['/api/projects/project-1/bots/bot-1/run']);
-
-    // When a demand starts from that page.
-    const start = [...document.querySelectorAll('button')].filter((entry) => entry.textContent === 'New demand' && !entry.closest('nav'))[0];
-    await act(async () => start?.click());
-
-    // Then the form already names this bot.
-    expect(document.querySelector('button[aria-label="Bots"]')?.textContent).toContain('Repository bot');
+    expect(document.body.textContent).not.toContain('Repair parser');
+    await act(async () => button('Main chat').click());
+    await waitFor(() => useSessionUIStore.getState().currentSessionId === 'ses_main');
+    expect(openedMain).toEqual(['/api/bots/bot-1/main']);
   });
 
   test('opens an ended item that has only stage sessions as its record', async () => {
@@ -463,10 +460,9 @@ describe('Bots navigation and forms', () => {
     // When the page of the bot with no access anywhere opens.
     await act(async () => tile('Idle bot').querySelector('button')?.click());
 
-    // Then its work block names the project it would work in and offers no run there.
-    expect(projectPicker()?.textContent).toBe('Parser');
-    expect(document.body.textContent).toContain(copy['bots.config.projects.access.none']);
-    expect(button('Run now').disabled).toBe(true);
+    // Then settings still have no project picker or separate Items tab.
+    expect(projectPicker()).toBeNull();
+    expect([...document.querySelectorAll('[role="tab"]')].some((entry) => entry.textContent === 'Items')).toBe(false);
 
     // When that bot is edited.
     await act(async () => button('Edit').click());
@@ -493,35 +489,40 @@ describe('Bots navigation and forms', () => {
     expect(wrote?.map((bot) => [bot.id, bot.mission])).toEqual([['bot-1', 'Repair parser regressions only']]);
   });
 
-  test('shows the chosen project and ignores a late answer for the one it replaced', async () => {
+  test('keeps the new audit scope when the preceding project responds late', async () => {
     // Given the first project's snapshot is still on its way when its work is asked for.
     held = deferred<void>();
-    await openPage();
-    await act(async () => button('Items').click());
+    const renderForProject = async (entry: typeof project) => {
+      await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider>
+        <BotsProject project={entry} onLeave={() => {}} />
+      </I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
+    };
+    await renderForProject(project);
+    await waitFor(() => !button('New bot').disabled);
+    await act(async () => button('Audit').click());
 
-    // When the user picks the other project and the first answer arrives afterwards.
-    await choose('Project', 'Docs');
-    await until(() => document.body.textContent?.includes('Fix docs') === true);
+    // When the project changes while that read is pending.
+    await renderForProject(docs);
+    await waitFor(() => document.body.textContent?.includes('Fix docs') === true);
     await act(async () => { held?.resolve(); await lateAnswer.promise; });
     const refresh = document.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]');
     await act(async () => refresh?.click());
-    await waitFor(() => refresh?.disabled === false);
+    await waitFor(() => refresh?.disabled === false && document.body.textContent?.includes('Fix docs') === true);
 
     // Then only the chosen project's work is shown.
     expect(document.body.textContent).toContain('Fix docs');
     expect(document.body.textContent).not.toContain('Repair parser');
   });
 
-  test('waits for the project to confirm the chosen bot before opening a demand', async () => {
+  test('opens the main chat without waiting for the legacy project snapshot', async () => {
     held = deferred<void>();
     await openPage();
 
     await act(async () => tile('Repository bot').querySelector('button')?.click());
-    expect(button('New demand').disabled).toBe(true);
+    await act(async () => button('Main chat').click());
+    await waitFor(() => useSessionUIStore.getState().currentSessionId === 'ses_main');
     await act(async () => { held?.resolve(); await lateAnswer.promise; });
-    await waitFor(() => !button('New demand').disabled);
-    await act(async () => button('New demand').click());
-    expect(document.querySelector('button[aria-label="Bots"]')?.textContent).toContain('Repository bot');
+    expect(openedMain).toEqual(['/api/bots/bot-1/main']);
   });
 
   test('opens a linked bot whose link names a project that is no longer registered', async () => {
@@ -555,7 +556,7 @@ describe('Bots navigation and forms', () => {
     await waitFor(() => !button('New bot').disabled);
 
     // When project work is asked for.
-    await act(async () => button('Items').click());
+    await act(async () => button('Audit').click());
 
     // Then the page says what is missing.
     expect(document.body.textContent).toContain('Add a project to use bots.');

@@ -59,8 +59,8 @@ describe('bot timeline notice', () => {
         useUIStore.setState({ isBotsPageOpen: false, botsPageTarget: null });
     });
     afterEach(async () => { await act(async () => root.unmount()); await window.happyDOM.close(); globalThis.fetch = originalFetch; });
-    const render = async (mobile?: MobileAppActions) => {
-        const notice = <TimelineNotice message={message} />;
+    const render = async (mobile?: MobileAppActions, record = message) => {
+        const notice = <TimelineNotice message={record} />;
         await act(async () => root.render(
             <RuntimeAPIContext.Provider value={apis}><SyncProvider sdk={sdk} directory=""><I18nProvider>
                 {mobile ? <DedicatedMobileAppProvider actions={mobile}>{notice}</DedicatedMobileAppProvider> : notice}
@@ -92,6 +92,16 @@ describe('bot timeline notice', () => {
         // Then navigation targets the metadata's exact project and item.
         expect(useUIStore.getState().botsPageTarget).toEqual({ projectId: 'project', itemId: 'item' });
         expect(useUIStore.getState().isBotsPageOpen).toBe(true);
+    });
+
+    test('keeps legacy main-chat updates readable without linking to a nonexistent item', async () => {
+        await render(undefined, {
+            ...message,
+            metadata: { source: 'openchamber-notice', kind: 'bot', projectId: 'bot-main', itemId: 'bot', eventId: 'event' },
+        });
+        await expand();
+        expect(host.textContent).toContain(message.text);
+        expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'Open item')).toBe(false);
     });
 
     test('opens the recorded item in the dedicated mobile surface', async () => {

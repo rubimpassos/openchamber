@@ -5,6 +5,7 @@ import type { BotItem } from '@/lib/bots/items';
 import { isTerminalBotItem } from '@/lib/bots/items';
 import { useI18n } from '@/lib/i18n';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { describeBotReason } from '@/hooks/useBotPanel';
 import { BotStateLabel } from './BotItemList';
 import { BotEvidence, BotLink } from './BotEvidence';
 import { useBotAction, useBotItemRead } from './useBotRequest';
@@ -12,9 +13,11 @@ import { useBotAction, useBotItemRead } from './useBotRequest';
 export function BotItemWait({ item }: { readonly item: BotItem }) {
   const { t, locale } = useI18n();
   if (!item.wait) return null;
+  const reason = describeBotReason(item.wait.reason);
+  const summary = reason.explained ? t(reason.key, reason.params) : item.state === 'waiting-answer' ? null : item.wait.reason;
   return <section aria-label={t('bots.wait')} className="oc-tile rounded-lg p-3 typography-meta space-y-1">
     <h3 className="font-medium">{t('bots.wait')} · {item.wait.channel}</h3>
-    <p dir="auto" className="whitespace-pre-wrap break-words">{item.wait.reason}</p>
+    {summary ? <p dir="auto" className="whitespace-pre-wrap break-words">{summary}</p> : null}
     <p>{new Date(item.wait.since).toLocaleString(locale)} · {item.wait.people.join(', ')}</p>
   </section>;
 }
@@ -29,12 +32,13 @@ export function BotItemControls({ projectId, item, onChanged }: {
     if (action.isActive()) onChanged();
   });
   if (isTerminalBotItem(item)) return null;
+  const resumable = item.state === 'needs-you' && describeBotReason(item.wait?.reason ?? '').resumable;
   return <div className="space-y-3">
     <div className="flex flex-wrap gap-2">
-      {item.state === 'needs-you' ? <Button size="sm" disabled={action.busy} onClick={() => void operate('resume')}>{t('bots.resume')}</Button> : null}
+      {resumable ? <Button size="sm" disabled={action.busy} onClick={() => void operate('resume')}>{t('bots.resume')}</Button> : null}
       <Button size="sm" variant="destructive" disabled={action.busy} onClick={() => void operate('stop')}>{t('bots.stop')}</Button>
     </div>
-    {item.state === 'needs-you' || item.state === 'waiting-answer' ? <p className="typography-meta text-muted-foreground">{t('bots.panel.asksInChat')}</p> : null}
+    {item.state === 'waiting-answer' ? <p className="typography-meta text-muted-foreground">{t('bots.panel.asksInChat')}</p> : null}
     <div className="min-h-5 typography-meta text-[var(--status-error-text)]" role="alert">{action.error}</div>
   </div>;
 }

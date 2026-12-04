@@ -210,17 +210,17 @@ describe('Archived Bot inspection', () => {
 
 describe('Bot item controls', () => {
   for (const state of ['needs-you', 'waiting-answer'] as const) {
-    test(`takes no answer in the record and points to the chat when the item is ${state}`, async () => {
+    test(`only points to the chat to answer a question when the item is waiting for one (${state})`, async () => {
       // Given an active item that waits on a person.
       respond = () => Response.json({ item: { ...item, state }, reports: {}, snapshot: null });
 
       // When its record opens.
       await renderDetail();
 
-      // Then it offers Stop, no field to answer in, and says where the bot asks.
+      // Then it offers Stop and points to the chat only for a question.
       expect(button('Stop item').disabled).toBe(false);
       expect(document.querySelector('textarea')).toBeNull();
-      expect(document.body.textContent).toContain('The bot asks its questions in its chat. Answer there.');
+      expect(document.body.textContent?.includes('The bot asks its questions in its chat. Answer there.')).toBe(state === 'waiting-answer');
     });
   }
 

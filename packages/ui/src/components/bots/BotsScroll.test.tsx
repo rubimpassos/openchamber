@@ -66,16 +66,16 @@ async function openList({ work = false } = {}): Promise<void> {
   await act(async () => root.render(<RuntimeAPIContext.Provider value={apis}><ThemeSystemProvider><I18nProvider><BotsView layout="mobile" onLeave={() => {}} /></I18nProvider></ThemeSystemProvider></RuntimeAPIContext.Provider>));
   await waitFor(() => !control('New bot').disabled);
   if (work) {
-    await act(async () => control('Items').click());
-    await waitFor(() => !control('New demand').disabled);
+    await act(async () => control('Audit').click());
+    await waitFor(() => container.textContent?.includes('Repair parser') === true);
   }
 }
 
 describe('mobile Bots view scroll ownership', () => {
-  for (const label of ['Edit', 'New bot', 'New demand']) {
+  for (const label of ['Edit', 'New bot']) {
     test(`starts ${label} at the mobile page top after a scrolled list`, async () => {
       // Given the real mobile page is scrolled in the list.
-      await openList({ work: label === 'New demand' });
+      await openList();
       const owner = body();
       owner.scrollTop = 180;
 
@@ -88,10 +88,10 @@ describe('mobile Bots view scroll ownership', () => {
     });
   }
 
-  for (const label of ['Edit', 'New demand']) {
+  for (const label of ['Edit', 'New bot']) {
     test(`returns from ${label} to the list top`, async () => {
       // Given the editor or create form has been scrolled.
-      await openList({ work: label === 'New demand' });
+      await openList();
       await act(async () => control(label).click());
       const owner = body();
       owner.scrollTop = 240;

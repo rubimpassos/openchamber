@@ -56,6 +56,21 @@ describe('bot session membership', () => {
     expect(owner).toMatchObject({ projectId: 'project-1', itemId: 'item-1' });
   });
 
+  test('finds native work and its operator child for search without listing them as ordinary chats', () => {
+    const root = botSession('work', { metadata: { openchamber: { automation: {
+      source: 'bot', role: 'work', botId: 'bot-1', projectId: 'project-1', mainSessionId: 'main',
+    } } } });
+    const child = botSession('auxiliary', { metadata: { openchamber: { kind: 'operator-child', parentID: root.id } } });
+    const plain = botSession('plain');
+    const sessions = [child, plain, root];
+    const byId = new Map(sessions.map((session) => [session.id, session]));
+
+    expect(botSessionOwner(child.id, byId)).toEqual(botSessionOwner(root.id, byId));
+    expect(botSessionOwner(child.id, byId)).toMatchObject({ role: 'work', botId: 'bot-1' });
+    expect(botSessionOwner(plain.id, byId)).toBeNull();
+    expect(partitionSidebarSessions(sessions, false).projectSessions).toEqual([plain]);
+  });
+
   test('terminates malformed parent cycles without inventing a bot owner', () => {
     // Given a cyclic hierarchy without an automation marker.
     const sessions = [botSession('a', { parentID: 'b' }), botSession('b', { parentID: 'a' })];

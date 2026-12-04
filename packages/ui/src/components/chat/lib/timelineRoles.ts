@@ -21,10 +21,15 @@ export const isTimelineNoticeRole = (role: Message['role']): boolean => NOTICE_R
 
 export const isSkippedTimelineRole = (role: Message['role']): boolean => SKIPPED_ROLES.has(role);
 
+const isVisibleResume = (message: Message): boolean => {
+    const notice = readOpenChamberResume(message);
+    return notice !== undefined && !(notice.kind === 'bot' && notice.eventId.startsWith('conversation:progress:'));
+};
+
 export const isBackgroundReportEntry = (message: Message): boolean =>
     readSubagentRun(message) !== undefined
     || readDispatchedSessionResult(message) !== undefined
-    || readOpenChamberResume(message) !== undefined
+    || isVisibleResume(message)
     || readWorkflowReport(message) !== undefined
     || readShareAnswer(message) !== undefined;
 

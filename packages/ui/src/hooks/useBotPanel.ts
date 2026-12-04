@@ -2,7 +2,7 @@ import React from 'react';
 import { actOnBotItem, BotsApiError, fetchBotChats, fetchBotDefinitions, takeOverBotItem, type BotWorkItem } from '@/lib/botsApi';
 import { getBotsRuntime } from '@/lib/botsRuntime';
 import type { I18nKey } from '@/lib/i18n';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getAdmissionNavigationRevision, useSessionUIStore } from '@/sync/session-ui-store';
 import { useBotResource, useBotsRefresh } from '@/components/bots/useBotRequest';
 
 const reasonKeys = {
@@ -91,10 +91,14 @@ export function useBotItemActions(onSettled: () => void) {
     failureFor: (item: ItemRef): I18nKey | null => (state.failure?.item === botWorkItemKey(item) ? state.failure.key : null),
     resume: (item: ItemRef) => run(item, async () => { await actOnBotItem(item.projectId, item.itemId, { kind: 'resume' }); return null; }),
     stop: (item: ItemRef) => run(item, async () => { await actOnBotItem(item.projectId, item.itemId, { kind: 'stop' }); return null; }),
-    takeOver: (item: ItemRef) => run(item, async (isCurrent) => {
+    takeOver: (item: ItemRef, onOpened?: (session: { readonly sessionId: string; readonly directory: string }) => void) => run(item, async (isCurrent) => {
+      const navigation = getAdmissionNavigationRevision();
       const { session } = await takeOverBotItem(item.projectId, item.itemId);
       if (!session) return 'bots.panel.takeOver.noSession';
-      if (isCurrent()) useSessionUIStore.getState().setCurrentSession(session.sessionId, session.directory);
+      if (isCurrent()) {
+        if (onOpened) onOpened(session);
+        else if (navigation === getAdmissionNavigationRevision()) useSessionUIStore.getState().setCurrentSession(session.sessionId, session.directory);
+      }
       return null;
     }),
   };

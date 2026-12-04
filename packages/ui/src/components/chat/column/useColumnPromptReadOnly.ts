@@ -9,6 +9,7 @@ import { ensureSpaceArchives, useSpaceArchiveOf } from '@/lib/spaces/space-archi
 import { resolveChatPromptReadOnly } from '../chatPromptReadOnly';
 import { useEndMessageSelectionOnLeave } from '@/hooks/useMessageSelectionLifetime';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
+import { isBotWorkerSession } from '@/lib/bots/sessionMetadata';
 
 export const useColumnPromptReadOnly = ({
     currentSessionId,
@@ -38,5 +39,5 @@ export const useColumnPromptReadOnly = ({
     const messageSelectionActive = useMessageSelecting(currentSessionId);
     useEndMessageSelectionOnLeave(currentSessionId);
 
-    return { spaceArchive, promptReadOnly, messageSelectionActive };
+    return { spaceArchive, promptReadOnly, messageSelectionActive, botWorker: isBotWorkerSession(currentSession) };
 };

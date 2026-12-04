@@ -3,7 +3,7 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { getBotsRuntime } from './botsRuntime';
 import { botDefinitionSchema, botDefinitionsSchema, botsConfigSchema, type BotDefinition, type BotsConfig } from './bots/config';
-import { botConversationSchema, botItemSchema, botPullRequestSchema, botWaitSchema, type BotEvidence, type BotSource } from './bots/items';
+import { botConversationSchema, botItemSchema, botPullRequestSchema, botWaitSchema } from './bots/items';
 import { botIdentitySchema, botPolicySchema, type BotIdentityInput } from './bots/management';
 
 const snapshotSchema = z.object({
@@ -14,6 +14,7 @@ const itemDetailSchema = z.object({
   item: botItemSchema, reports: z.record(z.string(), z.json()),
   sessionDirectories: z.record(z.string(), z.string().min(1)).default({}),
   questionKey: z.string().min(1).optional(),
+  questions: z.array(z.string().min(1)).optional(),
   snapshot: z.object({ baseSha: z.string(), headSha: z.string(), diff: z.string(), changes: z.array(z.object({ oldPath: z.string().nullable().optional(), newPath: z.string().nullable().optional() })) }).nullable(),
 });
 export type BotsSnapshot = z.infer<typeof snapshotSchema>;
@@ -78,9 +79,6 @@ export const fetchBots = (projectId: string) => request(root(projectId), snapsho
 export const saveBotsConfig = (projectId: string, config: BotsConfig) => request(`${root(projectId)}/config`, z.object({ config: botsConfigSchema }), {
   method: 'PUT', body: JSON.stringify({ config: botsConfigSchema.parse(config) }),
 });
-export const runBot = (projectId: string, botId: string) => request(`${root(projectId)}/${encodeURIComponent(botId)}/run`, z.json(), { method: 'POST', body: '{}' });
-export type CreateBotItem = { readonly botId: string; readonly source: BotSource; readonly title: string; readonly description?: string; readonly evidence?: readonly BotEvidence[] };
-export const createBotItem = (projectId: string, input: CreateBotItem) => request(`${root(projectId)}/items`, z.object({ item: botItemSchema }), { method: 'POST', body: JSON.stringify(input) });
 export const fetchBotItem = (projectId: string, itemId: string) => request(`${root(projectId)}/items/${encodeURIComponent(itemId)}`, itemDetailSchema);
 export const ensureBotConversation = (projectId: string, itemId: string) => request(
   `${root(projectId)}/items/${encodeURIComponent(itemId)}/conversation`, z.object({ conversation: botConversationSchema }), { method: 'POST' },
@@ -91,6 +89,8 @@ export const actOnBotItem = (projectId: string, itemId: string, action: BotItemA
   `${root(projectId)}/items/${encodeURIComponent(itemId)}/${action.kind}`, z.json(),
   { method: 'POST', body: JSON.stringify(action.kind === 'answer' ? { text: action.text, eventId: action.eventId, questionKey: action.questionKey } : {}) },
 );
+export const answerBotQuestion = (projectId: string, itemId: string, answer: { readonly text: string; readonly eventId: string; readonly questionKey: string }) =>
+  request(`${root(projectId)}/items/${encodeURIComponent(itemId)}/answer`, itemDetailSchema, { method: 'POST', body: JSON.stringify(answer) });
 export const fetchBotArchive = (projectId: string, month: string) => request(`${root(projectId)}/archive?month=${encodeURIComponent(month)}`, z.object({ items: z.array(botItemSchema) }));
 export const fetchBotPolicy = (projectId: string) => request(`${root(projectId)}/policy`, botPolicySchema);
 export const approveBotPolicy = (projectId: string, approval: { readonly file: string; readonly fingerprint: string }) => request(`${root(projectId)}/policy/approve`, z.json(), { method: 'POST', body: JSON.stringify(approval) });

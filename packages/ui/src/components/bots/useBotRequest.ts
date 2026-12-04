@@ -92,6 +92,9 @@ const REQUEST_ERROR_KEYS = new Map<string, I18nKey>([
   ['BOT_PROJECT_ACCESS_REQUIRED', 'bots.requestError.projectAccess'], ['BOT_NOT_ENABLED', 'bots.requestError.notEnabled'],
   ['BOT_DEFINITION_REQUIRED', 'bots.requestError.missingBot'], ['BOT_REQUEST_FAILED', 'bots.requestError.server'],
   ['enterprise_mode', 'bots.enterprise'], ['bots_unsupported', 'bots.unsupported'],
+  ['BOT_SETUP_IDENTITY_UNAVAILABLE', 'bots.setup.identityChanged'], ['BOT_SETUP_PROJECT_UNAVAILABLE', 'bots.setup.projectChanged'],
+  ['BOT_SETUP_PROPOSAL_UNAVAILABLE', 'bots.setup.unavailable'], ['BOT_SETUP_REVIEW_UNAVAILABLE', 'bots.setup.unavailable'],
+  ['BOT_SETUP_DEFINITIONS_CHANGED', 'bots.setup.changed'],
 ]);
 const requestErrorKey = (failure: Error): I18nKey => {
   if (failure instanceof z.ZodError) return 'bots.validation';

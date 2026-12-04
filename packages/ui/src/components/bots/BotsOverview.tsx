@@ -6,7 +6,7 @@ import { SettingsSection, SettingsStackedField, SettingsTwoColumn } from '@/comp
 import { NumberInput } from '@/components/ui/number-input';
 import { z } from 'zod';
 import { BotsApiError, type BotsSnapshot } from '@/lib/botsApi';
-import { botDefinitionSchema, botsConfigSchema, newBotDraft, type BotAccess, type BotDefinition } from '@/lib/bots/config';
+import { botDefinitionSchema, botsConfigSchema, newBotDraft, type BotDefinition } from '@/lib/bots/config';
 import { getBotsRuntime } from '@/lib/botsRuntime';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import type { BotItem } from '@/lib/bots/items';
@@ -16,8 +16,6 @@ import { BotAvatar } from './BotAvatar';
 import { BotIdentities } from './BotIdentities';
 import { BotItemList } from './BotItemList';
 import { BotPolicy } from './BotPolicy';
-import { BotAccessLabel } from './BotProjectsFields';
-import { NewDemandButton } from './BotsShell';
 import { useBotAction } from './useBotRequest';
 
 const presetLabels = new Map<string, I18nKey>([
@@ -29,15 +27,15 @@ type Status = { readonly busy: boolean; readonly failed: boolean; readonly workF
 type Work = {
   readonly projectId: string | null; readonly picker?: React.ReactNode; readonly snapshot: BotsSnapshot | null;
   readonly onConfig: (config: BotsSnapshot['config']) => void;
-  readonly onCreate: () => void; readonly onOpenItem: (item: BotItem, archived: boolean) => void;
+  readonly onOpenItem: (item: BotItem, archived: boolean) => void;
 };
 type Props = Work & {
   readonly bots: readonly BotDefinition[] | null; readonly presets: readonly BotDefinition[];
   readonly status: Status; readonly tab: string; readonly onTab: (tab: string) => void; readonly onRefresh: () => void;
   readonly onEditBot: (bot: BotDefinition) => void; readonly onOpenBot: (botId: string) => void;
 };
-type WorkTab = 'items' | 'audit' | 'rules' | 'archive';
-const isBotWorkTab = (tab: string): tab is WorkTab => tab === 'items' || tab === 'audit' || tab === 'rules' || tab === 'archive';
+type WorkTab = 'audit' | 'rules' | 'archive';
+const isBotWorkTab = (tab: string): tab is WorkTab => tab === 'audit' || tab === 'rules' || tab === 'archive';
 
 function NoProject() {
   const { t } = useI18n();
@@ -58,7 +56,7 @@ export function BotsOverview({ bots, presets, status, tab, onTab, onRefresh, onE
           : bots ? null : <p className="text-muted-foreground">{t('common.loading')}</p>}
     </div>
     <SortableTabsStrip className="h-7" variant="active-pill" activeId={tab} onSelect={onTab} items={[
-      { id: 'bots', label: t('bots.title') }, { id: 'identities', label: t('bots.identities') }, { id: 'items', label: t('bots.items') },
+      { id: 'bots', label: t('bots.title') }, { id: 'identities', label: t('bots.identities') },
       { id: 'audit', label: t('bots.audit') }, { id: 'rules', label: t('bots.rules') }, { id: 'archive', label: t('bots.archive') },
     ]} />
     {tab === 'bots' ? <div className="space-y-2">
@@ -84,12 +82,11 @@ export function BotsOverview({ bots, presets, status, tab, onTab, onRefresh, onE
   </div>;
 }
 
-function BotsWork({ tab, failed, projectId, picker, snapshot, onConfig, onCreate, onOpenItem }: Work & { readonly tab: WorkTab; readonly failed: boolean }) {
+function BotsWork({ tab, failed, projectId, picker, snapshot, onConfig, onOpenItem }: Work & { readonly tab: WorkTab; readonly failed: boolean }) {
   const { t } = useI18n();
   const [configure, setConfigure] = React.useState(false);
   if (projectId === null) return <div className="space-y-4">{picker}<NoProject /></div>;
   const today = new Date().toISOString().slice(0, 10);
-  const attention = snapshot?.items.filter((item) => item.state === 'needs-you' || item.state === 'waiting-answer') ?? [];
   const open = (item: BotItem) => onOpenItem(item, false);
   return <div className="space-y-4">
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -99,30 +96,22 @@ function BotsWork({ tab, failed, projectId, picker, snapshot, onConfig, onCreate
           : <span className="text-muted-foreground">{snapshot ? t('bots.tokensToday', { count: snapshot.items.reduce((sum, item) => sum + (item.tokens.byDay[today] ?? 0), 0) }) : t('common.loading')}</span>}
       </p>
       <div className="ms-auto flex items-center gap-2">
-        {tab === 'items' ? <NewDemandButton disabled={!snapshot?.config.definitions.some((bot) => bot.enabled)} onClick={onCreate} /> : null}
         <Button size="sm" variant="ghost" aria-pressed={configure} onClick={() => setConfigure((value) => !value)} disabled={!snapshot}><Icon name="settings-3" className="size-4" /><span className="sr-only">{t('bots.configure')}</span></Button>
       </div>
     </div>
     {configure && snapshot ? <BotsProjectConfig key={projectId} projectId={projectId} snapshot={snapshot} onSaved={onConfig} /> : null}
-    {tab === 'items' && snapshot ? attention.length ? <>
-      <SettingsSection title={t('bots.attention')} divider={false}><BotItemList items={attention} onOpen={open} /></SettingsSection>
-      <SettingsSection title={t('bots.items')}><BotItemList items={snapshot.items.filter((item) => !attention.includes(item))} onOpen={open} /></SettingsSection>
-    </> : <BotItemList items={snapshot.items} onOpen={open} /> : null}
     {tab === 'audit' && snapshot ? <BotItemList items={snapshot.items} onOpen={open} audit /> : null}
     {tab === 'rules' ? <BotPolicy key={projectId} projectId={projectId} /> : null}
     {tab === 'archive' ? <BotArchive key={projectId} projectId={projectId} onOpen={(item) => onOpenItem(item, true)} /> : null}
   </div>;
 }
 
-export function BotPage({ bot, picker, work, onBack, onCreate, onRun, onEdit, onOpenItem }: {
-  readonly bot: BotDefinition; readonly picker?: React.ReactNode;
-  readonly work: { readonly access: BotAccess | undefined; readonly items: readonly BotItem[] | null; readonly canCreate: boolean; readonly failed: boolean } | null;
-  readonly onBack: () => void; readonly onCreate: () => void; readonly onRun: () => Promise<void>; readonly onEdit: () => void;
-  readonly onOpenItem: (item: BotItem) => void;
+export function BotPage({ bot, onBack, onEdit, onChat }: {
+  readonly bot: BotDefinition;
+  readonly onBack: () => void; readonly onEdit: () => void; readonly onChat: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const running = useBotAction();
-  const idle = !bot.enabled || !work?.access;
   return <div className="min-w-0 @container space-y-4">
     <div><Button size="sm" variant="ghost" onClick={onBack}>{t('bots.back')}</Button></div>
     <div className="flex min-w-0 flex-wrap items-center gap-3">
@@ -132,23 +121,9 @@ export function BotPage({ bot, picker, work, onBack, onCreate, onRun, onEdit, on
         <p className="whitespace-pre-wrap break-words typography-meta text-muted-foreground" dir="auto">{bot.mission}</p>
       </div>
       <Button size="sm" variant="ghost" onClick={onEdit}>{t('bots.edit')}</Button>
+      <Button size="sm" disabled={running.busy} onClick={() => void running.run(onChat)}>{t('bots.sidebar.mainChat')}</Button>
     </div>
-    <SettingsSection title={t('bots.botPage.work')} divider={false} contentClassName="space-y-3">
-      {work ? <>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {picker}
-          <p className="typography-meta text-muted-foreground"><BotAccessLabel access={work.access} /></p>
-          <div className="ms-auto flex flex-wrap items-center gap-2">
-            <NewDemandButton variant="default" disabled={idle || !work.canCreate} onClick={onCreate} />
-            <Button size="sm" variant="outline" disabled={running.busy || idle} onClick={() => void running.run(onRun)}>{t('bots.run')}</Button>
-          </div>
-        </div>
-        <div className="min-h-5 typography-meta text-[var(--status-error-text)]" role="alert">{running.error ?? (work.failed ? t('bots.error') : null)}</div>
-        {work.items === null ? work.failed ? null : <p role="status" className="py-4 typography-meta text-muted-foreground">{t('common.loading')}</p>
-          : work.items.length ? <BotItemList items={work.items} onOpen={onOpenItem} />
-            : <p className="py-4 typography-meta text-muted-foreground" dir="auto">{t('bots.botPage.empty', { name: bot.name })}</p>}
-      </> : <NoProject />}
-    </SettingsSection>
+    {running.error ? <p className="typography-meta text-[var(--status-error-text)]" role="alert">{running.error}</p> : null}
   </div>;
 }
 

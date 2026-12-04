@@ -2,15 +2,18 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from '
 import { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { botItem, configuredBot } from '@/lib/bots/bots.fixture';
-import { installSuggestedTasksDom } from '@/lib/test-utils/suggestedTasks.fixture';
+import { deferred, installSuggestedTasksDom } from '@/lib/test-utils/suggestedTasks.fixture';
 
 const dom = installSuggestedTasksDom();
 const originalFetch = globalThis.fetch;
-const artifact = (index: number, kind: 'evidence' | 'decision', title: string) => ({
-  id: `artifact_${String(index).repeat(64)}`, title, kind, createdAt: index,
-  source: { sessionId: 'ses_stage', callId: `call-${index}`, producer: { role: 'stage', stage: 'investigation' } },
-  interaction: 'none', incompleteAssets: [],
-});
+const artifact = (index: number, kind: 'evidence' | 'decision', title: string) => {
+  const call = { sessionId: 'ses_stage', callId: `call-${index}`, producer: { role: 'stage', stage: 'investigation' } };
+  return {
+    id: `artifact_${String(index).repeat(64)}`, title, kind, createdAt: index,
+    source: index === 3 ? { ...call, messageId: 'msg_retained' } : call,
+    interaction: 'none', incompleteAssets: [],
+  };
+};
 let item = botItem();
 let conversationAsks = 0;
 let artifactReads = 0;
@@ -18,10 +21,26 @@ let artifactsFail: (() => Response | Promise<Response>) | null = null;
 /** One read of a page: whether a dialog stood open when it was asked for, and the signal that retires it. */
 let pageReads: { readonly dialogOpen: boolean; readonly signal: AbortSignal | null | undefined }[] = [];
 let pageAnswer: (() => Response | Promise<Response>) | null = null;
+const removedWorktree = '/fixture/removed-bot-worktree';
+const retainedReport = 'File published before the checkout was removed.';
+let onRetainedMessageRead: (() => void) | undefined;
 // Only the HTTP boundary is replaced; the workspace, parsers and request owners are real.
 // Install before module imports so their startup reads use the same test transport.
 globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname;
+  if (path === '/api/fs/directory-stats') return Response.json({ results: [{ path: removedWorktree, isDirectory: false, reason: 'not-found' }] });
+  if (path === '/api/session/ses_stage/message/msg_retained') {
+    onRetainedMessageRead?.();
+    return Response.json({ data: {
+      id: 'msg_retained', type: 'assistant', time: { created: 1 }, agent: 'build',
+      model: { providerID: 'fixture', id: 'test' },
+      content: [{
+        type: 'tool', id: 'call-3', name: 'openchamber_render', time: { created: 1, completed: 2 },
+        state: { status: 'completed', input: { file: 'repro.md' }, content: [{ type: 'text', text: retainedReport }] },
+      }],
+    } });
+  }
+  if (path.endsWith('/origin')) return Response.json({ sessionId: 'ses_stage', messageId: 'msg_retained', directory: removedWorktree });
   if (path.includes('/artifacts/')) {
     pageReads.push({ dialogOpen: document.querySelector('[role="dialog"]') !== null, signal: init?.signal });
     return pageAnswer ? pageAnswer() : Response.json({});
@@ -47,6 +66,7 @@ let rendererLoad: { mockRestore: () => void } | null = null;
 
 beforeEach(() => {
   item = botItem(); conversationAsks = 0; artifactReads = 0; artifactsFail = null; pageReads = []; pageAnswer = null;
+  onRetainedMessageRead = undefined;
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
 afterEach(async () => {
@@ -156,6 +176,31 @@ describe('Bot work context', () => {
     pageAnswer = () => new Promise<Response>((resolve) => { answer = resolve; });
     return (response: Response) => act(async () => answer(response));
   };
+
+  test('keeps the artifact open and shows its tool call and result when the source worktree is gone', async () => {
+    const file = { path: 'repro.md', name: 'repro.md', mediaType: 'application/octet-stream', size: 5, sha256: 'b'.repeat(64) };
+    const old = { ...artifact(3, 'evidence', 'Prior investigation'), file };
+    artifactsFail = () => Response.json({ nextOffset: null, artifacts: [old] });
+    pageAnswer = () => Response.json({
+      artifact: old, payload: { version: 2, file: { ...file, data: 'aGVsbG8=' } },
+    });
+    await open();
+    await act(async () => button('Work context').click());
+    await act(async () => button('Artifacts').click());
+    const displayed = waitFor(() => openDialog() !== null);
+    await act(async () => pageRow(file.name).click());
+    await displayed;
+
+    const read = deferred<void>();
+    onRetainedMessageRead = () => read.resolve();
+    await act(async () => {
+      button('Go to message').click();
+      await read.promise;
+    });
+
+    expect(openDialog()?.textContent).toContain(retainedReport);
+    expect(openDialog()?.textContent).toContain('openchamber_render');
+  });
 
   test('prepares a page out of sight beside its row and opens the dialog on what it prepared', async () => {
     // Given a page whose read is still in flight after its row was pressed.

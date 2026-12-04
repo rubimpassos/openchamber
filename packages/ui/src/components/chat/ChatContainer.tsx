@@ -19,6 +19,8 @@ import { ChatSearchBar } from './search/ChatSearchBar';
 import { WorkStatusPanel } from './work-status/WorkStatusPanel';
 import { TimelineDialog } from './TimelineDialog';
 import { FormDockModeContext, resolveFormDockMode, resolveFormsInChat } from './formsInChat';
+import { BotChatIdentity } from '@/components/bots/BotChatIdentity';
+import { BotWorkerTranscriptContext } from './chatColumnSession';
 import { ChatColumnProviders } from './column/ChatColumnProviders';
 import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
@@ -161,7 +163,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const messageListRef = React.useRef<MessageListHandle | null>(null);
 
     const hideReturnToParent = pinned && currentSessionId === pinnedOrigin?.sessionId;
-    const { spaceArchive, promptReadOnly, messageSelectionActive } = useColumnPromptReadOnly({
+    const { spaceArchive, promptReadOnly, messageSelectionActive, botWorker } = useColumnPromptReadOnly({
         currentSessionId,
         effectiveSessionDirectory,
         readOnly,
@@ -310,7 +312,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
 
     const formsInChat = resolveFormsInChat({
-        questionsInChat,
+        questionsInChat: questionsInChat && !botWorker,
         pinned,
         transcriptShown: sessionPlaceholder === undefined && !isDesktopExpandedInput,
     });
@@ -395,8 +397,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
+                    {!pinned && active && !draftOpen && currentSessionId ? <BotChatIdentity sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
                     {(!pinned || leadDigest) && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
-                    {sessionSurface}
+                    <BotWorkerTranscriptContext.Provider value={botWorker}>{sessionSurface}</BotWorkerTranscriptContext.Provider>
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">
                             <ChatSearchBar

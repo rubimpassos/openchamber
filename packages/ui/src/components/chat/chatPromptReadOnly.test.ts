@@ -45,6 +45,16 @@ describe('resolveChatPromptReadOnly', () => {
         expect(resolveChatPromptReadOnly(session(), true, false)).toBe(false);
     });
 
+    test('observes a bot worker without offering a prompt until it loses bot ownership', () => {
+        const scope = { source: 'bot', projectId: 'project', botId: 'bot', itemId: 'item' } as const;
+        const worker: Session = { ...session(), metadata: { openchamber: { automation: { ...scope, stage: 'investigation' } } } };
+        const conversation: Session = { ...session(), metadata: { openchamber: { automation: { ...scope, role: 'conversation' } } } };
+
+        expect(resolveChatPromptReadOnly(worker, true, false)).toBe(true);
+        expect(resolveChatPromptReadOnly(conversation, true, false)).toBe(false);
+        expect(resolveChatPromptReadOnly({ ...worker, metadata: {} }, true, false)).toBe(false);
+    });
+
     test('keeps a session read through its parent\'s folder read-only, whatever the subagent setting says', () => {
         expect(resolveChatPromptReadOnly(session('parent'), true, false, false)).toBe(true);
         expect(resolveChatPromptReadOnly(session(), false, false, false)).toBe(true);

@@ -3,11 +3,9 @@ import { z } from 'zod';
 
 import type React from 'react';
 
-import type { JsonValue } from '@/lib/opencode/model';
-
 import {
   ANSWER_PATH, SCOPE, SESSION_ID,
-  appears, installRetainedPageStand, loadRetainedPageApp, reportOutstanding, retainedCase,
+  appears, installRetainedPageStand, loadRetainedPageApp, pageIn, reportOutstanding, retainedCase,
 } from '@/components/chat/message/parts/retainedPage.fixture';
 import { clampHtmlRenderHeight, htmlRenderAnswerStateMessage } from '@/components/chat/message/parts/htmlRender';
 
@@ -37,24 +35,6 @@ const open = (read: Read, readOnly: boolean, staging?: Staging) => {
   return draw(readOnly, staging);
 };
 const button = (host: HTMLElement) => appears('the page button', () => [...host.querySelectorAll('button')].find((entry) => entry.textContent === 'Ship it'));
-
-/** The page's side of the frame: it posts what a click on the page's own button sends, and keeps the host's replies. */
-const pageIn = async (host: HTMLElement) => {
-  const frame = await appears('the page frame', () => host.querySelector('iframe'));
-  const replies: JsonValue[] = [];
-  const pageWindow = { postMessage: (message: JsonValue) => { replies.push(message); } };
-  Object.defineProperty(frame, 'contentWindow', { configurable: true, value: pageWindow });
-  // The host shows a frame once it loaded, in a render that follows the one that attached its listeners.
-  frame.dispatchEvent(new Event('load'));
-  await appears('the loaded frame', () => (frame.style.opacity === '' ? frame : null));
-  return {
-    replies,
-    submit: () => window.dispatchEvent(Object.assign(new Event('message'), { source: pageWindow, data: {
-      jsonrpc: '2.0', id: 7, method: 'ui/message',
-      params: { role: 'user', content: [{ type: 'text', text: 'Ship it' }], _meta: { 'openchamber/data': { choice: 'ship' } } },
-    } })),
-  };
-};
 
 let rendererLoad: { mockRestore: () => void } | null = null;
 /** The UI renderer's chunk as a view asks for it: held until the test lets it arrive or fail. */

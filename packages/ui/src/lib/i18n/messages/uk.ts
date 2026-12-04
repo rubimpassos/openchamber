@@ -4,6 +4,7 @@ import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
 import { botSidebarI18n } from './bot-sidebar.i18n';
 import { botPanelI18n } from './bot-panel.i18n';
+import { botSetupI18n } from './bot-setup.i18n';
 import { botConfigI18n } from './bot-config.i18n';
 import { prStacksI18n } from './pr-stacks.i18n';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -200,6 +201,7 @@ export const dict: Record<I18nKey, string> = {
   ...botWorkspaceI18n.uk,
   ...botSidebarI18n.uk,
   ...botPanelI18n.uk,
+  ...botSetupI18n.uk,
   ...botConfigI18n.uk,
   'gitView.context.configure': 'Налаштувати репозиторій',
   'gitView.context.description': 'Remote, до яких ідентичність репозиторію не дістає, і доступ для сабмодулів і Git LFS. Ідентичності — в налаштуваннях Git.',

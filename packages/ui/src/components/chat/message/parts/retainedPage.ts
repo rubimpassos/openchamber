@@ -1,27 +1,52 @@
 import { z } from 'zod';
 
-import { botArtifactReferenceSchema, type BotArtifactRead, type BotArtifactReference } from '@/lib/bots/artifacts';
-import type { ToolState } from '@/lib/opencode/model';
+import { botArtifactReferenceSchema, nativeBotArtifactReferenceSchema, type BotArtifactRead } from '@/lib/bots/artifacts';
+import type { ToolPart, ToolState } from '@/lib/opencode/model';
 import type { RenderedPageAsk } from '@/lib/opencode/tools';
 import type { RetainedMarkdownImages } from '../../markdown/markdown-media-context';
 import { parseOpenChamberEnvelope } from './openChamberToolEnvelope';
 import { inlineRenderPageImages } from './renderPageImages';
 
-const renderResultSchema = z.object({ artifact: botArtifactReferenceSchema });
-const renderMetadataSchema = z.object({ openchamber: renderResultSchema });
+const namedIn = <Named,>(named: z.ZodType<Named>) => {
+    const result = z.object({ artifact: named });
+    const metadata = z.object({ openchamber: result });
+    return (state: ToolState): Named | null => {
+        if ('metadata' in state) {
+            const captured = metadata.safeParse(state.metadata);
+            if (captured.success) return captured.data.openchamber.artifact;
+        }
+        if (state.status !== 'completed') return null;
+        const envelope = parseOpenChamberEnvelope(state.output);
+        if (!envelope?.ok) return null;
+        return result.safeParse(envelope.data).data?.artifact ?? null;
+    };
+};
 
-export function retainedPageReference(state: ToolState): BotArtifactReference | null {
-    if ('metadata' in state) {
-        const captured = renderMetadataSchema.safeParse(state.metadata);
-        if (captured.success) return captured.data.openchamber.artifact;
-    }
-    if (state.status !== 'completed') return null;
-    const envelope = parseOpenChamberEnvelope(state.output);
-    if (!envelope?.ok) return null;
-    return renderResultSchema.safeParse(envelope.data).data?.artifact ?? null;
+export const retainedPageReference = namedIn(botArtifactReferenceSchema);
+const declaredArtifact = namedIn(z.json());
+
+export type NativePageReference =
+    | { readonly kind: 'none' }
+    | { readonly kind: 'named'; readonly artifactId: string }
+    | { readonly kind: 'unverified' };
+
+const NO_REFERENCE: NativePageReference = { kind: 'none' };
+const UNVERIFIED_REFERENCE: NativePageReference = { kind: 'unverified' };
+
+export function nativePageReference({ sessionID, messageID, callID, state }: Pick<ToolPart, 'sessionID' | 'messageID' | 'callID' | 'state'>): NativePageReference {
+    const declared = declaredArtifact(state);
+    if (declared === null) return NO_REFERENCE;
+    const reference = nativeBotArtifactReferenceSchema.safeParse(declared).data;
+    if (!reference) return UNVERIFIED_REFERENCE;
+    const { source } = reference;
+    return source.sessionId === sessionID && source.messageId === messageID && source.callId === callID
+        ? { kind: 'named', artifactId: reference.id }
+        : UNVERIFIED_REFERENCE;
 }
 
-const retainedImages = (payload: BotArtifactRead['payload']): RetainedMarkdownImages => new Map(
+type RetainedPagePayload = Extract<BotArtifactRead['payload'], { version: 1 }>;
+
+const retainedImages = (payload: RetainedPagePayload): RetainedMarkdownImages => new Map(
     payload.assets.flatMap((asset) => (asset.status === 'ready'
         ? [[asset.source, `data:${asset.mime};base64,${asset.data}`] as const]
         : [])),
@@ -60,7 +85,7 @@ export type RetainedDrawing =
     | { readonly format: 'html'; readonly document: string; readonly shareable: string }
     | { readonly format: 'ui'; readonly images: RetainedMarkdownImages; readonly program: string };
 
-export function retainedDrawing(payload: BotArtifactRead['payload']): RetainedDrawing {
+export function retainedDrawing(payload: RetainedPagePayload): RetainedDrawing {
     const images = retainedImages(payload);
     switch (payload.body.format) {
         case 'html': {

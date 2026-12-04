@@ -42,6 +42,7 @@ import { useCopyMessageLink } from './message/useCopyMessageLink';
 import { useI18n } from '@/lib/i18n';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { BotWorkerTranscriptContext } from './chatColumnSession';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -170,6 +171,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const chatSurfaceMode = useChatSurfaceMode();
 
     const sessionId = message.info.sessionID;
+    const botWorker = React.useContext(BotWorkerTranscriptContext);
 
     const { currentContextAgent, savedSessionAgentSelection } = useContextStore(
         useShallow((state) => ({
@@ -651,7 +653,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                                 onSelectMessages={onSelectMessages}
                                                 showReasoningTraces={showReasoningTraces}
                                                 agentMention={agentMention}
-                                                onRevert={handleRevert}
+                                                onRevert={botWorker ? undefined : handleRevert}
                                                 onFork={isUser ? handleFork : undefined}
                                                 contextPinned={isPinnedIntoContext}
                                                 contextPinPending={pinPending}
@@ -689,7 +691,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         onSelectMessages={onSelectMessages}
                                         showReasoningTraces={showReasoningTraces}
                                         agentMention={agentMention}
-                                        onRevert={handleRevert}
+                                        onRevert={botWorker ? undefined : handleRevert}
                                         onFork={isUser ? handleFork : undefined}
                                         contextPinned={isPinnedIntoContext}
                                         contextPinPending={pinPending}

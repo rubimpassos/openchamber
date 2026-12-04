@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { useLayoutEffect, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { z } from 'zod';
@@ -67,6 +67,28 @@ afterEach(() => { for (const view of mounted) view.unmount(); mounted = []; repo
 afterAll(async () => { await stand.restore(); });
 
 describe('a page the bot drew, in its conversation', () => {
+  test('downloads the retained file bytes without rendering them as a page', async () => {
+    const ref = retainedCase('fa');
+    const { artifact } = ref.read({ body: { format: 'html', content: '<p>unused</p>' } });
+    const file = { path: 'reports/repro.md', name: 'repro.md', mediaType: 'application/octet-stream', size: 5, sha256: 'a'.repeat(64) };
+    stand.serve((url) => url.pathname === ref.path ? Response.json({
+      artifact: { ...artifact, file }, payload: { version: 2, file: { ...file, data: 'aGVsbG8=' } },
+    }) : undefined);
+    const view = mount(<BotRenderArtifactView {...SCOPE} artifactId={ref.artifactId} />);
+    const download = await appears('the file download', () => view.host.querySelector('button'));
+    expect(view.host.querySelector('iframe')).toBeNull();
+    expect(view.host.textContent).toContain(file.path);
+    const created = spyOn(URL, 'createObjectURL');
+    try {
+      flushSync(() => download.click());
+      const downloaded = created.mock.calls[0]?.[0];
+      if (!(downloaded instanceof File)) throw new Error('The viewer did not download a file');
+      expect(downloaded.name).toBe(file.name);
+      expect(downloaded.type).toBe(file.mediaType);
+      expect(await downloaded.text()).toBe('hello');
+    } finally { created.mockRestore(); }
+  });
+
   for (const modal of [true, false]) test(`relays Escape from a retained frame only inside a dialog: ${modal}`, async () => {
     const page = retainedCase(modal ? 'e1' : 'e2');
     const keys: string[] = [];

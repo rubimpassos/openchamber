@@ -4,6 +4,7 @@ import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
 import { botSidebarI18n } from './bot-sidebar.i18n';
 import { botPanelI18n } from './bot-panel.i18n';
+import { botSetupI18n } from './bot-setup.i18n';
 import { botConfigI18n } from './bot-config.i18n';
 import { prStacksI18n } from './pr-stacks.i18n';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -200,6 +201,7 @@ export const dict: Record<I18nKey, string> = {
   ...botWorkspaceI18n.ko,
   ...botSidebarI18n.ko,
   ...botPanelI18n.ko,
+  ...botSetupI18n.ko,
   ...botConfigI18n.ko,
   'gitView.operation.title': 'Git 작업',
   'gitView.operation.recovery.storage': 'OpenChamber가 여기에 Git 전송 상태를 저장할 수 없습니다. 사이트 저장소를 허용하고 새로 고치세요. 그때까지 push와 pull은 일시 중지됩니다.',

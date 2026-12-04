@@ -10,6 +10,8 @@ type SpaceArchivesState = {
   resetForRuntimeSwitch: () => void;
 };
 
+export type SpaceArchiveAddress = { readonly kind: 'space-archive'; readonly directory: string };
+
 let generation = 0;
 let reading: Promise<void> | null = null;
 

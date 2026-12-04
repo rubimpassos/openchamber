@@ -17,6 +17,10 @@ import type { RenderedPageAsk } from '@/lib/opencode/tools';
 import { laterPageAsk } from '@/hooks/usePageAsk';
 import { useIsCallWaiting } from '@/sync/global-blocking-requests';
 import { useLaterPage } from '@/sync/later-pages';
+import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/icon/Icon';
+import { saveFile } from '@/components/chat/message/parts/saveFile';
+import { useBotAction } from './useBotRequest';
 
 function unreachable(value: never): never {
   throw new TypeError(`Unsupported artifact view: ${JSON.stringify(value)}`);
@@ -89,10 +93,10 @@ function ArtifactBody({ drawing, origin, title, ask, readOnly, ...staging }: Sta
   }
 }
 
-function ArtifactDocument({ data, readOnly, ...staging }: Staging & {
-  readonly data: BotArtifactRead; readonly readOnly: boolean;
+function ArtifactDocument({ data, payload, readOnly, ...staging }: Staging & {
+  readonly data: BotArtifactRead; readonly payload: Parameters<typeof retainedDrawing>[0]; readonly readOnly: boolean;
 }) {
-  const { artifact, payload } = data;
+  const { artifact } = data;
   const { t } = useI18n();
   const ask = usePageStanding(data);
   const drawing = React.useMemo(() => retainedDrawing(payload), [payload]);
@@ -103,6 +107,22 @@ function ArtifactDocument({ data, readOnly, ...staging }: Staging & {
     <RetainedPageNotice assets={artifact.incompleteAssets} />
     {readOnly && ask.kind === 'waiting' ? <p className="typography-meta text-muted-foreground">{t('bots.artifacts.readOnly')}</p> : null}
     <ArtifactBody drawing={drawing} origin={origin} title={artifact.title} ask={ask} readOnly={readOnly} {...staging} />
+  </div>;
+}
+
+function ArtifactFile({ file, preparing, onReady }: Staging & {
+  readonly file: Extract<BotArtifactRead['payload'], { version: 2 }>['file'];
+}) {
+  const { t } = useI18n();
+  const action = useBotAction();
+  useCommittedLayoutReady(true, onReady);
+  return <div className="min-w-0 space-y-3">
+    <p className="break-words typography-meta text-muted-foreground" dir="ltr">{file.path}</p>
+    <Button variant="outline" size="sm" disabled={action.busy || preparing} onClick={() => void action.run(async () => {
+      const bytes = Uint8Array.from(atob(file.data), (character) => character.charCodeAt(0));
+      await saveFile(new File([bytes], file.name, { type: file.mediaType }));
+    })}><Icon name="download" />{t('sidebarFilesTree.menu.download')}</Button>
+    {action.error ? <p role="alert" className="typography-meta text-[var(--status-error-text)]">{action.error}</p> : null}
   </div>;
 }
 
@@ -118,7 +138,9 @@ export function BotRenderArtifactView({ projectId, itemId, artifactId, readOnly 
   switch (read.kind) {
     case 'loading': return <RetainedPagePending />;
     case 'failed': return <RetainedPageFailure cause={read.cause} retry={onRetry ? () => onRetry(read.retry) : read.retry} />;
-    case 'ready': return <ArtifactDocument key={read.data.artifact.id} data={read.data} readOnly={readOnly || Boolean(read.data.pageError)} {...staging} />;
+    case 'ready': return read.data.payload.version === 2
+      ? <ArtifactFile key={read.data.artifact.id} file={read.data.payload.file} {...staging} />
+      : <ArtifactDocument key={read.data.artifact.id} data={read.data} payload={read.data.payload} readOnly={readOnly || Boolean(read.data.pageError)} {...staging} />;
     default: return unreachable(read);
   }
 }

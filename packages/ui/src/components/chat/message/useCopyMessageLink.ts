@@ -5,7 +5,7 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { isCapacitorApp } from '@/lib/platform';
-import { buildMessageLink, type MessageLinkForm } from '@/lib/sessionLinks';
+import { buildSessionLink, type MessageLinkForm } from '@/lib/sessionLinks';
 
 const resolveMessageLinkForm = (): MessageLinkForm | null => {
     if (isVSCodeRuntime()) return null;
@@ -13,11 +13,11 @@ const resolveMessageLinkForm = (): MessageLinkForm | null => {
     return { kind: 'web', origin: window.location.origin, pathname: window.location.pathname };
 };
 
-export const useCopyMessageLink = (sessionId: string | undefined, messageId: string): (() => void) | undefined => {
+export const useCopyMessageLink = (sessionId: string | undefined, messageId?: string): (() => void) | undefined => {
     const { t } = useI18n();
     return React.useMemo(() => {
         const form = sessionId ? resolveMessageLinkForm() : null;
-        const link = sessionId && form ? buildMessageLink(sessionId, messageId, form) : null;
+        const link = sessionId && form ? buildSessionLink(sessionId, form, messageId) : null;
         if (!link) return undefined;
         return () => {
             void copyTextToClipboard(link).then((result) => {

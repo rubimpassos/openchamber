@@ -120,13 +120,15 @@ that its layout cannot produce. Negative and nonfinite reports remain invalid.
   - A completed UI page hoisted outside a message body gets the chat column's selection menu; a waiting form keeps its existing behavior. Its quotes carry the source message and render part as their rendering identity, with offsets inside that page. The highlight layer finds the same page after it moves; reveal maps its source to the final message row when one draws it, without rewriting sent messages. The column owns the menu so an open comment survives the page moving or the fold changing rows.
 
 - `ShownPage.tsx`, `useRetainedPage.ts`, `retainedPage.ts` and `RetainedPageStatus.tsx`
-  - `ShownPage` picks what a render call draws: the UI page or the HTML page, inside the share card when the call shares it. In a bot session it draws the page the owner retained for that call (`packages/web/server/lib/bots/artifacts.md`), so the transcript and the Bots work record show one document.
+  - `ShownPage` picks what a render call draws: the UI page or the HTML page, inside the share card when the call shares it. In a bot session it draws the page the owner retained for that call (`packages/web/server/lib/bots/artifacts.md`), so the transcript and the Bots work record show one document. In a native work chat it draws the page the host retained once the call's result names one (`packages/web/server/lib/bots/native-artifacts-host.md`).
   - `useRetainedPage` answers one of four states, and `ShownPage` mounts the page's renderers in two of them only:
-    - `live`: the session carries no bot marker, or the runtime is VS Code. The page draws from the call's input and reads its images as any chat does. A session the session list has not delivered yet is drawn this way too unless its call names a capture, because an ordinary session's page must not wait on that list.
-    - `pending`: nothing of the page is mounted. This covers a bot's call that still runs or waits and names no capture yet, a completed call whose result is being completed from history, an owner read in flight, and a call that names a capture while the session list has not delivered its session.
-    - `failed`: nothing of the page is mounted and the row says so. A failed or refused owner read, a snapshot that names another session or call, and a failed history completion offer a retry that repeats that read. A bot's call that ended with no reference anywhere has no read to repeat, so it says the page was not retained and offers nothing. A retry row names one of three causes (`BotArtifactFailure`, `lib/bots/DOCUMENTATION.md`): the server could not be reached, the server answered that it is not ready, or anything else. The cause changes the sentence only; the retry, the remembered snapshot and the refusal of another call's page are the same for all three.
-    - `ready`: the owner's snapshot for this exact session and call.
+    - `live`: the session carries no bot marker, or the runtime is VS Code. The page draws from the call's input and reads its images as any chat does. A work chat's call that names no capture draws this way too: one that still runs or waits, one that failed, and a settled one whose whole result names none. The same goes for a work chat reopened from a deleted Space's archive, where a result that names an item's capture also draws live, as it did before archives were read.
+    - `pending`: nothing of the page is mounted. This covers an item's call that still runs or waits and names no capture yet, a completed call of an item or a work chat whose result is being completed from history, an owner read in flight, a session neither the session list nor the directory store has delivered yet, and an unmarked archived session's call that asked for a capture while the app reads its list of Space archives.
+    - `failed`: nothing of the page is mounted and the row says so. A failed or refused owner read, a snapshot that names another session or call, and a failed history completion offer a retry that repeats that read. An item's call that ended with no reference anywhere has no read to repeat, so it says the page was not retained and offers nothing. So does a work chat's call whose result names anything other than this call's own native capture, and nothing is read for it. A list of Space archives that cannot be read is a failure too, with a retry that reads the list again. A retry row names one of three causes (`BotArtifactFailure`, `lib/bots/DOCUMENTATION.md`): the server could not be reached, the server answered that it is not ready, or anything else. The cause changes the sentence only; the retry, the remembered snapshot and the refusal of another call's page are the same for all three.
+    - `ready`: the owner's snapshot for this exact session and call, and in a work chat for this exact message too.
   - The project and item come from the session's own bot marker in the global sessions store (`botAutomation`); a child session's inherited membership names no owner, because capture binds a snapshot to the session that carries the marker. The artifact comes from `state.metadata.openchamber.artifact`, recorded at capture before the call waits; old calls can still name it in their result envelope (`retainedPageReference`, `botArtifactReferenceSchema`). History pages leave results out, so an old completed call without the metadata reference completes its content first, as an opened tool row does; a call with the metadata reference never loads its message.
+  - A work chat is the session that carries the work marker itself (`botWorkAutomation`), and its read names that session and the artifact only (`fetchNativeBotArtifact`). `nativePageReference` answers `none`, `named` or `unverified`: a reference counts only when it parses as a native one and its `source` is this part's session, message and call. The managed tool records no capture on a native call before it waits, so the reference arrives in the settled result; a settled call from a history page completes its content first. The host attaches a capture a moment after the result names it, so the read waits through a bounded number of 404 answers (`lib/bots/DOCUMENTATION.md`) with the pending row on screen.
+  - A deleted Space's chats live on as a read-only archive in the host's OpenCode, with their ids and messages and without their markers (`packages/web/server/lib/spaces/DOCUMENTATION.md`, *Chat archive*). `useSpaceArchiveLookup` (`hooks/useSpaceArchiveLookup.ts`) places such a chat: its session record is archived (`time.archived`) and its directory is one the app's archive list names (`lib/spaces/space-archives.ts`). A list that does not name the directory is read once more before it counts, because the window may have read it while the Space still existed; the page waits meanwhile. The lookup runs only for an archived session's call whose input asks for a capture (`artifactFor`, which `renderedPage` reads), because no other call can have a native one; every other call in an unmarked session takes the ordinary path with no list, completion or owner read. An archived chat then follows the work chat's rules, read from the same route under its unchanged session id. Its history page is completed at the address the archive list gives for it (`SpaceArchiveAddress`) when no directory store lists the chat, which happens when the archive opens with its transcript and an empty session list. Any other chat that no directory store lists is not read and shows the failure, as before.
   - `useBotArtifactRead` (`hooks/useBotArtifactRead.ts`) is the one read both views use, in the Bots runtime lifetime it started in. A runtime switch drops what an earlier runtime answered. Given the call, it accepts a snapshot only when its `source` names that session and call, and reports any other answer as a failed read. The transcript remembers snapshots (64 MB of characters, oldest first) because the timeline mounts a page again on every scroll past it; a mounted page holds its own copy, so trimming never unloads a page on screen, and a remembered snapshot is checked against the call again before it draws. The work record always reads fresh, because the same read carries where the page's question stands.
   - `retainedDrawing` turns the snapshot's payload into what a host draws: for HTML, the document with the captured images in place of their paths (`inlineRenderPageImages`, ready assets only) and a Content Security Policy as the first element after the doctype; for UI, the retained program and the image map. `HtmlRenderFrame` takes that document with `retained` and then reads no image itself.
   - A UI page draws the retained program inside `RetainedMarkdownImagesContext` (`../../markdown/`), which makes a Markdown image in a `Text` resolve from the captured bytes and from nothing else: no grant, live path or network read.
@@ -783,6 +785,56 @@ this, and the work record already draws them, so the transcript reads the same
 snapshot and both show one document. Deriving the artifact ID in the client
 from the session and call was the shorter path and was rejected: the ID rule
 belongs to the server, and the result's reference is what the server published.
+
+### Why a work chat's page stays live until its result names a snapshot
+
+An item's call records its capture before it waits, so an item conversation can
+hold the page back until the snapshot is read. A native call records nothing
+until it returns: holding its page back would hide the question the user has to
+answer, and the call would never settle. So a work chat draws the call's input
+while it runs, and switches to the host's snapshot when the result names one.
+Deriving the artifact ID from the call to read the snapshot early was rejected
+for the same reason as in an item conversation: the ID rule is the server's.
+
+Because an unnamed page draws live here, a result that names something this
+client cannot verify must not count as unnamed. A reference of another shape,
+or one whose source is another session, message or call, is a failure with no
+retry, and a settled call whose result is not loaded yet waits for it. The
+call's input stands in for a retained page in neither case.
+
+### Why an archived chat is placed by the archive list and not by a restored marker
+
+Deleting a Space drops every session's metadata on purpose: an archive is read
+and never run, and a marker would say otherwise. Without it the transcript took
+an archived work chat for an ordinary one and drew its pages from the call's
+input, asking for files of a Space that is gone. The archive list is what the
+app already uses to make these chats read-only, so the same list places them
+here. The list only selects the route. The host decides whether the retained
+page is given out, from its own record of the work chat.
+
+A list the window read earlier is no proof that a chat is outside every
+archive: another window or device may have deleted the Space since, and nothing
+tells this one. Trusting it drew the live page for exactly the chat this path
+exists for, so a chat the list does not name costs one more read.
+
+The list is consulted only for an archived session whose call asked for a capture. Waiting on it for
+every page of every unmarked session would hold ordinary pages back at startup
+for a question that cannot concern them, and completing every history page of
+an archived chat would read one message per page for chats that were never a
+bot's.
+
+### Why an archived chat's history page is read at the archive list's address and not only where sync lists the chat
+
+`useToolContentCompletion` reads a message in the directory whose store lists
+the session. An archive can open with its transcript in the store and no
+session in that store's list, so the page failed before any request and its
+retry did the same. The archive list has already placed the chat by then, so
+its entry's own `directory` is the address for that one read. The session
+record's directory and the transcript's directory are not used for it: the
+first is only the key that found the entry, and the second is where the row
+renders, which is another directory for a nested transcript. The address is
+passed for an archived chat only. A general fallback to either directory would
+read a message in a place nothing has confirmed for every unlisted session.
 
 ### Why a bot's page without its snapshot shows a failure and not the call's input
 

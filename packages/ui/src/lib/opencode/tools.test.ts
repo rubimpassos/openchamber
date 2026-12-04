@@ -382,6 +382,18 @@ describe("renderedPage", () => {
     expect(renderedPage("openchamber_render", running(conflict))).toBeNull()
   })
 
+  test("reads the capture a call asked for, wherever the call carried it", () => {
+    const page = { html: "<p>a</p>", title: "Chart" }
+    expect(renderedPage("openchamber_render", completed({ action: "render.page", parameters: { ...page, artifactFor: "result" } }, accepted))?.artifactFor)
+      .toBe("result")
+    expect(renderedPage("openchamber_render", completed({ action: "render.page", ...page, artifactFor: "result" }, accepted))?.artifactFor)
+      .toBe("result")
+    expect(renderedPage("openchamber_render", completed({ action: JSON.stringify({ parameters: { ...page, artifactFor: "result" } }) }, accepted))?.artifactFor)
+      .toBe("result")
+    expect(renderedPage("openchamber_render", completed({ action: "render.page", parameters: page }, accepted)))
+      .toEqual({ ...page, ask: { kind: "show" } })
+  })
+
   test("reads a call a harness spilled into a JSON-string action, as the plugin revives it", () => {
     // A harness serialized the whole call into `action`. The plugin revives those
     // fields and the server waits for an answer on that page, so the chat has to

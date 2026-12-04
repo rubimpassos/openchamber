@@ -2,6 +2,7 @@ import React from 'react';
 import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
+import { isBotWorkerSession } from '@/lib/bots/sessionMetadata';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useProjectFolderMissing } from '@/components/session/sidebar/projects/useProjectFolderMissing';
@@ -15,6 +16,7 @@ import { StatusRowContainer } from '../StatusRowContainer';
 import { ChatInput } from '../ChatInput';
 import { PermissionDock } from '../PermissionDock';
 import { FormDock } from '../FormDock';
+import { BotChatQuestion } from '@/components/bots/BotChatQuestion';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { ReadOnlyPromptBanner } from './ReadOnlyPromptBanner';
 
@@ -69,14 +71,17 @@ const ReadOnlyComposer: React.FC<{
     const ownDirectory = session ? resolveGlobalSessionDirectory(session) : null;
     const outsideFolder = ownDirectory && !isSessionDirectoryAdmitted(ownDirectory, projects, worktrees) ? ownDirectory : null;
     const folderMissing = useProjectFolderMissing(outsideFolder ?? undefined);
-    const sessionText = outsideFolder
+    const botWorker = isBotWorkerSession(session);
+    const sessionText = botWorker
+        ? t('bots.artifacts.readOnly')
+        : outsideFolder
         ? t(folderMissing ? 'chat.container.readOnlyFolderMissingBanner' : 'chat.container.readOnlyFolderOutsideBanner', { name: formatDirectoryName(outsideFolder) })
         : isOperatorChildSession(session)
             ? t('chat.container.readOnlyOperatorChildPromptBanner')
             : t('chat.container.readOnlySubagentPromptBanner');
     return (
         <>
-            <PermissionDock
+            {!botWorker ? <><PermissionDock
                 sessionId={sessionId}
                 directory={directory}
                 hidden={false}
@@ -85,12 +90,12 @@ const ReadOnlyComposer: React.FC<{
                 sessionId={sessionId}
                 directory={directory}
                 hidden={permissionCount > 0}
-            />
+            /></> : null}
             <ReadOnlyPromptBanner
                 text={spaceArchiveName !== null
                     ? t('spaces.archive.readOnlyBanner', { name: spaceArchiveName })
                     : sessionText}
-                onStop={spaceArchiveName === null && sessionId && sessionStatusType !== 'idle'
+                onStop={!botWorker && spaceArchiveName === null && sessionId && sessionStatusType !== 'idle'
                     ? () => void abortCurrentOperation(sessionId)
                     : undefined}
                 stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
@@ -152,7 +157,7 @@ export const ComposerSlot: React.FC<{
         ref={attachComposerSlot}
         data-composer-slot={floatingComposer ? 'floating' : 'flow'}
         className={cn(
-            'z-10 flex min-h-0',
+            'z-10 flex min-h-0 has-[>[data-bot-coordinator]]:flex-col',
             floatingComposer
                 ? 'absolute inset-x-0 bottom-0'
                 : 'relative',
@@ -172,6 +177,8 @@ export const ComposerSlot: React.FC<{
                 onStatusOverlayNode={onStatusOverlayNode}
             />
         )}
+        {active && currentSessionId && !messageSelectionActive
+            ? <BotChatQuestion sessionId={currentSessionId} directory={directory} readOnly={promptReadOnly} /> : null}
         {promptReadOnly && messageSelectionActive && currentSessionId ? (
             <div className="chat-input-column w-full pb-4">
                 <MessageSelectionBar

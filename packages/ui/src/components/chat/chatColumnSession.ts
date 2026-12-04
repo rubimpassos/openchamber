@@ -23,6 +23,7 @@ export const useChatSessionSelection = (): ChatColumnSession => {
 };
 
 export const ChatTranscriptDirectoryContext = React.createContext<string | null>(null);
+export const BotWorkerTranscriptContext = React.createContext(false);
 
 export const useChatTranscriptDirectory = (): string | null => {
   const nested = React.useContext(ChatTranscriptDirectoryContext);

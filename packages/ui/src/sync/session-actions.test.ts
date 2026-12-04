@@ -3443,6 +3443,21 @@ describe("revertToMessage passes session directory", () => {
     })
   })
 
+  test("does not interrupt or stage a revert in a bot-owned worker", async () => {
+    const session = {
+      ...sessionFixture("worker"),
+      metadata: { openchamber: { automation: { source: "bot", botId: "bot", projectId: "project", itemId: "item", stage: "fixing" } } },
+    }
+    const message: Message = { id: "msg_2", sessionID: session.id, role: "user", time: { created: 2 } }
+    sessionRecords.set(session.id, session)
+    const store = createStore({}, { session: [session], message: { [session.id]: [message] } })
+    const { setActionRefs, revertToMessage } = await import("./session-actions")
+    setActionRefs(createChildStores([["/test/project", store]]), () => "/test/project")
+
+    await expect(revertToMessage(session.id, message.id)).rejects.toThrow("The bot owns this worker session.")
+    expect(replyCalls).toEqual([])
+  })
+
   test("waits for the pending revert before sending a new prompt", async () => {
     const session = sessionFixture("session-a")
     sessionRecords.set(session.id, session)

@@ -10,16 +10,23 @@ import { BotExecutionFields } from './BotExecutionFields';
 import { BotConnectorsFields, type BotConnector } from './BotConnectorsFields';
 import { BotProjectsFields } from './BotProjectsFields';
 import { useBotAction } from './useBotRequest';
+import { BotSetupReview, type BotSetupReviewProps } from './BotSetupReview';
 
-export type BotCatalog = { readonly projectId: string; readonly directory: string };
+type BotCatalog = { readonly projectId: string; readonly directory: string };
 
-export function BotEditor({ catalog, initial, onSave, onRemove, onClose, onManageIdentities, identitiesVersion }: {
+type EditableBotEditorProps = {
   readonly catalog: BotCatalog | null; readonly initial: BotDefinition;
   readonly onSave: (bot: BotDefinition, retry: boolean) => Promise<void>;
   readonly onRemove?: (retry: boolean) => Promise<void>;
   readonly onClose: () => void; readonly onManageIdentities: () => void;
   readonly identitiesVersion: number;
-}) {
+};
+
+export function BotEditor(props: EditableBotEditorProps | BotSetupReviewProps) {
+  return 'review' in props ? <BotSetupReview {...props} /> : <EditableBotEditor {...props} />;
+}
+
+function EditableBotEditor({ catalog, initial, onSave, onRemove, onClose, onManageIdentities, identitiesVersion }: EditableBotEditorProps) {
   const { t } = useI18n();
   const [draft, setDraft] = React.useState(initial);
   const [tab, setTab] = React.useState('mission');

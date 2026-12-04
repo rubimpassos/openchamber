@@ -1,8 +1,10 @@
 
 import { z } from "zod"
+import { isBotSetupProposal } from '@/lib/bots/setup-call';
 
 import type { JsonValue, Metadata, ToolInput, ToolState } from "./model"
 import { opencodeNamespaceTool } from "./opencode-namespace-tools"
+import { pageTitleFromHtml } from "./renderedPageTitle"
 import { normalizeToolName, type ToolName } from "./tool-name"
 import { booleanish, optionalCount, optionalText } from "./toolInputSchemas"
 
@@ -172,6 +174,7 @@ const renderPageFields = z.object({
   awaitAnswer: booleanish,
   answerLater: booleanish,
   share: renderPageShareSchema.optional().catch(undefined),
+  artifactFor: optionalText,
 })
 
 export type RenderedPageShare = { recipients: string[]; summary?: string; expectAnswer?: boolean }
@@ -382,29 +385,19 @@ export type RenderedPageAsk =
   | { kind: "unanswered" }
   | { kind: "later" }
 
-const TITLE_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", "#39": "'", apos: "'", nbsp: " " } as const
-const RENDER_PAGE_MAX_TITLE_LENGTH = 120
-const elementText = (html: string, pattern: RegExp): string => (pattern.exec(html)?.[1] ?? "")
-  .replace(/<[^>]*>/g, " ")
-  .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, entity: keyof typeof TITLE_ENTITIES) => TITLE_ENTITIES[entity])
-  .replace(/\s+/g, " ")
-  .trim()
-const pageTitleFromHtml = (html: string): string => (
-  elementText(html, /<title\b[^>]*>([\s\S]*?)<\/title>/i)
-  || elementText(html, /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i)
-).slice(0, RENDER_PAGE_MAX_TITLE_LENGTH).trim()
-
 export function renderedPage(
   toolName: ToolName,
   state: ToolState,
-): { html: string; ui?: string; title: string; ask: RenderedPageAsk; share?: RenderedPageShare } | null {
+): { html: string; ui?: string; title: string; ask: RenderedPageAsk; share?: RenderedPageShare; artifactFor?: string } | null {
   if (!isRenderTool(toolName)) return null
   const parsed = renderPageInputSchema.parse(state.input ?? {})
   const spilled = spilledCallFields(state.input)
   const html = parsed.parameters?.html ?? parsed.html ?? spilled.html ?? ""
   const ui = parsed.parameters?.ui ?? parsed.ui ?? spilled.ui
-  const page = ui?.trim() ? { html: "", ui } : html.trim() ? { html } : null
-  if (!page) return null
+  const drawn = ui?.trim() ? { html: "", ui } : html.trim() ? { html } : null
+  if (!drawn) return null
+  const artifactFor = parsed.parameters?.artifactFor ?? parsed.artifactFor ?? spilled.artifactFor
+  const page = artifactFor ? { ...drawn, artifactFor } : drawn
   const title = (parsed.parameters?.title ?? parsed.title ?? spilled.title)?.trim() || pageTitleFromHtml(html)
   const share = parsed.parameters?.share ?? parsed.share ?? spilled.share
   if (share) {
@@ -595,6 +588,7 @@ export function generatedImagePaths(toolName: ToolName, state: ToolState): strin
 
 export const isShownInPlace = (toolName: ToolName, state: ToolState): boolean => (
   renderedPage(toolName, state) !== null
+  || isBotSetupProposal(toolName, state)
   || proposedWorkflowRunId(toolName, state) !== null
   || generatedImagePaths(toolName, state).length > 0
   || requestedSecret(toolName, state) !== null

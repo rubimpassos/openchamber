@@ -7,6 +7,7 @@ import { SessionAiRenameMenuItem } from '@/components/session/SessionAiRenameMen
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
 import { SessionPriorityMenuItem } from '@/components/session/SessionPriorityMenuItem';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
+import { botWorkAutomation, isBotWorkerSession } from '@/lib/bots/sessionMetadata';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
@@ -18,7 +19,7 @@ import { getMultiRunIdentity } from '@/lib/multirun/identity';
 import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
 import { getSessionPinList } from '@/lib/sessionPins';
-import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
+import { isOperatorChildSession, operatorChildParentId } from '@/lib/sessionOperatorChild';
 import { isLeadSession } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
 import { takeOverSession } from '@/sync/session-take-over';
@@ -32,6 +33,7 @@ import {
   useIsSessionWorktreeMovePending,
 } from '@/lib/worktrees/sessionWorktreeMove';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useSessionWarmingStore, useSessionWarmUntil } from '@/stores/useSessionWarmingStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -116,6 +118,9 @@ export function SessionActionsMenuItems({
   const isElectron = React.useMemo(() => canUseElectronDesktopIPC(), []);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
   const isSubtaskSession = Boolean(session.parentID);
+  const operatorParent = operatorChildParentId(session.metadata);
+  const botAuxiliary = useGlobalSessionsStore((state) => Boolean(operatorParent && botWorkAutomation(state.entityById.get(operatorParent))));
+  const botWork = botWorkAutomation(session) !== null;
   const isCurrentSession = useSessionUIStore((state) => state.currentSessionId === session.id);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const renameShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('rename_current_session', shortcutOverrides), '');
@@ -143,7 +148,7 @@ export function SessionActionsMenuItems({
   };
 
   const isLead = isLeadSession(session);
-  const canLead = !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
+  const canLead = !botWork && !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
   const toggleLead = () => {
     void setSessionLead(session.id, directory, !isLead).catch(() => toast.error(t('sessions.sidebar.session.lead.failed')));
   };
@@ -422,9 +427,9 @@ export function SessionActionsMenuItems({
     );
   };
 
-  const canMoveToWorktree = Boolean(startWorktreeLoad)
+  const canMoveToWorktree = !botWork && !botAuxiliary && Boolean(startWorktreeLoad)
     && canShowSessionWorktreeMenu({ isSubtaskSession, archivedBucket: archived, isVSCode, sessionDirectory: directory });
-  const canMoveToProject = !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !isSpaceDirectory(directory);
+  const canMoveToProject = !botWork && !botAuxiliary && !isSubtaskSession && !archived && !isVSCode && Boolean(directory) && !isSpaceDirectory(directory);
 
   const openTargets = [
     !isVSCode ? {
@@ -472,6 +477,11 @@ export function SessionActionsMenuItems({
       </Item>
     </SessionMenuItemHint>
   );
+
+  if (botAuxiliary || isBotWorkerSession(session)) return <>
+    {exportMarkdownItem(false)}
+    <Item onClick={copySessionId}>{t('sessions.sidebar.session.menu.copyId')}</Item>
+  </>;
 
   return (
     <>

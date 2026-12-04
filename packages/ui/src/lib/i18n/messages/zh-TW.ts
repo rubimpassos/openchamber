@@ -4,6 +4,7 @@ import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
 import { botSidebarI18n } from './bot-sidebar.i18n';
 import { botPanelI18n } from './bot-panel.i18n';
+import { botSetupI18n } from './bot-setup.i18n';
 import { botConfigI18n } from './bot-config.i18n';
 import { prStacksI18n } from './pr-stacks.i18n';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -200,6 +201,7 @@ export const dict: Record<I18nKey, string> = {
   ...botWorkspaceI18n['zh-TW'],
   ...botSidebarI18n['zh-TW'],
   ...botPanelI18n['zh-TW'],
+  ...botSetupI18n['zh-TW'],
   ...botConfigI18n['zh-TW'],
   'gitView.operation.title': 'Git 操作',
   'gitView.operation.recovery.storage': 'OpenChamber 無法在這裡儲存 Git 傳輸的狀態。請允許網站儲存空間並重新載入；在那之前 push 和 pull 會暫停。',

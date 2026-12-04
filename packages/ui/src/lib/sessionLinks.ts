@@ -13,9 +13,13 @@ export type MessageLinkForm =
 const DEEP_LINK_PREFIX = 'openchamber://session/';
 
 export const buildMessageLink = (sessionId: string, messageId: string, form: MessageLinkForm): string | null => {
-    if (!isLinkIdentifier(sessionId) || !isLinkIdentifier(messageId)) return null;
+    return buildSessionLink(sessionId, form, messageId);
+};
+
+export const buildSessionLink = (sessionId: string, form: MessageLinkForm, messageId?: string): string | null => {
+    if (!isLinkIdentifier(sessionId) || (messageId !== undefined && !isLinkIdentifier(messageId))) return null;
     if (form.kind === 'deep-link') {
-        return `${DEEP_LINK_PREFIX}${sessionId}?message=${messageId}`;
+        return `${DEEP_LINK_PREFIX}${sessionId}${messageId === undefined ? '' : `?message=${messageId}`}`;
     }
     let url: URL;
     try {
@@ -24,7 +28,7 @@ export const buildMessageLink = (sessionId: string, messageId: string, form: Mes
         return null;
     }
     url.searchParams.set('session', sessionId);
-    url.searchParams.set('message', messageId);
+    if (messageId !== undefined) url.searchParams.set('message', messageId);
     return url.toString();
 };
 

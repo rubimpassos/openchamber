@@ -13,6 +13,9 @@ snapshots. Its list and payload reads use the same Bot runtime lifetime and
 authentication. A render result's artifact ID identifies the same payload in
 chat and the work record. Artifact interaction intent grants no right to answer;
 the existing page and later-page owners retain that authority.
+`fetchNativeBotArtifact` reads the page a native work chat retained from
+`GET /api/bots/work/:sessionId/artifacts/:artifactId`. The request names the
+work chat and the artifact and nothing else: no project, item or Space.
 
 ## Invariants
 
@@ -32,6 +35,14 @@ the existing page and later-page owners retain that authority.
   keeps its abort and is never reported as a network failure.
   Mounted resource state retains only that closed cause, never the rejected
   object or its transport details.
+- A native page's metadata and reference have their own strict schemas. Their
+  `source` is exactly `{ sessionId, messageId, callId }`, `requirement` is
+  required, and a reference's publication is `captured`. A legacy producer in a
+  native answer, or a native source in an item's answer, fails the parse. The
+  native read carries a version-1 page payload and no question state.
+- A native read that answers 404 is repeated after 250, 500, 1000 and 2000 ms,
+  five reads in all, before it fails. Every other failure fails at once, and an
+  aborted lifetime ends the wait.
 - Config writes contain editable fields only. Identity POST sends the raw
   definition; PUT sends `{ definition, expectedRevision }`; DELETE sends
   `{ expectedRevision }`. Secret-bearing resolution is server-only.
@@ -63,8 +74,11 @@ the existing page and later-page owners retain that authority.
   lists `{ id, label }` the bot must present. Artifact metadata carries the optional
   `requirement` it presents. `fetchBotChats` returns one bot's main chat, project
   access and work items across projects; `takeOverBotItem` returns the released
-  worker session. Membership also covers the main chat
-  (`automation.role: 'main'`, `botMainAutomation`).
+  worker session. A new work chat instead carries `automation.role: 'work'`
+  with its bot, project and main conversation IDs on the session record. Its
+  ordinary session snapshot and pending requests drive the sidebar and chat.
+  Affiliation is for presentation; only the server's private binding grants
+  authority.
 - `tokens.conversation` is optional so records written before conversations parse.
 - Item detail may carry `questionKey`, the coordinator question the item waits on.
   The answer action sends it back only when the detail reported one.
@@ -75,10 +89,10 @@ the existing page and later-page owners retain that authority.
 - `sessionDirectories` maps session IDs to nonempty server-captured addresses.
   A missing field defaults to an empty map for older servers. Malformed entries
   fail the read; item worktrees never supply missing session addresses.
-- Membership comes from `metadata.openchamber.automation.source === 'bot'` with
-  its project, bot and item, plus either a `stage` or `role: 'conversation'`, then
-  follows parent links to descendants. The conversation and its subagents stay
-  out of ordinary project lists exactly as stage sessions do.
+- Membership comes from the native main and work markers or the legacy item's
+  stage and conversation markers. The same view follows native and operator
+  parent links to descendants. Bot sessions stay out of the ordinary project
+  lists.
   Titles, worktree paths and persisted activity are not membership evidence.
   Same-ID metadata replacements are re-evaluated, and malformed parent cycles
   terminate without inventing an owner.
@@ -90,6 +104,16 @@ the existing page and later-page owners retain that authority.
 Desktop and mobile must exclude the same bot hierarchy from ordinary project
 and In work groups. A single metadata selector also resolves live requests on
 unmarked descendants without treating every scheduled session as a bot.
+
+### Why a native read waits on a 404
+
+A work chat's result names its capture as soon as the Space recorded it. The
+host attaches that capture afterwards, on a wake nobody awaits, and its read
+route answers 404 for a capture it has not attached. A page that does not wait
+for an answer settles within that window, so failing on the first 404 put a
+failure row where the page had just been drawn. No event tells the client when
+the host has attached a capture, so the read repeats within a bound. A page the
+host never attached still fails, a few seconds later.
 
 ### Why parsed public responses and not secret-bearing identity models
 
