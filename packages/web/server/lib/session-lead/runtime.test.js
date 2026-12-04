@@ -153,7 +153,7 @@ describe('lead actions', () => {
 });
 
 describe('sleep compaction', () => {
-  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, brief = '# Goal\n', onContext = () => {} } = {}) => {
+  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, brief = '# Goal\n', onContext = () => {}, beforeCompaction } = {}) => {
     const timers = [];
     const requests = [];
     const fetchImpl = vi.fn(async (url, init = {}) => {
@@ -172,6 +172,7 @@ describe('sleep compaction', () => {
     let clock = 1_000;
     let reads = 0;
     const runtime = createSessionLeadRuntime({
+      beforeCompaction,
       briefs,
       readSessionMetadata: async () => (reads += 1, { openchamber: { ...metadata.openchamber, lead: metadata.openchamber?.lead && { ...metadata.openchamber.lead, digest: { needsYou: ['Keep it? Yes'], now: ['git: green'], news: [], updatedAt: 1 } } } }),
       buildOpenCodeUrl: (route) => `http://opencode${route}`,
@@ -232,7 +233,8 @@ describe('sleep compaction', () => {
   });
 
   it('leaves a small context, a warm session, a running one, a staged undo and a plain session to the model', async () => {
-    for (const options of [{ tokens: SLEEP_COMPACTION_MIN_TOKENS - 1 }, { warm: true }, { busy: true }, { revert: { messageID: 'msg_1' } }]) {
+    for (const options of [{ tokens: SLEEP_COMPACTION_MIN_TOKENS - 1 }, { warm: true }, { busy: true }, { revert: { messageID: 'msg_1' } },
+      { beforeCompaction: async () => { throw new Error('Owner refused inference'); } }]) {
       const { runtime, requests, idle, fire } = setup(options);
       await idle();
       await fire();
@@ -241,6 +243,8 @@ describe('sleep compaction', () => {
     }
     for (const metadata of [{}, { openchamber: { ...LEAD.openchamber, automation: {
       source: 'bot', role: 'conversation', projectId: 'project', botId: 'bot', itemId: 'item',
+    } } }, { openchamber: { ...LEAD.openchamber, automation: {
+      source: 'bot', role: 'work', projectId: 'project', botId: 'bot', mainSessionId: 'ses_main',
     } } }]) {
       const plain = setup({ metadata });
       plain.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');

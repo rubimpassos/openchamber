@@ -13,10 +13,9 @@ const temporaryDirectories = [];
 const runtimes = [];
 
 afterEach(async () => {
-  // Stop first and drain writes, so no timer or write outlives its directory.
+  // Join admitted work and its writes before removing the runtime's directory.
   const stopping = runtimes.splice(0);
-  for (const runtime of stopping) runtime.stop();
-  await Promise.all(stopping.map((runtime) => runtime.flush()));
+  await Promise.all(stopping.map((runtime) => runtime.stop()));
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
   vi.useRealTimers();
 });
@@ -138,6 +137,22 @@ const settle = async () => {
   for (let round = 0; round < 20; round += 1) await new Promise((resolve) => setTimeout(resolve, 5));
 };
 
+const backendFor = (id, openCode, archived = false) => {
+  const request = async (route, init) => {
+    const response = await openCode.fetchImpl(`http://backend.test${route}`, init);
+    if (!response.ok) throw Object.assign(new Error('backend refused'), { status: response.status });
+    return response.json();
+  };
+  return {
+    id,
+    fetchActiveSessionStatuses: async () => (await request('/api/session/active')).data,
+    readSession: (sessionId) => request(`/api/session/${sessionId}`),
+    readMessages: (sessionId, query) => request(`/api/session/${sessionId}/message?${new URLSearchParams(query)}`),
+    isSessionArchived: async () => archived,
+    sendSynthetic: (sessionId, body) => request(`/api/session/${sessionId}/synthetic`, { method: 'POST', body: JSON.stringify(body) }),
+  };
+};
+
 describe('readDispatchOutcome', () => {
   it('reads the answer of the turn that ended after the dispatch', () => {
     // Newest first, as the message route serves them.
@@ -199,6 +214,277 @@ describe('buildDispatchResultMessage', () => {
 });
 
 describe('dispatch results runtime', () => {
+  it('joins a held delivery and persists its receipt while refusing new shutdown work', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const openCode = createOpenCode();
+    const original = openCode.fetchImpl.getMockImplementation();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    openCode.fetchImpl.mockImplementation(async (url, init) => {
+      if (url.endsWith('/synthetic')) {
+        entered.resolve();
+        await release.promise;
+      }
+      return original(url, init);
+    });
+    const { runtime, dataDir } = await createRuntime({ openCode, quietMs: 500 });
+    openCode.state.records.ses_child.push(assistant('Held answer', 12), idle('succeeded', 13));
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.advanceTimersByTimeAsync(500);
+    await entered.promise;
+    // This timer has not admitted a delivery when shutdown begins.
+    await runtime.register({ parentSessionId: 'ses_other', sessionId: 'ses_child', dispatchedAt: 10 });
+    const finished = vi.fn();
+    const shutdown = runtime.stop();
+    const joined = Promise.resolve(shutdown).then(finished);
+    try {
+      await runtime.flush();
+      expect(finished).not.toHaveBeenCalled();
+      expect(runtime.stop()).toBe(shutdown);
+      runtime.processPayload({ type: 'session.deleted', properties: { sessionID: 'ses_other' } });
+      runtime.reconcile();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(syntheticPosts(openCode)).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await joined;
+    }
+    expect(openCode.state.synthetic).toEqual([expect.objectContaining({
+      sessionID: 'ses_parent', text: expect.stringContaining('Held answer'),
+    })]);
+    const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8'));
+    expect(stored.entries).toEqual([expect.objectContaining({ parentSessionId: 'ses_other' })]);
+  });
+
+  it('joins delayed event resolution without admitting another resolver or timer after stop', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const resolveSessionBackend = vi.fn(async () => {
+      entered.resolve();
+      await release.promise;
+      return undefined;
+    });
+    const { runtime, openCode } = await createRuntime({ resolveSessionBackend, quietMs: 500 });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    const event = { type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } };
+    const processing = runtime.processPayload(event);
+    await entered.promise;
+    // A queued event must not start another resolver after the first is released.
+    const queued = runtime.processPayload(event);
+    const finished = vi.fn();
+    const shutdown = Promise.resolve(runtime.stop()).then(finished);
+    const late = runtime.processPayload(event);
+    try {
+      await runtime.flush();
+      expect(finished).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await Promise.all([processing, queued, late, shutdown]);
+    }
+    runtime.processPayload(event);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(resolveSessionBackend).toHaveBeenCalledTimes(1);
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [false, 'absent'], [true, 'absent'],
+    [false, 'undefined'], [true, 'undefined'],
+    [false, 'receiver'], [true, 'receiver'],
+  ])('reads the source backend and delivers with archived=%s and resolver=%s', async (archived, resolution) => {
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.records.ses_child.push(assistant('Remote answer', 12), idle('succeeded', 13));
+    const sourceBackend = backendFor('source', source);
+    const receiverBackend = backendFor('receiver', receiver, archived);
+    const beforeWake = vi.fn(async () => {});
+    const options = {
+      beforeWake,
+      resolveSessionBackend: async (id) => {
+        if (id === 'ses_child') return sourceBackend;
+        if (resolution === 'receiver') throw new Error('Receiver has no source backend');
+        return receiverBackend;
+      },
+      isSessionArchived: () => { throw new Error('host archive must not be read'); },
+    };
+    if (resolution !== 'absent') Object.assign(options, {
+        resolveResultReceiver: async () => resolution === 'undefined' ? undefined : {
+          isSessionArchived: receiverBackend.isSessionArchived, sendSynthetic: receiverBackend.sendSynthetic,
+        },
+    });
+    const { runtime, openCode } = await createRuntime(options);
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    expect(receiver.state.synthetic).toEqual([expect.objectContaining({
+      sessionID: 'ses_parent', text: expect.stringContaining('Remote answer'), resume: !archived, delivery: 'steer',
+    })]);
+    expect(beforeWake.mock.calls).toEqual(archived ? [] : [['ses_parent']]);
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+    expect(source.state.synthetic).toEqual([]);
+  });
+
+  it.each([404, 409])('retains a rejected receiver resolution with status %s and retries its saved ID', async (status) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.records.ses_child.push(assistant('Retained answer', 12), idle('succeeded', 13));
+    const sourceBackend = backendFor('source', source);
+    const receiverBackend = backendFor('receiver', receiver);
+    const failed = Promise.withResolvers();
+    const delivered = Promise.withResolvers();
+    let unavailable = true;
+    const { runtime, openCode, dataDir } = await createRuntime({
+      resolveSessionBackend: async (id) => {
+        if (id !== 'ses_child') throw new Error('Receiver must not resolve a source backend');
+        return sourceBackend;
+      },
+      resolveResultReceiver: async () => {
+        if (unavailable) throw Object.assign(new Error('Receiver unavailable'), { status });
+        return {
+          isSessionArchived: receiverBackend.isSessionArchived,
+          sendSynthetic: async (id, message) => {
+            await receiverBackend.sendSynthetic(id, message);
+            delivered.resolve();
+          },
+        };
+      },
+      retryDelayMs: () => { failed.resolve(); return 100; },
+    });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.advanceTimersByTimeAsync(0);
+    await failed.promise;
+    const pending = structuredClone(runtime.pending());
+    expect(pending).toEqual([expect.objectContaining({ messageId: expect.any(String) })]);
+    expect(JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries).toEqual(pending);
+    expect(receiver.state.synthetic).toEqual([]);
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+    unavailable = false;
+
+    await vi.advanceTimersByTimeAsync(100);
+    await delivered.promise;
+    await runtime.stop();
+
+    expect(receiver.state.synthetic).toEqual([expect.objectContaining({ id: pending[0].messageId })]);
+    expect(runtime.pending()).toEqual([]);
+  });
+
+  it.each(['ses_child', 'ses_parent'])('keeps unavailable placement %s pending without local fallback and re-resolves after restart', async (unavailableId) => {
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.records.ses_child.push(assistant('After placement returns', 12), idle('succeeded', 13));
+    const sourceBackend = backendFor('source', source);
+    const receiverBackend = backendFor('receiver', receiver);
+    const resolveSessionBackend = vi.fn(async (id) => {
+      if (id === unavailableId) throw Object.assign(new Error('placement unavailable'), { status: 404 });
+      return id === 'ses_child' ? sourceBackend : receiverBackend;
+    });
+    const { runtime, openCode, dataDir } = await createRuntime({
+      retryDelayMs: () => 60_000,
+      resolveSessionBackend,
+    });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    if (unavailableId === 'ses_parent') await vi.waitFor(() => expect(runtime.pending()[0].messageId).toBeDefined());
+    else await vi.waitFor(() => expect(resolveSessionBackend).toHaveBeenCalledWith('ses_child'));
+    runtime.stop();
+    await runtime.flush();
+    const messageId = runtime.pending()[0].messageId;
+    expect(openCode.fetchImpl).not.toHaveBeenCalled();
+    expect(receiver.state.synthetic).toEqual([]);
+
+    const restarted = await createRuntime({
+      dataDir,
+      resolveSessionBackend: async (id) => id === 'ses_child' ? sourceBackend : receiverBackend,
+    });
+    restarted.runtime.start();
+    await vi.waitFor(() => expect(receiver.state.synthetic).toHaveLength(1));
+    await vi.waitFor(() => expect(restarted.runtime.pending()).toEqual([]));
+    const delivered = { text: expect.stringContaining('After placement returns') };
+    if (messageId) Object.assign(delivered, { id: messageId });
+    expect(receiver.state.synthetic).toEqual([expect.objectContaining(delivered)]);
+    expect(restarted.openCode.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('retains the persisted delivery id across receiver retries and owner admission refusal', async () => {
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.records.ses_child.push(assistant('Admitted answer', 12), idle('succeeded', 13));
+    receiver.state.syntheticStatus.push(500);
+    const beforeWake = vi.fn().mockRejectedValueOnce(Object.assign(new Error('owner refused'), { status: 404 })).mockResolvedValue(undefined);
+    const { runtime } = await createRuntime({
+      beforeWake,
+      resolveSessionBackend: async (id) => backendFor(id, id === 'ses_child' ? source : receiver),
+    });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+    const posts = syntheticPosts(receiver);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].id).toBe(posts[1].id);
+    expect(receiver.state.synthetic).toHaveLength(1);
+    expect(beforeWake).toHaveBeenCalledTimes(3);
+  });
+
+  it('accepts only matching trusted event provenance for placed sessions, including receiver deletion', async () => {
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.active.ses_child = { type: 'running' };
+    const { runtime } = await createRuntime({
+      resolveSessionBackend: async (id) => backendFor(id === 'ses_child' ? 'source' : 'receiver', id === 'ses_child' ? source : receiver),
+    });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(source.fetchImpl).toHaveBeenCalled());
+    const deleted = { type: 'session.deleted', properties: { sessionID: 'ses_parent' } };
+    await runtime.processPayload(deleted);
+    await runtime.processPayload(deleted, 'source');
+    expect(runtime.pending()).toHaveLength(1);
+    delete source.state.active.ses_child;
+    delete source.state.sessions.ses_child;
+    await runtime.processPayload({ type: 'session.deleted', properties: { sessionID: 'ses_child' } }, 'source');
+    await vi.waitFor(() => expect(receiver.state.synthetic).toEqual([expect.objectContaining({
+      metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'cancelled' },
+    })]));
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_next', dispatchedAt: 10 });
+    await runtime.processPayload(deleted, 'receiver');
+    expect(runtime.pending()).toEqual([]);
+  });
+
+  it('preserves status event order while trusted placement resolution is delayed', async () => {
+    const source = createOpenCode();
+    const receiver = createOpenCode();
+    source.state.active.ses_child = { type: 'running' };
+    const sourceBackend = backendFor('source', source);
+    const receiverBackend = backendFor('receiver', receiver);
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let delayNextRead = false;
+    const { runtime } = await createRuntime({
+      resolveSessionBackend: async (id) => {
+        if (delayNextRead && id === 'ses_child') {
+          delayNextRead = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return id === 'ses_child' ? sourceBackend : receiverBackend;
+      },
+    });
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(source.fetchImpl.mock.calls.some(([url]) => url.endsWith('/ses_child'))).toBe(true));
+    delayNextRead = true;
+    const running = runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'running' } } }, 'source');
+    await entered.promise;
+    delete source.state.active.ses_child;
+    source.state.records.ses_child.push(assistant('Final answer', 12), idle('succeeded', 13));
+    const ended = runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_child', status: { type: 'idle' } } }, 'source');
+    // Allow an independently resolved later event to overtake the first one.
+    await Promise.resolve();
+    await Promise.resolve();
+    release.resolve();
+    await Promise.all([running, ended]);
+    await vi.waitFor(() => expect(receiver.state.synthetic).toEqual([expect.objectContaining({
+      text: expect.stringContaining('Final answer'),
+    })]));
+  });
+
   it('delivers the answer to the parent and wakes it once the turn ends', async () => {
     const { runtime, openCode, emit, dataDir, replayAfterDelivery } = await createRuntime();
     openCode.state.active.ses_child = { type: 'running' };
@@ -393,7 +679,9 @@ describe('dispatch results runtime', () => {
 
   it('wakes a parent the async archive store reports as not archived', async () => {
     // Seen live: the store's Promise was read as "archived", and no parent woke.
-    const { runtime, openCode } = await createRuntime({ isSessionArchived: async () => false });
+    const { runtime, openCode } = await createRuntime({
+      isSessionArchived: async () => false, resolveResultReceiver: async () => undefined,
+    });
     openCode.state.records.ses_child.push(user(11), assistant('Done', 12), idle('succeeded', 13));
     await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
     await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({ resume: true })]));

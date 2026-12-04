@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { readLead } from './metadata.js';
-import { isBotConversationMetadata, isBotMainMetadata } from './bot-guidance.js';
+import { isBotConversationMetadata, isBotMainMetadata, isBotWorkMetadata } from './bot-guidance.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { LeadBriefStore } from './brief-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
@@ -21,6 +21,7 @@ export interface LeadChild {
 }
 
 export interface SessionLeadRuntimeOptions {
+  readonly beforeCompaction?: ((sessionId: string) => Promise<void>) | undefined;
   briefs: Pick<LeadBriefStore, 'read' | 'remove'>;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   buildOpenCodeUrl: (route: string, directory: string) => string | URL;
@@ -84,6 +85,7 @@ export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: s
 };
 
 export const createSessionLeadRuntime = ({
+  beforeCompaction,
   briefs,
   readSessionMetadata,
   buildOpenCodeUrl,
@@ -152,7 +154,7 @@ export const createSessionLeadRuntime = ({
 
   const sleep = async (sessionId: string, directory: string, cacheLifetimeMs: number, generation: number) => {
     const metadata = await readSessionMetadata(sessionId, { directory });
-    if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata)) return;
+    if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata) || isBotWorkMetadata(metadata)) return;
     if (await contextTokens(sessionId, directory) < SLEEP_COMPACTION_MIN_TOKENS) return;
     if (!isCurrent(sessionId, generation) || isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
     const lead = readLead(metadata);
@@ -165,6 +167,7 @@ export const createSessionLeadRuntime = ({
     if (!isCurrent(sessionId, generation)) return;
     if (hasBrief) pending.set(sessionId, { at: now(), digest: lead.digest });
     try {
+      await beforeCompaction?.(sessionId);
       await request(`/api/session/${encodeURIComponent(sessionId)}/compact`, directory, { method: 'POST', body: JSON.stringify({}) });
     } catch (error) {
       pending.delete(sessionId);
@@ -176,7 +179,7 @@ export const createSessionLeadRuntime = ({
     cancel(sessionId);
     const generation = generations.get(sessionId) ?? 0;
     const metadata = await readSessionMetadata(sessionId, { directory }).catch(() => undefined);
-    if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata)) return;
+    if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata) || isBotWorkMetadata(metadata)) return;
     const lead = readLead(metadata);
     if (!lead) return;
     const lifetime = await readCacheLifetime(sessionId, directory).catch(() => null) ?? DEFAULT_CACHE_LIFETIME_MS;

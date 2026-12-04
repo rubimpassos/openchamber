@@ -76,6 +76,7 @@ export interface KnowledgeEntries {
   'openchamber.pull-stacks'?: string;
   'openchamber.lead'?: string;
   'openchamber.lead-brief'?: string;
+  'openchamber.bot-purpose'?: string;
 }
 
 export interface KnowledgeSummary {
@@ -127,6 +128,11 @@ export interface SessionKnowledgeDependencies {
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
+  readBotPurpose?: (sessionId: string) => Promise<{
+    readonly role: 'main' | 'work' | 'auxiliary';
+    readonly name: string;
+    readonly mission: string;
+  } | null>;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
   persistSessionMetadata?: ((sessionId: string, directory: string, patch: {
     openchamber: { project_context_pins: SessionPins };

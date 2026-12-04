@@ -189,13 +189,16 @@ describe('createOpenCodeWatcherRuntime', () => {
     });
   });
 
-  it('hands an event of an isolated space on with the space\'s id, and the host\'s without one', async () => {
+  it.each([null, 'agent'])('preserves Space routing and upstream origin %s through translation', async (upstreamOrigin) => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const received = [];
+    const upstreamReceived = Promise.withResolvers();
+    const spaceReceived = Promise.withResolvers();
 
     const globalEventHub = createGlobalMessageStreamHub({
       buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
       getOpenCodeAuthHeaders: () => ({}),
+      upstreamOrigin,
       upstreamReconnectDelayMs: 0,
       fetchImpl: async (_url, options) => createSseResponse({
         signal: options.signal,
@@ -212,24 +215,30 @@ describe('createOpenCodeWatcherRuntime', () => {
       getOpenCodeAuthHeaders: () => ({}),
       globalEventHub,
       onPayload(payload, context) {
-        received.push({ sessionID: payload.properties?.sessionID, spaceId: context.spaceId });
+        const sessionID = payload.properties?.sessionID;
+        received.push({ sessionID, spaceId: context.spaceId, origin: context.origin });
+        if (sessionID === 'ses_host') upstreamReceived.resolve();
+        if (sessionID === 'ses_space') spaceReceived.resolve();
       },
     });
 
-    await watcher.start();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    globalEventHub.injectEvent({
-      payload: { id: 'evt-2', type: 'session.renamed', location: { directory: '/spaces/abc/project' }, data: { sessionID: 'ses_space', title: 'Space' } },
-      directory: '/spaces/abc/project',
-      spaceId: 'abc',
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    watcher.stop();
-    globalEventHub.stop();
+    try {
+      await watcher.start();
+      await upstreamReceived.promise;
+      globalEventHub.injectEvent({
+        payload: { id: 'evt-2', type: 'session.renamed', location: { directory: '/spaces/abc/project' }, data: { sessionID: 'ses_space', title: 'Space' } },
+        directory: '/spaces/abc/project',
+        spaceId: 'abc',
+      });
+      await spaceReceived.promise;
+    } finally {
+      watcher.stop();
+      globalEventHub.stop();
+    }
 
     expect(received).toEqual([
-      { sessionID: 'ses_host', spaceId: null },
-      { sessionID: 'ses_space', spaceId: 'abc' },
+      { sessionID: 'ses_host', spaceId: null, origin: upstreamOrigin },
+      { sessionID: 'ses_space', spaceId: 'abc', origin: 'space' },
     ]);
   });
 

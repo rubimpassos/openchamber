@@ -19,7 +19,7 @@ import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata,
 import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
-import { BOT_LEAD_GUIDANCE, BOT_MAIN_GUIDANCE, isBotConversationMetadata, isBotMainMetadata } from '../session-lead/bot-guidance.js';
+import { BOT_LEAD_GUIDANCE, BOT_MAIN_GUIDANCE, BOT_WORK_GUIDANCE, isBotConversationMetadata, isBotMainMetadata, isBotWorkMetadata } from '../session-lead/bot-guidance.js';
 
 const PINS_METADATA_KEY = 'project_context_pins';
 
@@ -33,6 +33,7 @@ export const KNOWLEDGE_ENTRY_KEYS = {
   extensions: 'openchamber.extensions',
   lead: 'openchamber.lead',
   leadBrief: 'openchamber.lead-brief',
+  botPurpose: 'openchamber.bot-purpose',
 } as const;
 
 const KNOWLEDGE_MAX_LENGTH = 8000;
@@ -41,6 +42,10 @@ const truncate = (value: string) => (
   value.length <= KNOWLEDGE_MAX_LENGTH
     ? value
     : `${value.slice(0, KNOWLEDGE_MAX_LENGTH - 1)}…\n\n(truncated)`
+);
+
+export const describeBotPurpose = ({ name, mission }: { readonly name: string; readonly mission: string }) => truncate(
+  `Bot name: ${name}\nConfigured mission:\n${mission}\n\nThe mission does not grant access or approve an external action.`,
 );
 
 const describeCheckout = ({ directory, branch, placeholder = false }: Checkout) => {
@@ -290,6 +295,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isWorkflowAvailable = async () => false,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
+    readBotPurpose,
     readSessionMetadata = null,
     persistSessionMetadata = null,
     collectFollowedPullStacks = async () => [],
@@ -444,11 +450,18 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         extensions: await readExtensionInstructions(directory).catch(() => null) ?? undefined,
         lead: await readLeadContext(sessionId, session),
       }, options);
-      const botGuidance = isBotMainMetadata(session?.metadata) ? BOT_MAIN_GUIDANCE
-        : isBotConversationMetadata(session?.metadata) ? BOT_LEAD_GUIDANCE : null;
+      const purpose = readBotPurpose ? await readBotPurpose(sessionId) : null;
+      const botGuidance = purpose
+        ? purpose.role === 'main' ? BOT_MAIN_GUIDANCE : purpose.role === 'work' ? BOT_WORK_GUIDANCE : null
+        : isBotMainMetadata(session?.metadata) ? BOT_MAIN_GUIDANCE
+          : isBotConversationMetadata(session?.metadata) ? BOT_LEAD_GUIDANCE
+            : isBotWorkMetadata(session?.metadata) ? BOT_WORK_GUIDANCE : null;
       if (botGuidance) {
         entries[KNOWLEDGE_ENTRY_KEYS.lead] = botGuidance;
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = buildGuidance({ ...collected, linking: false, naming: false, secrets: false, workflows: false });
+      }
+      if (readBotPurpose) {
+        entries[KNOWLEDGE_ENTRY_KEYS.botPurpose] = purpose ? describeBotPurpose(purpose) : '';
       }
       try {
         entries[KNOWLEDGE_ENTRY_KEYS.pullStacks] = buildPullStackText(await collectFollowedPullStacks(directory, session));

@@ -39,6 +39,93 @@ control service as `dispatchResults`, stopped by
 dispatch whose prompt landed (`promptDispatched: true`); the calling session
 comes from the agent tool (`contextSessionId`).
 
+The optional `beforeWake(parentSessionId)` owner hook runs immediately before a
+resuming synthetic delivery. Production uses it to recheck privately recorded Bot
+work scope and current grants. Refusal leaves the existing entry and stable
+message ID pending under the normal delivery retry policy; it sends no synthetic
+message. Ordinary and legacy targets retain their existing path. Archived
+parents still receive non-resuming messages without this inference admission.
+
+### Placement-aware owner integration
+
+The optional constructor `resolveSessionBackend(sessionId)` resolves from trusted
+owner state on each source read and, unless a separate receiver is selected,
+each receiver delivery, independently.
+`undefined` selects the existing local transport. A known unavailable placement
+must reject, including when its record or runtime is missing; it must never return
+`undefined`. Resolution errors retain the entry for normal retry even when they
+carry status 404 or 409. No placement enters registration, persistence or model
+controls, so restart resolves the saved session IDs against current owner state.
+
+`DispatchSessionBackend` exposes a stable `id` for trusted event provenance and
+these native operations:
+
+- `fetchActiveSessionStatuses()` returns the unwrapped active-session map.
+- `readSession(sessionId)` returns an unwrapped session record.
+- `readMessages(sessionId, { limit: 50, order: 'desc' })` returns the unwrapped
+  newest-first page, `{ data: records, cursor? }`.
+- `isSessionArchived(sessionId)` returns the receiver's archive state.
+- `sendSynthetic(sessionId, message)` admits the existing synthetic message,
+including its persisted `id`, `delivery: 'steer'` and `resume`.
+
+`resolveResultReceiver(parentSessionId)` optionally selects a
+`DispatchResultReceiver`, containing only `isSessionArchived` and `sendSynthetic`.
+It runs only for delivery. Returning `undefined` preserves the existing backend
+resolution and local transport decision. A known unavailable or rejected receiver
+must throw; resolution and archive failures retain the entry and saved message ID,
+including errors with status 404 or 409. Native synthetic acknowledgement and
+receiver-gone handling remain unchanged.
+
+### Why a result receiver has no source authority
+
+A main can receive a placed work answer without authorizing reads of its own
+messages or active status. The receiver resolver supplies no backend ID and never
+participates in source reads or event provenance. Those remain exclusively with
+the independently captured `resolveSessionBackend` and trusted subscription owner.
+Split composition binds current mains through exact `mainFor` and `receiverFor`
+lookups; it does not manufacture main source methods or use a host fallback.
+
+The front door mounts a separate Bot-only instance through
+[`bots/split-results.ts`](../bots/host-composition.md). Its storage is
+`<dataDir>/bots/split-results/dispatch-results.json`, with the same serializer and
+no import of ordinary historical entries. That adapter rechecks captured work
+source admission before each operation and resolves mapped agent main receivers
+separately from recorded Space work-root receivers. A private auxiliary binding
+supplies ownWork lineage after independently checked native addresses; child
+metadata supplies no authority. Waking work delivery refreshes the current
+private work profile and rechecks association and archive state before sending.
+Admission failures retain pending delivery even if their original status is 409;
+only native same-ID synthetic admission acknowledges replay. Main permission
+admission remains in `beforeWake`. The adapter uses `load` and
+`reconcile` through the host lifecycle, and existing trusted subscriptions feed
+`processPayload`; it does not call `start` or create another subscription.
+Ordinary local and agent collectors retain their existing behavior.
+Acknowledged non-Space Bot work uses the independently admitted
+[agent result source](../bots/split-agent-result-source.md). Its native read
+failures remain unavailable with status 503, including native 404/409 responses,
+so an uncertain agent read cannot settle a pending result as deleted.
+
+Reads are parsed by this owner. Adapters reject native operation failures with
+numeric `status` where applicable: source session/message 404 means deleted,
+synthetic 404 means receiver gone, and synthetic 409 acknowledges the stable ID.
+Other failures retry. Placed archive read failures also retry, preserving the
+pending result; the ordinary local archive lookup retains its existing wake-on-
+failure behavior. `beforeWake` runs after archive lookup and before sending.
+Its rejection always retries and cannot be mistaken for native 404/409.
+
+The subscription owner forwards placed events through
+`processPayload(payload, backendId)`. The second argument is trusted provenance,
+never a field taken from the event payload. The resolved session backend's `id`
+must match before an event can arm, cancel or delete pending work. An omitted
+ID denotes the ordinary local subscription. Without a resolver, ordinary events
+retain synchronous behavior. With a resolver, callers may await event processing;
+unavailable placements leave entries untouched. Space subscriptions are wired by
+the integrating owner; this module creates no second queue or subscription fleet.
+Provenance resolutions run in event order per session, so a delayed busy event
+cannot cancel the timer a later idle event armed.
+When an owned Space stream reconnects, the host calls `reconcile()` to recover
+ended sessions whose idle event was missed; the same backend checks still run.
+
 ## Invariants
 
 - Raw JSON from the results file, from OpenCode and from hub events is parsed
@@ -83,6 +170,20 @@ entries, oldest dropped with a warning.
 
 Timers, retry counts and the in-flight guard are memory only: after a restart
 `start()` re-arms every watched session from a fresh tick.
+
+### Why shutdown joins delivery before closing transports
+
+`stop()` synchronously closes event and timer admission, unsubscribes the owned
+hub listeners and clears scheduled ticks. Its shared promise joins ticks already
+running and admitted event resolutions, then waits for their serialized durable
+writes. Queued provenance resolutions check the stopped state before starting
+another lookup; a lookup already running cannot re-arm delivery when it returns.
+Already admitted ticks finish with their existing request deadlines and delivery
+limits. No shutdown retry loop or separate request deadline is added.
+
+The server awaits this owner before closing Spaces or the agent transport.
+`flush()` remains a barrier for the currently queued writes only, so diagnostic
+and test callers can use it while delivery is still running.
 
 ## When the turn is over
 

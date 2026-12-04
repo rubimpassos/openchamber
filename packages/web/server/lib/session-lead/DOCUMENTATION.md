@@ -30,6 +30,14 @@ entries (`../session-knowledge/`), the control service routes the actions
   service uses `assertBotLeadControl` before actions from this lead; brief/digest
   and explicit reads remain available. Ordinary chat cannot answer a coordinator
   question or Resume the item.
+- Server-owned Bot work roots also receive the ordinary lead mark, without a
+  native parent or operator-child link. `BOT_WORK_GUIDANCE` keeps decisions in
+  their actual chat and sends optional auxiliary work through existing
+  `session.create`/`ownWork` delivery. The private Bot scope owner admits those
+  actions; the display marker alone cannot do so. Main guidance supports these
+  independent roots alongside the unchanged legacy item controls. The
+  edit policy and placement refusals belong to
+  `../bots/conversation-contract.md`, *Talkable work roots*.
 - A lead has no parent. OpenCode copies a parent's metadata into every child
   it creates (a subagent, for one), the lead mark and digest included, so the
   runtime's `session.created` handler clears what a new child copied from its
@@ -84,9 +92,11 @@ entries (`../session-knowledge/`), the control service routes the actions
   cancels the timer; a session the user keeps warm, one that is running again
   and one that is no lead any more are left alone. Overflow compaction during
   a turn stays with the model.
-- Bot conversations skip automatic sleep compaction when arming and before
-  dispatch. Their coordinator owns every inference admission, including budget
-  and Stop; cache expiry cannot authorize a new turn.
+- Bot main chats, legacy conversations and native work roots skip automatic sleep
+  compaction when arming and before dispatch. The optional `beforeCompaction`
+  owner hook also runs at the actual request; production checks private Bot work
+  scope there, so removing display metadata cannot bypass current grants. Legacy
+  item budgets and Stop remain with the coordinator.
 - The compaction hook in our OpenCode plugin asks
   `POST /api/openchamber/agent-tool/lead-compaction` on every compaction. Only a
   compaction this runtime started within the last 2 minutes, for a lead that

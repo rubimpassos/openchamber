@@ -25,7 +25,7 @@ interface WorkflowApprovalSettings {
   agentWorkflowAutoApproveLeads?: unknown;
 }
 
-interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm'> {
+interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'isSessionWarm' | 'beforeCompaction'> {
   dataDir: string;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: LeadActionDependencies['updateMetadata'];
@@ -38,6 +38,7 @@ interface SessionLeadServerOptions extends Pick<SessionLeadRuntimeOptions, 'buil
 }
 
 export const createSessionLeadServer = ({
+  beforeCompaction,
   dataDir,
   readSessionMetadata,
   updateMetadata,
@@ -57,6 +58,7 @@ export const createSessionLeadServer = ({
   const openCode = (directory: string) => createOpenCodeClient({ baseUrl: String(buildOpenCodeUrl('/', '')).replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory });
 
   const runtime = createSessionLeadRuntime({
+    beforeCompaction,
     briefs,
     readSessionMetadata,
     buildOpenCodeUrl,

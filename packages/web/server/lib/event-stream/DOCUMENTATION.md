@@ -17,6 +17,9 @@ envelope: nested locations, worktrees and session dictionaries cannot claim a
 Space directory or an already owner-indexed Space session. The index's claim
 lookup is constant-time; this validation does not scan all Space sessions per
 delta. Agent session lists pass the same boundary before the existing merge.
+The server watcher passes the hub's origin and Space ID alongside translated
+events so split Bot result collection can distinguish its agent and Space
+sources without inspecting payload labels.
 
 Front-door SSE keeps the native event's `type` at the top level, as the pinned
 SDK yields its data unchanged. A bounded queue waits for response drain; one

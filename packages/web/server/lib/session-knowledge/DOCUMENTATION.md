@@ -84,6 +84,7 @@ other sources still sync.
 | `openchamber.extensions` | what active extensions add: their UI block components and their instructions (`../guests/agent-context.js`) |
 | `openchamber.lead` | for a lead only: how a lead works (`../session-lead/`) |
 | `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
+| `openchamber.bot-purpose` | the current name and mission for a Bot session, resolved from its private owner record |
 
 `sync` writes all of them right before a message goes out: the UI awaits it
 before the prompt request, the queue, scheduled tasks and dispatched sessions

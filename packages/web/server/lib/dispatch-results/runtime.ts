@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
+import type { SessionSyntheticOutput } from '@opencode/client';
+import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 
@@ -65,6 +67,7 @@ const sessionRecordSchema = z.object({
 });
 const ownerLinkSchema = z.object({ openchamber: z.object({ kind: z.literal('operator-child'), parentID: z.string().min(1) }) });
 const messagePageSchema = z.object({ data: z.array(z.unknown()) });
+const activeStatuses = z.record(z.string(), z.unknown());
 
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -105,7 +108,28 @@ export interface DispatchRegistration {
   afterIdleId?: string | null;
 }
 
+export interface DispatchSyntheticMessage extends DispatchResultMessage {
+  readonly id: string;
+  readonly delivery: 'steer';
+  readonly resume: boolean;
+}
+
+export interface DispatchSessionBackend {
+  readonly id: string;
+  readonly fetchActiveSessionStatuses: () => Promise<z.output<typeof activeStatuses>>;
+  readonly readSession: (sessionId: string) => Promise<z.output<typeof sessionRecordSchema>>;
+  readonly readMessages: (sessionId: string, query: { readonly limit: number; readonly order: 'desc' }) => Promise<z.output<typeof messagePageSchema>>;
+  readonly isSessionArchived: (sessionId: string) => boolean | Promise<boolean>;
+  readonly sendSynthetic: (sessionId: string, message: DispatchSyntheticMessage) =>
+    Promise<SessionSyntheticOutput | { readonly sessionId: string; readonly messageId: string } | void>;
+}
+
+export type DispatchResultReceiver = Pick<DispatchSessionBackend, 'isSessionArchived' | 'sendSynthetic'>;
+
 export interface DispatchResultsOptions {
+  readonly beforeWake?: (sessionId: string) => Promise<void>;
+  readonly resolveSessionBackend?: (sessionId: string) => Promise<DispatchSessionBackend | undefined>;
+  readonly resolveResultReceiver?: (sessionId: string) => Promise<DispatchResultReceiver | undefined>;
   globalEventHub: {
     subscribeEvent: (listener: (event: DispatchEventSource) => void) => () => void;
     subscribeStatus: (listener: (status: { type: string }) => void) => () => void;
@@ -257,6 +281,9 @@ const combinedOutcome = (turns: FollowedTurn[], sessionId: string): DispatchOutc
 };
 
 export function createDispatchResultsRuntime({
+  beforeWake,
+  resolveSessionBackend,
+  resolveResultReceiver,
   globalEventHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -274,11 +301,15 @@ export function createDispatchResultsRuntime({
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
   let stopped = false;
+  let stopPromise: Promise<void> | null = null;
+  let unsubscribe: (() => void) | null = null;
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const failures = new Map<string, number>();
   const settleChecks = new Map<string, number>();
   const ticking = new Set<string>();
+  const activeTicks = new Set<Promise<void>>();
+  const eventResolutions = new Map<string, Promise<void>>();
 
   const readFile = async () => {
     let raw;
@@ -356,17 +387,24 @@ export function createDispatchResultsRuntime({
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
 
   const readWatchedSession = async (sessionId: string): Promise<WatchedSession | null> => {
-    const statuses = await activityProbe.fetchActiveSessionStatuses();
+    const backend = await resolveSessionBackend?.(sessionId);
+    const statuses = backend
+      ? parsedData(activeStatuses.safeParse(await backend.fetchActiveSessionStatuses()))
+      : await activityProbe.fetchActiveSessionStatuses();
     if (!statuses) return null;
     const encoded = encodeURIComponent(sessionId);
     try {
-      const session = await openCodeRequest(`/api/session/${encoded}`, sessionRecordSchema);
+      const session = backend
+        ? parsedData(sessionRecordSchema.safeParse(await backend.readSession(sessionId)))
+        : await openCodeRequest(`/api/session/${encoded}`, sessionRecordSchema);
       if (!session) return null;
       const ownerId = session.time?.archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null;
       if (statuses[sessionId]) return { kind: 'running', ownerId };
-      const page = await openCodeRequest(`/api/session/${encoded}/message`, messagePageSchema, {
-        query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
-      });
+      const page = backend
+        ? parsedData(messagePageSchema.safeParse(await backend.readMessages(sessionId, { limit: MESSAGE_PAGE_LIMIT, order: 'desc' })))
+        : await openCodeRequest(`/api/session/${encoded}/message`, messagePageSchema, {
+          query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
+        });
       if (!page) return null;
       return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId };
     } catch (error) {
@@ -376,13 +414,20 @@ export function createDispatchResultsRuntime({
   };
 
   const deliver = async (entry: DispatchEntry, message: DispatchResultMessage) => {
-    const archived = await Promise.resolve(isSessionArchived(entry.parentSessionId)).catch(() => false);
+    const receiver = await resolveResultReceiver?.(entry.parentSessionId)
+      ?? await resolveSessionBackend?.(entry.parentSessionId);
+    const archived = receiver
+      ? await receiver.isSessionArchived(entry.parentSessionId)
+      : await Promise.resolve(isSessionArchived(entry.parentSessionId)).catch(() => false);
     const resume = archived !== true;
+    if (!entry.messageId) throw new TypeError('dispatch delivery requires a persisted message id');
+    const body: DispatchSyntheticMessage = { id: entry.messageId, ...message, delivery: 'steer', resume };
+    if (resume) await beforeWake?.(entry.parentSessionId);
     try {
-      await openCodeRequest(`/api/session/${encodeURIComponent(entry.parentSessionId)}/synthetic`, z.unknown().transform(() => undefined), {
-        method: 'POST',
-        body: { id: entry.messageId, ...message, delivery: 'steer', resume },
-      });
+      if (receiver) await receiver.sendSynthetic(entry.parentSessionId, body);
+      else await openCodeRequest(`/api/session/${encodeURIComponent(entry.parentSessionId)}/synthetic`, z.unknown().transform(() => undefined), {
+          method: 'POST', body,
+        });
       return 'delivered';
     } catch (error) {
       if (hasStatus(error) && error.status === 409) return 'delivered';
@@ -409,9 +454,12 @@ export function createDispatchResultsRuntime({
     clearTimer(sessionId);
     const timer = setTimeout(() => {
       timers.delete(sessionId);
-      tick(sessionId).catch((cause: unknown) => {
+      const delivery = tick(sessionId).catch((cause: unknown) => {
         console.warn('[dispatch-results] tick failed:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
+      }).finally(() => {
+        activeTicks.delete(delivery);
       });
+      activeTicks.add(delivery);
     }, Math.max(0, delayMs));
     timer.unref?.();
     timers.set(sessionId, timer);
@@ -604,7 +652,7 @@ export function createDispatchResultsRuntime({
     return { id: entry.id };
   };
 
-  const processPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
+  const processLocalPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
     if (stopped) return;
 
     const deleted = parsedData(deletedEventSchema.safeParse(payload));
@@ -634,6 +682,25 @@ export function createDispatchResultsRuntime({
     }
   };
 
+  const processPayload = (payload: TranslatedEvent | z.output<typeof dispatchEventSchema>, backendId?: string): void | Promise<void> => {
+    if (stopped || !isDispatchEvent(payload)) return;
+    if (!resolveSessionBackend) {
+      if (backendId === undefined) processLocalPayload(payload);
+      return;
+    }
+    if (!Array.from(entries.values()).some((entry) => entry.sessionId === payload.properties.sessionID || entry.parentSessionId === payload.properties.sessionID)) return;
+    const sessionId = payload.properties.sessionID;
+    const processing = (eventResolutions.get(sessionId) ?? Promise.resolve()).then(async () => {
+      if (stopped) return;
+      const backend = await resolveSessionBackend(sessionId);
+      if (backend?.id === backendId) processLocalPayload(payload);
+    }).catch(() => undefined).finally(() => {
+      if (eventResolutions.get(sessionId) === processing) eventResolutions.delete(sessionId);
+    });
+    eventResolutions.set(sessionId, processing);
+    return processing;
+  };
+
   const processEvent = (event: DispatchEventSource) => {
     for (const payload of event?.translated?.() ?? []) {
       if (isDispatchEvent(payload)) processPayload(payload);
@@ -641,6 +708,8 @@ export function createDispatchResultsRuntime({
   };
 
   const start = () => {
+    if (stopped) return () => {};
+    if (unsubscribe) return unsubscribe;
     const unsubscribeEvent = globalEventHub.subscribeEvent(processEvent);
     const unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
       if (status?.type === 'connect') reconcileAll();
@@ -653,22 +722,29 @@ export function createDispatchResultsRuntime({
       .catch((cause: unknown) => {
         console.warn('[dispatch-results] failed to load pending results:', (hasMessage(cause) ? cause.message : undefined) ?? cause);
       });
-    return () => {
+    unsubscribe = () => {
       unsubscribeEvent();
       unsubscribeStatus();
+      unsubscribe = null;
     };
+    return unsubscribe;
   };
 
   const stop = () => {
+    if (stopPromise) return stopPromise;
     stopped = true;
+    unsubscribe?.();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    stopPromise = Promise.all([...activeTicks, ...eventResolutions.values()]).then(() => writePromise);
+    return stopPromise;
   };
 
   return {
     load,
     register,
     processPayload,
+    reconcile: reconcileAll,
     start,
     stop,
     pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),

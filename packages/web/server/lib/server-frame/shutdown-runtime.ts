@@ -190,6 +190,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
         }
       },
       () => getNotificationCenter()?.stop(),
+      () => dispatchResultsRuntime?.stop?.(),
       // The isolated-spaces host, when the switch is on: its connections into spaces end here.
       () => getSpacesHost()?.close(),
       closeAgentTransport,
@@ -210,7 +211,6 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => prWatchRuntime?.stop?.(),
       () => mergeFollowRuntime?.stop?.(),
       () => messageQueueRuntime?.stop?.(),
-      () => dispatchResultsRuntime?.stop?.(),
       () => suggestedTasksRuntime?.stop?.(),
       () => workflowRuntime?.shutdown(),
       () => messageSearchRuntime?.stop?.(),

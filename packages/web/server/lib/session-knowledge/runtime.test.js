@@ -42,7 +42,7 @@ const createRuntime = (overrides = {}) => {
   for (const key of [
     'readSessionMetadata', 'persistSessionMetadata', 'isAgentMemoryEnabled', 'isMemoryToolAvailable', 'isSessionLinkingAvailable',
     'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable',
-    'collectFollowedPullStacks', 'isReadAloudEnabled', 'readExtensionInstructions',
+    'collectFollowedPullStacks', 'isReadAloudEnabled', 'readExtensionInstructions', 'readBotPurpose',
   ]) {
     if (key in overrides) dependencies[key] = overrides[key];
   }
@@ -72,6 +72,30 @@ test('lens sync retains pinned context and memory index while omitting only the 
   writes.length = 0;
   expect(await runtime.sync('ses_normal', DIRECTORY)).toBe(true);
   expect(writes.find(([key]) => key === MEMORY)[1]).toContain('Save to it');
+});
+
+test('syncs the current purpose only for sessions recorded by the Bot owner', async () => {
+  const instructionEntries = createEntriesStub();
+  let mission = 'Inspect catalog labels.';
+  let marked = true;
+  const runtime = createRuntime({
+    instructionEntries,
+    readSessionMetadata: async () => marked ? ({
+      openchamber: { automation: { source: 'bot', role: 'main', botId: 'catalog' } },
+    }) : {},
+    readBotPurpose: async (id) => id === 'ses_owned' ? { role: 'main', name: 'Catalog', mission } : null,
+  });
+
+  expect(await runtime.sync('ses_owned', DIRECTORY)).toBe(true);
+  expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.botPurpose)).toContain(mission);
+  mission = 'Inspect receipt wording.';
+  marked = false;
+  expect(await runtime.sync('ses_owned', DIRECTORY)).toBe(true);
+  expect(instructionEntries.held.get(KNOWLEDGE_ENTRY_KEYS.botPurpose)).toContain(mission);
+  expect(instructionEntries.held.has(KNOWLEDGE_ENTRY_KEYS.lead)).toBe(true);
+  marked = true;
+  expect(await runtime.sync('ses_unbound', DIRECTORY)).toBe(true);
+  expect(instructionEntries.held.has(KNOWLEDGE_ENTRY_KEYS.botPurpose)).toBe(false);
 });
 
 test('omitting memory save guidance preserves empty and failed memory semantics', () => {

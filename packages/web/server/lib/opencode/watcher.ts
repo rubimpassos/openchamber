@@ -1,6 +1,6 @@
 import { createUpstreamSseReader } from '../event-stream/upstream-reader.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
-import type { JsonObject, JsonValue, TimeoutMs } from '../event-stream/contracts.js';
+import type { EventRouting, JsonObject, JsonValue, TimeoutMs } from '../event-stream/contracts.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { UpstreamFetch } from '../event-stream/upstream-reader.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
@@ -9,7 +9,7 @@ export interface OpenCodeWatcherDependencies {
   waitForOpenCodePort: () => Promise<number | null | void>;
   buildOpenCodeUrl: (route: string, prefix: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  onPayload: (payload: TranslatedEvent, options: { spaceId: string | null }) => void;
+  onPayload: (payload: TranslatedEvent, options: Required<Pick<EventRouting, 'origin' | 'spaceId'>>) => void;
   onConnect?: (() => void | Promise<void>) | null;
   onDisconnect?: (() => void) | null;
   onWirePayload?: ((payload: JsonValue, options: { spaceId: string | null }) => void) | null;
@@ -42,9 +42,9 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
   let unsubscribeEvent: (() => void) | null = null;
   let unsubscribeStatus: (() => void) | null = null;
 
-  const emitTranslated = (payload: JsonValue, spaceId: string | null = null) => {
+  const emitTranslated = (payload: JsonValue, { spaceId = null, origin = null }: Pick<EventRouting, 'origin' | 'spaceId'> = {}) => {
     onWirePayload?.(payload, { spaceId });
-    for (const translated of translateWireEvent(payload)) onPayload(translated, { spaceId });
+    for (const translated of translateWireEvent(payload)) onPayload(translated, { origin, spaceId });
   };
 
   const notifyConnected = () => {
@@ -82,7 +82,7 @@ export const createOpenCodeWatcherRuntime = (deps: OpenCodeWatcherDependencies) 
         if (!payload) {
           return;
         }
-        emitTranslated(payload, event.spaceId ?? null);
+        emitTranslated(payload, event);
       }, { spaces: true });
       unsubscribeStatus = globalEventHub.subscribeStatus((status) => {
         if (signal.aborted) {

@@ -10,7 +10,7 @@ interface ToolSettings {
 }
 
 type ManagedKnowledgeDependencies = Pick<SessionKnowledgeDependencies,
-  'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'readExtensionInstructions' | 'readLeadBrief'
+  'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'readExtensionInstructions' | 'readLeadBrief' | 'readBotPurpose'
   | 'collectFollowedPullStacks' | 'isReadAloudEnabled'
   | 'readCheckoutBranch' | 'readPlaceholderBranch' | 'readSessionMetadata' | 'persistSessionMetadata'> & {
   isToolHost: () => boolean;

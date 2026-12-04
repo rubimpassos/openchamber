@@ -17,7 +17,7 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 - Front-door route registration receives only its local settings, event and owner dependencies. Agent and single-account route registration receives the local executors. The runtime chooses the registrar before evaluating either dependency object.
 - `local-runtime.ts` checks a local owner's availability when it is consumed. Composition keeps late-bound owners behind getters so the check cannot capture their initial null value.
 - Notification-center wiring coexists with local-client push authorization. A configured password hash protects network binds and front-door startup; an explicit CLI password clears an inherited hash.
-- Shutdown drains bot schedules, fix loops, bots, notification state and Spaces before closing the agent transport. A bot cleanup failure remains a failure after the remaining teardown completes. Chat-directory cleanup stops before the OpenCode watcher and process.
+- Shutdown drains bot schedules, fix loops, bots, notification state and dispatch results before closing Spaces and the agent transport. Dispatch results stop event/timer admission and join admitted deliveries and their durable receipts while those transports remain available. A bot cleanup failure remains a failure after the remaining teardown completes. Chat-directory cleanup stops before the OpenCode watcher and process.
 
 ## Decisions
 

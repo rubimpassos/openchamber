@@ -53,17 +53,32 @@ describe('graceful shutdown runtime', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps agent execution available until Bot and Space owners finish draining', async () => {
+  it('keeps Spaces and agent execution available until admitted result delivery drains', async () => {
     const order = []; let connected = true;
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
     const runtime = createRuntime({ close: (done) => done() }, {
       scheduledTasksRuntime: { stop: async () => { order.push('admission'); } },
       getBotsHost: () => ({ stop: async () => { expect(connected).toBe(true); order.push('bots'); } }),
       getNotificationCenter: () => ({ stop: async () => { expect(connected).toBe(true); order.push('center'); } }),
+      dispatchResultsRuntime: { stop: async () => {
+        entered.resolve();
+        expect(connected).toBe(true);
+        order.push('results');
+        await release.promise;
+      } },
       getSpacesHost: () => ({ close: async () => { expect(connected).toBe(true); order.push('spaces'); } }),
       closeAgentTransport: () => { connected = false; order.push('transport'); },
     });
-    await runtime.gracefulShutdown({ exitProcess: false });
-    expect(order).toEqual(['admission', 'bots', 'center', 'spaces', 'transport']);
+    const shutdown = runtime.gracefulShutdown({ exitProcess: false });
+    await entered.promise;
+    try {
+      expect(order).toEqual(['admission', 'bots', 'center', 'results']);
+    } finally {
+      release.resolve();
+      await shutdown;
+    }
+    expect(order).toEqual(['admission', 'bots', 'center', 'results', 'spaces', 'transport']);
   });
 
   it.each([false, true])('reports failed Bot cleanup after finishing teardown with exitProcess=%s', async (exitProcess) => {
