@@ -549,11 +549,23 @@ lens session rules; it must grant both the original action and its alias.
   The input is OpenCode's normalized effective ID. For manual MCP names,
   normalize each server and tool name with `/[^A-Za-z0-9_-]/g` to `_`, join them
   with `_`, then pass that ID to the helper.
-- Each agent gets a final
-  `{ action: 'openchamber_mcp_*', resource: '*', effect: 'deny' }` rule before
-  the plugin registers any alias. OpenCode merges session rules after agent
-  rules, so an explicit lens alias rule can override this default. Ordinary
-  sessions keep their original MCP tools and Code Mode configuration.
+- The plugin appends `{ action: 'openchamber_mcp_*', resource: '*', effect: 'deny' }`
+  to agents before registering aliases. On `agent.updated` it checks the
+  location's agent catalog. A missing or overridden deny moves the transform
+  to the end of the replay order. Rules for other actions and later denies
+  that already cover the entire alias prefix leave it in place.
+  A failed catalog read leaves the tools registered and the next update can
+  reconcile the rules. OpenCode merges session rules after agent rules, so a lens
+  can override the default. Ordinary sessions keep their original MCP tools and
+  Code Mode configuration.
+- The `context`, `generate` and `compaction` session hooks share a visibility
+  check over the request's surviving alias definitions. Only a snapshot that
+  still contains aliases reads `ctx.session.get({ sessionID })`. The last
+  session rule matching the alias action and MCP resource `*` must be `allow`
+  or `ask` for the alias to stay. A failed session read removes all aliases from
+  that request. Matching follows OpenCode's whole-string `*` and `?` wildcards
+  and case-insensitive Windows behavior. Every unrelated
+  definition stays intact, and the original executors remain unwrapped.
 - An alias has no namespace or pinning and always uses `codemode: false`,
   including when `agentToolsCodeMode` is on. Its permission action is its alias
   name. The original input, output, description and executor are preserved;
@@ -581,6 +593,21 @@ Session rules can override the appended agent deny for one lens. An
 administrator policy deny would also block that explicitly authorized lens.
 The original MCP permission assertion keeps administrator restrictions in force.
 
+#### Why registry maintenance and request hooks are both needed
+
+OpenCode replays agent transforms in registration order. A later plugin can
+add an agent or override its permissions after the first deny transform.
+Moving the default to the tail on `agent.updated` repairs the final catalog
+without depending on plugin order. A global config rule or `agent.reload()`
+cannot cover transforms registered after setup.
+
+Requests snapshot tools before resolving their model, and registry notifications
+can still be catching up at that point. Each of `context`, `generate` and
+`compaction` has its own request hook, so all three remove ungated aliases
+from those snapshots. OpenCode uses the remaining definitions for model dispatch
+and execution. The agent default and request check both preserve the later
+native session rules; neither introduces an administrator policy.
+
 #### Why lenses use direct aliases and not an execute grant
 
 OpenCode's default MCP Code Mode requires the `execute` tool, whose ambient
@@ -588,16 +615,11 @@ OpenCode's default MCP Code Mode requires the `execute` tool, whose ambient
 operation while `execute` remains denied; changing the original registration
 would also change ordinary sessions' MCP behavior.
 
-The v2.0.32 source confirms the mechanism in
-[`promise/agent.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/plugin/src/promise/agent.ts),
-[`promise/tool.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/plugin/src/promise/tool.ts)
-and [`promise/adapter.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/plugin/src/promise/adapter.ts#L477-L515).
-[`core/tool.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/core/src/tool.ts#L225-L295)
-filters by `options.permission` before separating direct and Code Mode tools.
-[`session/context.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/core/src/session/context.ts#L127-L134)
-and [`permission.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/core/src/permission.ts#L158-L188)
-merge agent rules before session rules. The original assertion is inside
-[`tool/mcp.ts`](https://github.com/anomalyco/opencode/blob/v2.0.32/packages/core/src/tool/mcp.ts#L58-L83).
+In OpenCode 2.4.0, [`state.ts`](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/core/src/state.ts)
+owns transform replay. [`session/context.ts`](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/core/src/session/context.ts)
+merges agent and session rules before [`tool.ts`](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/core/src/tool.ts)
+filters the snapshot by `options.permission`. The original permission assertion
+stays inside the [MCP executor](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/core/src/tool/mcp.ts).
 
 ### MCP catalog reports
 

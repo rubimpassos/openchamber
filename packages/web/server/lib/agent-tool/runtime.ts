@@ -56,7 +56,7 @@ import { secretRunCommand, secretRunCommandLine } from '../openchamber-control/s
 import { RENDER_PAGE_UI_DESCRIPTION } from './render-tool.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { createCallbackAddress } from './callback-address.js';
-import { mcpToolAliasName } from './mcp-alias.js';
+import { MCP_ALIAS_SETUP, mcpToolAliasName } from './mcp-alias.js';
 import { BOT_TOOL_ACTIONS, BOT_TOOL_PARAMETERS, BOT_RENDER_PARAMETERS } from '../bots/tool.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
@@ -869,16 +869,15 @@ export default {
   id: ${JSON.stringify(PLUGIN_ID)},
   setup: async (ctx) => {
     exemptCallbackFromProxy()
-    // Session rules follow agent rules, so a lens can explicitly allow an alias.
-    // Install the deny before publishing aliases; ordinary sessions keep their MCP tools.
-    await ctx.agent.transform((agents) => {
+    const controller = new AbortController()
+    ${includeBot ? `await ctx.agent.transform((agents) => {
       for (const { id } of agents.list()) {
         agents.update(id, (agent) => {
-          agent.permissions.push({ action: ${JSON.stringify(mcpToolAliasName('*'))}, resource: "*", effect: "deny" })
-          ${includeBot ? 'agent.permissions.push({ action: "openchamber_bot", resource: "*", effect: "deny" })' : ''}
+          agent.permissions.push({ action: "openchamber_bot", resource: "*", effect: "deny" })
         })
       }
-    })
+    })` : ''}
+${MCP_ALIAS_SETUP}
     await ctx.tool.transform((tools) => {
       for (const tool of tools.list()) {
         if (!tool.options?.namespace || tool.id.startsWith(${JSON.stringify(mcpToolAliasName(''))})) continue
@@ -902,7 +901,6 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
     }` : ''}${includeControl ? LEAD_COMPACTION_HOOK : ''}
     const endpoint = process.env.OPENCHAMBER_AGENT_TOOL_URL
     const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
-    const controller = new AbortController()
     let previous = null
     let pending = false
     const report = async () => {
@@ -927,7 +925,7 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
         // A failed read/report preserves the last acknowledged catalog and retries next tick.
       } finally { pending = false }
     }
-    if (!endpoint || !token) return
+    if (!endpoint || !token) return () => controller.abort()
     void report()
     const timer = setInterval(report, 30_000)
     timer.unref?.()

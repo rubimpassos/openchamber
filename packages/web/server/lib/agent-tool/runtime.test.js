@@ -77,17 +77,20 @@ const prepareManagedEnv = async (runtime, options) => {
 // `removed` the ids of OpenCode's own tools it takes away, `namespaces` the
 // namespaces it registers.
 // `context` adds plugin context domains a test needs, such as `permission`.
-const loadTools = async (dataDir, tag, hooks = {}, removed = [], namespaces = [], { agents = [], initialTools = [], transforms = {}, list, ...context } = {}) => {
+const loadTools = async (dataDir, tag, hooks = {}, removed = [], namespaces = [], { agents = [], initialTools = [], transforms = {}, list, agent: agentDomain, session: sessionDomain, ...context } = {}) => {
   const entrypoint = path.join(pluginDirectoryFor(dataDir), 'index.js');
   const pluginModule = await import(`${pathToFileURL(entrypoint).href}?${tag}=${Date.now()}`);
   const registered = {};
   const registry = new Map(initialTools.map((tool) => [tool.id, tool]));
   const cleanup = await pluginModule.default.setup({
+    event: { subscribe: async function* () {} },
     ...context,
     location: { directory: '/work/project' },
-    agent: {
-      transform: (edit) => {
+    agent: agentDomain ?? {
+      list: async () => ({ data: agents }),
+      transform: async (edit) => {
         edit({ list: () => agents, update: (id, update) => update(agents.find((agent) => agent.id === id)) });
+        return { dispose: async () => {} };
       },
     },
     tool: {
@@ -103,7 +106,11 @@ const loadTools = async (dataDir, tag, hooks = {}, removed = [], namespaces = []
       },
     },
     session: {
-      hook: async (name, callback) => { hooks[name] = callback; },
+      hook: async (name, callback) => {
+        const previous = hooks[name];
+        hooks[name] = previous ? async (draft) => { await previous(draft); await callback(draft); } : callback;
+      },
+      ...sessionDomain,
     },
   });
   pluginCleanups.push(cleanup);
@@ -116,12 +123,88 @@ const permissionEffect = (rules, action) => rules.findLast((rule) => (
   rule.action === action || (rule.action.endsWith('*') && action.startsWith(rule.action.slice(0, -1)))
 ))?.effect ?? 'ask';
 
-const modelToolNames = (tools, rules) => [
-  ...tools.filter((tool) => tool.options?.codemode === false
-    && permissionEffect(rules, tool.options?.permission ?? tool.id ?? tool.name) !== 'deny')
-    .map((tool) => tool.id ?? tool.name),
-  ...(permissionEffect(rules, 'execute') === 'deny' ? [] : ['execute']),
-].sort();
+const modelToolNames = (tools, rules) => {
+  const codeMode = permissionEffect(rules, 'execute') !== 'deny';
+  return [
+    ...tools.filter((tool) => (!codeMode || tool.options?.codemode === false)
+      && permissionEffect(rules, tool.options?.permission ?? tool.id ?? tool.name) !== 'deny')
+      .map((tool) => tool.id ?? tool.name),
+    ...(codeMode ? ['execute'] : []),
+  ].sort();
+};
+
+// OpenCode rebuilds from fresh agents, applying registered transforms in insertion
+// order. Every subscriber gets its own queue, acknowledged after handling an event.
+const createAgentRegistry = (initialAgents) => {
+  const transforms = new Map();
+  const subscribers = new Set();
+  const pending = new Set();
+  let agents = structuredClone(initialAgents);
+  let publications = 0;
+  const event = {
+    subscribe: ({ types, signal }) => {
+      const subscriber = { types, queue: [], wake: () => {} };
+      subscribers.add(subscriber);
+      const wake = () => subscriber.wake();
+      signal?.addEventListener('abort', wake, { once: true });
+      return (async function* () {
+        try {
+          while (!signal?.aborted) {
+            while (subscriber.queue.length > 0) {
+              const next = subscriber.queue.shift();
+              yield next.event;
+              pending.delete(next.handled.promise);
+              next.handled.resolve();
+            }
+            await new Promise((resolve) => { subscriber.wake = resolve; });
+          }
+        } finally {
+          signal?.removeEventListener('abort', wake);
+          subscribers.delete(subscriber);
+        }
+      })();
+    },
+  };
+  const replay = () => {
+    const previous = JSON.stringify(agents);
+    agents = structuredClone(initialAgents);
+    const editor = {
+      list: () => agents,
+      update: (id, update) => {
+        let agent = agents.find((entry) => entry.id === id);
+        if (!agent) {
+          agent = { id, permissions: [] };
+          agents.push(agent);
+        }
+        update(agent);
+      },
+    };
+    for (const transform of transforms.values()) transform(editor);
+    if (previous === JSON.stringify(agents)) return;
+    publications += 1;
+    if (publications > 32) throw new Error('Agent transforms caused an agent.updated event loop');
+    for (const subscriber of subscribers) {
+      if (!subscriber.types.includes('agent.updated')) continue;
+      const handled = Promise.withResolvers();
+      pending.add(handled.promise);
+      subscriber.queue.push({ event: { type: 'agent.updated', data: {}, location: { directory: '/work/project' } }, handled });
+      subscriber.wake();
+    }
+  };
+  const agent = {
+    list: async () => ({ data: structuredClone(agents) }),
+    transform: async (edit) => {
+      const registration = Symbol('agent transform');
+      transforms.set(registration, edit);
+      replay();
+      return { dispose: async () => { transforms.delete(registration); replay(); } };
+    },
+  };
+  return {
+    agent, event, replay,
+    settled: async () => { while (pending.size > 0) await Promise.all([...pending]); },
+  };
+};
 
 describe('managed direct MCP aliases', () => {
   it('keeps the bot tool hidden until the item session grants it and binds calls to the reported session', async () => {
@@ -186,41 +269,123 @@ describe('managed direct MCP aliases', () => {
     expect(removed).toEqual([]);
   });
 
-  it('denies aliases for every agent and exposes only explicitly allowed lens aliases without execute or web grants', async () => {
+  it('denies aliases for early and late plugin agents and exposes only session-granted lens aliases', async () => {
     const { runtime, dataDir } = await createRuntime();
     await runtime.materializePlugin();
     const aliasName = mcpToolAliasName('qa_read_data');
-    const agents = [
+    const initialAgents = [
       { id: 'build', permissions: [{ action: '*', resource: '*', effect: 'allow' }] },
       { id: 'review', permissions: [{ action: '*', resource: '*', effect: 'ask' }, { action: aliasName, resource: '*', effect: 'allow' }] },
     ];
-    const before = structuredClone(agents);
+    const registry = createAgentRegistry(initialAgents);
     const originals = [
       { id: 'qa_read_data', name: 'read_data', options: { namespace: 'qa', codemode: true } },
       { id: 'qa_write_data', name: 'write_data', options: { namespace: 'qa', codemode: true } },
       { id: 'direct_status', name: 'status', options: { namespace: 'direct', codemode: false } },
       { id: 'read', name: 'read', options: { codemode: false } },
     ];
-    const tools = await loadTools(dataDir, 'alias-permissions', {}, [], undefined, { agents, initialTools: originals });
+    const hooks = {};
+    const sessionRules = new Map();
+    const sessionGet = vi.fn(async ({ sessionID }) => ({ id: sessionID, agent: 'late-helper', permissions: sessionRules.get(sessionID) ?? [] }));
+    const tools = await loadTools(dataDir, 'alias-permissions', hooks, [], undefined, {
+      agent: registry.agent, event: registry.event, initialTools: originals, session: { get: sessionGet },
+    });
+    await registry.settled();
     const aliases = Object.values(tools).filter((tool) => tool.name.startsWith('openchamber_mcp_'));
-    for (let index = 0; index < agents.length; index += 1) {
-      expect(agents[index].permissions).toEqual([...before[index].permissions, { action: 'openchamber_mcp_*', resource: '*', effect: 'deny' }]);
-      expect(modelToolNames([...originals, ...aliases], agents[index].permissions))
-        .toEqual(modelToolNames(originals, before[index].permissions));
+    expect(aliases.map((tool) => tool.name)).toEqual([
+      aliasName, 'openchamber_mcp_qa_write_data', 'openchamber_mcp_direct_status',
+    ]);
+    const deny = { action: 'openchamber_mcp_*', resource: '*', effect: 'deny' };
+    for (const agent of (await registry.agent.list()).data) {
+      const before = initialAgents.find((entry) => entry.id === agent.id);
+      expect(agent.permissions).toEqual([...before.permissions, deny]);
+      expect(modelToolNames([...originals, ...aliases], agent.permissions))
+        .toEqual(modelToolNames(originals, before.permissions));
     }
+    // An arbitrary plugin registers after ours and supplies its own broad allow.
+    await registry.agent.transform((editor) => {
+      editor.update('late-helper', (agent) => { agent.permissions = [{ action: '*', resource: '*', effect: 'allow' }]; });
+    });
+    const captured = (await registry.agent.list()).data.find((agent) => agent.id === 'late-helper');
+    await registry.settled();
+    const late = (await registry.agent.list()).data.find((agent) => agent.id === 'late-helper');
+    expect(late.permissions).toEqual([{ action: '*', resource: '*', effect: 'allow' }, deny]);
+    expect(modelToolNames([...originals, ...aliases], late.permissions)).toEqual(['direct_status', 'execute', 'read']);
+    const catalog = vi.spyOn(registry.agent, 'list').mockRejectedValueOnce(new Error('Agent catalog unavailable'));
+    await registry.agent.transform((editor) => {
+      editor.update('review', (agent) => { agent.description = 'Updated review agent'; });
+    });
+    await registry.settled();
+    catalog.mockRestore();
+    // A later override of an existing agent also cannot reopen the aliases.
+    await registry.agent.transform((editor) => {
+      editor.update('build', (agent) => { agent.permissions.push({ action: '*', resource: '*', effect: 'allow' }); });
+    });
+    await registry.settled();
+    registry.replay();
+    await registry.settled();
+    const agents = (await registry.agent.list()).data;
+    for (const agent of agents) {
+      expect(agent.permissions.filter((rule) => rule.action === deny.action)).toEqual([deny]);
+      expect(agent.permissions.at(-1)).toEqual(deny);
+      expect(modelToolNames([...originals, ...aliases], agent.permissions)).toEqual(['direct_status', 'execute', 'read']);
+    }
+    const otherRules = [
+      { action: '*', resource: '*', effect: 'allow' },
+      { action: 'openchamber_*', resource: '*', effect: 'deny' },
+      { action: 'shell*', resource: '*', effect: 'ask' },
+    ];
+    await registry.agent.transform((editor) => {
+      editor.update('build', (agent) => { agent.permissions.push(...otherRules); });
+    });
+    await registry.settled();
+    const build = (await registry.agent.list()).data.find((agent) => agent.id === 'build');
+    expect(build.permissions.slice(-4)).toEqual([deny, ...otherRules]);
+    expect(modelToolNames([...originals, ...aliases], build.permissions)).toEqual(['direct_status', 'execute', 'read']);
     const lens = [
       { action: '*', resource: '*', effect: 'deny' },
       { action: 'read', resource: '*', effect: 'allow' },
       { action: 'qa_read_data', resource: '*', effect: 'allow' },
     ];
     const snapshot = (sessionRules) => modelToolNames([...originals, ...aliases], [...agents[0].permissions, ...sessionRules]);
-    expect(snapshot(lens)).toEqual(['read']);
-    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'allow' }])).toEqual([aliasName, 'read']);
-    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'ask' }])).toEqual([aliasName, 'read']);
-    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'deny' }])).toEqual(['read']);
+    expect(snapshot(lens)).toEqual(['qa_read_data', 'read']);
+    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'allow' }])).toEqual([aliasName, 'qa_read_data', 'read']);
+    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'ask' }])).toEqual([aliasName, 'qa_read_data', 'read']);
+    expect(snapshot([...lens, { action: aliasName, resource: '*', effect: 'deny' }])).toEqual(['qa_read_data', 'read']);
     for (const action of ['execute', 'webfetch', 'websearch', 'shell', 'qa_write_data', mcpToolAliasName('qa_write_data')]) {
       expect(permissionEffect([...agents[0].permissions, ...lens, { action: aliasName, resource: '*', effect: 'allow' }], action)).toBe('deny');
     }
+    // A request can already hold an agent snapshot from before registry recovery.
+    // Drive the materialized context hook against that captured snapshot.
+    const declarations = Object.fromEntries([...originals, ...aliases].map((tool) => [tool.id ?? tool.name, tool]));
+    for (const hook of ['context', 'generate', 'compaction']) {
+      for (const [rules, visible] of [
+        [[], []],
+        [[...lens, { action: aliasName, resource: '*', effect: 'allow' }], [aliasName]],
+        [[...lens, { action: 'openchamber_mcp_qa_?ead_data', resource: '?', effect: 'ask' }], [aliasName]],
+        [[...lens, { action: aliasName, resource: '*', effect: 'deny' }], []],
+        [[...lens, { action: aliasName, resource: 'other', effect: 'allow' }], []],
+      ]) {
+        sessionRules.set('ses_lens', rules);
+        const draft = { sessionID: 'ses_lens', agent: captured.id, tools: { ...declarations } };
+        await hooks[hook](draft);
+        expect(Object.keys(draft.tools).filter((name) => name.startsWith('openchamber_mcp_')))
+          .toEqual(visible);
+        for (const original of originals) expect(draft.tools[original.id]).toBe(original);
+      }
+    }
+    sessionRules.set('ses_lens', [...lens, { action: aliasName, resource: '*', effect: 'allow' }]);
+    sessionGet.mockRejectedValueOnce(new Error('Session unavailable'));
+    const unavailable = { sessionID: 'ses_lens', agent: captured.id, tools: { ...declarations } };
+    await hooks.context(unavailable);
+    expect(Object.keys(unavailable.tools)).toEqual(originals.map((tool) => tool.id));
+    sessionGet.mockClear();
+    const ordinary = Object.fromEntries(originals.map((tool) => [tool.id, tool]));
+    const draft = { sessionID: 'ses_default', agent: captured.id, tools: ordinary };
+    await hooks.context(draft);
+    expect(draft.tools).toBe(ordinary);
+    expect(Object.keys(draft.tools)).toEqual(originals.map((tool) => tool.id));
+    expect(sessionGet).not.toHaveBeenCalled();
   });
 
   it('keeps the original MCP permission assertion, caller context, results and failures', async () => {
@@ -1170,6 +1335,8 @@ describe('managed agent tool runtime', () => {
     });
     const event = {
       subscribe: async function* ({ types }) {
+        // The alias registry's independent subscription must not consume inbox events.
+        if (!types.includes('session.inbox.delivery.changed')) return;
         for (;;) {
           while (pushed.length > 0) {
             const next = pushed.shift();
