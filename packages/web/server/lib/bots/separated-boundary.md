@@ -27,6 +27,11 @@ constructs no Bot backend. Public UI contracts are unchanged.
 - Every execution operation names a registered parent project. Checkout and
   host-session operations additionally require the captured Bot, item, checkout
   key and exact recorded execution identity. A path string alone grants nothing.
+  The separate private native checkout operations name only registered project
+  ID and `{ kind: 'native-session', botId, sessionId }`. Their unmounted caller
+  requires current correction admission before both allocation and resolution;
+  native ownership never borrows an item or checkout key. Exact obligations are
+  in [the private checkout port](../agent-server/bot-service-native-checkout.md).
 - Requests and replies use bounded, operation-specific schemas. Oversized
   policy, snapshots and accounting fail as a whole. No response is clipped into
   an apparently complete success. Credentials never appear in replies.

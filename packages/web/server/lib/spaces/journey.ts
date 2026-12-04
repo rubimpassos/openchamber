@@ -61,7 +61,9 @@ import { domainSchema, grantSchema, mcpConnectionSchema, mcpNameSchema, networkS
 import { createSpaceToken } from './space-server.js';
 import { createSpaceCleanup } from './space-cleanup.js';
 import { createSpaceSetup, setupCommandsSchema } from './space-setup.js';
-import { botMigrationPathSchema, transferSourceSchema } from './transfer-bundle.js';
+import { botMigrationPathSchema, transferProjectDirectory, transferSourceSchema } from './transfer-bundle.js';
+import { captureJourneyTransferSource } from './journey-transfer-source.js';
+import { createJourneyCodeOut } from './journey-code-out.js';
 import type { StoredLogin } from '../opencode/auth.js';
 import type { createSpaceManager } from './manager.js';
 import type { createDockerPlace } from './places/docker.js';
@@ -77,7 +79,7 @@ import type { createHostCatalog } from './host-catalog.js';
 import type { SpaceRecord, SpaceGrant as Grant, SpaceNetwork as Network } from './space-records.js';
 import type { createHostPlace } from './places/host.js';
 import type { McpSubjectResult, McpSubjects, InternalCreation, RootActivationRequest, ApprovalCredential } from './journey-contracts.js';
-export type { McpSubjectResult, McpSubjects, InternalCreation, ApprovalCredential } from './journey-contracts.js';
+export type { McpSubjectResult, McpSubjects, InternalCreation, ApprovalCredential, NativeSpaceExportCapture, NativeSpaceExportResult, NativeSpaceExport, NativeSpaceCheckpointCapture, NativeSpaceCheckpointResult, NativeSpaceCheckpoint } from './journey-contracts.js';
 
 type TransferSource = z.infer<typeof transferSourceSchema>;
 type MigrationPath = z.infer<typeof botMigrationPathSchema>;
@@ -190,7 +192,7 @@ const rootApprovalSchema = rootApprovalCodeSchema.extend({ response: rootActivat
 const HOSTD_UNAVAILABLE = new Set(['hostd_missing', 'hostd_unreachable', 'hostd_timeout', 'hostd_disconnected']);
 // A Windows path names its drive in either case; a POSIX path never starts with a letter and a colon.
 const withUpperDrive = (directory: string) => directory.replace(/^[a-z]:/, (drive) => drive.toUpperCase());
-const projectDirectoryOf = (record: SpaceRecord | null) => record?.source?.kind === 'bot-checkout' ? record.source.projectDirectory : record?.repository ?? null;
+const projectDirectoryOf = (record: SpaceRecord | null) => record?.source && record.source.kind !== 'project' ? transferProjectDirectory(record.source) : record?.repository ?? null;
 
 type CreationRefusal = [string, string];
 interface CreationRefusals {
@@ -343,7 +345,8 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
   const modelGrants = createModelGrants({ hostCatalog, readHostSecret });
   const pending = new Map<string, PendingSpace>();
   const creationAccessFailures = new Map<string, (JourneyFailure & { provider: string })[]>();
-  const busy = new Set<string>();
+  const busy = new Map<string, 'mutation' | 'preview'>();
+  const accessGenerations = new Map<string, symbol>();
   let closing = false;
   let settingsTurn: Promise<unknown> = Promise.resolve();
   const strayStops = new Map<string, Promise<void>>();
@@ -407,9 +410,10 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     return listed;
   };
 
-  const exclusive = async <Result>(spaceId: string, work: () => Promise<Result>) => {
+  const exclusive = async <Result>(spaceId: string, work: () => Promise<Result>, operation: 'mutation' | 'preview' = 'mutation') => {
     if (busy.has(spaceId)) throw new SpaceError('space_busy', 'Another action on this space is still running. Wait for it to finish.');
-    busy.add(spaceId);
+    busy.set(spaceId, operation);
+    if (operation === 'mutation') accessGenerations.set(spaceId, Symbol());
     try {
       return await work();
     } finally {
@@ -601,13 +605,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     const placeId = parsed.data.placeId ?? places.list()[0]?.id;
     requirePlace(placeId);
     const projectDirectory = await requireRegisteredProject(parsed.data.projectDirectory);
-    const source = rawSource === undefined ? undefined : transferSourceSchema.parse(rawSource);
-    if (source && (source.kind === 'project' ? source.directory : source.projectDirectory) !== projectDirectory) {
-      throw new SpaceError('agent_project_mismatch', 'The code source must belong to the registered project.');
-    }
-    const captured = source && 'captureTransferSource' in codeIn && codeIn.captureTransferSource
-      ? await codeIn.captureTransferSource({ source, repository: sourceDirectory ?? projectDirectory }) : {};
-    const trustedMigrationPath = captured.trustedMigrationPath === undefined ? undefined : botMigrationPathSchema.parse(captured.trustedMigrationPath);
+    const { source, trustedMigrationPath } = await captureJourneyTransferSource({ source: rawSource, sourceDirectory, projectDirectory, codeIn });
     const id = requireCreationId(placeId, purpose, parsed.data);
     const entry: PendingSpace = {
       id,
@@ -939,12 +937,15 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
 
   const readAccess = async (space: ListedSpace, allGrants: Grant[]) => {
     const grants = allGrants.filter(throughWindow);
-    if (space.state !== 'running' || grants.length === 0 || busy.has(space.id)) return { access: null, needsAccess: [] };
+    if (space.state !== 'running' || grants.length === 0 || busy.get(space.id) === 'mutation') return { access: null, needsAccess: [] };
+    const generation = accessGenerations.get(space.id);
     try {
       const held = new Set((await gatekeeper.readPolicy(space.id)).grants);
+      if (accessGenerations.get(space.id) !== generation) return { access: null, needsAccess: [] };
       const needsAccess = grants.filter((grant) => !held.has(grant.id)).map((grant) => grant.id);
       return { access: needsAccess.length === 0 ? 'granted' : 'needs_access', needsAccess };
     } catch (error) {
+      if (accessGenerations.get(space.id) !== generation) return { access: null, needsAccess: [] };
       logger.warn?.(`[spaces] the gatekeeper of space ${space.id} did not say what it holds: ${errorSummary(error)}`);
       return { access: 'unknown', needsAccess: [] };
     }
@@ -1440,27 +1441,25 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     const repository = record?.repository ?? space.projectDirectory;
     if (!repository) throw new SpaceError('project_not_registered', 'The project this space was made for is no longer registered, so its work has nowhere to go.');
     if (space.state !== 'running') throw new SpaceError('space_not_running', 'The space is stopped. Start it to apply its work.');
-    const result = { space, repository, spacePath: record?.spacePath ?? space.directory, source: record?.source, trustedMigrationPath: record?.trustedMigrationPath };
+    const result = { space, record, repository, spacePath: record?.spacePath ?? space.directory, source: record?.source, trustedMigrationPath: record?.trustedMigrationPath };
     return result;
   };
 
+  const { bringOut, snapshotNativeCheckpoint, exportNativeResult } = createJourneyCodeOut(codeOut, requireRepository, exclusive);
+
   /** Brings the work out and describes what an apply would do, for the apply dialog. */
   const previewApply = (spaceId: string) => exclusive(spaceId, async () => {
-    const { repository, spacePath, source, trustedMigrationPath } = await requireRepository(spaceId);
-    const input = { repository, spaceId, source, trustedMigrationPath };
-    const brought = await codeOut.bringCodeOut({ ...input, spacePath });
+    const { input, brought } = await bringOut(spaceId);
     const state = await codeOut.describeApplyState(input);
     return { ...brought, ...state };
-  });
+  }, 'preview');
 
   const applySpace = <Request>(spaceId: string, request: Request) => exclusive(spaceId, async () => {
     const parsed = applyRequestSchema.safeParse(request ?? {});
     if (!parsed.success) throw new SpaceError('invalid_apply_request', 'The work is applied as a branch, with its name, or as uncommitted changes.');
     const { as, removeAfterwards } = parsed.data;
     const branch = as === 'branch' ? parsed.data.branch : null;
-    const { repository, spacePath, source, trustedMigrationPath } = await requireRepository(spaceId);
-    const input = { repository, spaceId, source, trustedMigrationPath };
-    const brought = await codeOut.bringCodeOut({ ...input, spacePath });
+    const { input, brought } = await bringOut(spaceId);
     const applied = as === 'branch'
       ? { status: 'applied', ...(await codeOut.applyAsBranch({ ...input, branch: transferValue(branch) })) }
       : await codeOut.applyAsChanges(input);
@@ -1479,5 +1478,5 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
 
   // Server-only. The caller owns and verifies sourceDirectory as its item worktree.
   const createBotSpace = <Request>(request: Request, { sourceDirectory, source, onAllocated }: InternalCreation) => createSpace(request, { sourceDirectory, source, onAllocated, waitUntilReady: true });
-  return { createSpace, createBotSpace, cleanupBotSpace, rootActivationOptions, readRootPasskeys, rootApprovalChallenge, completeRootApproval, listSpaces, setTaskTitle, startSpace, stopSpace, restartSpace, restartOpenCode, removeSpace, stopAllSpaces, reopen, isIdle, grantAccess, sayLogin, readHostLogins, readHostCustomProviders, readHostCatalogProviders: modelGrants.listCatalogProviders, openDomain, restoreLostGrants, readJournal, previewApply, applySpace, readIdleStopSetting, changeIdleStop, changePermissionDefault, runSetup, readSetup, readDisk, cleanUpDisk, pullImage };
+  return { createSpace, createBotSpace, cleanupBotSpace, rootActivationOptions, readRootPasskeys, rootApprovalChallenge, completeRootApproval, listSpaces, setTaskTitle, startSpace, stopSpace, restartSpace, restartOpenCode, removeSpace, stopAllSpaces, reopen, isIdle, grantAccess, sayLogin, readHostLogins, readHostCustomProviders, readHostCatalogProviders: modelGrants.listCatalogProviders, openDomain, restoreLostGrants, readJournal, previewApply, exportNativeResult, snapshotNativeCheckpoint, applySpace, readIdleStopSetting, changeIdleStop, changePermissionDefault, runSetup, readSetup, readDisk, cleanUpDisk, pullImage };
 }

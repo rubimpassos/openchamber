@@ -22,11 +22,30 @@ const text = z.string().max(4096).refine((value) => !EXT_UNCARRIABLE.test(value)
 const oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const identity = z.string().max(256).refine((value) => !EXT_UNCARRIABLE.test(value));
 const absoluteDirectory = text.min(1).refine((value) => path.isAbsolute(value));
-export const transferSourceSchema = z.discriminatedUnion('kind', [
+export { absoluteDirectory as transferDirectorySchema };
+export const legacyTransferSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), directory: absoluteDirectory }).strict(),
   z.object({ kind: z.literal('bot-checkout'), projectDirectory: absoluteDirectory, projectId: text.min(1),
     botId: text.min(1), itemId: text.min(1), checkoutKey: text.min(1) }).strict(),
 ]);
+export const nativeBotCheckoutSourceSchema = z.object({
+  kind: z.literal('native-bot-checkout'), projectDirectory: absoluteDirectory, projectId: text.min(1),
+  botId: text.min(1), sessionId: text.min(1),
+}).strict();
+export const transferSourceSchema = z.discriminatedUnion('kind', [
+  ...legacyTransferSourceSchema.options, nativeBotCheckoutSourceSchema,
+]);
+export type NativeBotCheckoutSource = Readonly<z.output<typeof nativeBotCheckoutSourceSchema>>;
+export function transferProjectDirectory(source: z.output<typeof transferSourceSchema>): string {
+  switch (source.kind) {
+    case 'project': return source.directory;
+    case 'bot-checkout':
+    case 'native-bot-checkout': return source.projectDirectory;
+    default:
+      source satisfies never;
+      throw bundleFailure('agent_source_mismatch');
+  }
+}
 export const sameTransferSource = (left: z.infer<typeof transferSourceSchema> | undefined, right: z.infer<typeof transferSourceSchema> | undefined) => JSON.stringify(transferSourceSchema.parse(left)) === JSON.stringify(transferSourceSchema.parse(right));
 export const botMigrationPathSchema = z.object({ projectId: text.min(1), itemId: text.min(1), directory: absoluteDirectory,
   directoryIdentity: z.string().regex(/^\d+:\d+$/), gitDirectory: absoluteDirectory, gitIdentity: z.string().regex(/^\d+:\d+$/) }).strict();

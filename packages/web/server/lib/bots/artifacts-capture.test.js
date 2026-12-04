@@ -24,6 +24,15 @@ beforeEach(async () => {
 afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
 
 describe('durable render capture', () => {
+  it('preserves the optional requirement through page publication and replay', async () => {
+    const input = { body: { format: 'ui', content: 'root = Text("Required proof")' }, title: 'Proof', artifactFor: 'proof' };
+
+    const result = await capture.capture(input, context());
+
+    expect((await owner.read(binding, result.id)).artifact.requirement).toBe('proof');
+    expect(await owner.presented(binding)).toEqual([{ requirement: 'proof', title: 'Proof', createdAt: 1234, content: input.body.content }]);
+    expect(await capture.capture(input, context())).toEqual(result);
+  });
   it('drains captured writes for one producer without waiting on another producer', async () => {
     const firstStarted = Promise.withResolvers(); const secondStarted = Promise.withResolvers();
     const finishFirst = Promise.withResolvers(); const finishSecond = Promise.withResolvers();
@@ -175,6 +184,11 @@ describe('durable render capture', () => {
     expect(botArtifactBindingFromSession({ ...session, metadata: { openchamber: { automation: { ...session.metadata.openchamber.automation, role: 'conversation' } } } }))
       .toMatchObject({ producer: { role: 'conversation' } });
     expect(botArtifactBindingFromSession({ id: 'ses_normal' })).toBeNull();
+    for (const role of ['main', 'work']) {
+      expect(botArtifactBindingFromSession({ ...session, metadata: { openchamber: { automation: {
+        source: 'bot', role, botId: 'bot', projectId: 'project', mainSessionId: 'ses_main',
+      } } } })).toBeNull();
+    }
     expect(() => botArtifactBindingFromSession({ ...session, location: {} })).toThrow();
   });
 });

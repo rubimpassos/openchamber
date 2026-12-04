@@ -141,6 +141,53 @@ before touching the filesystem). Rationale: metadata rides every
   OpenCode directly, so both implementations exist. `/btw` forks drop the goal
   with the rest of the inherited namespace.
 
+### Captured goal preparation
+
+`createSessionGoal(input, preparation?)` accepts a private second argument from
+trusted server composition. All three dependencies are mandatory together:
+`generateSmallModelText`, with the existing shared small-model generation
+contract, `writeObjective`, with the existing objective-storage contract, and
+`persistSessionGoal`, bound to the captured metadata owner. They are separate
+from the normal goal options and cannot be selected by model or HTTP input.
+Incomplete preparation dependencies fail before fitting or storage. Supplying
+them never selects the default generator, host objective directory or the
+ordinary input's persistence callback.
+
+The private preparation dependencies may also supply `identity: { id,
+createdAt }` from a durable owner. It fixes the returned goal ID and timestamps
+before its metadata commit; ordinary callers retain generated IDs and timestamps.
+
+Fitting, the 5000-character limit, goal options and file-before-metadata ordering
+remain shared. Ordinary generation failures still trim the objective; ordinary
+storage failures still save it inline. A local `SmallModelAdmissionRefusedError`
+or `GoalPreparationRefusedError` is rethrown from either boundary before fallback
+or goal activation. The latter carries captured preparation persistence or owner
+refusal without inventing a model request context. A fitting
+refusal precedes all objective and metadata writes. The storage owner must
+refuse before writing when it uses this authority error. Metadata persistence
+rejections propagate as before; a file already written before a failed metadata
+commit remains, matching ordinary creation.
+
+This port installs no Bot owner or running instance. Composition must supply an
+admitted captured small-model backend and storage/metadata callbacks for the same
+owner. Short objectives need no inference; captured owner authorization and
+durability remain that composition's responsibility.
+
+The unmounted `bots/work-goal-lifecycle.ts` now supplies this composition for
+eligible local native Bot sessions. Its host record owns the goal payload and
+pending transition atomically. It uses the existing work owner lock, admitted
+captured fitting, stable preparation identity and Space objective route.
+Preparation-specific objective keys prevent a delayed old write replacing a new
+objective. The scoped owner resolves that key; child metadata and UI projection,
+runtime startup, tick and continuation remain separate.
+
+### Why captured preparation requires a complete dependency set
+
+Generation alone would still write host objective files, and objective storage
+alone would still infer through the global client. Requiring the metadata owner
+with both ports keeps preparation within one explicit instance without changing
+ordinary callers.
+
 ## Flow
 
 1. `createSessionGoalRuntime` subscribes to the global SSE hub (same pattern
@@ -305,8 +352,9 @@ before touching the filesystem). Rationale: metadata rides every
      re-check the tail, then `POST /api/session/:id/prompt` with the
      continuation prompt. v2 keeps the model and agent on the session, so the
      prompt runs on what the session already uses; nothing is re-selected —
-     the goal spends the session's own subscription. Only a user Stop or goal
-     Pause before the prompt is sent returns the reserved turn, through a store transaction
+      the goal spends the session's own subscription. A user Stop or goal
+      Pause before the prompt is sent, or an application-owned known-unsent
+      refusal after the final tail check, returns the reserved turn through a store transaction
      on the same goal that preserves later goal changes; a moved tail or a
      failed final read keeps the turn charged. A failed return retries until
      it lands, the goal is replaced, or Resume resets the turn count.
@@ -353,6 +401,193 @@ root sessions (`GET /api/session`, global, starts no location) and arms a
 kickoff for each one whose goal is active and has no timer or tick. The tick
 re-reads the goal from the store and checks the session is idle, so a busy
 session or a settled goal costs one read.
+
+## Scoped execution backend
+
+`createSessionGoalRuntime` accepts either the ordinary `buildOpenCodeUrl` and
+`getOpenCodeAuthHeaders` pair or `executionBackend: SessionGoalExecutionBackend`
+from `backend.ts`. The scoped backend supplies all five required operations:
+
+- `buildOpenCodeUrl(route, directory)` and `getOpenCodeAuthHeaders()` resolve the
+  captured HTTP destination and credentials.
+- `fetchImpl(url, init)` carries session and message reads, continuation POSTs,
+  and every activity-probe read, including active sessions, child lineage,
+  background jobs and directory-scoped shells.
+- `readObjective(sessionId)` reads the captured objective. Null means unavailable;
+  the existing inline objective remains its only fallback. A rejected read ends
+  the tick without a write or continuation.
+- `listRecoverySessions()` returns records with `sessionId`, `directory` and
+  `metadata`, restricted by the caller to its captured scope. Null or rejection
+  means unavailable; `[]` means successful empty enumeration. Neither cancels
+  already armed ticks or replaces goal state.
+
+The runtime selects the entire backend once per instance. A scoped backend never
+falls back to host HTTP, host objective files or the global recovery list.
+Ordinary instances retain the existing local defaults, including the newest 50
+unarchived root sessions for recovery. The real activity probe and the existing
+goal state machine, turn reservation, tail confirmation, pause and rollback remain
+shared.
+
+`readSessionMetadata` and `persistSessionGoal` stay the existing required wiring
+for a working loop. Scoped callers must capture those callbacks to the same
+private goal owner, including the conditional and transactional update forms.
+Recovery metadata only schedules a tick; the tick re-reads through that owner.
+This increment registers no owner and mounts no scoped instance.
+
+Small-model selection, Jev endpoint selection, audit inference and objective
+fitting are outside `SessionGoalExecutionBackend`. Transporting a continuation
+POST through the captured backend is also not inference authorization. Before
+native Bot goals can mount, private goal registration must bind the recorded
+Space, root, canonical session, execution directory and logical goal. Every
+fitting, audit, fallback and continuation attempt needs fresh private attempt
+registration and current-owner inference authorization. Audit admission must
+precede both Jev and small-model execution; continuation admission must follow
+reservation and the final tail check, returning an unsent reservation on refusal
+through the existing interruption transaction. Replayed receipts authorize none
+of these attempts. `prepareGoalInCapturedSpace` still needs composition of the
+private preparation port with admitted fitting, objective storage and metadata
+persistence before prompt dispatch. The native
+composer queue remains unmounted.
+
+Web, Electron, hosted mobile and Capacitor use the same server loop and retain
+their ordinary defaults. VS Code's extension-only runtime runs no goal loop.
+
+### Why the backend captures transport but excludes checker inference
+
+One captured transport keeps session, activity, objective and recovery reads
+within the supplied execution scope without duplicating the loop. Checker
+selection and inference require their own private owner and attempt authority;
+a transport binding cannot supply that authority.
+
+## Audit admission
+
+`admitAudit: GoalAuditAdmission` is an optional callback supplied by trusted local
+server composition to `createSessionGoalRuntime`. It receives the tick's exact
+`sessionId` and `directory`, its logical `goal` with the effective objective,
+completed `assistantMessageID` and `checker: 'classifier' | 'small-model'`.
+`getSmallModelService` receives the same private audit context so a captured owner
+can bind stable attempts without parsing the tail again. It is not a model argument, metadata
+field or HTTP request option. Production startup does not install it.
+
+Each selected checker attempt awaits its own `{ kind: 'admitted' }` or
+`{ kind: 'refused' }` decision. Classifier unavailability or unreadable output
+retains the ordinary small-model fallback, which requires a separate admission.
+Refusal ends the tick before checker execution, fallback, accounting writes or
+continuation. It leaves the goal and audit-failure streak untouched and schedules
+no retry. An independently received wake can start another tick. An admission
+exception also ends the tick through its existing error boundary, without being
+converted to checker unavailability. Existing tick freshness checks surround
+admission, asynchronous checker setup and fallback so Pause, replacement or Stop
+cannot turn a late admission into new inference.
+
+The runtime also propagates the local `SmallModelAdmissionRefusedError` from
+checker setup or generation, and `GoalAuditRefusedError` from a private audit
+owner, to the tick's error boundary. Neither becomes
+unavailable-checker tolerance, fallback or a retry. A provider error that merely
+uses that name remains an ordinary provider failure. After each asynchronous
+checker returns, the runtime checks the tick generation and interruption markers,
+then re-reads the logical goal id and active status before using the answer or
+trying a fallback. This also discards a paused or replaced goal whose metadata
+notification has not arrived yet.
+
+Without this callback, ordinary checker selection, fallback, parsing errors and
+unchecked-continuation tolerance remain unchanged. This port supplies no private
+goal owner, durable attempt record or application authorization policy.
+
+Admission covers one call to the selected checker, not every request its transport
+may issue. `small-model/index.ts` retries cold-catalog `ServiceUnavailableError`
+with `service: 'plugin'` and matching `ModelNotFoundError` after 0.5, 1, 2, 4, 8
+and 16 seconds. Each re-send still needs fresh admission in that transport before
+an application requiring exact attempt authority can mount. Its optional
+`responseSchema` path can also re-send once for malformed JSON, with the same
+catalog retry loop; goal audits do not pass `responseSchema`, so that inner
+structured-output retry is not used here. The private `createSmallModelBackend`
+port supplies that per-send admission; no native goal composition installs it
+yet. The ordinary transport retries remain unchanged.
+
+### Why admission refusal is distinct from checker unavailability
+
+Checker errors permit fallback and one unchecked continuation. Owner refusal
+must permit neither, so the audit returns an explicit refusal outcome rather
+than null or a checker exception. The existing checkers and `decideProgress`
+remain the only audit implementation.
+
+### Private native Bot audit composition
+
+`bots/work-goal-audit-host.ts` composes this existing tick with the actual local
+Bot lifecycle, exact captured generation, Space activity/backend and per-request
+inference ledger. Host metadata stays authoritative. Its continuation callback
+claims the exact reserved operation before a captured SDK prompt, checks current
+work/model/generation authority and retains the exact native acknowledgement.
+Known-unsent reservation rollback stays with `createGoalInterruptions`.
+Pending/uncertain effects remain charged and cannot replay after reconstruction.
+This is a bounded private port, without production startup, queue or UI enablement.
+
+`drain()` joins admitted ticks, metadata reads started by status/update events
+and the interruption owner's already-running metadata writes.
+Stop clears existing timers and cancels pending transitions;
+drain still waits for writes admitted before Stop. No retry policy or timer is
+added by this lifetime tracking.
+
+## Known-unsent continuation outcomes
+
+`dispatchContinuation: GoalContinuationDispatch` is an optional application-owned
+runtime callback. It receives `sessionId`, `directory`, the reserved `goal`, the
+shared composed `text`, a live `isCurrent()` predicate, an interruption-owner
+`signal` and `submit()`.
+The predicate includes interruption, replacement and stop. A captured native
+dispatcher checks it after transport preflight at its native HTTP boundary and can submit the shared text
+through its own admitted SDK client to retain a native acknowledgement.
+The existing interruption owner aborts this signal on user interruption,
+notified replacement/Pause and runtime Stop, and releases the controller when
+the reserved send settles. The private transport forwards it to native HTTP;
+the ordinary submit callback retains its existing backend behavior.
+It runs only after the existing reservation and final message-tail
+check. The default calls `submit()`, which uses the instance's selected backend.
+No HTTP response, session content or generic exception produces a refusal result.
+
+`continuation.ts` owns prompt construction and dispatch assembly. Its
+`createGoalContinuation` binds the selected backend request and owner dispatch
+callback, while the runtime retains reservation, tail confirmation and refund.
+The `GoalContinuationDispatch` type remains available through `runtime.ts`.
+
+The callback may return `{ kind: 'known-unsent' }`, typed as
+`KnownUnsentContinuation` in `interruption.ts`, only when it knows it has not
+submitted the continuation. Returning void or throwing leaves the reservation
+charged, including failure before submission when the callback has not certified
+non-dispatch. A submitted request with a lost acknowledgement stays uncertain.
+This port supplies no inference authorization itself and changes no checker.
+
+`sendReserved` returns that explicit outcome and uses the existing rollback
+transaction to subtract only the reserved turn. The transaction checks the
+logical goal id, current reserved count and the tick's replacement marker at
+write time. Pause and edits retain their current fields. A notified replacement
+or Resume that resets the turn count invalidates the old refund, including a
+queued update whose transaction runs later with the same count. A failed refund
+uses the existing persistence retry; it never retries the refused inference.
+The runtime suppresses its audit-failure recheck after a known-unsent outcome.
+Only an independently received goal/status/recovery wake may start another tick.
+Moved-tail and failed-tail-read accounting retain their ordinary behavior.
+
+### Why refusal uses a private result and not a caught error
+
+An exception cannot prove whether a request reached execution. Only the
+application callback that owns dispatch can certify known non-dispatch, so a
+refusal returns an explicit result while generic errors keep the charge.
+
+### Why refund safety requires the current owner generation
+
+The existing generation is in memory: `notifyGoalChanged` marks an active tick
+as replaced and cancels a pending refund on replacement or a zero-count Resume.
+The metadata transaction checks that cancellation again before committing.
+Callers must route those changes through this owner. An unobserved reset that
+reuses both the same goal id and reservation count cannot be distinguished from
+the original reservation by persisted metadata alone. Multiple independent
+owners and restart recovery therefore need private goal/attempt generation
+registration before mounting. This increment adds no durable reservation id.
+Shutdown before the callback returns keeps the turn charged; shutdown during
+a pending refund cancels its local retry. A crash can likewise retain an unsent
+charge. Safe post-restart repayment is not established by this port.
 
 ## UI consumers (packages/ui)
 
@@ -415,6 +650,16 @@ ordering used by create and scheduled goals.
 
 ## Limitations
 
+- Native Bot goal inference has no mounted current-owner admission authority.
+  The private `bots/work-goal-inference.ts` adapter supplies admitted small-model
+  fitting/audit attempts. `bots/work-goal-lifecycle.ts` now owns private local
+  transitions and metadata recovery; its runtime and UI composition remain unmounted.
+  The optional audit admission and known-unsent continuation ports are unmounted;
+   small-model inner retries still need composition of transport admission. The native composer
+  queue stays unmounted and its Space goal preparation refuses activation.
+  Existing goals are not protected by that queue refusal. See *Native Bot
+  admission blocker*.
+
 - If goal metadata cannot be read or saved at retry exhaustion, settlement
   cannot be persisted or notified. The tick logs the failure and stops until
   another event or Resume arms it.
@@ -432,6 +677,43 @@ ordering used by create and scheduled goals.
   idles undercount (acceptable: budget is a guardrail, not billing).
 
 ## Decisions
+
+### Native Bot admission blocker
+
+Host work can use `botsHost.assertSessionInference`, whose private work owner
+checks current Bot enablement, project access, placement, canonical session and
+archive state and refreshes permissions. That owner is absent inside a Space.
+The child's automation marker describes work but cannot establish private
+ownership, and a missing owner cannot mean that native work is ordinary work.
+
+The existing work inbox accepts auxiliary creation only. Its inward pull and
+settlement transport protects host execution through the host's private binding;
+it supplies no fresh owner authority for child inference. Settled replies replay
+after restart. The child API token is readable by the agent, so authenticated
+child HTTP alone cannot distinguish an owner admission from an agent request.
+Reusing a settled success as permission would also outlive a revoked grant.
+
+Composition therefore needs a separately agreed goal-specific owner capability
+through `bots/host-child.ts`, `bots/work-sessions.ts` and `server/runtime.ts`.
+It must bind the recorded Space, root, session, execution directory, logical goal
+and individual audit or continuation attempt. The owner must resolve private
+authority afresh at execution; a wake hint or retained receipt grants none.
+Audit admission precedes checker inference, including fallback inference.
+Continuation admission follows reservation and the final tail check. Refusal
+must stop inference and return an unsent reservation through the existing
+interruption transaction, preserving concurrent Pause, Resume or replacement.
+Authority failure must remain distinct from idle activity and checker failure,
+whose ordinary policy permits an unchecked continuation.
+
+Until that capability is composed and tested, queue enablement remains blocked.
+The remaining preparation composition is `prepareGoalInCapturedSpace`: perform the
+ordinary `createSessionGoal` fitting, objective-file write and metadata persistence
+through its private preparation dependencies inside the captured Space, using its
+captured provider and admitted access, before
+briefing or prompt dispatch. Metadata persistence alone omits fitting and local
+objective storage. Ordinary host and Space goals and legacy Bot flows retain
+their current behavior. Web, Electron, hosted mobile and Capacitor share this
+server boundary; VS Code runs no goal loop.
 
 ### Why objective content includes JSON values
 

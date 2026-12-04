@@ -132,3 +132,24 @@ it('reconciles a dispatching effect with its original captured request', async (
   expect(captured).toEqual({ stage: 'fixing', prompt: 'captured-input' });
   expect(receipt).toEqual({ id: 'observed-session' });
 });
+
+it('claims dispatch against the locked current item and preserves intervening updates', async () => {
+  const { effects, store, identity } = await fixture();
+  let executed = false;
+
+  await expect(effects.run({ ...identity, request: { stage: 'fixing' },
+    beforeDispatch: async () => {
+      await store.update('project', (snapshot) => ({ snapshot: { ...snapshot, items: snapshot.items.map((item) => ({
+        ...item, title: 'Updated before dispatch',
+        effects: item.effects.map((effect) => ({ ...effect, state: 'refused' as const, code: 'OWNER_REFUSED' })),
+      })) } }));
+    },
+    execute: async () => { executed = true; return { id: 'unexpected' }; },
+    reconcile: async () => ({ state: 'outcome-unknown' }),
+  })).rejects.toMatchObject({ code: 'BOT_EFFECT_NOT_PREPARED', state: 'refused' });
+
+  expect(executed).toBe(false);
+  expect((await store.read('project')).items[0]).toMatchObject({
+    title: 'Updated before dispatch', effects: [{ state: 'refused', code: 'OWNER_REFUSED' }],
+  });
+});

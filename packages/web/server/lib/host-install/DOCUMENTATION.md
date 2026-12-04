@@ -192,6 +192,82 @@ receipts, provider links and published snapshots keep their existing paths and
 exact bytes. Existing host placement remains host placement. Definitions do not
 convert already captured executions to isolated runs.
 
+### Retained native Bot main conversations
+
+`migration-main-sessions.ts` preflights local ready main records in
+`bots/main-sessions` before ordinary data copies. The exact Bot-key filename,
+native root ID, lead time, selection, title and saved directory are retained.
+Only the old env's absolute configured Chats root, its default `<oldData>/chats`,
+or exact legacy `<oldData>/bots/home/<sha256(botId).slice(0,32)>` can match.
+Unknown roots, aliases, local allocating records and malformed captures block
+separation without allocating or importing a conversation.
+
+The destination is derived from the installer account input as
+`<agent.home>/.config/openchamber/chats/bots/<hash>`. The helper copies exactly
+the matched Bot subtree, including legacy home, while retaining all original
+source files and the existing owner control copy. Ordinary unrelated chat
+directories keep their existing migration policy.
+
+Before an association is published, the stopped OpenCode database and any WAL,
+the exact chat tree, and any existing destination contents are fingerprinted
+and compared. Missing history or a conflicting/extra destination entry refuses;
+an `existing` copy status alone grants no authority. Sources and destinations
+must be physical directories and private regular files; source ownership,
+hard links, file stability and bounded tree size are checked. The source store,
+capture and tree are checked again after copying.
+
+The output is one bounded version-1 record per Bot in the front door's
+`bots/main-migrations/<Bot-key>.json`: `{ version, record, directoryDigest,
+destination, copy: { database, tree } }`. `record` is the complete original
+`{ capture, state: 'ready' }`. The source digest hashes its JSON-encoded
+directory; the copy digests bind the verified database/WAL and chat manifests.
+There are at most 256 captures and 10,000 entries in each retained tree.
+The shared `bot-main-migration.ts` predicate uses Node alone so the unpacked
+installer and the bounded runtime service use the same format without loading
+runtime dependencies into root bootstrap.
+
+Old `bots/main-migrations` hints are never copied as authority. This namespace
+is produced only by the stopped installer after verified copies. The root
+manifest records its outcomes; retries accept equal records and never replace
+different destinations. Partial copies remain for inspection or safe completion.
+A failed association prevents installer completion and runtime mounting.
+
+The association authorizes the private main-adopt owner to relocate that exact
+existing native root with supported `session.move`. The agent independently
+derives and checks its destination, verifies root/Bot/lead and current project
+registration through a safe client context, and requires native and application
+archive checks. It refuses a reachable original directory instead of loading
+its configuration. ENOENT/EACCES from the exact old address is the supported
+relocation condition; no ACL, permission or runtime-privilege expansion is made.
+Its pinned `relocating` receipt precedes move. After interrupted acknowledgement,
+the exact already-arrived root finishes synchronization without another move,
+then the front door atomically converts only its old owner record.
+
+The mounting seam is documented in
+[the main owner](../bots/owner-main-sessions.md#integration-boundaries).
+The parent must align agent `OPENCHAMBER_CHATS_DIR` with the installer-derived
+destination, supply the authoritative application archive reader to agent
+execution, and mount the front-door owner after successful migration.
+`runtime.ts` and production enablement remain outside this increment.
+
+`migration-main-sessions.test.js` drives the full synthetic installer root
+through both placements, explicit Chats configuration, copy conflicts, dry
+run, malformed/allocating captures and ignored old hints.
+`../bots/owner-main-relocation.test.js` uses the actual association producer
+with the authenticated controlled owner/agent fixture, including restart and
+single-move recovery. Existing item migration also retains the current optional
+`tokens.conversation` field without rewriting older records.
+
+The disposable Linux x64 runtime proof used the installed pinned
+2.3.2 server, a fresh copied synthetic store, source-ancestor mode 000 and the
+real OpenChamber fetch trust guard. Both original paths returned EACCES;
+native move returned 204, preserved original IDs, Bot/lead metadata and message
+content, and survived restart/lost acknowledgement. Its owned processes stopped
+and the disposable ancestor mode was restored. Native move appends
+`location-switched` and `idle` records; retry verifies arrival and skips move
+to avoid duplicates. This establishes ordinary inaccessible-source behavior,
+not separate-account privilege enforcement or a deployed installer run.
+
 `bot-identities.json`, source-control mutation/audit ledgers and `bot-worktrees`
 Git authority remain agent-owned. Executable proof scratch under `bots/proof`
 also goes to the agent. Migration copies checkout descriptors and

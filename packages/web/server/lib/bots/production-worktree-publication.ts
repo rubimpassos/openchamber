@@ -5,12 +5,14 @@ import { branch as branchSchema, providerResult, sha, text } from './services/co
 import { requiredFailureProperty } from '../spaces/failure.js';
 import { botMigrationPathSchema } from '../spaces/transfer-bundle.js';
 import { botGit, fetchBotCommit } from './production-git.js';
-import { fail, ownerSchema, reservationsSchema } from './production-worktree-contracts.js';
-import { publicationOwner, reservedFor } from './production-worktree-owner.js';
-import type { CheckoutContext, CheckoutRequest } from './production-worktree-contracts.js';
+import { fail, nativeCheckoutOwnerKeySchema, nativePublicationIdentitySchema, nativeRemoteBranchSchema,
+  nativeReservationOwnerSchema, ownerSchema, publicationOwner, reservationsSchema, reservedFor } from './production-worktree-contracts.js';
+import type { CheckoutContext, CheckoutRequest, NativeCheckoutBinding, NativeCheckoutRecord, NativeCheckoutRequest,
+  NativePublication, NativePublicationAdmission, NativePublicationIdentity, NativePublicationView, NativeReservation, Reservations } from './production-worktree-contracts.js';
 import type { CheckoutOwnerStore } from './production-worktree-owner.js';
 import type { ResolvedBotCredential } from './services/credentials.js';
 import type { BotOperationTarget } from './services/contracts.js';
+import { registeredTransferProject } from '../agent-server/registered-transfer-project.js';
 
 type Credential = ResolvedBotCredential<'github'>;
 type Target = BotOperationTarget<'git.push'>;
@@ -33,6 +35,14 @@ export const requireObject = async (request: CheckoutRequest, remote: { readonly
   try { await botGit(request.project.path, ['cat-file', '-e', `${commit}^{commit}`]); }
   catch { await fetchBotCommit({ directory: request.project.path, ...remote, commit }); }
 };
+
+async function requireAvailableBranch(registry: Reservations,
+  candidate: { readonly branch: string; readonly baseBranch: string },
+  remote: { readonly defaultBranch: () => Promise<string>; readonly head: () => Promise<string | null> }) {
+  if (registry.reservations.some((entry) => entry.publicationBranch === candidate.branch)) fail('BOT_PUBLICATION_RESERVED');
+  if (candidate.branch === candidate.baseBranch || candidate.branch === branchSchema.parse(await remote.defaultBranch())) fail('BOT_PUBLICATION_BASE');
+  if (await remote.head() !== null) fail('BOT_PUBLICATION_REMOTE_EXISTS');
+}
 
 export function createCheckoutPublication(context: CheckoutContext, owner: CheckoutOwnerStore, readItem: (projectId: string, itemId: string) => Promise<CheckoutRequest['item'] | null | undefined>) {
   const { root, locked, read, requireRecord, save, saveJson, repositoryLocked, reservationsFile,
@@ -62,9 +72,8 @@ export function createCheckoutPublication(context: CheckoutContext, owner: Check
             validateReservation(record, previous, request);
           } else {
             if (record.publicationBranch !== undefined) fail('BOT_PUBLICATION_OWNERSHIP');
-            if (registry.reservations.some((entry) => entry.publicationBranch === publicationBranch)) fail('BOT_PUBLICATION_RESERVED');
-            if (publicationBranch === record.baseBranch || publicationBranch === await defaultBranch(credential, binding.target)) fail('BOT_PUBLICATION_BASE');
-            if (await remoteHead(credential, binding.target, publicationBranch, true) !== null) fail('BOT_PUBLICATION_REMOTE_EXISTS');
+            await requireAvailableBranch(registry, { branch: publicationBranch, baseBranch: record.baseBranch },
+              { defaultBranch: () => defaultBranch(credential, binding.target), head: () => remoteHead(credential, binding.target, publicationBranch, true) });
             await saveJson(reservationsFile(record.repositoryId), reservationsSchema.parse({ ...registry,
               reservations: [...registry.reservations, { publicationBranch, owner: publicationOwner(record) }] }));
           }
@@ -96,6 +105,97 @@ export function createCheckoutPublication(context: CheckoutContext, owner: Check
         return { publicationBranch: record.publicationBranch, localBranch: record.branch, directory: record.directory,
           identityId: record.identityId, identityRevision: record.identityRevision };
       }));
+    },
+  };
+}
+
+type NativePublicationStore = {
+  readonly locked: <Result>(request: NativeCheckoutRequest, operation: () => Promise<Result>) => Promise<Result>;
+  readonly read: (request: NativeCheckoutRequest) => Promise<NativeCheckoutRecord | null>;
+  readonly save: (request: NativeCheckoutRequest, record: NativeCheckoutRecord) => Promise<void>;
+  readonly verify: (request: NativeCheckoutRequest, record: NativeCheckoutRecord) => Promise<NativeCheckoutBinding>;
+};
+const reservedForNative = (registry: Reservations, key: NativeCheckoutRequest['owner']) =>
+  registry.reservations.find((entry): entry is NativeReservation => 'owner' in entry.owner
+    && entry.owner.owner.botId === key.botId && entry.owner.owner.sessionId === key.sessionId);
+const nativePublicationOwner = (record: NativeCheckoutBinding, publication: NativePublication) => {
+  const { state: _state, ...source } = record;
+  return nativeReservationOwnerSchema.parse({ ...source, publication });
+};
+const capturedPublication = (record: NativeCheckoutBinding, reservation: NativeReservation | undefined): NativePublication | null => {
+  if (!reservation) {
+    if (record.publication) fail('BOT_PUBLICATION_OWNERSHIP');
+    return null;
+  }
+  const publication = reservation.owner.publication;
+  if (JSON.stringify(nativePublicationOwner(record, publication)) !== JSON.stringify(reservation.owner)
+    || record.publication && JSON.stringify(record.publication) !== JSON.stringify(publication)) fail('BOT_PUBLICATION_OWNERSHIP');
+  return publication;
+};
+const requirePublicationIdentity = (record: NativeCheckoutBinding, identity: NativePublicationIdentity, previous: NativePublication | null) => {
+  if (identity.target.repositoryId !== record.repositoryId) fail('BOT_WORKTREE_OWNERSHIP');
+  if (!previous) return;
+  if (identity.identityId !== previous.identityId || identity.identityRevision !== previous.identityRevision) fail('BOT_IDENTITY_CHANGED');
+  if (JSON.stringify(identity.target) !== JSON.stringify(previous.target)) fail('BOT_DESTINATION_CHANGED');
+};
+
+export function createNativeCheckoutPublication(owner: NativePublicationStore, registryOwner: CheckoutOwnerStore) {
+  const checkedRequest = (request: NativeCheckoutRequest) => Object.freeze({
+    project: Object.freeze({ ...request.project }), owner: Object.freeze(nativeCheckoutOwnerKeySchema.parse(request.owner)),
+  });
+  const locked = <Result>(request: NativeCheckoutRequest, admission: Pick<NativePublicationAdmission, 'readSettings' | 'assertCurrent'>,
+    operation: (record: NativeCheckoutBinding, registry: Reservations) => Promise<Result>) => owner.locked(request, async () => {
+    const record = await owner.read(request);
+    if (!record) fail('BOT_WORKTREE_OWNERSHIP');
+    return registryOwner.repositoryLocked(record.repositoryId, async () => {
+      const project = await registeredTransferProject(request.project.path, admission.readSettings);
+      if (project.id !== request.project.id) fail('BOT_WORKTREE_OWNERSHIP');
+      const checkout = await owner.verify(request, record);
+      return operation(checkout, await registryOwner.readReservations(record.repositoryId));
+    });
+  });
+  return {
+    bindPublication(input: NativeCheckoutRequest & { readonly branch: string }, admission: NativePublicationAdmission) {
+      const request = checkedRequest(input);
+      const publicationBranch = branchSchema.parse(input.branch);
+      return locked(request, admission, async (record, registry) => {
+        const previous = capturedPublication(record, reservedForNative(registry, record.owner));
+        if (previous && previous.publicationBranch !== publicationBranch) fail('BOT_PUBLICATION_IMMUTABLE');
+        const identity = nativePublicationIdentitySchema.parse(await admission.assertCurrent({
+          checkout: record, publication: previous, publicationBranch,
+        }));
+        requirePublicationIdentity(record, identity, previous);
+        const publication = previous ?? { ...identity, publicationBranch };
+        if (!previous) {
+          await requireAvailableBranch(registry, { branch: publicationBranch, baseBranch: record.baseBranch }, {
+            defaultBranch: () => admission.readDefaultBranch(identity),
+            head: async () => {
+              const remote = nativeRemoteBranchSchema.parse(await admission.readRemoteBranch(identity, publicationBranch));
+              switch (remote.kind) {
+                case 'missing': return null;
+                case 'present': return remote.headSha;
+                default: remote satisfies never; return fail('BOT_PUBLICATION_OWNERSHIP');
+              }
+            },
+          });
+          await registryOwner.saveJson(registryOwner.reservationsFile(record.repositoryId), reservationsSchema.parse({ ...registry,
+            reservations: [...registry.reservations, { publicationBranch, owner: nativePublicationOwner(record, publication) }] }));
+        }
+        if (!record.publication) await owner.save(request, { ...record, publication });
+        return { publicationBranch };
+      });
+    },
+    readPublication(input: NativeCheckoutRequest, admission: Pick<NativePublicationAdmission, 'readSettings' | 'assertCurrent'>): Promise<NativePublicationView | null> {
+      const request = checkedRequest(input);
+      return locked(request, admission, async (record, registry) => {
+        const publication = capturedPublication(record, reservedForNative(registry, record.owner));
+        if (publication && !record.publication) fail('BOT_PUBLICATION_OWNERSHIP');
+        const identity = nativePublicationIdentitySchema.parse(await admission.assertCurrent({
+          checkout: record, publication, publicationBranch: publication?.publicationBranch ?? null,
+        }));
+        requirePublicationIdentity(record, identity, publication);
+        return publication ? { ...publication, localBranch: record.branch, directory: record.directory } : null;
+      });
     },
   };
 }

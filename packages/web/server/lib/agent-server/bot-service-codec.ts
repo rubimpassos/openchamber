@@ -23,6 +23,18 @@ export function checkedBotServiceReply<Operation extends BotServiceOperation, Re
 
 type Validators = { readonly [Operation in BotServiceOperation]: (input: BotServiceInput<Operation>, result: BotServiceReply<Operation>) => void };
 const validators: Validators = {
+  'native-work-create': (i, r) => assertBotServiceReply('native-work-create', i, r),
+  'native-work-admit': (i, r) => assertBotServiceReply('native-work-admit', i, r),
+  'native-checkout-create': (i, r) => assertBotServiceReply('native-checkout-create', i, r),
+  'native-checkout-resolve': (i, r) => assertBotServiceReply('native-checkout-resolve', i, r),
+  'session-select': (i, r) => assertBotServiceReply('session-select', i, r),
+  'main-create-pending': (i, r) => assertBotServiceReply('main-create-pending', i, r),
+  'main-create-settle': (i, r) => assertBotServiceReply('main-create-settle', i, r),
+  'main-ensure': (i, r) => assertBotServiceReply('main-ensure', i, r),
+  'main-adopt': (i, r) => assertBotServiceReply('main-adopt', i, r),
+  'main-read': (i, r) => assertBotServiceReply('main-read', i, r),
+  'main-sync': (i, r) => assertBotServiceReply('main-sync', i, r),
+  'main-result-deliver': (i, r) => assertBotServiceReply('main-result-deliver', i, r),
   'conversation-ensure': (i, r) => assertBotServiceReply('conversation-ensure', i, r),
   'conversation-read': (i, r) => assertBotServiceReply('conversation-read', i, r),
   'conversation-prepare': (i, r) => assertBotServiceReply('conversation-prepare', i, r),

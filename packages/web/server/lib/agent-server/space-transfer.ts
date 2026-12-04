@@ -17,6 +17,7 @@ import { trustedFolders } from './git-trust.js';
 export interface AgentSpaceTransferOptions {
   readonly dataDir: string;
   readonly caps: TransferCaps;
+  readonly git?: HostGit | undefined;
   readonly resolveGitPath?: (() => string) | undefined;
   readonly environment?: NodeJS.ProcessEnv | undefined;
 }
@@ -24,13 +25,13 @@ type TransferSource = NonNullable<TransferOwner['source']>;
 type MigrationPath = TransferOwner['trustedMigrationPath'];
 const hasFailureDetails = (value: unknown): value is { details?: unknown } => value != null;
 
-export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () => 'git', environment = process.env }: AgentSpaceTransferOptions) {
-  const git = createHostGit({ runCommand: (_file, args, options) => runCommand(resolveGitPath(), args, options), environment });
+export function createAgentSpaceTransfer({ dataDir, caps, git: suppliedGit, resolveGitPath = () => 'git', environment = process.env }: AgentSpaceTransferOptions) {
+  const git = suppliedGit ?? createHostGit({ runCommand: (_file, args, options) => runCommand(resolveGitPath(), args, options), environment });
   const codeIn = createCodeIn({ git, place: null });
   const codeOut = createCodeOut({ git, place: null });
   const root = path.join(dataDir, 'space-transfer');
   const metadataFile = (spaceId: string) => path.join(root, `${spaceId}.json`);
-  const inProject = async <Result>(directory: string, work: (context: BundleDirectory) => Promise<Result>): Promise<Result> => withBundleDirectory({ caps, environment, trust: await trustedFolders(directory) }, work);
+  const inProject = async <Result>(directory: string, work: (context: BundleDirectory) => Promise<Result>): Promise<Result> => withBundleDirectory({ caps, environment, gitPath: resolveGitPath(), trust: await trustedFolders(directory) }, work);
   const shallowRoots = async (safe: HostGit, directory: string) => {
     const file = path.resolve(directory, line(await safe.output(directory, ['rev-parse', '--git-path', 'shallow'])));
     try {
@@ -70,12 +71,12 @@ export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () =>
     return metadata;
   });
 
-  const readSnapshot = async (directory: string, spaceId: string, legacyBase: string | null | undefined, source: TransferSource = { kind: 'project', directory }, trustedMigrationPath?: MigrationPath) => {
+  const readMetadata = async (spaceId: string) => {
     let file;
     try { file = await fs.open(metadataFile(spaceId), 'r'); }
     catch (error) {
-      if (requiredFailureProperty(error, 'code') === 'ENOENT' && source.kind === 'project') return reconstruct(directory, spaceId, legacyBase);
-      throw bundleFailure(requiredFailureProperty(error, 'code') === 'ENOENT' ? 'agent_snapshot_missing' : 'agent_snapshot_unreadable');
+      if (requiredFailureProperty(error, 'code') === 'ENOENT') return null;
+      throw bundleFailure('agent_snapshot_unreadable');
     }
     let metadata;
     try {
@@ -86,6 +87,14 @@ export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () =>
       try { metadata = parseSnapshotMetadata(parseJson(bytes.subarray(0, bytesRead).toString('utf8')), spaceId); }
       catch (error) { if (error instanceof SyntaxError) throw bundleFailure('agent_metadata_invalid'); throw error; }
     } finally { await file.close(); }
+    return metadata;
+  };
+  const readSnapshot = async (directory: string, spaceId: string, legacyBase: string | null | undefined, source: TransferSource = { kind: 'project', directory }, trustedMigrationPath?: MigrationPath) => {
+    const metadata = await readMetadata(spaceId);
+    if (!metadata) {
+      if (source.kind === 'project') return reconstruct(directory, spaceId, legacyBase);
+      throw bundleFailure('agent_snapshot_missing');
+    }
     if (metadata.directory !== directory) throw bundleFailure('agent_project_mismatch');
     if (!sameTransferSource(metadata.source ?? { kind: 'project', directory: metadata.directory }, source)) throw bundleFailure('agent_source_mismatch');
     if (Boolean(metadata.trustedMigrationPath) !== Boolean(trustedMigrationPath)
@@ -97,7 +106,7 @@ export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () =>
     });
   };
 
-  const snapshot = async (directory: string, spaceId: string, mode: SnapshotMetadata['mode'], source: TransferSource = { kind: 'project', directory }, trustedMigrationPath?: MigrationPath) => {
+  const snapshot = async (directory: string, spaceId: string, mode: string, source: TransferSource = { kind: 'project', directory }, trustedMigrationPath?: MigrationPath) => {
     try { await fs.lstat(metadataFile(spaceId)); throw bundleFailure('agent_snapshot_exists'); }
     catch (error) { if (requiredFailureProperty(error, 'code') !== 'ENOENT') throw error; }
     const taken = await codeIn.takeSnapshot({ repository: directory, spaceId, mode });
@@ -145,7 +154,8 @@ export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () =>
   };
 
   return {
-    snapshot, readSnapshot, exportSnapshot, promote,
+    snapshot, readSnapshot, readMetadata, exportSnapshot, promote,
+    forgetSnapshot: (spaceId: string) => fs.rm(metadataFile(spaceId), { force: true }),
     applyState: async (directory: string, spaceId: string, source?: TransferSource, trustedMigrationPath?: MigrationPath) => {
       await readSnapshot(directory, spaceId, undefined, source, trustedMigrationPath);
       return codeOut.describeApplyState({ repository: directory, spaceId });
@@ -162,7 +172,7 @@ export function createAgentSpaceTransfer({ dataDir, caps, resolveGitPath = () =>
       try { await readSnapshot(directory, spaceId, undefined, source, trustedMigrationPath); }
       catch (error) {
         if (requiredFailureProperty(error, 'code') !== 'agent_snapshot_missing') throw error;
-        if (source.kind === 'bot-checkout') {
+        if (source.kind !== 'project') {
           const refs = await inProject(directory, ({ git: safe }) => safe.output(directory, ['for-each-ref', '--format=%(refname)', spaceRefPrefix(spaceId)]));
           if (refs.trim()) throw error;
           return [];

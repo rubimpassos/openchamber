@@ -3,6 +3,7 @@ import type { HostGit, RemoveDirectory } from './code-transfer.js';
 import type { CommandOptions, CommandResult } from './command-contracts.js';
 import type { SpaceError } from './errors.js';
 import type { AgentTransferOptions, TransferOwner } from './code-in.js';
+import type { NativeBotCheckoutSource } from './transfer-bundle.js';
 
 export interface CodeOutPlace {
   execArgv: (spaceId: string) => Promise<string[]>;
@@ -19,6 +20,7 @@ export interface CodeOutOptions extends AgentTransferOptions {
   sizePollMs?: number;
   files?: Pick<typeof fs, 'open' | 'lstat' | 'readlink'>;
   resultSource?: (request: { g: HostGit; directory: string; top: string; start: string; objectFormat: string; spaceId: string }) => Promise<{ result: string; unmerged: ReportedPaths; quarantine: string } | null>;
+  checkpointStart?: (request: NativeCheckpointRequest) => Promise<string>;
 }
 
 export interface CodeOutRequest extends TransferOwner {
@@ -31,6 +33,12 @@ export interface CodeOutRequest extends TransferOwner {
   maxChangedBytes?: number;
   maxChangedEntries?: number;
 }
+
+export interface NativeCheckpointRequest extends CodeOutRequest {
+  readonly source: NativeBotCheckoutSource;
+  readonly parent: string;
+}
+export type NativeCheckpointSummary = Readonly<CodeOutSummary> & { readonly parent: string };
 
 export interface ApplyRequest extends TransferOwner {
   repository: string;

@@ -29,6 +29,37 @@ const changesOf = (raw: string): CheckoutSnapshot['changes'] => {
 };
 const testPath = (name: string) => /(?:^|\/)(?:tests?|__tests__)(?:\/|$)|(?:^|\/)[^/]+[._](?:test|spec)\.[^/]+$/.test(name);
 
+export async function readRegressionFiles(directory: string, candidate: {
+  readonly testSha: string; readonly fixSha: string; readonly parentSha?: string;
+}): Promise<string[]> {
+  const { testSha, fixSha, parentSha } = candidate;
+  const parents = (await botGit(directory, ['rev-list', '--parents', '-n', '1', testSha])).trim().split(' ');
+  const parent = parents[1];
+  if (parents.length !== 2 || parent === undefined || parentSha !== undefined && parent !== parentSha) return [];
+  const changes = changesOf(await botGit(directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', parent, testSha, '--']));
+  const files = changes.flatMap((entry) => entry.newPath ? [entry.newPath] : []);
+  if (!files.length || !changes.flatMap((entry) => [entry.oldPath, entry.newPath].filter((name): name is string => Boolean(name))).every(testPath)) return [];
+  if ((await botGit(directory, ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--name-only', testSha, fixSha, '--', ...files])).trim()) return [];
+  return files;
+}
+
+export async function readCheckoutSnapshot(directory: string,
+  { baseSha, baseBranch, remoteSha }: Pick<CheckoutSnapshot, 'baseSha' | 'baseBranch' | 'remoteSha'>): Promise<CheckoutSnapshot> {
+  const headSha = sha.parse((await botGit(directory, ['rev-parse', 'HEAD'])).trim());
+  const ancestor = sha.parse((await botGit(directory, ['merge-base', baseSha, headSha])).trim());
+  const changes = changesOf(await botGit(directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M', ancestor, headSha, '--']));
+  const diff = await botGit(directory, ['diff', '--no-ext-diff', '--no-textconv', '--binary', ancestor, headSha, '--']);
+  const result: CheckoutSnapshot = { baseSha, headSha, baseBranch, remoteSha, changes, diff };
+  const commits = (await botGit(directory, ['rev-list', '--reverse', '--first-parent', `${ancestor}..${headSha}`])).trim().split(/\r?\n/).filter(Boolean);
+  for (const testSha of commits.slice(0, -1).reverse()) {
+    const files = await readRegressionFiles(directory, { testSha, fixSha: headSha });
+    if (files.length) {
+      result.testSha = testSha; result.fixSha = headSha; result.testFiles = files; break;
+    }
+  }
+  return result;
+}
+
 export function createCheckoutSnapshots(context: CheckoutContext, owner: CheckoutOwnerStore) {
   const { locked, requireRecord, verifyCheckout } = owner;
   return {
@@ -52,26 +83,10 @@ export function createCheckoutSnapshots(context: CheckoutContext, owner: Checkou
           return { ...await localBotCheckoutBase(record.projectPath, record.baseBranch), remoteSha: null };
         };
         const { baseBranch, baseSha, remoteSha } = isLocalBotCheckout(record) ? await local() : await remote();
-        const headSha = sha.parse((await botGit(record.directory, ['rev-parse', 'HEAD'])).trim());
-        const ancestor = sha.parse((await botGit(record.directory, ['merge-base', baseSha, headSha])).trim());
-        const changes = changesOf(await botGit(record.directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', '-M', ancestor, headSha, '--']));
-        const diff = await botGit(record.directory, ['diff', '--no-ext-diff', '--no-textconv', '--binary', ancestor, headSha, '--']);
-        const result: CheckoutSnapshot = { baseSha, headSha, baseBranch, remoteSha, changes, diff };
-        const commits = (await botGit(record.directory, ['rev-list', '--reverse', '--first-parent', `${ancestor}..${headSha}`])).trim().split(/\r?\n/).filter(Boolean);
-        for (const testSha of commits.slice(0, -1).reverse()) {
-          const parents = (await botGit(record.directory, ['rev-list', '--parents', '-n', '1', testSha])).trim().split(' ');
-          const parent = parents[1];
-          if (parents.length !== 2 || parent === undefined) continue;
-          const changes = changesOf(await botGit(record.directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-status', '-z', parent, testSha, '--']));
-          const files = changes.flatMap((entry) => entry.newPath ? [entry.newPath] : []);
-          if (files.length && changes.flatMap((entry) => [entry.oldPath, entry.newPath].filter((name): name is string => Boolean(name))).every(testPath)) {
-            if ((await botGit(record.directory, ['diff', '--no-ext-diff', '--no-textconv', '--name-only', testSha, headSha, '--', ...files])).trim()) continue;
-            result.testSha = testSha; result.fixSha = headSha; result.testFiles = files; break;
-          }
-        }
+        const result = await readCheckoutSnapshot(record.directory, { baseBranch, baseSha, remoteSha });
         await clean(record);
         await verifyCheckout(request, record);
-        if ((await botGit(record.directory, ['rev-parse', 'HEAD'])).trim() !== headSha) fail('BOT_GIT_HEAD_CHANGED');
+        if ((await botGit(record.directory, ['rev-parse', 'HEAD'])).trim() !== result.headSha) fail('BOT_GIT_HEAD_CHANGED');
         return result;
       });
     },

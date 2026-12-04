@@ -22,6 +22,7 @@ export const withoutOperatorChildDenials = (permissions: SessionCreateInput['per
 export const operatorChildMetadata = (parentSessionId: string) => ({ kind: OPERATOR_CHILD_KIND, parentID: parentSessionId });
 
 interface CreateSessionOptions {
+  readonly id?: SessionCreateInput['id'];
   client: OpenCodeClient;
   directory: string;
   title?: string;
@@ -29,6 +30,7 @@ interface CreateSessionOptions {
   startedByExtension?: string | null;
   operatorParentId?: string | null;
   readonly metadata?: SessionCreateInput['metadata'];
+  readonly permissions?: SessionCreateInput['permissions'];
   model?: { providerID: string; modelID: string } | null;
   variant?: string | null;
 }
@@ -36,9 +38,11 @@ interface CreateSessionOptions {
 type MutableCreateInput = { -readonly [Key in keyof SessionCreateInput]: SessionCreateInput[Key] };
 type SessionMetadata = NonNullable<SessionCreateInput['metadata']>;
 
-export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, metadata, model, variant }: CreateSessionOptions) => {
+export const createSession = async ({ client, directory, title, titleByUser = false, startedByExtension = null, operatorParentId = null, metadata, permissions, id, model, variant }: CreateSessionOptions) => {
   const input: MutableCreateInput = { location: { directory } };
+  if (id !== undefined) input.id = id;
   if (metadata !== undefined) input.metadata = metadata;
+  if (permissions !== undefined) input.permissions = permissions;
   if (model) {
     const selectedModel = { providerID: model.providerID, id: model.modelID };
     input.model = variant ? { ...selectedModel, variant } : selectedModel;
@@ -59,7 +63,7 @@ export const createSession = async ({ client, directory, title, titleByUser = fa
       },
     };
   }
-  if (operatorParentId) input.permissions = OPERATOR_CHILD_DENIED_RULES;
+  if (operatorParentId) input.permissions = [...(permissions ?? []), ...OPERATOR_CHILD_DENIED_RULES];
   const session = await client.session.create(input);
   const sessionID = asNonEmptyString(session?.id);
   if (!sessionID) throw new Error('failed to create session');

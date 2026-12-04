@@ -12,6 +12,10 @@ import { readRepositoryPolicyFiles } from './repository-policy.js';
 import { fail, same } from './agent-execution-owner.js';
 import type { createBotExecutionOwner } from './agent-execution-owner.js';
 import { createBotExecutionStages } from './agent-execution-stages.js';
+import { createBotMainExecutionHandlers } from './agent-execution-main.js';
+import { selectBotExecutionSession } from './agent-execution-selection.js';
+import { createBotNativeCheckoutExecutionHandlers } from './agent-execution-native-checkout.js';
+import { createBotNativeWorkExecutionHandlers } from './agent-execution-native-work.js';
 import type { createProductionBotWorktrees } from './production-worktrees.js';
 
 type ReadInput = NonNullable<BotServiceReadRequest['input']>;
@@ -40,12 +44,17 @@ const localReadRequest = (request: BotServiceInput<'service-read'>['request']): 
   return { ...request, input: local };
 };
 
-export function createBotExecutionHandlers(owner: ReturnType<typeof createBotExecutionOwner>): OperationHandlers {
+export function createBotExecutionHandlers(owner: ReturnType<typeof createBotExecutionOwner>,
+  mainInbox?: Parameters<typeof createBotMainExecutionHandlers>[1]): OperationHandlers {
   const { deps, identities, gateway, context, expectedIdentity, servicesFor, registeredProject, checkout, verifySession,
     requestFor, worktreesFor, resolvePublicationFor, activity, readTokens, isWorking, proof, verifySelectedService,
     blame, prFor, watchReader, trustRetainedCheckout, watchScope, reviewApps, inbox } = owner;
   const { readSessionDefaults, sessionKnowledgeRuntime, clientFor } = deps;
   return {
+    'session-select': (input) => selectBotExecutionSession(deps, input),
+    ...createBotMainExecutionHandlers(owner, mainInbox),
+    ...createBotNativeCheckoutExecutionHandlers(deps),
+    ...createBotNativeWorkExecutionHandlers(owner),
     'conversation-ensure': async ({ capture }) => { await registeredProject(capture.project); return owner.conversations.ensure(capture); },
     'conversation-read': async ({ target }) => { await registeredProject(target.project); return owner.conversations.read(target); },
     'conversation-prepare': async ({ target }) => { await registeredProject(target.project); await owner.conversations.prepare(target); return ok(); },

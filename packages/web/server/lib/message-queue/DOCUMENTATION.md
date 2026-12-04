@@ -37,6 +37,12 @@ replacement hooks during asynchronous sends. Native dispatch retains the queue
 item's admission ID and each operation's own ID. The queue runtime still owns
 selection, persistence, retry and completion.
 
+`goal-preparation.ts` owns queued goal preparation. Without
+`prepareSessionGoal`, it invokes the existing local goal helper with the same
+persistence and warning callbacks. A placed owner supplies the complete
+Space-local operation, including objective fitting, objective-file storage and
+metadata persistence; no local helper runs on that path.
+
 `snapshots.ts` owns public item redaction and session projection. It omits
 attachment bytes, private context and synthetic IDs while retaining directory,
 in-flight identity and the queue revision owner's marker. Existing imports of

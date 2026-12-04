@@ -405,6 +405,8 @@ describe('global bots and the main chat', () => {
     const stale = await f.requestApi('/bots', 'PUT', { definitions: [], expectedRevision: empty.body.revision });
     const first = await f.requestApi('/bots/bugs/main', 'POST');
     const second = await f.requestApi('/bots/bugs/main', 'POST');
+    expect(first).toMatchObject({ status: 200, body: { session: { sessionId: expect.any(String) } } });
+    expect(second.status).toBe(200);
     await f.request('/items', 'POST', { botId: 'bugs', source: { kind: 'manual', id: 'main-chat' }, title: 'Read the code' });
     const work = await f.host.handleTool({ sessionId: first.body.session.sessionId, action: 'bot.items', input: {} });
     const chats = await f.requestApi('/bots/bugs/chats');

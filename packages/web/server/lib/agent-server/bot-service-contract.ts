@@ -11,6 +11,10 @@ import { repositoryPolicyFilesSchema } from '../bots/repository-policy.js';
 import { botMigrationPathSchema } from '../spaces/transfer-bundle.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { BOT_CONVERSATION_OPERATIONS } from './bot-conversation-service-contract.js';
+import { BOT_MAIN_OPERATIONS } from './bot-service-main-contract.js';
+import { BOT_MAIN_CREATE_OPERATIONS } from './bot-service-main-inbox-contract.js';
+import { BOT_NATIVE_CHECKOUT_OPERATIONS } from './bot-service-native-checkout-contract.js';
+import { BOT_NATIVE_WORK_OPERATIONS } from './bot-service-native-work-contract.js';
 import { BOT_PROVIDER_READS, botPublicIdentitySchema, identityDefinition, binding, githubBinding, botContextReplySchema, commitMap, receipts,
   botGatewayCursorSchema, botDiscordFrameSchema } from './bot-provider-contract.js';
 export { BOT_PROVIDER_READS, botPublicIdentitySchema, botGatewayUrlSchema, botGatewayReadySchema, botGatewayMessageSchema,
@@ -149,6 +153,10 @@ const gatewayScope = scoped.extend({ connectionId: opaqueId }).strict();
 const gatewayIdentity = { identityId: opaqueId, identityRevision: revision };
 const projectInput = z.object({ project: botProjectSchema }).strict();
 export const BOT_SERVICE_OPERATIONS = {
+  ...BOT_MAIN_CREATE_OPERATIONS,
+  ...BOT_MAIN_OPERATIONS,
+  ...BOT_NATIVE_CHECKOUT_OPERATIONS,
+  ...BOT_NATIVE_WORK_OPERATIONS,
   ...BOT_CONVERSATION_OPERATIONS,
   'identity-list': { input: projectInput, reply: z.array(botPublicIdentitySchema).max(200) },
   'identity-create': { input: projectInput.extend({ definition: identityDefinition }).strict(), reply: botPublicIdentitySchema },

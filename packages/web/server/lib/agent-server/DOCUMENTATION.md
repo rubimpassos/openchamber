@@ -39,8 +39,9 @@ the request has neither a directory nor a cursor.
   Display text mentioning a Space is not a routing claim.
 - Shared notification types are consumed only from notifications, not twice
   from both streams. The notification callback reaches control SSE plus the
-  local notification SSE/WS consumers. File/render/secret replies still go to
-  the agent-owned request route.
+  local notification SSE/WS consumers. File and secret replies still go to
+  the agent-owned request route. Render answers do too unless the private
+  captured-work page port described below identifies their owning Space.
   Validated goal/review/shared-answer/browser-help/PR announcements also reach owner device
   delivery under owner settings and enterprise content rules. Raw OpenCode
   trigger kinds and the deliberately live-only notify tool are not pushed twice.
@@ -50,6 +51,16 @@ the request has neither a directory nor a cursor.
   coordinator calls its notification center and delivery runtime directly.
   Agent Bot announcements are refused. The owner lifecycle is described in
   [notifications](../notifications/DOCUMENTATION.md#front-door-bot-attention).
+- `createAgentStreams` exposes the optional private
+  `onBotMainCreatePending(sessionId: string): void` callback. Only an accepted
+  control-stream `openchamber:session-metadata` event that passes
+  `isAgentPayloadAllowed` can invoke it. A separate bounded decoder requires
+  `metadata.openchamber.botMainCreatePending` to be the inbox's 64-character
+  lowercase hexadecimal request digest. Public metadata projection still strips
+  that field, including malformed values. The callback receives only the exact
+  candidate `properties.sessionID`; payload origin and Space labels supply no
+  authority. The parent owns callback error handling and binding to the split
+  owner's `wake`, which rechecks the current mapping. No owner is mounted here.
 - Tracked-item interest and presence POSTs are local in front-door mode. Each
   UI control connection owns its items and visibility until that connection
   closes. `tracked-items.js` sends their union under the front door's upstream
@@ -144,6 +155,28 @@ the request has neither a directory nor a cursor.
   Agent identities and mirror replies never participate in deciding which
   connections the service subject permits.
 
+## Captured work page answers
+
+`createFrontDoor` accepts the optional private `answerPlacedPage` callback.
+The parent binds the existing Bot host's method after owner authentication.
+With that port, unscoped `POST /api/openchamber/render/answer` uses
+`registerRenderPageAnswerRoute`, the same 64 KiB parser and error response used
+by normal control registration. `readPageAnswer` parses its session/call key and
+ordinary answer once at this boundary.
+
+The callback either settles the recorded child owner and returns `{ answered }`,
+throws for known unavailable placement or authority, or returns null for an
+unknown/non-placed page. Only null forwards the original input to the original
+agent answer route through the bounded authenticated upstream. Its ordinary
+answer and HTTP error status stay intact. No local waiter is constructed.
+Without the callback, the front door retains its existing streaming route.
+`ownership.ts` and explicit Space-addressed routes retain their existing behavior.
+
+The UI answer function carries no Space address. The exact parent mount and
+captured main/project/Space admission are documented in
+[Bot host composition](../bots/host-composition.md). The parent still owns the
+actual `runtime.ts` mount and app validation.
+
 ## PR fix-loop services
 
 Approval-mode PR fix loops run in the front door, with its own authoritative
@@ -224,6 +257,21 @@ system and global configuration only, and Ubuntu 22.04 ships git 2.34 with the
 ownership check.
 
 ## Decisions
+
+### Why unscoped page answers have a private owner callback
+
+The existing UI sends only session and call IDs, while a Space owns the live
+waiter. Private placement records can select that owner; a UI directory or a
+second page registry cannot. Reusing the existing route parser also keeps
+ordinary agent answers on their original owner and preserves their refusal status.
+
+### Why main-create wake hints use the existing control stream
+
+The native event hub drops agent `openchamber:*` messages before fanout.
+The authenticated control reader already owns session metadata and its session
+checks. A private decoder after those checks preserves the hint for the optional
+owner callback while leaving the public schema, reconnect signal and notification
+stream unchanged.
 
 ### Why the boundary contracts retain JavaScript import specifiers
 
@@ -405,6 +453,15 @@ For retained migration paths, only the front door's captured
 `trustedMigrationPath` accompanies the source; the route forwards it as the
 resolver's second argument. The snapshot binds that exact entry for later
 operations. The agent-local migration mirror is never loaded as authority.
+
+`native-bot-checkout` uses its own strict source schema and the separate optional
+`resolveNativeTransferSource` dependency. The native Bot resolver reuses
+`registeredTransferProject` and `createNativeCheckoutOwner(...).resolve`; it
+returns only an existing checkout for that exact project, Bot and native session.
+It accepts no raw checkout directory or retained migration authority. The legacy
+resolver never receives native sources. Production composition leaves the new
+dependency absent, so native transfer is unavailable until trusted parent
+composition supplies admission and placement.
 
 `space-transfer.js` owns snapshot metadata and project-side operations. The
 existing snapshot code creates the start ref; bounded, versioned metadata binds

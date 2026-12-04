@@ -1,7 +1,7 @@
 import express from 'express';
 import { OPENCHAMBER_TERMINAL_ACTIONS } from './actions.js';
 import { asControlError } from './error.js';
-import type { Application } from '../shared/http-contracts.js';
+import type { Application, Router } from '../shared/http-contracts.js';
 import type { ControlInput } from './contracts.js';
 import type { createLaterPages } from './later-pages.js';
 import type { createOpenChamberControlService } from './service.js';
@@ -22,6 +22,19 @@ const isAction = (value: unknown): value is string => typeof value === 'string';
 const isControlInput = (value: unknown): value is ControlInput => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const AGENT_TOOL_ONLY_ACTIONS = new Set(OPENCHAMBER_TERMINAL_ACTIONS);
+
+export const registerRenderPageAnswerRoute = (
+  app: Pick<Router, 'post'>, answerPage: ControlRoutesOptions['controlService']['answerPage'],
+) => {
+  app.post('/api/openchamber/render/answer', express.json({ limit: '64kb' }), async (req, res) => {
+    try {
+      return res.json(await answerPage(req.body ?? {}));
+    } catch (error) {
+      const controlError = asControlError(error, 'Could not deliver the answer');
+      return res.status(controlError.statusCode).json({ error: controlError.message });
+    }
+  });
+};
 
 export const registerOpenChamberControlRoutes = (app: Application, { controlService, laterPages = null }: ControlRoutesOptions) => {
   app.post('/api/openchamber/control', express.json({ limit: '1mb' }), async (req, res) => {
@@ -59,14 +72,7 @@ export const registerOpenChamberControlRoutes = (app: Application, { controlServ
     }
   });
 
-  app.post('/api/openchamber/render/answer', express.json({ limit: '64kb' }), async (req, res) => {
-    try {
-      return res.json(await controlService.answerPage(req.body ?? {}));
-    } catch (error) {
-      const controlError = asControlError(error, 'Could not deliver the answer');
-      return res.status(controlError.statusCode).json({ error: controlError.message });
-    }
-  });
+  registerRenderPageAnswerRoute(app, controlService.answerPage);
 
   app.get('/api/openchamber/render/later', async (_req, res) => {
     if (!laterPages) return res.status(503).json({ error: 'This server cannot keep pages open for a later answer' });

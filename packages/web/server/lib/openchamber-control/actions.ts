@@ -114,7 +114,7 @@ export const OPENCHAMBER_NOTIFY_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_RENDER_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'render.page', title: 'Show a page', description: 'Requires html and title' },
+  { action: 'render.page', title: 'Show a page', description: 'Requires html, ui or a recorded Bot item file' },
 ]);
 
 export const OPENCHAMBER_RENDER_ACTIONS = Object.freeze(

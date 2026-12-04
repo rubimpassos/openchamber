@@ -10,11 +10,16 @@ type MetadataPayload = { patch?: unknown; expected?: unknown; directory?: unknow
 const isMetadata = (value: unknown): value is SessionMetadata =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-const metadataTarget = (sessionID: string | undefined, payload: MetadataPayload) => {
+export const parseSessionMetadataTarget = (sessionID: string | undefined, payload: MetadataPayload) => {
   const id = asNonEmptyString(sessionID);
   if (!id) throw new OpenChamberControlError('a session id is required', 400);
   if (!isMetadata(payload.patch)) throw new OpenChamberControlError('patch must be an object', 400);
   return { id, patch: payload.patch, directory: asNonEmptyString(payload.directory) || '' };
+};
+export const parseConditionalMetadataTarget = (sessionID: string | undefined, payload: MetadataPayload) => {
+  const target = parseSessionMetadataTarget(sessionID, payload);
+  if (!isMetadata(payload.expected)) throw new OpenChamberControlError('expected must be an object', 400);
+  return { ...target, expected: payload.expected };
 };
 
 export async function setSessionMetadata(
@@ -22,7 +27,7 @@ export async function setSessionMetadata(
   payload: MetadataPayload,
   write: (id: string, patch: SessionMetadata, directory: string) => Promise<SessionMetadata | undefined>,
 ) {
-  const { id, patch, directory } = metadataTarget(sessionID, payload);
+  const { id, patch, directory } = parseSessionMetadataTarget(sessionID, payload);
   return { metadata: await write(id, patch, directory) };
 }
 
@@ -31,9 +36,8 @@ export async function compareAndSetSessionMetadata(
   payload: MetadataPayload,
   update: (id: string, decide: MetadataDecider, directory: string) => Promise<{ metadata: SessionMetadata | undefined }>,
 ) {
-  const { id, patch, directory } = metadataTarget(sessionID, payload);
-  if (!isMetadata(payload.expected)) throw new OpenChamberControlError('expected must be an object', 400);
-  return compareAndSetMetadata(payload.expected, patch, (decide) => update(id, decide, directory));
+  const { id, patch, directory, expected } = parseConditionalMetadataTarget(sessionID, payload);
+  return compareAndSetMetadata(expected, patch, (decide) => update(id, decide, directory));
 }
 
 export function registerConditionalMetadataRoute(

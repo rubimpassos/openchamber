@@ -33,6 +33,8 @@ export interface InsideRequest {
   headers?: OutgoingHttpHeaders;
   body?: string | Buffer | null;
   timeoutMs?: number;
+  readonly beforeDispatch?: () => void;
+  readonly signal?: AbortSignal;
 }
 
 type DirectoryValue = string | string[];
@@ -122,6 +124,8 @@ const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze([
   '/api/fs/preview',
   '/api/fs/serve',
   '/api/preview/proxy',
+  '/api/openchamber/bots/work-space-inbox',
+  '/api/openchamber/bots/artifacts/native',
 ]);
 const SESSION_MOVE_ROUTE = /^\/api\/session\/[^/]+\/move(?:\/|$)/;
 
@@ -432,12 +436,14 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
 
   const forgetSession = (spaceId: string) => { sessions.delete(spaceId); };
 
-  const requestInside = async (spaceId: string, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs = 0 }: InsideRequest) => {
+  const requestInside = async (spaceId: string, { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs = 0, beforeDispatch, signal }: InsideRequest) => {
     if (!await isKnownSpace(spaceId)) throw new SpaceError('space_not_found', `There is no space ${spaceId}`);
     const once = (cookie: string) => new Promise<InsideResponse>((resolve, reject) => {
+      signal?.throwIfAborted();
+      beforeDispatch?.();
       const options: http.ClientRequestArgs = {
         agent: agentFor(spaceId),
-        method,
+        method, signal,
         path: requestPath,
         headers: { ...headers, host: `${SPACE_SERVER_HOST}:${SPACE_SERVER_PORT}`, cookie, 'accept-encoding': 'identity' },
       };
@@ -456,10 +462,10 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
     try {
       response = await once(await sessionFor(spaceId));
     } catch (error) {
-      if (spaceErrorProperty(error, 'code') !== 'command_stream_failed') throw error;
+      if (beforeDispatch || spaceErrorProperty(error, 'code') !== 'command_stream_failed') throw error;
       response = await once(await sessionFor(spaceId));
     }
-    if (response.statusCode !== 401) return response;
+    if (beforeDispatch || response.statusCode !== 401) return response;
     response.resume();
     forgetSession(spaceId);
     const renewed = await logIn(spaceId, { fresh: true });

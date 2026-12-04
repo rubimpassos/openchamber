@@ -2,8 +2,62 @@
 
 Persistent item leads and their parent integration slots are documented in
 [conversation-contract.md](conversation-contract.md).
+Its *Talkable work roots* section defines the additive native session path,
+private scope owner and currently unsupported placements.
+
+The private front-door current-main mapping and its explicit migration boundary
+are documented in [owner-main-sessions.md](owner-main-sessions.md).
+
+The private Space creation callback for its main-create consumer
+is documented in [split-work-create.md](split-work-create.md).
+
+The private composition of current mains, bounded inbox recovery and result
+receivers is documented in [split-owner.md](split-owner.md).
+
+The front-door host mounts that owner with a dedicated captured-work result
+collector. Its fresh admission, separate storage and public main
+routes are documented in [host-composition.md](host-composition.md).
+Acknowledged non-Space work uses the private
+[authenticated agent result source](split-agent-result-source.md).
+
+`agent-execution-selection.ts` adapts the existing application selection policy to
+the private project-bound `session-select` operation. Its input, catalog readiness,
+concrete-provider and caller-admission contracts live in
+[private native Bot execution](../agent-server/bot-service-main.md).
+
+The private Space inbox for native auxiliary and ordered checkpoint requests and its owner receipts
+are documented in [work-space-inbox.md](work-space-inbox.md).
+
+The placed native composer queue, retained server composition and its blocked
+production enablement are documented in [work-queue.md](work-queue.md).
+
+The unmounted private fitting and small-model audit adapter, exact durable
+attempts and remaining goal owner composition are documented in
+[work-goal-inference.md](work-goal-inference.md).
+
+The unmounted local native goal lifecycle port, host-owned metadata, captured
+objective storage and exact generation recovery are documented in
+[work-goal-lifecycle.md](work-goal-lifecycle.md).
+
+The private composition of that owner with the existing goal tick,
+captured activity and host metadata is documented in
+[work-goal-audit-host.md](work-goal-audit-host.md). It admits captured native
+continuation with durable acknowledgement. Production goal/queue startup remains
+unmounted pending runtime proof.
+
+The opt-in Docker proof for a native work chat is
+`OPENCHAMBER_TEST_DOCKER_BOT_WORK=1 bun run --cwd packages/web test -- server/lib/bots/work-sessions.docker.live.test.js --maxWorkers=1`.
+It packages the local child and runs OpenCode in a managed Space with a
+synthetic provider. It covers the first prompt, a live page answer and an
+auxiliary result. It uses a controlled peer for the host main chat.
 
 Production Git, isolated-result adoption, exact service context and PR-watch composition are documented in [production-worktrees.md](production-worktrees.md). The coordinator contract remains in [runtime-contract.md](runtime-contract.md).
+
+The private in-process native correction proof composition and its controlled
+calculator fixture are documented in [native-work-proof.md](native-work-proof.md).
+
+The unmounted native judgment receipt owner and its required private projection
+and independent result ports are documented in [native-work-judgment.md](native-work-judgment.md).
 
 The running server constructs those owners through [host-composition.md](host-composition.md), including its child-only tool inbox, lifecycle, isolated queues and event wiring.
 
@@ -20,6 +74,10 @@ constructor, dispatch guard and isolated-queue contract are in
 [notices-contract.md](notices-contract.md).
 
 ## Ownership
+
+Creating a bot from an ordinary session uses the immutable proposal and native
+app review contract in [setup.md](setup.md). Preparation starts no work; only
+the owner app can append the reviewed definition.
 
 This module owns personal bot definitions, item snapshots, archival, approved repository policy and the production coordinator composition. Its runtime, adapter, attention and notice contracts define the execution boundaries. `host.js` registers authenticated routes through the server's feature composition; shared UI lives in `packages/ui`. Web, Electron, hosted mobile and Capacitor use the server contract. VS Code has no bots backend.
 
@@ -46,6 +104,7 @@ constructor, alert owner, UI target and failure behavior.
 - `read(projectId)` returns that project's settings and approvals with only the definitions that have access to it. It is the coordinator's single entry, so stages, policy and providers see a project view and never the global list.
 - `update(projectId, edit)` writes `{ concurrency, retentionDays }`. An edit that also lists `definitions` is a project-view edit: listed bots replace their global definition and keep or gain access to this project (full access unless they name one); unlisted bots lose access to this project only.
 - `readDefinitions(projectIds)` and `saveDefinitions(definitions, expectedRevision)` serve the global list. A stale revision fails with `BOT_DEFINITIONS_CHANGED` (409).
+- `createDefinition(definition, expectedRevision)` appends one new definition under the same revision lock. It changes no project settings and performs no execution or scheduler reconciliation.
 - `setApproval(projectId, relativeFile, fingerprint | null)` is server-only.
 
 Definitions found in a project section (files written before bots became global, or by an older version) are migrated on the next read of that project with full access to it, and removed from the project file. A legacy bot whose ID another project already migrated with different content stays in its own project section and keeps working there, so no project's mission, source, proof or tools replace another's. A project whose config cannot be read is skipped and named in `unreadable`; it never blocks the global list. The project route `PUT .../config` accepts only `{ concurrency, retentionDays }`, so an older client cannot rewrite global definitions without their revision. `readBotsConfig(raw)` parses the project section; `parseConfigEdit` parses a project edit. A missing key defaults to `{ concurrency: 2, retentionDays: 90, approvals: {} }`; explicit null or malformed config fails. Definition parsing is exported as `botDefinitionSchema`.
@@ -117,6 +176,37 @@ Effects have stable `key`, a kind, SHA-256 `inputDigest`, `createdAt`, `updatedA
 
 ## Decisions
 
+### Why effect execution takes an owner persistence adapter
+
+`createBotEffectRunner` in `effect-owner.ts` owns the durable effect state machine.
+Its `BotEffectPersistence<OwnerKey>` reads effects, mutates them under the owner's
+storage lock and reads/writes immutable recovery descriptors. Mutation callbacks
+receive authoritative effects and return replacements; the adapter commits them
+before resolving and enforces the existing effect transition invariants. The
+caller still owns the execution lock for that owner. Provider callbacks run
+outside storage locks.
+
+`createBotEffects({ store, journal, now?, owner? })` keeps the item API by mapping
+`{ projectId, itemId }` to that adapter. It preserves item revisions, journal
+`operations[key]`, wire normalization, digests, receipts and legacy errors.
+Descriptor failure prevents preparation; preparation failure prevents dispatch;
+receipt-write failure leaves dispatching available for reconciliation. Unknown
+outcomes remain immutable until authoritative reconciliation settles them.
+
+Descriptors use their JSON wire representation, including omitted optional fields.
+The item adapter retains its legacy missing-owner error. A prepared executor may
+finish a read-only replay without claiming another write; the runner still claims
+dispatch before storing its receipt. After a claim, only an explicit executor
+refusal establishes non-dispatch, and the effect schema validates any supplied
+error code. Other failures retain an unknown outcome for reconciliation.
+
+Native code can construct `createBotEffectRunner<NativeOwnerKey>({ persistence })`
+and call `run({ ownerKey, key, kind, authority, request, execute, reconcile })` or
+`recover({ ownerKey, key, reconcile })` against its own durable owner record.
+It supplies effects and descriptors directly, without creating an item.
+`effect-owner.test.ts` exercises this boundary through the real local execution
+journal with no item snapshot. This adapter grants no provider capability.
+
 ### Why gateway projection precedes frame validation
 
 `agent-gateway-transport.ts` retains the credential-bearing Discord socket; the
@@ -135,6 +225,11 @@ both the source loader and emitted Node modules.
 ### Why persistence types follow the existing schemas
 
 The TypeScript implementations infer item, effect, definition, identity and journal types from their existing Zod schemas, preserving defaults, strictness and stored versions. Owner project documents retain unknown fields without granting those fields policy or credential authority. Identity responses explicitly project public metadata, while only server-side resolution returns secret-bearing definitions. Source imports keep `.js` specifiers for emitted Node modules and use the server source loader in direct Node tests.
+
+Native judgment reuses `botProofConfigurationSchema` from config and
+`botProofSchema` and `botJudgmentSchema` from item persistence. The shared field
+validators preserve one set of defaults and strictness rules without coupling
+evidence parsing to the complete definition or item record.
 
 Public Bot routes and separated execution use the same checked TypeScript source
 resolution. Checkout request types describe consumed identity, checkout and

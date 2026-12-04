@@ -12,6 +12,7 @@ type SourceChanges = Readonly<Partial<Record<CheckoutModule, (source: string) =>
 export async function loadCheckoutModules(directory: string, changes: SourceChanges = {}): Promise<{
   readonly worktrees: typeof import('./production-worktrees.js');
   readonly git: typeof import('./production-git.js');
+  readonly owner: typeof import('./production-worktree-owner.js');
 }> {
   await fs.mkdir(directory, { recursive: true });
   const destinations = new Map(checkoutModules.map((name) => [`./${name}.js`, pathToFileURL(path.join(directory, `${name}.mjs`)).href]));
@@ -36,5 +37,6 @@ export async function loadCheckoutModules(directory: string, changes: SourceChan
   return {
     worktrees: await import(/* @vite-ignore */ pathToFileURL(path.join(directory, 'production-worktrees.mjs')).href),
     git: await import(/* @vite-ignore */ pathToFileURL(path.join(directory, 'production-git.mjs')).href),
+    owner: await import(/* @vite-ignore */ pathToFileURL(path.join(directory, 'production-worktree-owner.mjs')).href),
   };
 }

@@ -10,17 +10,20 @@ import { createBotsHost } from './host.js';
 import { botGit } from './production-git.js';
 
 /** Real composition, persistence, routes and queues with controlled inference HTTP. */
-export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArchive, getSpacesHost = () => null } = {}) {
-  const root = await fs.mkdtemp('/tmp/opencode/bots-host-');
-  const dataDir = path.join(root, 'data');
-  const project = { id: 'project', path: path.join(root, 'repository') };
-  await fs.mkdir(project.path);
-  await botGit(project.path, ['init', '--quiet', '--initial-branch=main']);
-  await botGit(project.path, ['-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-m', 'Fixture']);
-  await botGit(project.path, ['remote', 'add', 'origin', 'https://github.com/fixture/repository.git']);
+export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArchive, getSpacesHost = () => null, repositoryFixture, executionServices, splitMain,
+  workQueueHub, onBroadcast, logger = { warn() {} } } = {}) {
+  const root = repositoryFixture?.root ?? await fs.mkdtemp('/tmp/opencode/bots-host-');
+  const dataDir = repositoryFixture?.dataDir ?? path.join(root, 'data');
+  const project = repositoryFixture?.project ?? { id: 'project', path: path.join(root, 'repository') };
+  if (!repositoryFixture) {
+    await fs.mkdir(project.path);
+    await botGit(project.path, ['init', '--quiet', '--initial-branch=main']);
+    await botGit(project.path, ['-c', 'commit.gpgsign=false', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-m', 'Fixture']);
+    await botGit(project.path, ['remote', 'add', 'origin', 'https://github.com/fixture/repository.git']);
+  }
   const records = new Map();
   const calls = { http: [], knowledge: [], alerts: [], events: [], modes: [], synthetics: [] };
-  const state = { active: {}, output: null };
+  const state = { active: {}, output: null, projects: [project] };
   const upstream = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://inference.test');
     calls.http.push({ method: req.method, path: url.pathname });
@@ -41,15 +44,15 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const buildOpenCodeUrl = (route) => `http://127.0.0.1:${upstream.address().port}${route}`;
   const projectConfigRuntime = createProjectConfigRuntime({ fsPromises: fs, path, projectsDirPath: path.join(dataDir, 'projects') });
-  const broadcast = (event) => calls.events.push(event);
+  const broadcast = (event) => { calls.events.push(event); onBroadcast?.(event); };
   const center = createNotificationCenterRuntime({ persistence: createNotificationCenterPersistence({ dataDir }), broadcast, saveDelayMs: 0 });
   let host;
   const queue = createMessageQueueRuntime({ dataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}),
     globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
     assertBotDispatch: (input) => host.assertDispatch(input), broadcastGlobalUiEvent: broadcast });
-  const scheduler = createScheduledTasksRuntime({ projectConfigRuntime, listProjects: async () => [project],
+  const scheduler = createScheduledTasksRuntime({ projectConfigRuntime, listProjects: async () => state.projects,
     buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}), runBot: (...args) => host.runScheduled(...args), logger: { info() {}, warn() {} } });
-  const knowledge = { sync: async (...args) => { calls.knowledge.push(args); }, collect: async () => ({
+  const knowledge = { sync: async (...args) => { calls.knowledge.push(args); return true; }, collect: async () => ({
     notes: [], plans: [], memory: { enabled: false, complete: true, global: [], project: [] },
   }) };
   const client = { session: {
@@ -75,13 +78,14 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
     send: async (sessionId) => { state.active[sessionId] = { type: 'running' }; return { promptDispatched: true }; },
   };
   const buildHost = () => createBotsHost({ dataDir, projectsDir: path.join(dataDir, 'projects'), projectConfigRuntime, fetchImpl, policyOptions,
-    scheduledTasksRuntime: scheduler, listProjects: async () => [project], resolveProject: async () => project,
+    scheduledTasksRuntime: scheduler, listProjects: async () => state.projects, resolveProject: async () => project,
     sessionService, readOnlySessionService: sessionService, clientFor: () => client,
     permissionAutoAcceptRuntime: { setSessionPolicy: async (...args) => { calls.modes.push(args); } },
     sessionKnowledgeRuntime: knowledge, readSessionDefaults: async () => ({ providerID: 'fixture', modelID: 'model' }),
     buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}), getSpacesHost, getSpaceArchive, messageQueueRuntime: queue,
     notificationCenter: center, notify: async (payload) => { calls.alerts.push(payload); }, broadcast,
-    getFixLoopRuntime: () => ({ createBotWatch: async () => {}, stopBotWatch: async () => {} }), logger: { warn() {} } });
+    getFixLoopRuntime: () => ({ createBotWatch: async () => {}, stopBotWatch: async () => {} }), logger,
+    executionServices, splitMain, workQueueHub });
   host = buildHost();
   const app = express();
   host.registerRoutes(app);

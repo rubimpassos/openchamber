@@ -9,6 +9,8 @@ import type { createHostLifecycle } from './host-lifecycle.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
 import type { JsonObject } from '../event-stream/contracts.js';
 import type { createHostArtifacts } from './host-artifacts.js';
+import { artifactIdSchema, artifactText } from './artifacts-contract.js';
+import type { createNativeArtifactHost } from './native-artifacts-host.js';
 
 type EventOptions = {
   readonly lifecycle: ReturnType<typeof createHostLifecycle>;
@@ -18,8 +20,9 @@ type EventOptions = {
   readonly hostTools: ReturnType<typeof createBotHostTools> | null;
   readonly reportAttention: ReportHostAttention;
   readonly artifacts: ReturnType<typeof createHostArtifacts>;
+  readonly nativeArtifacts?: ReturnType<typeof createNativeArtifactHost> | null;
 };
-export function createHostPayloadProcessor({ lifecycle, runtime, sessions, isolated, discovery, hostTools, artifacts, reportAttention }: EventOptions) {
+export function createHostPayloadProcessor({ lifecycle, runtime, sessions, isolated, discovery, hostTools, artifacts, nativeArtifacts, reportAttention }: EventOptions) {
   const captured = new Map<string, string>();
   const usageReads = new Map<string, { readonly state: { again: boolean }; readonly promise: Promise<void> }>();
   const accountUsage = (entry: HostEntry) => {
@@ -54,6 +57,10 @@ export function createHostPayloadProcessor({ lifecycle, runtime, sessions, isola
     if (!completed && !wake && !artifactWake && !deliveryWake && !reason) return;
     const sessionId = properties.sessionID ?? info?.sessionID ?? info?.id;
     if (!isString(sessionId)) return;
+    if (nativeArtifacts && spaceId && artifactWake && artifactIdSchema.safeParse(artifactWake).success
+      && artifactText.safeParse(sessionId).success) {
+      lifecycle.observe(nativeArtifacts.collect({ sessionId, spaceId, artifactId: artifactWake }));
+    }
     const entry = sessions.get(sessionId);
     if (!entry) return;
     if (entry.isolated) {

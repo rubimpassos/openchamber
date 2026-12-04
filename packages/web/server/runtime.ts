@@ -118,7 +118,8 @@ import { applyOwnedArchiveState } from './lib/opencode/proxy.js';
 import { createScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
 import type { ProjectScheduledTasksRuntime } from './lib/scheduled-tasks/runtime.js';
 import { createSuggestedTasksRuntime } from './lib/suggested-tasks/runtime.js';
-import { createBotsHost, createBotChildServer } from './lib/bots/host.js';
+import { createBotRuntimeComposition, createBotRuntimeStartup, createBotRuntimeToolCallbacks, createBotRuntimeDelegation } from './lib/bots/runtime-composition.js';
+import { registerBotSetupAgentRoutes, registerBotSetupOwnerRoutes } from './lib/bots/setup-routes.js';
 import { createMcpToolsRuntime } from './lib/mcp-tools/runtime.js';
 import { createSuggestionStore } from './lib/suggested-tasks/store.js';
 import { createReadSessionDefaults, resolveSessionDefaults } from './lib/scheduled-tasks/session-defaults.js';
@@ -141,7 +142,6 @@ import { createNotificationTemplateRuntime } from './lib/notifications/template-
 import { createPermissionAutoAcceptRuntime } from './lib/permission-auto-accept/runtime.js';
 import { createMessageQueueRuntime } from './lib/message-queue/runtime.js';
 import { createBotConversationQueue, registerBotConversationGuards } from './lib/bots/conversation-queue.js';
-import { createBotSessionDefaults } from './lib/bots/session-defaults.js';
 import { botConversationDeliveryFetch } from './lib/bots/conversation-delivery.js';
 import { createFixLoopRuntime } from './lib/pr-fix-loop/runtime.js';
 import { createFixLoopHostAdapters, type FixLoopClient } from './lib/pr-fix-loop/host-adapters.js';
@@ -293,10 +293,11 @@ import { createFrontDoorTrackedItems } from './lib/agent-server/tracked-items.js
 import { createSettingsMirror } from './lib/agent-server/settings-mirror.js';
 import { createProjectRegistry, sanitizeRegistryProjects } from './lib/agent-server/project-registry.js';
 import { createHostdClient } from './lib/hostd/client.js';
-import { trustMigratedBotCheckout, trustProjectRepositories } from './lib/agent-server/git-trust.js';
+import { trustProjectRepositories } from './lib/agent-server/git-trust.js';
 import { registerDisplayMetadataRoute, readAgentDisplayMetadata } from './lib/agent-server/display-metadata.js';
 import { registerAgentProtectedMcpRoutes, createProtectedMcpMirror, AGENT_PROTECTED_MCP_ROUTE } from './lib/agent-server/protected-mcp.js';
 import { registerSpaceTransferRoutes } from './lib/agent-server/space-transfer-routes.js';
+import { createNativeBotTransferSourceResolver } from './lib/bots/native-transfer-source.js';
 import { createAgentFixLoopServices } from './lib/agent-server/fix-loop-services.js';
 import { registerFixLoopServiceRoutes } from './lib/agent-server/fix-loop-service-routes.js';
 import { assertAgentBotWatchAvailable, createFrontDoorFixLoopAdmission, registerFrontDoorFixLoopRoutes } from './lib/agent-server/front-door-fix-loops.js';
@@ -307,7 +308,6 @@ import { createAgentCredentialSource } from './lib/agent-server/credential-sourc
 import { createAgentBotServices } from './lib/agent-server/bot-services.js';
 import { createBotExecutionServices, registerBotServiceRoutes } from './lib/agent-server/bot-service-routes.js';
 import { createOwnerBotConfig } from './lib/bots/owner-config.js';
-import type { MigrationRequest } from './lib/bots/production-worktree-contracts.js';
 
 type BootstrapResult = ReturnType<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>;
 type StartupPipelineInput = Parameters<ReturnType<typeof createStartupPipelineRuntime>['run']>[0];
@@ -949,9 +949,9 @@ let uiAuthController: BootstrapResult['uiAuthController'] | null = null;
 let spacesHost: Awaited<ReturnType<typeof createSpacesHost>> | null = null;
 let spaceArchive: ReturnType<typeof createSpaceArchive> | null = null;
 const isInsideBotSpace = Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE);
-let botsHost: ReturnType<typeof createBotsHost> | null = null;
+let botsHost: ReturnType<typeof createBotRuntimeComposition>['botsHost'] = null;
 let botExecutionServices: ReturnType<typeof createBotExecutionServices> | null = null;
-let botChildServer: ReturnType<typeof createBotChildServer> | null = null;
+let botChildServer: ReturnType<typeof createBotRuntimeComposition>['botChildServer'] = null;
 let activeTunnelController: ReturnType<TunnelWiringDependencies['getActiveTunnelController']> = null;
 let globalWatcherStartPromise: ReturnType<typeof openCodeWatcherRuntime.start> | null = null;
 const tunnelProviderRegistry = createTunnelProviderRegistry([
@@ -1352,6 +1352,7 @@ const guestAgentContext = createGuestAgentContext({
 });
 
 const sessionLead: ReturnType<typeof createSessionLeadServer> | null = FRONT_DOOR ? null : createSessionLeadServer({
+  beforeCompaction: (sessionId) => botsHost?.assertSessionInference(sessionId) ?? Promise.resolve(),
   dataDir: OPENCHAMBER_DATA_DIR,
   readSessionMetadata: (sessionID, options) => readStoredSessionMetadata(sessionID, options),
   updateMetadata: (sessionID, decide, directory) => updateSessionMetadataWith(sessionID, decide, { directory }),
@@ -1371,11 +1372,14 @@ const sessionLead: ReturnType<typeof createSessionLeadServer> | null = FRONT_DOO
   },
 });
 
+const botKnowledge: Pick<Parameters<typeof createManagedSessionKnowledgeRuntime>[0], 'readBotPurpose'> = {};
+if (!isInsideBotSpace) botKnowledge.readBotPurpose = (sessionId) => botsHost?.readSessionPurpose(sessionId) ?? Promise.resolve(null);
 const sessionKnowledgeRuntime: ReturnType<typeof createManagedSessionKnowledgeRuntime> | null = projectContextRuntime && agentMemoryRuntime ? createManagedSessionKnowledgeRuntime({
   isToolHost: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
   readSettings: () => readSettingsFromDiskMigrated(),
   readExtensionInstructions: guestAgentContext.instructionText,
   readLeadBrief: sessionLead?.readBriefForEntry ?? null,
+  ...botKnowledge,
   projectContextRuntime,
   agentMemoryRuntime,
   resolveProjectId: (directory) => resolveMemoryProjectId(directory),
@@ -1688,6 +1692,8 @@ const prFixLoopRuntime: ReturnType<typeof createFixLoopRuntime> = createFixLoopR
 });
 
 const dispatchResultsRuntime = FRONT_DOOR ? null : createDispatchResultsRuntime({
+  beforeWake: (sessionId) => botsHost?.assertSessionInference(sessionId) ?? Promise.resolve(),
+  resolveSessionBackend: (sessionId) => botsHost?.resolveDispatchBackend(sessionId) ?? Promise.resolve(undefined),
   globalEventHub: globalMessageStreamHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
@@ -1818,6 +1824,7 @@ const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
   getOwner: () => FRONT_DOOR || ENV_SKIP_OPENCODE_START || isExternalOpenCode || isShuttingDown ? null : openCodeProcess,
 });
 
+const delegateSpaceBotWork = createBotRuntimeDelegation(() => openChamberControlService);
 const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   waitForOpenCodePort: (...args) => waitForOpenCodePort(...args),
   buildOpenCodeUrl,
@@ -1826,11 +1833,28 @@ const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
   onWirePayload: (payload, { spaceId }) => {
     if (!FRONT_DOOR && !spaceId) chatDirectoryCleanupRuntime.observeWirePayload(payload);
     if (spaceId && isRecord(payload) && payload.type === 'openchamber:space-stream'
-      && isRecord(payload.properties) && payload.properties.status === 'connected') botsHost?.reconnect(spaceId);
+      && isRecord(payload.properties) && payload.properties.status === 'connected') {
+      botsHost?.reconnect(spaceId);
+      dispatchResultsRuntime?.reconcile();
+      void botsHost?.recoverWorkDelegations(spaceId, delegateSpaceBotWork).catch((failure) => {
+        console.warn('[bots] could not settle a Space delegation:', failure instanceof Error ? failure.message : failure);
+      });
+    }
   },
   onDisconnect: () => { if (!FRONT_DOOR) chatDirectoryCleanupRuntime.onDisconnected(); },
-  onPayload: (payload, { spaceId }) => {
+  onPayload: (payload, { origin, spaceId }) => {
+    if (FRONT_DOOR && origin) botsHost?.processSplitPayload(payload, { origin, spaceId });
     if (!FRONT_DOOR && !spaceId) void chatDirectoryCleanupRuntime.processPayload(payload);
+    if (spaceId) void dispatchResultsRuntime?.processPayload(payload, spaceId);
+    if (spaceId && payload.type === 'session.updated') {
+      const info = payload.properties.info;
+      if (isRecord(info) && isString(info.id) && 'metadata' in info && isRecord(info.metadata) && isRecord(info.metadata.openchamber)
+        && isString(info.metadata.openchamber.botWorkPending)) {
+        void botsHost?.pullWorkDelegation(spaceId, info.id, delegateSpaceBotWork).catch((failure) => {
+          console.warn('[bots] could not settle a Space delegation:', failure instanceof Error ? failure.message : failure);
+        });
+      }
+    }
     maybeCacheSessionInfoFromEvent(payload, { spaceId });
     void maybeSendPushForTrigger(payload, { spaceId });
     sessionRuntime.processOpenCodeSsePayload(payload, { spaceId });
@@ -2534,45 +2558,23 @@ const sessionServiceDependencies: Parameters<typeof createOpenChamberSessionServ
 const openChamberSessionService: ReturnType<typeof createOpenChamberSessionService> | null = sessionServiceDependencies
   ? createOpenChamberSessionService(sessionServiceDependencies)
   : null;
-const readOnlyBotSessionService = sessionServiceDependencies && sessionKnowledgeRuntime ? createOpenChamberSessionService({ ...sessionServiceDependencies,
-  sessionKnowledgeRuntime: { sync: (sessionId, directory) => sessionKnowledgeRuntime.sync(sessionId, directory, { includeMemorySaveRule: false }) },
-}) : null;
-const readBotSessionDefaults = createBotSessionDefaults({ readSettings: readSettingsFromDiskMigrated,
-  resolveProject: resolveBotProject, clientFor: openCodeSessionClient });
-if (isInsideBotSpace) {
-  botChildServer = createBotChildServer({ dataDir: OPENCHAMBER_DATA_DIR, updateMetadata: async (sessionId, patch) => { await persistSessionMetadataPatch(sessionId, patch); },
-    readArtifactPage: (origin) => requireLocalRuntime(openChamberControlService, 'Page owner').readPageProjection(origin),
-    readSession: (sessionID) => openCodeSessionClient('').session.get({ sessionID }) });
-} else if (AGENT_SERVER) {
-  botExecutionServices = createBotExecutionServices({ agentServer: true, dataDir: OPENCHAMBER_DATA_DIR,
-    readSettings: readSettingsFromDiskMigrated, listProjects: listConfiguredProjects,
-    sessionService: requireLocalRuntime(openChamberSessionService, 'Agent session service'), readOnlySessionService: requireLocalRuntime(readOnlyBotSessionService, 'Read-only agent sessions'),
-    clientFor: openCodeSessionClient, permissionAutoAcceptRuntime: requireLocalRuntime(permissionAutoAcceptRuntime, 'Agent permission policy'), sessionKnowledgeRuntime: requireLocalRuntime(sessionKnowledgeRuntime, 'Agent knowledge'),
-    readSessionDefaults: readBotSessionDefaults, buildOpenCodeUrl, getOpenCodeAuthHeaders,
-    updateMetadata: async (sessionId, patch) => { await persistSessionMetadataPatch(sessionId, patch); },
-    readArtifactPage: (origin) => requireLocalRuntime(openChamberControlService, 'Page owner').readPageProjection(origin),
-    trustMigrationPath: (mapping: NonNullable<MigrationRequest['trustedMigrationPath']>, options: Pick<Parameters<typeof trustMigratedBotCheckout>[0], 'allowMissingCheckout'>) => trustMigratedBotCheckout({ mapping, ...options,
-      runGit: (args) => runSpaceCommand(resolveGitBinaryForSpawn(), args, { timeoutMs: 10_000 }) }),
-    isSessionArchived: (sessionId: string) => requireLocalRuntime(openChamberSessionService, 'Session archive').sessionArchive.isArchived(sessionId),
-    disposeInstance: async (directory: string) => openCodeSessionClient(directory).debug.location.evict({ location: { directory } }),
-  });
-} else {
-  botsHost = createBotsHost({
-    dataDir: OPENCHAMBER_DATA_DIR, projectsDir: OPENCHAMBER_PROJECTS_CONFIG_DIR,
-    projectConfigRuntime: requireLocalRuntime(ownerBotConfig ?? projectConfigRuntime, 'Bot configuration'),
-    scheduledTasksRuntime: requireLocalRuntime(ownerBotScheduledTasksRuntime ?? scheduledTasksRuntime, 'Bot schedules'), listProjects: listConfiguredProjects,
-    resolveProject: resolveBotProject, executionServices: agentBotServices, withWatchAdmission: frontDoorFixLoopAdmission,
-    sessionService: openChamberSessionService, readOnlySessionService: readOnlyBotSessionService,
-    clientFor: openCodeSessionClient, permissionAutoAcceptRuntime, sessionKnowledgeRuntime,
-    readSessionDefaults: FRONT_DOOR ? requireLocalRuntime(agentBotServices, 'Agent bot services').readSessionDefaults : readBotSessionDefaults,
-    buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost: () => spacesHost, getSpaceArchive: () => spaceArchive,
-    messageQueueRuntime, notificationCenter, notify: notificationTriggerRuntime.notifyBotAttention,
-    broadcast: broadcastOpenChamberUiEvent, getFixLoopRuntime: () => prFixLoopRuntime,
-    updateMetadata: async (sessionId, patch) => { await persistSessionMetadataPatch(sessionId, patch); },
-    readArtifactPage: (origin) => requireLocalRuntime(openChamberControlService, 'Page owner').readPageProjection(origin),
-    disposeInstance: async (directory: string) => openCodeSessionClient(directory).debug.location.evict({ location: { directory } }),
-  });
-}
+const botRuntime = createBotRuntimeComposition({
+  insideBotSpace: isInsideBotSpace, agentServer: AGENT_SERVER, frontDoor: FRONT_DOOR, upstream: agentUpstream,
+  dataDir: OPENCHAMBER_DATA_DIR, projectsDir: OPENCHAMBER_PROJECTS_CONFIG_DIR, chatsDir: OPENCHAMBER_CHATS_DIR,
+  projectConfigRuntime: ownerBotConfig ?? projectConfigRuntime, scheduledTasksRuntime: ownerBotScheduledTasksRuntime ?? scheduledTasksRuntime,
+  listProjects: listConfiguredProjects, resolveProject: resolveBotProject, readSettings: readSettingsFromDiskMigrated,
+  sessionService: openChamberSessionService, sessionServiceDependencies, sessionKnowledgeRuntime, permissionAutoAcceptRuntime,
+  clientFor: openCodeSessionClient, buildOpenCodeUrl, getOpenCodeAuthHeaders,
+  executionServices: agentBotServices, withWatchAdmission: frontDoorFixLoopAdmission,
+  getSpacesHost: () => spacesHost, getSpaceArchive: () => spaceArchive, getFixLoopRuntime: () => prFixLoopRuntime,
+  messageQueueRuntime, notificationCenter, notify: notificationTriggerRuntime.notifyBotAttention, broadcast: broadcastOpenChamberUiEvent,
+  updateMetadata: async (sessionId, patch) => { await persistSessionMetadataPatch(sessionId, patch); },
+  getControl: () => openChamberControlService,
+  runGit: (args) => runSpaceCommand(resolveGitBinaryForSpawn(), args, { timeoutMs: 10_000 }),
+  disposeInstance: async (directory: string) => openCodeSessionClient(directory).debug.location.evict({ location: { directory } }),
+});
+({ botsHost, botExecutionServices, botChildServer } = botRuntime);
+const { botSetupAgent } = botRuntime;
 const browserClientEvents = createBrowserClientEvents({ clients: uiOpenChamberEventClients, writeEvent: writeSseEvent });
 const browserControlBroker = FRONT_DOOR ? null : createBrowserControlBroker({
   createId: () => `browser-${crypto.randomUUID()}`,
@@ -2738,7 +2740,11 @@ const isAgentToolEnabled = async (field: 'agentKnowledgeToolEnabled' | 'agentRen
   (await readSettingsFromDiskMigrated().catch(() => null))?.[field] !== false;
 const openChamberControlService: ReturnType<typeof createOpenChamberControlService> | null = FRONT_DOOR ? null : createOpenChamberControlService({
   artifacts: botChildServer?.artifacts.capture ?? botExecutionServices?.artifacts.capture ?? botsHost?.artifacts.local?.capture,
+  nativeArtifacts: botChildServer?.nativeArtifacts ?? null,
   assertConversationControlTarget: (action, sessionId) => (botExecutionServices ?? botsHost)?.assertConversationControlTarget(action, sessionId) ?? Promise.resolve(),
+  admitBotControl: (request) => botsHost?.admitControl(request) ?? botChildServer?.admitControl(request) ?? Promise.resolve(null),
+  canRecoverPage: async (sessionId) => !await (botsHost?.ownsNativeWork(sessionId) ?? botChildServer?.isWork(sessionId)),
+  answerPlacedPage: (answer) => botsHost?.answerPlacedPage(answer) ?? Promise.resolve(null),
   isHiddenSession: (sessionID, record) => hiddenSessions.has(sessionID, record),
   chatsScope: scheduledChatsScope,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
@@ -2861,28 +2867,10 @@ const bootstrapOpenCodeAtStartup = async (...args: Parameters<typeof openCodeLif
   }
   finishOpenCodeBootstrap();
 };
-let fixLoopsAndSchedulesStart: Promise<void> | null = null;
-let ownerBotsStart: Promise<void> | null = null;
-const startOwnerBots = () => {
-  ownerBotsStart ??= (async () => {
-    if (isShuttingDown) return;
-    try { await requireLocalRuntime(botsHost, 'Bots coordinator').start(); }
-    catch (error) { console.warn('[bots] Owner startup failed:', isRecord(error) ? error.code ?? 'BOT_HOST_START_FAILED' : 'BOT_HOST_START_FAILED'); return; }
-    if (!isShuttingDown) await startFixLoopsAndSchedules();
-  })();
-  return ownerBotsStart;
-};
-const startFixLoopsAndSchedules = () => {
-  fixLoopsAndSchedulesStart ??= (async () => {
-    if (isShuttingDown) return;
-    try { await prFixLoopRuntime.start(); }
-    catch { console.warn('[pr-fix-loop] persisted state could not be loaded; loops remain disabled'); }
-    if (isShuttingDown) return;
-    try { await requireLocalRuntime(ownerBotScheduledTasksRuntime ?? scheduledTasksRuntime, 'Scheduled tasks').start(); }
-    catch (error) { console.warn('[ScheduledTasks] Failed to start runtime:', (isRecord(error) && error.message) || error); }
-  })();
-  return fixLoopsAndSchedulesStart;
-};
+const { startOwnerBots, startFixLoopsAndSchedules } = createBotRuntimeStartup({
+  isShuttingDown: () => isShuttingDown, getHost: () => botsHost,
+  fixLoops: prFixLoopRuntime, schedules: ownerBotScheduledTasksRuntime ?? scheduledTasksRuntime,
+});
 const finishOpenCodeBootstrap = () => {
   scheduleOpenCodeApiDetection();
   if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) {
@@ -3035,9 +3023,10 @@ async function main(options: WebUiServerOptions = {}) {
     path,
     instanceDir,
     env: process.env,
-    executeAction: (...args) => requireLocalRuntime(openChamberControlService, 'Control service').execute(...args),
-    executeBotAction: (request, requestOptions) => requireLocalRuntime(botChildServer ?? botExecutionServices ?? botsHost, 'Bot tools').handleTool(request, requestOptions),
-    resolveSessionDirectory: (sessionID) => requireLocalRuntime(openChamberControlService, 'Control service').resolveSessionDirectory(sessionID),
+    ...createBotRuntimeToolCallbacks({
+      getChild: () => botChildServer, getExecution: () => botExecutionServices, getHost: () => botsHost,
+      getSetup: () => botSetupAgent, getControl: () => openChamberControlService,
+    }),
     getActivePort: () => {
       const address = server?.address?.();
       return address && !isString(address) ? address.port : null;
@@ -3242,6 +3231,7 @@ async function main(options: WebUiServerOptions = {}) {
     readHostSecret: agentHostCredentials?.readHostSecret,
     dataDir: OPENCHAMBER_DATA_DIR,
     dockerPath: searchPathFor('docker', buildAugmentedPath()) ?? 'docker',
+    resolveNativeTransferSource: createNativeBotTransferSourceResolver({ dataDir: OPENCHAMBER_DATA_DIR, readSettings: readSettingsFromDiskMigrated }),
     sshDockerHost: dockerHostOf(await readSshHostSetting()),
     colimaPath: searchPathFor('colima', buildAugmentedPath()),
     findProgram: (name) => searchPathFor(name, buildAugmentedPath()) ?? null,
@@ -3356,6 +3346,7 @@ async function main(options: WebUiServerOptions = {}) {
       if (AGENT_SERVER && !isInsideBotSpace) botExecutionServices?.artifacts.registerRoutes(app, 'agent');
       limitFailoverRuntime?.registerUiRoutes(app, express);
       if (AGENT_SERVER) registerSpaceTransferRoutes(app, { agent: true, readSettings: readSettingsFromDiskMigrated, dataDir: OPENCHAMBER_DATA_DIR, resolveGitPath: resolveGitBinaryForSpawn,
+        resolveNativeTransferSource: createNativeBotTransferSourceResolver({ dataDir: OPENCHAMBER_DATA_DIR, readSettings: readSettingsFromDiskMigrated }),
         resolveTransferSource: (source, options) => requireLocalRuntime(botExecutionServices, 'Bot execution').worktrees.resolveTransferSource(source, options) });
       registerBotServiceRoutes(app, { agentServer: AGENT_SERVER && !isInsideBotSpace, services: botExecutionServices });
       registerFixLoopServiceRoutes(app, { agentServer: AGENT_SERVER, readSettings: readSettingsFromDiskMigrated,
@@ -3368,13 +3359,19 @@ async function main(options: WebUiServerOptions = {}) {
       spaceArchive = requireLocalRuntime(spaceArchive, 'Space archive');
       app.use(spaceArchive.guard);
       const upstream = requireLocalRuntime(agentUpstream, 'Agent upstream');
-      frontDoorRuntime = createFrontDoor({ upstream, getSpacesHost: () => spacesHost, hub: globalMessageStreamHub, uiAuthController: auth, isRequestOriginAllowed });
+      frontDoorRuntime = createFrontDoor({ upstream, getSpacesHost: () => spacesHost, hub: globalMessageStreamHub, uiAuthController: auth, isRequestOriginAllowed,
+        answerPlacedPage: (answer) => requireLocalRuntime(botsHost, 'Bots coordinator').answerPlacedPage(answer),
+      });
       app.use(frontDoorRuntime.middleware);
       app.get(['/api/global/event', '/api/event'], frontDoorRuntime.serveEvents);
       requireLocalRuntime(server, 'HTTP server').prependListener('upgrade', frontDoorRuntime.upgradeHandler);
       agentStreams = createAgentStreams({
         upstream,
-        onControlConnection: (connectionId) => { void requireLocalRuntime(frontDoorTrackedItems, 'Tracked items').setControlConnection(connectionId).catch(() => {}); },
+        onControlConnection: (connectionId) => {
+          void requireLocalRuntime(frontDoorTrackedItems, 'Tracked items').setControlConnection(connectionId).catch(() => {});
+          if (connectionId) botsHost?.reconnectMain({ origin: 'agent', spaceId: null });
+        },
+        onBotMainCreatePending: (sessionId) => botsHost?.wakeMain(sessionId, { origin: 'agent', spaceId: null }),
         isSpaceSession: (id) => Boolean(spacesHost?.index.claimedBy(id)),
         isOwnerFixLoopIdentity: (id) => prFixLoopRuntime.ownsIdentity(id),
         broadcastUiEvent: (event) => {
@@ -3622,6 +3619,9 @@ async function main(options: WebUiServerOptions = {}) {
     isSpaceSession: (id) => Boolean(spacesHost?.index.claimedBy(id)),
     readDefaults: async () => (await readSettingsFromDiskMigrated())?.prFixLoopDefaults ?? {},
     listProjectDirectories: async () => (await listConfiguredProjects()).map((project) => project.path) });
+  if (botSetupAgent) registerBotSetupAgentRoutes(app, botSetupAgent);
+  if (botsHost) registerBotSetupOwnerRoutes(app, { owner: botsHost.setup, isAgentRequest: (req) => agentToolRuntime?.authorizeRequest(req) ?? false });
+  else app.use('/api/bots/setup', (_req, res) => res.status(501).json({ code: 'BOT_SETUP_OWNER_REQUIRED' }));
   if (FRONT_DOOR) featureRoutesRuntime.registerFrontDoorRoutes(app, {
     agentUpstream: requireLocalRuntime(agentUpstream, 'Agent upstream'),
     frontDoorTrackedItems: requireLocalRuntime(frontDoorTrackedItems, 'Tracked items'),

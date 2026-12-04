@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { BotServiceInput, BotServiceOperation, BotServiceReply, botPublicIdentitySchema } from './bot-service-contract.js';
 import { assertBotEffectInput, botBoundaryError } from './bot-service-contract.js';
+import { digestMutationInput } from '../source-control/mutation-executor.js';
 
 type ReplyArguments = { [Operation in BotServiceOperation]: readonly [Operation, BotServiceInput<Operation>, BotServiceReply<Operation>] }[BotServiceOperation];
 function refuse(): never { throw botBoundaryError('BOT_EXECUTION_UNRELATED_REPLY'); }
@@ -16,6 +17,40 @@ function assertBinding(returned: Binding | undefined, identity: z.output<typeof 
 
 export function assertBotServiceReply(...[operation, input, result]: ReplyArguments): void {
   switch (operation) {
+    case 'native-work-admit':
+      if (result.sessionId !== input.sessionId || result.projectId !== input.projectId
+        || result.directory !== input.directory) refuse();
+      return;
+    case 'native-work-create':
+      if (result.sessionId !== input.owner.sessionId || result.projectId !== input.request.parameters.projectId) refuse();
+      return;
+    case 'native-checkout-create':
+    case 'native-checkout-resolve':
+      if (result && (result.source.projectId !== input.projectId || result.source.botId !== input.owner.botId
+        || result.source.sessionId !== input.owner.sessionId)) refuse();
+      return;
+    case 'session-select':
+      if (result.projectId !== input.projectId) refuse();
+      return;
+    case 'main-create-pending':
+      if (result.requests.some(({ request }) => JSON.stringify(request.main) !== JSON.stringify(input))) refuse();
+      return;
+    case 'main-create-settle':
+      return;
+    case 'main-adopt':
+      if (result.sessionId !== input.capture.session.sessionId || result.createdAt !== input.capture.session.createdAt
+        || (input.migration ? result.directory !== input.migration.destination
+          : digestMutationInput(result.directory) !== input.directoryDigest)) refuse();
+      return;
+    case 'main-ensure': case 'main-sync':
+      if (result.sessionId !== input.capture.session.sessionId || result.createdAt !== input.capture.session.createdAt) refuse();
+      return;
+    case 'main-read':
+      if (result.session.sessionId !== input.capture.session.sessionId || result.session.createdAt !== input.capture.session.createdAt) refuse();
+      return;
+    case 'main-result-deliver':
+      if (result.sessionId !== input.capture.session.sessionId || result.messageId !== input.message.id) refuse();
+      return;
     case 'conversation-ensure':
       if (JSON.stringify(result) !== JSON.stringify(input.capture.conversation)) refuse();
       return;

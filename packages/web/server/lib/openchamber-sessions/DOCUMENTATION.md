@@ -11,12 +11,39 @@ The service supplies its selection resolver and metadata writer, and resolves
 the current admission hook at dispatch. Directory, creation, archive and
 worktree policy remain in the service.
 
+`native-creation.ts` owns the admitted native create/callback/first-prompt
+sequence. Both ordinary and placed local creation call it after the service
+finishes directory, bootstrap and selection prerequisites and captures placement.
+It calls the existing `createSession` and an injected prompt dispatcher. It
+constructs no local session service, client, project path, routing or metadata
+store. Its inputs and callbacks are private in-process owner dependencies.
+The service still assembles the public creation result and session-created event;
+the control action still registers result delivery.
+
+`selection.ts` owns requested-selection validation and model/agent/variant
+resolution for creation and dispatch. It receives a required directory-scoped
+client factory and `readSettings({ directory, projectId })`; dispatch supplies its
+already selected client explicitly. Local composition passes its existing client
+factory and settings reader. `selection-defaults.ts` holds the existing catalog
+matching and default/variant precedence; `selection-inputs.ts` still owns catalog
+reads and readiness. None of these operations performs placement or registration.
+
 ## Invariants
 
-- `create(payload, { metadata, onSessionCreated })` passes internal metadata
+- `create(payload, { metadata, permissions, onSessionCreated })` passes internal metadata
   directly to OpenCode's `session.create`, before the callback and first prompt.
   `payload.metadata` and nested client options are ignored. HTTP and agent
   adapters pass only the payload and cannot inject these internal options.
+- Internal permissions are installed with creation, before the binding callback
+  or any prompt. Operator-child question and secret denials are appended after
+  that policy, so an owner cannot accidentally reopen them. Bot work scope
+  uses this seam; its roots have no operator-child link and its auxiliaries
+  keep the existing link and denials.
+- The internal `allocation: { sessionId, beforeCreate }` option lets the owner
+  persist a selected identity after directory/selection prerequisites and before
+  native creation. Failure creates no session. The same ID reaches OpenCode;
+  uncertain creation and a failed post-create callback retain private ownership.
+  Payload fields cannot select an ID or either callback.
 - Automation producers write `openchamber.automation` with `source`, their
   identifiers and `notify: 'finish' | 'attention'`. Identifiers include
   `projectId`, `suggestionId`, `lensId`, `runId`, `taskId`, `botId`, `itemId`
@@ -24,6 +51,18 @@ worktree policy remain in the service.
 - A failed creation does not run the callback or dispatch. A failed callback
   leaves the created session usable and reports its identity as partial success;
   no prompt is sent. Callers can retain that identity for recovery.
+- The native core receives the admitted client/directory, resolved selection,
+  allocation and initial prompt identity. Selection is not an authorization:
+  the caller checks the requested selection and provider access before placement,
+  and the dispatcher retains its selection and current admission checks before
+  inference. Permission refresh must complete before selection writes or delivery.
+  The core never retries creation, callbacks or an uncertain prompt.
+- Prompt expansion is an explicit dispatcher dependency. Local composition uses
+  `expandSnippets` unchanged; a different owner must supply expansion for the
+  execution directory, without silently reading host project files. A stable
+  initial message id retains the existing plain-prompt path even for slash text.
+  Native creation preserves `ownWork` through `createSession`'s operator-child
+  metadata, denials and pre-prompt note.
 - Explicit forks clear `automation` and `kind: 'scheduled'`, preserve unrelated
   metadata and pause active goals. The shared UI twin,
   `packages/ui/src/lib/sessionForkInheritance.ts`, applies the same rules on
@@ -52,6 +91,11 @@ worktree policy remain in the service.
 - Default selection re-reads a successful empty agent catalogue within a shared
   10-second model/agent/config deadline. Failed reads, plugin activation errors,
   and missing agents in a nonempty catalogue still fail without retrying dispatch.
+- The selection owner has no default backend or settings source. Requested
+  validation constructs a client only when a model, agent or variant is requested.
+  Resolution retains one lazily read input snapshot per call, reads the stored
+  session only when reuse needs it, and keeps variant-only lookup failures
+  non-fatal. Extracting the owner adds no catalog requests or dispatch retries.
 - `SessionSelectionError` identifies a dispatch selection failure before admission,
   goal setup, selection writes, or prompt delivery. The send service retains this
   private error type; transport errors after selection are never classified by
@@ -79,6 +123,87 @@ worktree policy remain in the service.
 
 ## Decisions
 
+### Why extract native creation after placement
+
+The local service owns directory admission, checkout readiness and selection
+planning. An owner that has already captured another backend cannot construct
+that service without also supplying local routing and project-config owners.
+The shared native sequence therefore receives its admitted client and trusted
+callbacks directly. Extracting just this sequence keeps one creation and prompt
+flow; moving planning into it would reintroduce the host dependency.
+
+The extraction enables no split scopes, routes or UI. The local server path is
+unchanged for web, Electron, VS Code, hosted mobile and Capacitor clients.
+
+### Why selection validation and resolution remain separate
+
+The routes validate explicit choices before side effects, then resolve defaults
+after checkout readiness. Empty sessions require catalog confirmation of their
+stored model and reject Auto; prompted sessions preserve explicit choices when a
+catalog cannot establish absence. Combining the operations would change those
+rules and repeat catalog reads. The owner exposes the existing two operations:
+
+```ts
+const selection = createSessionSelection({ clientFor, readSettings, isAutoReady });
+await selection.validateRequestedSelection({
+  directory, projectId, requestedModel, requestedAgent, requestedVariant, requireModelMatch,
+});
+await selection.selectForSession({
+  client, directory, projectId, requestedModel, requestedAgent, requestedVariant,
+});
+```
+
+The optional session id and `reuseSessionSelection` retain send/fork behavior.
+Selection returns the same model, agent and variant values or existing errors.
+Caller-owned directory admission, bootstrap, empty-session input checks, Auto
+routing, placement admission and result registration stay in their owners.
+`selection-inputs.test.js` also drives the extracted owner with the real SDK,
+injected directory-bound catalogs and scoped settings, with host fetch unavailable.
+The existing route and precondition tests retain the complete selection behavior,
+including readiness deadlines, fallback choices and stored-session reuse.
+
+### Why split integration still needs owner composition
+
+The Bot main request consumer remains unmounted. Its injected `create` operation
+still needs these dependencies before it can use the native core:
+
+- An authenticated selection port around `createSessionSelection`, binding the
+  registered project and execution directory to its scoped client and settings.
+  The private owner now provides the existing precedence, catalog/variant checks
+  and readiness behavior. The transport must parse and associate its request and
+  response with that captured scope; current Bot provider/access checks remain
+  caller-owned. Passing a chosen selection cannot bypass those checks or allow
+  Auto where placed creation requires an approved concrete provider.
+- Registered-project resolution and captured placement, including the execution
+  client/directory and exact stable session/message ids. The local caller keeps
+  its existing project lookup, bootstrap and placement operations.
+- Allocation persistence and the post-create callback that verifies the identity
+  and installs Bot purpose and Session Lead instructions. `onCreated` retains the
+  caller's directory-lifecycle bookkeeping. These are trusted callbacks, never
+  cross-boundary payloads.
+- A dispatcher made with `createPromptDispatch`: selection, execution-side prompt
+  expansion, current admission/permission refresh, and knowledge synchronization.
+  Its goal/metadata and Auto owners are required only for operations that support
+  them; the existing placed path continues to refuse goals and Auto.
+- Result registration by the caller, after a confirmed dispatch, and collector
+  backends for the captured work session and receiving main. The existing
+  `dispatch-results` owner needs active status, session/message reads, archive
+  state, synthetic delivery, trusted event provenance and the current `beforeWake`
+  access check. It must retain the existing pending/not-scheduled result, parent
+  association and `ownWork` follow behavior without a host backend fallback.
+
+The independent [private split Space callback](../bots/split-work-create.md)
+supplies this composition for a granted read-only Space project. It leaves the
+consumer unmounted and refuses correction and non-Space execution.
+
+`create-session.test.js` runs the core and real SDK/dispatcher against an injected
+backend with no local project or session service. It covers allocation, callbacks,
+permission refresh, initial prompt identity, attribution, lineage, missing
+acknowledgement and partial failures. The existing Bot placed fixture exercises
+the local caller, permissions at the first prompt and native result return to the
+main and auxiliary parent. These are controlled application tests, with no live
+provider or container-isolation claim.
+
 ### Why wait for an empty agent catalogue within selection
 
 The first model read can finish before a cold worktree's agent registry is ready.
@@ -88,11 +213,13 @@ mutations, so only catalogue reads repeat, within the original selection deadlin
 
 ### Why metadata is an internal creation option
 
-The automation owner supplies metadata before any prompt can run. Keeping it
+The automation owner supplies metadata and permissions before any prompt can run. Keeping them
 outside the public payload prevents HTTP and agent callers from selecting an
 internal automation policy through session creation. The shared creation helper
 merges title and operator-child metadata over that input, retaining upstream
-operator-child permissions and the pre-prompt note.
+operator-child permissions and the pre-prompt note. The allocation callback
+binds Bot work before native creation; `onSessionCreated` verifies the created
+identity before dispatch, without making the display marker an authority input.
 
 ### Why explicit forks clear automation
 

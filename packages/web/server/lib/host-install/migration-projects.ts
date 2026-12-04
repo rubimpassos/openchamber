@@ -49,6 +49,10 @@ export async function splitBotControl(context: MigrationContext) {
   const { source, frontData, agentData } = context;
   for (const name of await entries(path.join(source, 'bots'))) {
     if (name.endsWith('.lock') || name.endsWith('.lock.guard')) continue;
+    if (name === 'main-migrations') {
+      context.manifest.files.push({ source: path.join(source, 'bots', name), target: null, class: 'skipped', status: 'skipped' });
+      continue;
+    }
     const execution = name === 'proof';
     await copyEntry(context, { source: path.join(source, 'bots', name), target: path.join(execution ? agentData : frontData, 'bots', name),
       account: execution ? 'agent' : 'front', kind: execution ? 'agent' : 'front-door', strict: !execution });

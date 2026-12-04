@@ -54,20 +54,46 @@ export function createBotArtifacts({ dataDir, resolveBinding, assertReadScope, f
     }
     return { artifacts: result.entries.map((entry) => entry.metadata), nextOffset: result.nextOffset };
   };
-  const read = async (scope: ItemScope, id: string) => {
+  const ownedManifest = async (scope: ItemScope, id: string) => {
     await assertReadScope(scope);
     const manifest = await store.manifest(scopeFor(scope), id);
     if (manifest.binding.projectId !== scope.projectId || manifest.binding.itemId !== scope.itemId) {
       throw new BotArtifactError('BOT_ARTIFACT_BINDING_MISMATCH', 403);
     }
+    return manifest;
+  };
+  const read = async (scope: ItemScope, id: string) => {
+    const manifest = await ownedManifest(scope, id);
     const payload = (await store.payload(manifest)).payload;
     const saved = { artifact: manifest.metadata, payload };
-    if (!readPage) return saved;
+    if (payload.version === 2 || !readPage) return saved;
     try { return { ...saved, page: await readPage(manifest) }; }
     catch (error) {
       if (!(error instanceof Error)) throw error;
       return { ...saved, pageError: 'BOT_ARTIFACT_PAGE_UNAVAILABLE' as const };
     }
+  };
+  const presented = async (scope: ItemScope) => {
+    const entries: { requirement: string; title: string; createdAt: number; content: string }[] = [];
+    for (let offset: number | null = 0; offset !== null;) {
+      const page = await list(scope, { offset, limit: 100 });
+      for (const metadata of page.artifacts) {
+        if (!metadata.requirement) continue;
+        let content: string;
+        if (metadata.file) content = JSON.stringify({ file: metadata.file });
+        else {
+          const { payload } = await read(scope, metadata.id);
+          switch (payload.version) {
+            case 1: content = payload.body.content.slice(0, 20_000); break;
+            case 2: throw new BotArtifactError('BOT_ARTIFACT_FILE_INVALID', 502);
+            default: assertNever(payload);
+          }
+        }
+        entries.push({ requirement: metadata.requirement, title: metadata.title, createdAt: metadata.createdAt, content });
+      }
+      offset = page.nextOffset;
+    }
+    return entries;
   };
   const collectSession = async (binding: BotArtifactBinding, transport: SnapshotTransport, signal?: AbortSignal) => {
     const parsedBinding = artifactBindingSchema.parse(binding);
@@ -116,5 +142,7 @@ export function createBotArtifacts({ dataDir, resolveBinding, assertReadScope, f
     const failures: unknown[] = settled.filter((result) => result.status === 'rejected').map((result) => result.reason);
     if (failures.length) throw new AggregateError(failures, 'Bot artifact publication could not fully drain');
   };
-  return { publish, list, read, collect, flush };
+  return { publish, list, read, presented, ownedManifest, collect, flush };
 }
+
+function assertNever(value: never): never { throw new TypeError(`Unexpected artifact payload: ${String(value)}`); }

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SessionPromptInput, SessionSwitchModelInput } from '@opencode/client';
 import { asNonEmptyString } from '../shared/guards.js';
-import { expandSnippets } from '../snippets/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
 import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
@@ -34,6 +33,7 @@ export interface SessionSelectionInput {
 export type GoalInput = { ok: true; enabled: boolean; tokenBudget: number | null } | { ok: false; error: string };
 interface DispatchInput extends SessionSelectionInput {
   readonly operationId?: string | undefined;
+  readonly initialMessageId?: string | undefined;
   readonly sessionID: string;
   readonly baseUrl: string;
   readonly authHeaders: ReturnType<SessionServiceDependencies['getOpenCodeAuthHeaders']>;
@@ -51,6 +51,7 @@ export interface DispatchResult extends Selection {
 type DispatchSelection = ModelSelection & { agent?: string; variant?: string };
 type DispatchOwners = Pick<SessionServiceDependencies, 'resolveAutoSelection' | 'sessionKnowledgeRuntime'> & {
   readonly select: (input: SessionSelectionInput) => Promise<Selection & { model: ModelSelection }>;
+  readonly expandPrompt: (prompt: string, directory: string) => string;
   readonly getAdmission: () => SessionDispatchAdmission | undefined;
   readonly createGoal: typeof createSessionGoal;
   readonly writeMetadata: (sessionID: string, patch: SessionMetadata, directory: string) => Promise<void>;
@@ -65,11 +66,11 @@ const readPromptOrigin = async (client: SessionClient, sessionID: string): Promi
   }
 };
 
-export function createPromptDispatch({ select, getAdmission, resolveAutoSelection, createGoal, sessionKnowledgeRuntime, writeMetadata }: DispatchOwners) {
+export function createPromptDispatch({ select, expandPrompt, getAdmission, resolveAutoSelection, createGoal, sessionKnowledgeRuntime, writeMetadata }: DispatchOwners) {
   return async ({
     client, baseUrl, authHeaders, sessionID, directory, projectId, prompt, goalInput,
     requestedModel, requestedAgent, requestedVariant, reuseSessionSelection = false,
-    clearResponseStyle = true, promptedBySessionId = null, operationId = randomUUID(),
+    clearResponseStyle = true, promptedBySessionId = null, operationId = randomUUID(), initialMessageId,
   }: DispatchInput): Promise<DispatchResult> => {
     let { model, agent, variant } = await select({
       client, sessionID, directory, projectId, requestedModel, requestedAgent, requestedVariant, reuseSessionSelection,
@@ -79,7 +80,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
         Number(controlErrorFields(cause)?.statusCode) || 500,
       );
     });
-    const expandedPrompt = expandSnippets(prompt, directory);
+    const expandedPrompt = expandPrompt(prompt, directory);
     if (isAutoModel(model)) {
       if (!resolveAutoSelection) throw new SessionSelectionError('Auto routing is not available on this server. Choose a model.', 400);
       const routed = await resolveAutoSelection({
@@ -94,7 +95,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
     if (agent) selection.agent = agent;
     if (variant) selection.variant = variant;
     await getAdmission()?.({ sessionId: sessionID, directory, operationId, text: prompt, payload: { prompt, goalInput }, selection });
-    const parsedCommand = parseScheduledCommandPrompt(prompt);
+    const parsedCommand = initialMessageId ? null : parseScheduledCommandPrompt(prompt);
     let resolvedCommand = null;
     if (parsedCommand) {
       try {
@@ -151,6 +152,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
       let landedMessageID = null;
       try {
         let promptInput: SessionPromptInput = { sessionID, text: expandedPrompt };
+        if (initialMessageId) promptInput = { ...promptInput, id: initialMessageId };
         if (promptedBySessionId) promptInput = { ...promptInput, metadata: { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } } };
         const sent = await client.session.prompt(promptInput);
         landedMessageID = asNonEmptyString(sent?.id);

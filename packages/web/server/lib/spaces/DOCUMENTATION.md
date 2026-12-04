@@ -786,6 +786,17 @@ The space's token is the password of the server inside, and the UI auth takes a 
 
 ### The transport
 
+An internal admitted operation can supply `InsideRequest.beforeDispatch` and
+`signal`. The synchronous host callback runs after known-Space and login
+preflight, immediately before native HTTP construction. Its requests bypass
+both the connection and 401 replay paths because a private attempt authorizes
+one send. The signal also cancels a request whose connection is still opening.
+`botSpaceFetch` forwards this local continuation seam after buffering its body;
+no callback or authority comes from HTTP input. Ordinary callers without it
+retain their existing transport behavior. The focused calculator cases in
+`../bots/work-goal-transport.test.js` exercise this contract with real native
+HTTP and disposable mutations, without a Space runtime or provider.
+
 `connect` of the place contract gives the dispatcher its channel. For Docker it is `docker exec --interactive --user 1000:1000 <space container> /usr/local/bin/node -e <bridge> 127.0.0.1 27600`: the bridge, `CONNECT_BRIDGE_PROGRAM` in `layout.js`, joins the exec's stdin and stdout to the loopback port of the server inside and ends when either side ends. It runs on the image's Node by absolute path, uses `net`, which no proxy variable of the space touches, and reads nothing from the space but its two arguments. It leaves only after its last write to stdout has gone out; measured, an exit on the socket's close dropped what was still buffered, and a plain file stream on the descriptor failed with a system error once the pipe was full, so the two standard streams are Node's own.
 
 On the host `openCommandStream` in `run-command.js` wraps that process as a `CommandStream`, a duplex with everything an `http` client calls on a socket: `setNoDelay`, `setKeepAlive`, `setTimeout`, `ref`, `unref` and `destroy`, which kills the command. It ends when the command's stdout ends, and a command that exits with a code other than zero, or before it wrote anything, ends it with `command_stream_failed` and the tail of the command's stderr, so a bridge that found nothing on the port says `ECONNREFUSED`. Backpressure runs both ways through the pipes; a four-megabyte answer while the other side is still sending arrives whole, sha256 compared, in the unit test.
@@ -806,6 +817,14 @@ Since the dispatcher reads no body, a UI request that names its directory only i
 Refused with 403 and `host_only_route`, whatever the server inside would say: `/api/provider`, `/api/providers`, `/api/integration`, `/api/credential`, `/api/auth`, `/api/config/settings`, `/api/config/themes`, `/api/themes`, `/api/github`, `/api/linear`, `/api/tracker`, `/api/voice`, `/api/tts`, `/api/dictation`, `/api/guests`, `/api/projects`, `/api/client-auth`, `/api/system`, `/api/push`, `/api/notifications` and `/api/openchamber/tunnel`. Refused with 403 and `refused_across_boundary`: `/api/git/worktrees`, `/api/git/project-worktrees`, `/api/git/worktree-type`, `/api/git/integrate`, `/api/fs/preview` (and the older `/api/fs/serve`), `/api/preview/proxy` and `/api/session/<id>/move`. A route matches as a whole path segment, so `/api/config/agents` is forwarded while `/api/config/settings` is not. The lists are `HOST_ONLY_ROUTES` and `REFUSED_ACROSS_BOUNDARY_ROUTES` in `dispatcher.js`.
 
 An unknown or malformed space id is 404 with `space_not_found`, but only when every configured place answered its list: while one could not be asked, an id no list holds is that place's failure, 502 with `space_unreachable`, since the space may well be there. A space that is stopped or in the middle of a move is 503 with the place's code. A token that cannot be read, a setup step that failed inside, and a refused login are 502 with their code. Everything else on the way, the bridge included, is 502 with `space_unreachable`.
+
+The exact `/api/openchamber/bots/artifacts/native` family is also
+`refused_across_boundary`. It serves recorded native capture data only to internal
+authenticated `requestInside` calls; ordinary client forwarding cannot reach it.
+The legacy `/api/openchamber/bots/artifacts` family keeps its existing
+classification. The host owns exact origin/current admission and final attachment;
+the child data route owns no grant. The concrete protocol and remaining host
+wake/recovery mount are in [native artifacts](../bots/native-artifacts.md).
 
 ### What comes back
 
@@ -1054,6 +1073,24 @@ HTTP callers use the existing `POST /`, `GET /`, `GET /logins` and `POST /<id>/g
 
 The focused window tests run the installed gatekeeper program against a local HTTPS upstream with a disposable CA. Test-only DNS and port redirection keep the upstream under the run's control while retaining the production destination, TLS verification and protocol policy. These tests establish protocol enforcement. Real-space attempts must separately establish direct-network isolation, control-channel isolation, descendant confinement and secret containment on the target Docker platform before accepting the complete approval workflow.
 
+### Why preview keeps access reads available
+
+`previewApply` and private `exportNativeResult` hold the same exclusive action
+slot as apply, so another export, preview, apply, grant or lifecycle operation
+cannot overlap their export. They leave the
+running runtime and grants intact, so access reads still ask the gatekeeper for
+its current policy. Treating every occupied action slot as unavailable blocked
+ordinary Bot callbacks during export.
+
+All other exclusive actions retain null access while running. Each starts a new
+per-Space access generation before its first await. A policy read captures that
+generation and discards its answer if a disruptive action started before it
+returned or failed, even when that action has already finished. A failed read
+within the same generation still reports unknown access. Preview does not advance
+the generation, so reads begun before or during the same preview remain valid.
+The generation contains no policy or authorization result and lives only with
+the journey instance.
+
 ### Apply dialog
 
 Decisions 7 and 8, journey step 6; built in 5e-1, UI only on top of the two routes above. The maintainer's calls of 2026-09-29: "Apply changes…" is the first item of the space's menu and of the phone's sheet, and a button in the space's git panel (in the desktop session header until 2026-10-26, a corner nobody looked at for it); the branch is chosen by default, named after the space; "Delete the space afterwards" is on, and off by default when a session of the space is working as the dialog opens, which the dialog says; a refusal that closes the way of uncommitted changes (`changes_do_not_apply`, `changes_route_closed`, `changes_blocked_by_link`, `changes_undecided`, `changes_partly_applied`) turns the dialog to the branch and leaves the next press to the user; the other refusals keep the choice. The user is told once, at the refusal, so the cases whose next step differs keep a sentence of their own: part of the last apply thrown away, with the files still there, which stand in the way of merging the branch; a file git ignores that was there before; a file a filter such as Git LFS keeps; and a read-back that ran out of time, which a preview's `newPathsUndecided` also announces under the choice. A stopped space whose gatekeeper is gone offers no apply, because it never starts again. The dialog shows the counts of the preview, never a file list, and the paths of `nestedRepositories` and `unmerged`; the diff is the space's own git panel. The branch name field stays in place, disabled, while uncommitted changes are chosen, so "Delete the space afterwards" never moves under the pointer between the two clicks. The delete confirmation offers "Apply first". Discard is the delete, with no action of its own. Paths from the space are shown as text only.
@@ -1206,7 +1243,7 @@ Decisions 4, 5 and 13, and "Words" in the design above. Stage 5b takes two kinds
 - The grant dialogs offer the login, since 7c, when the host has one to give: `GET /logins` says, for each provider of `LOGIN_PROVIDERS` in `space-opencode.js`, the method of the host's login, when it ends and whether it is `usable` now, has `expired` and could not be renewed, or is `unsupported`, a method the window does not know. It reads the login through the keeper like a grant does, so a login about to end is renewed by the read. The UI shows the choice "Use my ChatGPT login" in the OpenAI row of both dialogs only for a `usable` login, and nothing when there is none, and uses the same answer to say why a login grant needs the user again: run out, signed out, or to be given once more. A failed read of the route leaves the dialogs without the choice and without a word about the login; it never reads as "signed out".
 - The host keeps that token fresh, since 7b, `login-keeper.js`. OpenCode on the host refreshes a browser login only when the user prompts it within five minutes of the token's end, so a space left alone would stop after an hour. While a running space holds a login grant, the keeper looks at the host's login once a minute, through `knownSpaces` and the records, and says it to the gatekeeper of every such space again whenever its `expires` changed, whoever changed it, with the journey's `sayLogin`, the same window grant replaced in place; a space with an action under way is left to it and gets the login on the next look, while a gatekeeper that refused is not asked again for the same token, since a start says the login again. Ten minutes before the end, or past it, the keeper renews the login itself: `renewStoredLogin` in `opencode/auth.js` hands the refresh token to `createLoginExchange`, which asks the issuer what OpenCode's own plugins ask at v2.0.25, `https://auth.openai.com/api/accounts/oauth/token` with the login's own client id for "Sign in with ChatGPT" and `https://auth.openai.com/oauth/token` with OpenAI's app client for the two legacy Codex logins, then writes the new login into the host's OpenCode as a new active row through `POST /api/credential` and removes the old row after it, so no request of the host's finds the provider without a login in between; the row is read again before the write, and one that changed meanwhile, the host's own refresh, wins and the exchanged tokens are dropped. The refresh token passes through that one call and is kept nowhere. A login whose token has no end, Copilot's, is answered as it is and never renewed; the keeper tells a login apart by a hash of its token, not by `expires`, so a Copilot login the user made again on GitHub still reaches the gatekeeper on the next look. The journey reads the host's login through the keeper, so a grant and a start renew a login about to end before saying it, and `login_expired` and "needs access" are left for a login the issuer refused to renew, after the user signed out or revoked it. A renewal that fails is logged and the login is answered as it is: one that still has time stays said, so a turn under way inside is not cut short, and one that has ended is refused by the journey as before. An issuer that refused, a 4xx after a sign-out or a revocation, is not asked again for that login once a minute, only for a changed one, after the user signed in again; the network, a timeout, an issuer that is down or a write that failed are tried again on the next look. Not measured against the real issuer: the stage's manual check with a real OpenAI login is what proves the request shape; the live grants test moves the host's login the way OpenCode or the keeper would and proves the window carries the new token and the space never sees it. Known: a removal of the old row that fails after the new one is active leaves a second, inactive row in the host's OpenCode, with a refresh token the issuer may already have retired.
 - After every start the journey says the record's grants again, after the network: an environment key is read again and delivered, an opened domain is delivered, and a typed key cannot be, because it was never kept. The provider configuration inside is written again from the record too, so a write that failed at the grant is repaired by the next start; a write that fails at the start is logged and the start goes on. A grant the host cannot read in the record, from a later version, is dropped with a warning and the rest of the record stays readable. The start answers `grantsRestored` and `needsAccess` with the ids. A gatekeeper that refuses one at the start leaves the space running and that grant in `needsAccess`, logged; the alternative, a start that fails with the space up and the network said, would be worse. When the host starts, `restoreLostGrants` asks the gatekeeper of every running space what it holds and says the record's environment keys and opened domains it lacks, for a start a previous host did not live to finish; a typed key still waits for the user, a space with an action under way and a gatekeeper that does not answer are left alone, logged.
-- The list, with `access`, asks each running space that has grants what its gatekeeper holds, `GET /policy`, one request per such space and none for a space without grants or one that is stopped, and says `access: 'granted'`, `'needs_access'` with the missing ids in `needsAccess`, or `'unknown'` when the gatekeeper could not be asked, never "granted" on a failed read. While an action holds the space, a start saying its grants again among them, `access` is null rather than a "needs access" that is about to be untrue. `GET /` asks with `access`; the other routes answer the list without it, `access: null`. This is the "needs access" the design asks for after a machine restart, read from the gatekeeper rather than from what this process remembers, so a host that restarted shows the truth.
+- The list, with `access`, asks each running space that has grants what its gatekeeper holds, `GET /policy`, one request per such space and none for a space without grants or one that is stopped, and says `access: 'granted'`, `'needs_access'` with the missing ids in `needsAccess`, or `'unknown'` when the gatekeeper could not be asked, never "granted" on a failed read. While an action other than `previewApply` holds the space, a start saying its grants again among them, `access` is null rather than a "needs access" that is about to be untrue. Policy replies that cross such an action's start also return null, even after the action finishes. Preview keeps fresh access reads available under its exclusive export slot. `GET /` asks with `access`; the other routes answer the list without it, `access: null`. This is the "needs access" the design asks for after a machine restart, read from the gatekeeper rather than from what this process remembers, so a host that restarted shows the truth.
 
 - An opened domain of the grant dialog is a name added to the allowlist, the corridor's, and not the window grant above: since 5d `POST /<id>/network/domains` tells the gatekeeper the list with the name first and the record after, so a record that cannot be written leaves the name open only until the next start, which closes it. It is the same action as "Open" on a blocked attempt of the journal, whose name the agent wrote: the user reading it and pressing the button is the decision, and the allowlist's name rule, applied here as in the corridor, refuses anything that is not a name. A space whose network is open refuses it with `network_is_open`, and the list holds at most 200 names, `too_many_domains` past that. A window grant for a domain has no screen yet, because nothing inside a space uses it before npm and git go through the window.
 
@@ -1274,7 +1311,7 @@ cannot choose ref names. Snapshotting uses the existing `takeSnapshot`, includin
 the user's ignore rules and clean filters, and persists bounded version-1
 metadata beside the agent's data under `space-transfer/<id>.json`.
 
-The additive `source` descriptor is either `{ kind: 'project', directory }` or
+Legacy `source` descriptors remain either `{ kind: 'project', directory }` or
 `{ kind: 'bot-checkout', projectDirectory, projectId, botId, itemId, checkoutKey }`.
 `projectId` is the registered canonical project ID. `checkoutKey` is the existing
 item allocation key, `${itemId}:worktree`. It has no relationship to the space ID.
@@ -1286,6 +1323,21 @@ authoritative item, private record, directory and Git metadata filesystem
 identities, repository identity, local branch and worktree topology. The
 descriptor accepts no checkout path. Ordinary unregistered directories remain
 refused.
+
+Native session checkouts have a separate strict wire schema,
+`{ kind: 'native-bot-checkout', projectDirectory, projectId, botId, sessionId }`.
+It carries neither a checkout path nor legacy item/key fields. The optional
+private receiver dependency `resolveNativeTransferSource` must resolve the
+registered project and exact native owner through the existing native checkout
+owner. Without that dependency, native requests refuse. No production session
+admission or placement currently supplies this source.
+
+The journey accepts this source only with an explicit private `sourceDirectory`
+and a source-checking transfer adapter. Its metadata must match both the source
+and that exact directory. Saved native records cannot fall back to a project when the
+requested directory changes. Parent project metadata and provider lookups keep
+using `projectDirectory`. This applies to web, Electron, hosted mobile and
+Capacitor through their server; VS Code has no Spaces backend.
 
 Snapshot metadata binds the resolved directory, exact source and fixed space ref.
 Every history, bundle, result, apply and cleanup operation rechecks this binding.
@@ -1365,6 +1417,41 @@ cannot choose a filesystem path for the front door to open. Keeping the source
 with the space and snapshot also prevents another valid checkout in the same
 repository from replacing it after restart. Front-door Git continues to open
 only operation-private mirrors.
+
+### Native sources on the local host
+
+`createSpacesHost({ resolveNativeTransferSource })` accepts the same private
+resolver returned by `createNativeBotTransferSourceResolver({ dataDir,
+readSettings })`. `host-code-transfer.ts` owns this optional dependency and
+selects the existing local Code In/Out when there is no front-door upstream.
+Without the resolver, native source capture and transfer refuse before allocation
+or project Git access. Legacy local sources keep their existing transfer path.
+
+The local adapter compares the requested directory with the resolver's verified
+directory. It captures the strict source in the journey record and reuses the
+bounded, atomic version-1 snapshot owner directly, with the host's Git runner.
+There is no local HTTP hop or bundle mirror. Every associated history, code-out,
+apply-state, apply and cleanup access rechecks the resolver, recorded source,
+directory and start ref. Restart can recover the source from the private journey
+or transfer record. A missing native snapshot is never reconstructed.
+
+Code In keeps its existing fixed exec scripts and push bounds. Code Out keeps its
+existing quarantine, object checks, limits and result promotion. Local native
+exports return `{ spaceId, source }` as the transfer association. The result ref
+and start sidecar survive for the future native adoption owner to inspect;
+exporting does not update the checkout's files, index or branch. No native
+adoption or publication owner is mounted by this port.
+
+A failed Code In removes its refs and sidecar. Failed ref cleanup retains the
+sidecar and reports cleanup details with the original transfer failure, so the
+journey retains its source for inspection. Repeated cleanup with no sidecar
+succeeds only for an already empty namespace, as on the agent path.
+
+### Why the local native adapter shares the snapshot owner
+
+Both profiles need the same exact-source, directory and start-chain binding.
+Using the bounded snapshot owner directly keeps that persisted contract common
+while the local host continues to run its existing Code In/Out transport.
 
 ### Existing spaces without agent metadata
 
@@ -1547,6 +1634,100 @@ start ref and that exact space's result ref before materializing a commit. The
 Bot owner persists this association in an interrupted adoption intent. A SHA
 promoted for another space supplies no authority for that request.
 
+Native exports retain the same `{ spaceId, source }` association with the native
+source variant. This is a transfer receipt only. Native adoption, correction
+admission and publication remain unmounted. Native cleanup has the same bound
+sidecar and empty-namespace replay rule as legacy Bot cleanup.
+
+The private journey port `exportNativeResult(capture)` accepts
+`NativeSpaceExportCapture`: `{ spaceId, sourceDirectory, spacePath,
+source: NativeBotCheckoutSource }`. Only the server's recorded work owner
+supplies this capture. Under the existing exclusive `preview` slot, it requires
+the current stored native source, repository and Space path to match exactly,
+with the same currently registered parent. Missing records have no project
+fallback. It shares bounded Code Out with `previewApply` and `applySpace`, and
+returns `NativeSpaceExportResult`, the Code Out summary plus its checked exact
+native association. It reads no apply-as-changes state and grants no adoption or
+publication authority. No route or model tool exposes this method.
+
+### Why private native export shares the journey action slot
+
+Code Out owns bounded Git transfer, while the journey owns the Space lifecycle.
+`journey-code-out.ts` owns the shared result transfer and private receipt checks,
+using the journey's repository readiness check and exclusive action slot.
+Keeping private export under the same non-disruptive slot as public preview
+prevents stop, restart, removal or another export from changing that Space during
+transfer, without withholding fresh access reads. The capture check runs against
+the current journey record before Code Out, and the receipt is checked before
+leaving that slot.
+
+### Private native checkpoints
+
+`journey.snapshotNativeCheckpoint(capture): Promise<NativeSpaceCheckpointResult>`
+is a server-only operation. `NativeSpaceCheckpointCapture` is the existing
+`NativeSpaceExportCapture` plus `parent`, a full lowercase object ID. The result
+is the existing associated Code Out summary plus the verified `parent`.
+`journey-contracts.ts` owns these types and the journey re-exports them.
+No route, model tool, Bot runtime method or round state mounts this operation.
+
+The caller supplies its captured work Space and native source under its own
+current correction admission. The journey checks the same current record,
+registered project, source directory, purpose and execution path as native
+export, under the same exclusive non-disruptive `preview` slot. Remote-machine
+Spaces and separated bundle transport explicitly refuse with
+`native_checkpoint_unavailable`; neither uses another transport or placement.
+This is one local server operation for web, Electron and their hosted or
+Capacitor clients. VS Code still has no Spaces backend.
+
+The local host transfer adapter reuses the native source resolver and the
+bounded source/start sidecar reader. Its private `checkpointStart` dependency
+gives Code Out only that checked start. Before contacting the Space, Code Out
+requires the requested parent to be that exact current start or a previously
+verified checkpoint pinned under
+`refs/openchamber/spaces/<spaceId>/checkpoints/<commit>`. An ordinary result ref,
+a revision expression, an abbreviated ID or a commit merely present in the
+object store supplies no parent provenance.
+
+`code-out-checkpoint.ts` owns the shared fixed image snapshot program and private
+parent checks. The program still copies the index and stages the working files
+into that copy. An explicit checkpoint parent always produces a commit, including
+when the tree is unchanged. The parent is one positional argument to the fixed
+program; callers supply no commands, Git options or alternate paths. Ordinary
+preview and apply continue to use HEAD as parent and return HEAD for an
+unchanged tree. Neither mode moves Space HEAD, its index or its files.
+
+The existing quarantine fetch, object checks, deadlines, transfer cap and
+history/change caps run unchanged. Before promotion, a bounded host read of the
+actual imported commit, with replacement objects disabled, requires exactly one
+parent equal to the verified parent. A stale HEAD-parented answer refuses with
+`native_checkpoint_parent_mismatch` before changing the host result ref.
+Malformed or unlicensed parents refuse with `native_checkpoint_parent_invalid`
+before snapshotting.
+
+After promotion, a ref transaction verifies the current start and parent pin
+and creates the result's immutable content-addressed checkpoint pin. Repeating
+the same exact result verifies its existing pin without replacing it.
+Ordinary exports may move `result` without losing these pins; reconstruction
+rechecks the sidecar and pins. Existing `removeSpaceRefs` removes the whole
+Space namespace, including the pins, with no new cleanup path or migration.
+The primary and native checkout branches, files and indexes remain untouched.
+The Space's result ref and host objects/result/checkpoint refs are the intended
+effects. Quarantines are removed on failure. A failure after promotion can leave
+the result imported without a returned checkpoint receipt; it grants no new
+parent pin unless that transaction committed.
+
+### Why checkpoint provenance uses private refs
+
+The ordinary result ref is replaceable, and presence in Git says nothing about
+who verified a parent. A host-created pin preserves the exact checked commit
+through ordinary preview and adapter restart without introducing a second
+candidate or round ledger. Pins prove transfer provenance only. The next owner
+must durably record export intent, phase and exact capture before calling this
+port, retain its returned result/parent/association, and handle an uncertain
+reply without inferring failure or automatically exporting again. That owner
+must authorize regression/fix ordering and seal its candidate before adoption
+or proof. No phase names, retry state or publication authority live here.
+
 ### Why the result bundle names the start as its prerequisite
 
 With an uncommitted start, the result's history can be a sibling of the snapshot
@@ -1560,7 +1741,7 @@ bundle-sized files beside the mirror and quarantine.
 
 The space's work travels back as git objects over the same exec channel, this time `git fetch` over `ext::`, and is applied to the user's repository in one of two ways. Everything that comes out of a space is untrusted data. The command sequences are below, most of them from the maintainer's probe of 2026-09-22 on macOS with Colima, on Debian 13 over `DOCKER_HOST=ssh://`, and on Windows 11 with Docker Desktop. Nothing calls this yet.
 
-`createCodeOut({ git, place, temporaryDirectory, removeDirectory, platform, readBackTimeoutMs, files })` in `code-out.js` returns four functions. `platform` is `process.platform` unless a test says otherwise, and decides which file names this computer can hold. `readBackTimeoutMs`, five minutes unless a test says otherwise, bounds the time one apply, or one `describeApplyState`, spends reading the working tree back; see "Apply". `files` is how the working tree is read back, `node:fs/promises` unless a test counts what is read. It shares its host git session, the version floor and the `ext::` URL builder with code in, through `code-transfer.js`.
+`createCodeOut({ git, place, temporaryDirectory, removeDirectory, platform, readBackTimeoutMs, files })` in `code-out.js` returns the ordinary transfer/apply functions and the private checkpoint method described above. `platform` is `process.platform` unless a test says otherwise, and decides which file names this computer can hold. `readBackTimeoutMs`, five minutes unless a test says otherwise, bounds the time one apply, or one `describeApplyState`, spends reading the working tree back; see "Apply". `files` is how the working tree is read back, `node:fs/promises` unless a test counts what is read. It shares its host git session, the version floor and the `ext::` URL builder with code in, through `code-transfer.js`.
 
 | Function | What it does |
 |---|---|
@@ -1815,6 +1996,42 @@ docker manifest inspect node@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb37
 The answer has `mediaType: application/vnd.oci.image.index.v1+json` and lists manifests for `linux/amd64`, `linux/arm64`, and `linux/ppc64le`, plus attestation entries with platform `unknown/unknown`. Node 24 dropped 32-bit `linux/arm`. An arch-specific digest answers with `application/vnd.oci.image.manifest.v1+json` and no platform list. `docker images --digests node` showed the same digest for the `24-bookworm` tag. Repeat both commands when you bump the digest. `docker buildx imagetools inspect` gives the same facts where buildx is installed. A bump also reads the image's own variables again for `hardening.js`, and adds the digest it replaces to `RETIRED_SPACE_BASE_IMAGES`, see "Retired images" under "Places page". The bump of 2026-10-08 from `node:22-bookworm` is the first.
 
 ## Tests
+
+`native-checkpoint.test.js` uses the existing native correction fixture with real
+Git and a local Space exec peer. It records separate regression and fix trees,
+checks exact parents and file contents, and compares Space, native checkout and
+primary checkout HEAD/index/files. It also covers unchanged-tree checkpointing,
+ordinary HEAD-parented previews, current capture and sidecar refusals, exact
+parent syntax/provenance, local-only transport, and the preview action slot's
+fresh access reads.
+
+`native-checkpoint-transfer.test.js` drives the existing native transfer fixture
+with small controlled limits. It checks quarantine cleanup and retained refs on
+transfer, byte and entry refusals, rejection of a stale ordinary snapshot parent,
+and provenance after preview/reconstruction. Disposable Code Out copies remove
+the actual-parent check, pre-effect provenance check and private pin separately;
+the corresponding ordinary assertions must fail, then pass with the original
+owner. These tests use disposable local Git only. Managed Space runtime proof and
+the combined compiler belong to the coordinating integration.
+
+```sh
+GIT_MASTER=1 bun run --cwd packages/web test -- server/lib/spaces/native-checkpoint.test.js server/lib/spaces/native-checkpoint-transfer.test.js --maxWorkers=1
+```
+
+`host-code-transfer.test.js` drives the local owner with the real native checkout
+resolver and existing local exec fixture. It covers the distinct native base,
+retained primary index/content, source recovery, associated result promotion,
+ordinary metadata loss, resolver unavailability and failed-transfer cleanup.
+These are controlled local Git checks; they establish no container or native
+adoption guarantee.
+
+`../agent-server/space-transfer-native.test.js` uses the same authenticated
+transfer fixture with a real native checkout owner. Its native branch has a
+different committed base from the primary checkout. It covers code in, restart
+history, source-associated result promotion, cleanup replay, retained primary
+index/content and ordinary source/placement/sidecar refusals. The native positive
+case fails at source parsing without the new variant. This is controlled local
+Git and transfer evidence, with no Docker, admission or publication claim.
 
 `../agent-server/bot-space-transfer.test.js` drives real temporary Bot checkout
 owners through authenticated loopback routes and the existing local exec

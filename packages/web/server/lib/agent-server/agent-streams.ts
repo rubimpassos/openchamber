@@ -1,5 +1,6 @@
 import { createUpstreamSseReader, UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS } from '../event-stream/upstream-reader.js';
 import { parseAgentStreamEvent } from './agent-stream-schemas.js';
+import { botMainCreatePendingEventSchema } from './session-event-schemas.js';
 import { isAgentPayloadAllowed } from './session-boundary.js';
 import { z } from 'zod';
 import { id, time } from './stream-fields.js';
@@ -12,6 +13,7 @@ type AgentStreamsOptions = {
   readonly broadcastUiEvent: (event: AgentStreamEvent) => void;
   readonly broadcastGlobalUiEvent: (event: AgentStreamEvent) => void;
   readonly onControlConnection?: (connectionId: string | null) => void;
+  readonly onBotMainCreatePending?: (sessionId: string) => void;
   readonly isSpaceSession?: (sessionId: string) => boolean;
   readonly isOwnerFixLoopIdentity?: (id: string) => boolean;
   readonly logger?: AgentStreamLogger;
@@ -24,7 +26,7 @@ const readySchema = z.object({ type: z.literal('openchamber:event-stream-ready')
  * The global callback also delivers to control SSE clients, as the server's
  * permission broadcaster does. Shared types are read only from notifications.
  */
-export function createAgentStreams({ upstream, broadcastUiEvent, broadcastGlobalUiEvent, onControlConnection = () => {}, isSpaceSession = () => false, isOwnerFixLoopIdentity = () => false, logger = console }: AgentStreamsOptions) {
+export function createAgentStreams({ upstream, broadcastUiEvent, broadcastGlobalUiEvent, onControlConnection = () => {}, onBotMainCreatePending, isSpaceSession = () => false, isOwnerFixLoopIdentity = () => false, logger = console }: AgentStreamsOptions) {
   let controller: AbortController | null = null;
   let readers: ReturnType<typeof createUpstreamSseReader>[] = [];
   let completion: Promise<void | void[]> = Promise.resolve();
@@ -56,6 +58,10 @@ export function createAgentStreams({ upstream, broadcastUiEvent, broadcastGlobal
           }
           if (!event || !isAgentPayloadAllowed(event, isSpaceSession)) return;
           broadcast(event);
+          if (source === 'control' && event.type === 'openchamber:session-metadata' && onBotMainCreatePending) {
+            const hint = botMainCreatePendingEventSchema.safeParse(payload);
+            if (hint.success) onBotMainCreatePending(hint.data.properties.sessionID);
+          }
         },
         onDisconnect() {
           if (source === 'control') onControlConnection(null);

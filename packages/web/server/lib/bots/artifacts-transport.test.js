@@ -69,7 +69,9 @@ describe('bounded artifact snapshot transfer', () => {
   });
 
   it.each(['agent', 'space'])('pulls only exact captured bindings through the %s route', async (placement) => {
-    await source.capture({ body: { format: 'ui', content: 'root = Text("proof")' }, title: 'Proof' }, context());
+    const page = await source.capture({ body: { format: 'ui', content: 'root = Text("proof")' }, title: 'Proof' }, context());
+    await fs.writeFile(path.join(root, 'repro.md'), 'reproduction');
+    const file = await source.capture({ file: 'repro.md', title: 'Reproduction' }, { ...context('call_file'), messageId: 'msg_file' });
     const { transport, api, prefix } = httpTransport(placement);
 
     await api.post(`${prefix}/pull`).send({ binding }).expect(401);
@@ -78,7 +80,8 @@ describe('bounded artifact snapshot transfer', () => {
     await api.post(`${prefix}/pull`).set('authorization', 'Bearer executor').send({ binding, path: '/etc/passwd' }).expect(400);
     await api.post(`${prefix}/pull?path=/etc/passwd`).set('authorization', 'Bearer executor').send({ binding }).expect(400);
     await owner.collect(binding, transport);
-    expect((await owner.list(binding)).artifacts).toHaveLength(1);
+    expect((await owner.list(binding)).artifacts.map((artifact) => artifact.id).sort()).toEqual([page.id, file.id].sort());
+    expect(Buffer.from((await owner.read(binding, file.id)).payload.file.data, 'base64').toString()).toBe('reproduction');
   });
 
   it('leaves an interrupted transfer unpublished and recovers it from the captured snapshot after restart', async () => {

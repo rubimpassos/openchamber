@@ -12,11 +12,13 @@ import {
 } from './code-transfer.js';
 import type { HostGit } from './code-transfer.js';
 import type { CommandOptions } from './command-contracts.js';
-import type { AllowedNameOptions, ApplyCall, ApplyChangesResult, ApplyRequest, ApplyState, ChangeLimits, ChangeRefusals, CodeOutOptions, CodeOutRequest, CodeOutSummary, ComparedPath, FileReading, GitSide, NameNode, NameOptions, ReadFailureState, RedirectedFolderOptions, ReportedPaths, TransferStepDetails } from './code-out-contracts.js';
+import type { AllowedNameOptions, ApplyCall, ApplyChangesResult, ApplyRequest, ApplyState, ChangeLimits, ChangeRefusals, CodeOutOptions, CodeOutRequest, CodeOutSummary, ComparedPath, FileReading, GitSide, NameNode, NameOptions, NativeCheckpointRequest, NativeCheckpointSummary, ReadFailureState, RedirectedFolderOptions, ReportedPaths, TransferStepDetails } from './code-out-contracts.js';
+import { INSIDE_RESULT, SNAPSHOT_SCRIPT, rememberCheckpoint, requireCheckpointParent, requireCheckpointResult } from './code-out-checkpoint.js';
+import type { CheckpointParent } from './code-out-checkpoint.js';
 import { SpaceError } from './errors.js';
 import { tail } from './exec-http.js';
 import { requireSpaceId } from './labels.js';
-import { IMAGE_GIT, IMAGE_ONLY_PATH, IMAGE_SH, IMAGE_TIMEOUT, requireSpaceProjectPath } from './layout.js';
+import { IMAGE_GIT, IMAGE_SH, IMAGE_TIMEOUT, requireSpaceProjectPath } from './layout.js';
 import { createAgentCodeOut } from './agent-code-transfer.js';
 
 const FETCH_TIMEOUT_MS = 10 * 60_000;
@@ -33,7 +35,6 @@ const APPLY_OUTPUT_TAIL_BYTES = 64 * 1024;
 const READ_BACK_TIMEOUT_MS = 5 * 60_000;
 const SIZE_POLL_MS = 100;
 
-const INSIDE_RESULT = 'refs/openchamber/result';
 const QUARANTINE_RESULT = 'refs/openchamber/result';
 const resultRef = (spaceId: string) => `${spaceRefPrefix(spaceId)}result`;
 const appliedRef = (spaceId: string) => `${spaceRefPrefix(spaceId)}applied`;
@@ -48,30 +49,6 @@ const BRANCH_FROM_NOW_ON = 'From now on this space is applied as a branch, which
 const UNCOMMITTED_MESSAGE = 'openchamber: uncommitted changes from the space\n\nWhat was uncommitted in the space when its work was brought out. Some of it may be the work you had uncommitted when the space was made.';
 
 const MAX_REPORTED_PATHS = 100;
-
-const MAX_REPORT_BYTES = 256 * 1024;
-
-const SNAPSHOT_SCRIPT = [
-  IMAGE_ONLY_PATH,
-  'exec 3>&1 >/dev/null;',
-  '{',
-  'cd "$1" || exit 1;',
-  'report=$(git rev-parse --git-path openchamber-unmerged) || exit 1;',
-  `git ls-files --unmerged -z | head -c ${MAX_REPORT_BYTES} > "$report";`,
-  'head=$(git rev-parse --verify --quiet "HEAD^{commit}") || { echo "The repository in the space has no commit at HEAD." >&2; exit 1; };',
-  'index=$(git rev-parse --git-path index) && copy=$(git rev-parse --git-path openchamber-result-index) || exit 1;',
-  'rm -f "$copy";',
-  'if [ -e "$index" ]; then cp "$index" "$copy" || exit 1; fi;',
-  'GIT_INDEX_FILE="$copy" git -c core.splitIndex=false add --all && tree=$(GIT_INDEX_FILE="$copy" git -c core.splitIndex=false write-tree);',
-  'status=$?; rm -f "$copy"; [ "$status" -eq 0 ] || exit 1;',
-  'if [ "$tree" = "$(git rev-parse "$head^{tree}")" ]; then result=$head;',
-  'else result=$(GIT_AUTHOR_NAME="$3" GIT_AUTHOR_EMAIL="$4" GIT_COMMITTER_NAME="$3" GIT_COMMITTER_EMAIL="$4" git commit-tree --no-gpg-sign "$tree" -p "$head" -m "$2") || exit 1; fi;',
-  `git update-ref ${INSIDE_RESULT} "$result" || exit 1;`,
-  '} 3>&-;',
-  'printf "%s\n" "$result" >&3;',
-  'cat "$report" >&3;',
-  'rm -f "$report"',
-].join(' ');
 
 const FETCH_CONFIG = [
   '-c', 'fetch.fsckObjects=true', '-c', 'transfer.fsckObjects=true',
@@ -338,7 +315,7 @@ const parseSizes = (text: string) => text.split('\n').filter(Boolean).map((entry
   return { id, type, size: Number(size) };
 });
 
-function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), removeDirectory, platform = process.platform, readBackTimeoutMs = READ_BACK_TIMEOUT_MS, sizePollMs = SIZE_POLL_MS, files = fs, resultSource }: CodeOutOptions) {
+function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), removeDirectory, platform = process.platform, readBackTimeoutMs = READ_BACK_TIMEOUT_MS, sizePollMs = SIZE_POLL_MS, files = fs, resultSource, checkpointStart }: CodeOutOptions) {
   if (git === null) throw new SpaceError('agent_project_transfer_unavailable', 'Project transfer requires a Git runner or the agent bundle integration.');
   const { withHostGit, requireGitVersion, requireWorkTree } = createTransferSession({ git, temporaryDirectory, removeDirectory, name: 'code out' });
   const during = async <Result>(step: string, work: () => Promise<Result>) => {
@@ -505,7 +482,7 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
     return found;
   };
 
-  const bringCodeOut = (request: CodeOutRequest): Promise<CodeOutSummary> => withHostGit('code_out_failed', async (g, directory) => {
+  const bringOut = (request: CodeOutRequest, checkpoint: CheckpointParent | null): Promise<CodeOutSummary> => withHostGit('code_out_failed', async (g, directory) => {
     const {
       repository, spaceId, spacePath: requestedPath, timeoutMs = FETCH_TIMEOUT_MS, innerMarginSeconds = INNER_MARGIN_SECONDS,
       maxTransferBytes = MAX_TRANSFER_BYTES, maxChangedBytes = MAX_CHANGED_BYTES, maxChangedEntries = MAX_CHANGED_ENTRIES,
@@ -518,8 +495,10 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
     for (const name of LIMIT_NAMES) requireLimit(limits[name], name);
     await requireGitVersion(g, directory);
     const top = await requireWorkTree(g, repository);
-    const start = await requireStart(g, top, spaceId);
+    const start = checkpoint ? checkpoint.start : await requireStart(g, top, spaceId);
     const objectFormat = line(await g.output(top, ['rev-parse', '--show-object-format']));
+    const capture = checkpoint ? { ...checkpoint, top, spaceId, objectFormat } : null;
+    if (capture) await requireCheckpointParent(g, capture);
 
     const supplied = resultSource ? await resultSource({ g, directory, top, start, objectFormat, spaceId }) : null;
     const execArgv = supplied ? null : await during('reach the space', () => present(place, 'execArgv').execArgv(spaceId));
@@ -528,6 +507,7 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
       const snapshot = await present(place, 'exec').exec(spaceId, [
         IMAGE_TIMEOUT, '-s', 'KILL', String(seconds), IMAGE_SH, '-c', SNAPSHOT_SCRIPT, 'sh',
         spacePath, UNCOMMITTED_MESSAGE, SNAPSHOT_IDENTITY.GIT_COMMITTER_NAME, SNAPSHOT_IDENTITY.GIT_COMMITTER_EMAIL,
+        ...(capture ? [capture.parent] : []),
       ], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
       if (snapshot.code !== 0) {
         throw new SpaceError('code_out_failed', `Could not take the snapshot inside the space: ${tail(snapshot.stderr) || `exit code ${snapshot.code}`}`, { step: 'snapshot the space', cause: 'inside_command_failed', exitCode: snapshot.code });
@@ -566,6 +546,7 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
       }, refuse);
       return { ...change, newBytes };
     });
+    if (capture) await requireCheckpointResult(g, { ...capture, result, quarantine });
 
     await during('promote the result', async () => {
       const promoted = await g.run(top, [
@@ -576,8 +557,18 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
       }
       await requireFetched(g, top, resultRef(spaceId), 'promote the result', result);
     });
+    if (capture) await rememberCheckpoint(g, { ...capture, result });
     return { result, ...summary, unmerged: reportedByTheSpace.unmerged };
   });
+
+  const bringCodeOut = (request: CodeOutRequest) => bringOut(request, null);
+  const snapshotNativeCheckpoint = async (input: NativeCheckpointRequest): Promise<NativeCheckpointSummary> => {
+    if (!checkpointStart || resultSource) throw new SpaceError('native_checkpoint_unavailable', 'Native checkpoints require the local associated host transfer owner.');
+    const request = Object.freeze({ ...input });
+    const start = await checkpointStart(request);
+    const result = await bringOut(request, { start, parent: request.parent });
+    return { ...result, parent: request.parent };
+  };
 
   const requireBranchName = async (g: HostGit, top: string, branch: string) => {
     const text = String(branch ?? '');
@@ -1228,10 +1219,15 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
     return `${await fs.realpath(common)}\0${spaceId}`;
   };
 
-  return { bringCodeOut, applyAsBranch, applyAsChanges, describeApplyState };
+  return { bringCodeOut, snapshotNativeCheckpoint, applyAsBranch, applyAsChanges, describeApplyState };
 }
 
 export function createCodeOut(options: CodeOutOptions) {
-  if (options.upstream) return createAgentCodeOut({ ...options, localCodeOut: createLocalCodeOut });
+  if (options.upstream) return {
+    ...createAgentCodeOut({ ...options, localCodeOut: createLocalCodeOut }),
+    snapshotNativeCheckpoint: async (_request: NativeCheckpointRequest): Promise<NativeCheckpointSummary> => {
+      throw new SpaceError('native_checkpoint_unavailable', 'Native checkpoints are unavailable through the separated transfer transport.');
+    },
+  };
   return createLocalCodeOut(options);
 }

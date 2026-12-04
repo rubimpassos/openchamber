@@ -1,5 +1,86 @@
-// These turns run the real render tool in an isolated Bot conversation.
+// Scripted turns for the coordinator and the native Bot conversation tools.
 export const BOT_PAGE_TURNS = [
+  {
+    id: "verify_bot_session_start_parallel",
+    prompt: "Review checkout labels and discount states in parallel.",
+    steps: [{
+      text: "I will open a conversation for each review.",
+      callsForPrompt: (prompt) => {
+        const projectId = /Fixture project: (path_[\w-]+)/.exec(prompt)?.[1];
+        if (!projectId) throw new Error("The Bot verification prompt must name the fixture project ID.");
+        return [
+          { title: "Checkout labels", prompt: "Open a catalog decision about checkout labels." },
+          { title: "Discount states", prompt: "Review checkout discount states.", model: "perf/wait-for-stop" },
+        ].map((work) => ({
+          name: "openchamber",
+          arguments: { action: "session.create", parameters: { ...work, projectId, returnResult: true } },
+        }));
+      },
+    }],
+    answer: "The work conversations are in the session list.\n",
+  },
+  {
+    id: "verify_bot_session_auxiliary",
+    prompt: "Delegate the checkout wording check to an execution session.",
+    steps: [{
+      text: "I will delegate the wording check.",
+      calls: [{
+        name: "openchamber",
+        arguments: { action: "session.create", parameters: {
+          title: "Checkout wording check", prompt: "Compare the fixture checkout labels.", model: "perf/wait-for-stop", ownWork: true,
+        } },
+      }],
+    }],
+    answer: "The wording check has its own execution session.\n",
+  },
+  {
+    id: "verify_bot_session_work_review",
+    prompt: "Open a catalog decision about checkout labels.",
+    steps: [{
+      text: "Here is the checkout label decision.",
+      calls: [{
+        name: "openchamber_render",
+        arguments: {
+          action: "render.page",
+          parameters: {
+            title: "Checkout label decision",
+            awaitAnswer: true,
+            ui: [
+              "root = Stack([context, choice, submit])",
+              'context = Text("The checkout label appears on both the cart and the receipt.")',
+              'choice = Choice("label", ["Keep the label", "Use a shorter label"], "Which label should the checkout use?")',
+              'submit = Button("Confirm label", "primary", "confirm-label")',
+            ].join("\n"),
+          },
+        },
+      }],
+    }],
+    answer: "The checkout label decision came back to this conversation.\n",
+  },
+  {
+    id: "verify_bot_session_work_reply",
+    prompt: "Confirm which work conversation received this message.",
+    answer: "This work conversation received your message directly.\n",
+  },
+  {
+    id: "verify_bot_retained_file",
+    prompt: '"title":"Check the retained catalog file"',
+    steps: [{
+      text: "Publishing the project README as context for the investigation.",
+      calls: [{ name: "openchamber_render", arguments: { action: "render.page", parameters: { file: "README.md" } } }],
+    }],
+    answer: JSON.stringify({ summary: "The project README is attached.", plan: "Use the README when reviewing the catalog.", evidence: [] }),
+  },
+  {
+    id: "verify_bot_coordinator_question",
+    prompt: '"title":"Check the catalog before correcting"',
+    answer: JSON.stringify({
+      summary: "The catalog query drops its filter after a refresh.",
+      plan: "Confirm what the refreshed query should preserve.",
+      evidence: [],
+      questions: ["Should the catalog preserve its filter after a refresh?"],
+    }),
+  },
   {
     id: "verify_bot_retained_proof",
     prompt: "Show the retained bot proof.",

@@ -26,6 +26,7 @@ export type RuntimeDetail = {
   readonly reports: NonNullable<JournalValue>;
   readonly snapshot: JournalValue;
   readonly questionKey?: string | undefined;
+  readonly questions?: readonly string[] | undefined;
 };
 export type RuntimePump = (projectId: string) => Promise<void>;
 export type RuntimeDetailReader = (projectId: string, itemId: string) => Promise<RuntimeDetail>;

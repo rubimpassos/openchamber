@@ -8,14 +8,27 @@ import {
   BOT_ARTIFACT_CATALOG_BYTES, BOT_ARTIFACT_PAYLOAD_BYTES, BOT_ARTIFACT_CHUNK_BYTES, BotArtifactError, artifactHash,
   artifactIdSchema, artifactManifestSchema, artifactPageSchema, assertArtifactPayload,
 } from './artifacts-contract.js';
-import type { BotArtifactManifest, BotArtifactPage } from './artifacts-contract.js';
+import type { BotArtifactPage } from './artifacts-contract.js';
 
 type StoreOptions = { readonly directory: string; readonly fsImpl?: typeof fs };
-type Snapshot = { readonly manifest: BotArtifactManifest; readonly bytes: Uint8Array };
-const catalogSchema = z.object({ version: z.literal(1), entries: z.array(artifactManifestSchema).max(4096) }).strict();
-type Catalog = z.output<typeof catalogSchema>;
+type StoredManifest = {
+  readonly metadata: { readonly id: string; readonly createdAt: number };
+  readonly inputDigest: string; readonly payloadDigest: string; readonly payloadBytes: number;
+};
+type Snapshot<Manifest> = { readonly manifest: Manifest; readonly bytes: Uint8Array };
 
-export function createBotArtifactStore({ directory, fsImpl = fs }: StoreOptions) {
+export function createBotArtifactStore(options: StoreOptions) {
+  return createArtifactSnapshotStore({ ...options, manifestSchema: artifactManifestSchema, assertPayload: assertArtifactPayload });
+}
+
+export function createArtifactSnapshotStore<Manifest extends StoredManifest, Payload>({
+  directory, fsImpl = fs, manifestSchema, assertPayload,
+}: StoreOptions & {
+  readonly manifestSchema: z.ZodType<Manifest>;
+  readonly assertPayload: (manifest: Manifest, bytes: Uint8Array) => Payload;
+}) {
+  const catalogSchema = z.object({ version: z.literal(1), entries: z.array(manifestSchema).max(4096) }).strict();
+  type Catalog = z.output<typeof catalogSchema>;
   const fileFor = (scope: readonly string[]) => path.join(directory, 'catalogs', `${artifactHash(JSON.stringify(scope))}.json`);
   const blobFor = (digest: string) => path.join(directory, 'blobs', `${digest}.json`);
   const readBytes = async (file: string, cap: number) => {
@@ -49,7 +62,7 @@ export function createBotArtifactStore({ directory, fsImpl = fs }: StoreOptions)
       } else await fsImpl.rename(temporary, file);
     } finally { await fsImpl.rm(temporary, { force: true }); }
   };
-  const commit = async (scope: readonly string[], catalog: Catalog, { manifest, bytes }: Snapshot) => {
+  const commit = async (scope: readonly string[], catalog: Catalog, { manifest, bytes }: Snapshot<Manifest>) => {
     const entries = [...catalog.entries, manifest].sort((left, right) =>
       left.metadata.createdAt - right.metadata.createdAt || left.metadata.id.localeCompare(right.metadata.id));
     const serialized = Buffer.from(JSON.stringify(catalogSchema.parse({ version: 1, entries })));
@@ -58,8 +71,8 @@ export function createBotArtifactStore({ directory, fsImpl = fs }: StoreOptions)
     await atomicWrite(fileFor(scope), serialized, false);
     return manifest;
   };
-  const write = async (scope: readonly string[], manifest: BotArtifactManifest, bytes: Uint8Array) => locked(scope, async (catalog) => {
-    assertArtifactPayload(manifest, bytes);
+  const write = async (scope: readonly string[], manifest: Manifest, bytes: Uint8Array) => locked(scope, async (catalog) => {
+    assertPayload(manifest, bytes);
     const previous = catalog.entries.find((entry) => entry.metadata.id === manifest.metadata.id);
     if (previous) {
       if (JSON.stringify(previous) !== JSON.stringify(manifest)) throw new BotArtifactError('BOT_ARTIFACT_CONTENT_CONFLICT');
@@ -68,14 +81,14 @@ export function createBotArtifactStore({ directory, fsImpl = fs }: StoreOptions)
     return commit(scope, catalog, { manifest, bytes });
   });
   const capture = async (scope: readonly string[], identity: { readonly id: string; readonly inputDigest: string },
-    produce: () => Promise<Snapshot>) => locked(scope, async (catalog) => {
+    produce: () => Promise<Snapshot<Manifest>>) => locked(scope, async (catalog) => {
     const previous = catalog.entries.find((entry) => entry.metadata.id === identity.id);
     if (previous) {
       if (previous.inputDigest !== identity.inputDigest) throw new BotArtifactError('BOT_ARTIFACT_CONTENT_CONFLICT');
       return previous;
     }
     const produced = await produce();
-    assertArtifactPayload(produced.manifest, produced.bytes);
+    assertPayload(produced.manifest, produced.bytes);
     return commit(scope, catalog, produced);
   });
   const manifests = async (scope: readonly string[], page: BotArtifactPage = {}) => locked(scope, async (catalog) => {
@@ -89,11 +102,11 @@ export function createBotArtifactStore({ directory, fsImpl = fs }: StoreOptions)
     if (!entry) throw new BotArtifactError('BOT_ARTIFACT_NOT_FOUND', 404);
     return entry;
   };
-  const payload = async (entry: BotArtifactManifest) => {
+  const payload = async (entry: Manifest) => {
     const bytes = await readBytes(blobFor(entry.payloadDigest), BOT_ARTIFACT_PAYLOAD_BYTES);
-    return { bytes, payload: assertArtifactPayload(entry, bytes) };
+    return { bytes, payload: assertPayload(entry, bytes) };
   };
-  const chunk = async (entry: BotArtifactManifest, offset: number) => {
+  const chunk = async (entry: Manifest, offset: number) => {
     const handle = await fsImpl.open(blobFor(entry.payloadDigest), 'r');
     try {
       const bytes = Buffer.alloc(Math.min(BOT_ARTIFACT_CHUNK_BYTES, entry.payloadBytes - offset));

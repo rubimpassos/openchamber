@@ -7,7 +7,7 @@ export interface PublicQueuedItem extends Omit<QueuedItem, 'context' | 'syntheti
   attachments: PublicQueuedAttachment[];
 }
 export interface MessageQueueSessionSnapshot {
-  readonly queueOwner?: 'bot-conversation';
+  readonly queueOwner?: 'bot-conversation' | 'bot-work';
   sessionId: string;
   directory: string;
   items: PublicQueuedItem[];
@@ -17,7 +17,7 @@ type QueueSnapshotSource = {
   readonly queues: ReadonlyMap<string, SessionQueue>;
   readonly directories: ReadonlyMap<string, string | undefined>;
   readonly sending: ReadonlyMap<string, string>;
-  readonly queueOwner: 'bot-conversation' | undefined;
+  readonly queueOwner: 'bot-conversation' | 'bot-work' | undefined;
 };
 
 const toPublicItem = (item: QueuedItem) => {

@@ -11,6 +11,8 @@ import { createCodeIn } from '../spaces/code-in.js';
 import { createCodeOut } from '../spaces/code-out.js';
 import { transferCaps, SPACE_TRANSFER_ROUTE } from '../spaces/transfer-bundle.js';
 import { productionFixture } from '../bots/production.test-support.js';
+import { createNativeCheckoutOwner } from '../bots/production-worktree-owner.js';
+import { createNativeBotTransferSourceResolver } from '../bots/native-transfer-source.js';
 
 export const ID = 'a1b2c3d4e5f6';
 const cleanups = [];
@@ -21,10 +23,13 @@ export async function cleanupTransfers() {
 
 export async function transferFixture(options = {}) {
   const host = createTestHost();
-  const production = options.botCheckout ? await productionFixture() : null;
+  const production = options.botCheckout || options.nativeCheckout ? await productionFixture() : null;
   if (production) cleanups.push(() => production.close());
-  const checkout = production && await production.makeWorktrees().create(production.request);
-  if (production) {
+  const nativeRequest = options.nativeCheckout ? { project: production.project,
+    owner: { kind: 'native-session', botId: production.bot.id, sessionId: 'ses_native' } } : null;
+  const nativeOwner = nativeRequest && createNativeCheckoutOwner(production.dataDir);
+  const checkout = nativeOwner ? await nativeOwner.create(nativeRequest) : production && await production.makeWorktrees().create(production.request);
+  if (production && !nativeOwner) {
     production.bot.isolated = true;
     Object.assign(production.item, { worktree: checkout.directory, branch: checkout.branch });
   }
@@ -49,7 +54,8 @@ export async function transferFixture(options = {}) {
   }
   const { repo, g } = production ? { repo: checkout.directory, g: (args) => host.sh(checkout.directory, args) } : makeBait(host);
   const projectDirectory = production?.directory ?? repo;
-  const source = production ? { kind: 'bot-checkout', projectDirectory, projectId: production.project.id,
+  const source = nativeRequest ? { kind: 'native-bot-checkout', projectDirectory, projectId: production.project.id,
+    botId: nativeRequest.owner.botId, sessionId: nativeRequest.owner.sessionId } : production ? { kind: 'bot-checkout', projectDirectory, projectId: production.project.id,
     botId: production.bot.id, itemId: production.item.id, checkoutKey: production.request.key } : undefined;
   if (options.shallow) {
     const clone = path.join(host.root, 'shallow');
@@ -71,8 +77,10 @@ export async function transferFixture(options = {}) {
   app.post('/auth/session', express.json(), auth.handleSessionCreate);
   app.use('/api', auth.requireAuth);
   const caps = { ...transferCaps({}), timeoutMs: 60_000, ...options.caps };
+  const readSettings = async () => ({ projects: [{ id: production?.project.id, path: projectDirectory }] });
+  const resolveNativeTransferSource = nativeOwner && createNativeBotTransferSourceResolver({ dataDir, readSettings });
   registerSpaceTransferRoutes(app, { agent: options.agent ?? true, dataDir, environment: { ...host.environment, ...options.agentEnvironment },
-    readSettings: async () => ({ projects: [{ id: production?.project.id, path: projectDirectory }] }),
+    readSettings, resolveNativeTransferSource: options.nativeSourceResolver === false ? undefined : resolveNativeTransferSource || undefined,
     resolveTransferSource: production && ((source, options) => production.makeWorktrees().resolveTransferSource(source, options)), caps });
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -98,6 +106,6 @@ export async function transferFixture(options = {}) {
     if (source) parameters.source = JSON.stringify(source);
     return `${SPACE_TRANSFER_ROUTE}/${ID}/${operation}?${new URLSearchParams({ ...parameters, ...query })}`;
   };
-  return { host, repo, projectDirectory, production, source, trustedMigrationPath, g, dataDir, caps, origin, upstream, input, route, local, executed, dependencies,
+  return { host, repo, projectDirectory, production, nativeOwner, nativeRequest, checkout, resolveNativeTransferSource, source, trustedMigrationPath, g, dataDir, caps, origin, upstream, input, route, local, executed, dependencies,
     codeIn: createCodeIn(dependencies), codeOut: createCodeOut(dependencies) };
 }

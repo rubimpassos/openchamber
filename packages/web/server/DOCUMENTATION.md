@@ -18,6 +18,19 @@ Leads run alongside other project session services. The front door forwards
 lead requests to the agent account and does not register the compaction handler
 locally.
 
+`lib/bots/runtime-composition.ts` selects the Bot owner for each server mode
+and supplies its managed tool callbacks. Agent-server native Bot main creation uses the private
+[main-create inbox](lib/bots/main-create-inbox.md) from its authenticated managed
+tool callback. Ordinary creation keeps its control service only when no private
+main receipt claims that caller. The [Bot host composition](lib/bots/host-composition.md)
+owns public split-main discovery and reopening.
+
+The front-door Bot composition mounts its private split owner with a dedicated
+[captured-Space result collector](lib/bots/host-composition.md). It restores only
+its own storage, admits Space source reads separately from mapped agent main
+receivers and drains through Bot shutdown before either transport closes.
+Ordinary front-door result collection remains disabled.
+
 ## Invariants
 
 - Installed server and CLI code runs from `build/server` and `build/bin`.

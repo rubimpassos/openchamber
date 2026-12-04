@@ -8,12 +8,14 @@ import {
 export const BOT_ARTIFACT_AGENT_ROUTE = '/api/openchamber/bot-services/artifacts';
 export const BOT_ARTIFACT_SPACE_ROUTE = '/api/openchamber/bots/artifacts';
 export const BOT_ARTIFACT_REPLY_BYTES = 2 * 1024 * 1024;
+export const BOT_ARTIFACT_INPUT_BYTES = 16 * 1024;
 export const BOT_ARTIFACT_TIMEOUT_MS = 30_000;
 const count = z.number().int().nonnegative().max(4096);
 export const artifactPullInputSchema = z.object({ binding: artifactBindingSchema, offset: count.default(0) }).strict();
-export const artifactPullReplySchema = z.object({
-  entries: z.array(artifactManifestSchema).max(1), nextOffset: count.nullable(),
+export const artifactPullReplyFor = <Manifest>(manifest: z.ZodType<Manifest>) => z.object({
+  entries: z.array(manifest).max(1), nextOffset: count.nullable(),
 }).strict();
+export const artifactPullReplySchema = artifactPullReplyFor(artifactManifestSchema);
 export const artifactChunkInputSchema = z.object({
   binding: artifactBindingSchema, id: artifactIdSchema, callId: z.string().min(1).max(200),
   offset: z.number().int().nonnegative().max(40 * 1024 * 1024),

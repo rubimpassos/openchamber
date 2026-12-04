@@ -13,6 +13,24 @@ Session send and fork resolve the target session's directory from its record or
 the complete session list before using the caller's directory. This keeps calls
 to sessions in other worktrees on the instance that owns them.
 
+`bot-control.ts` declares the internal owner admission seam. Production supplies
+the private Bot scope owner before canonical metadata guards and effects. Its
+admission can narrow inputs, directory, listed sessions and projects and supply
+internal creation policy. No HTTP or agent payload can supply this admission.
+For a placed send, the owner can inject a typed send action after its private
+scope checks. Session actions select it after payload validation and assembly,
+before any host target-directory lookup. Its checked child result uses the
+ordinary result registration path; a failed send has no host fallback or replay.
+Placed archive admission supplies a captured client for the standard
+`ownWork` lineage check and a bounded archive operation. The private Bot owner
+revalidates scope before invoking the existing child archive service. Ordinary
+archive return values and failed-ID handling remain in `session-listing.ts`.
+Unrecorded markers retain the restrictive fallback; legacy item conversations
+retain their coordinator guard even after a successful work admission.
+`session-actions.ts` owns create/send/fork orchestration and the unchanged
+`scheduleResultDelivery` registration. Talkable Bot work uses that path, with
+the result target taken only from the authenticated calling session.
+
 `error.ts` carries optional unchecked task details and the scheduler's
 `'queued' | 'running'` busy values through `OpenChamberControlError`. The
 constructor retains its existing `Object.assign` behavior.
@@ -80,6 +98,22 @@ constructor retains its existing `Object.assign` behavior.
   such a session of the caller (`403` for any other), so an agent cleans up
   its own finished work and never the user's sessions. `lead.brief` and
   `lead.digest` go to `../session-lead/` (`leadActions`).
+  For a Bot, `mine` uses the owner's direct-creator bindings so a main chat
+  lists the work it opened and a work chat lists the auxiliaries it opened.
+  The private admitted inventory is read by session ID. A placed entry supplies
+  a bound read callback using its recorded Space SDK transport; neither a
+  generic Space list nor a host list discovers its rows. The listing owner
+  retains title, archive, In work, busy, status and limit presentation, sorting
+  the bounded rows by updated time before limiting them. An explicit directory
+  filters the inventory before backend reads; a project scope uses its private
+  project bindings, including their captured Space directories. Host archive overlays
+  apply only to host rows; placed rows use their backend's archive state.
+  Complete responses retain the ordinary shape. Partial responses add
+  `incomplete: [{ sessionId, directory, code }]`, with
+  `SESSION_READ_UNAVAILABLE` for an unreadable recorded scope or
+  `SESSION_STATUS_UNAVAILABLE` for an unavailable active map. Healthy siblings
+  remain. A row with unavailable status is `unknown` when status is requested
+  and cannot match `busy`. No unavailable scope falls back to host OpenCode.
 - `project-knowledge.js` runs the `knowledge.*` actions of the
   `openchamber_knowledge` agent tool (`list`, `save`, `delete`, `show`;
   `kind` names note, todo or plan) against
@@ -115,6 +149,19 @@ constructor retains its existing `Object.assign` behavior.
   `page-control.ts` composes its wait registry, inbox check, canonical projection,
   recovery and action context. The control service retains caller and target
   admission before entering the action.
+  `render-page-input.ts` owns body selection, raw-body preservation, title
+  derivation and limits. The live action and private native artifact source
+  reader use that same normalization; recovery keeps its existing question and
+  wait rules.
+  A private composition may inject `nativeArtifacts` directly into page control.
+  For an admitted native work render, an explicit `artifactFor` then records
+  execution-side bytes before the existing answer wait. Its required source,
+  producing-scope and execution-address checks belong to
+  [native artifacts](../bots/native-artifacts.md). The control service forwards
+  this optional dependency to the same page owner. The parent runtime must still
+  inject the child capture adapter; ordinary native pages retain their path
+  without entering the origin inbox. A capture result always says
+  `publication: 'captured'`, never host retention.
   The chat draws an ordinary page from the call's own input. When the host
   supplies the `artifacts` execution owner, a recorded Bot session first captures
   its immutable body and assets through the same action. The optional
@@ -123,6 +170,10 @@ constructor retains its existing `Object.assign` behavior.
   Worker renders refuse waits, later answers and sharing; conversations retain
   the existing answer owners. Capture, publication and required composition are
   documented in [Bot artifacts](../bots/artifacts.md).
+  The same action accepts `file` for an explicitly selected item-relative file
+  in a recorded Bot session. `render-file.ts` rejects page content and interaction
+  fields before calling the same capture owner. It returns the artifact reference
+  without a shown-page or answer claim; bounded bytes remain in the owner.
   Normal nonbot calls store nothing here. The action checks `html` (at most 200,000 characters) and `title` (at most
   120) and answers `403` while `agentRenderToolEnabled` is `false`. A call
   with `share` is refused first when sharing is unavailable (`403`,

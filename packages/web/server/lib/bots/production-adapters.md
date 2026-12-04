@@ -132,6 +132,23 @@ contract defines cold policy, protected MCP suspension and root restrictions.
 
 `executeIsolatedProof(input, { signal })` looks up exactly one binding by the proof runner's recorded host checkout. It sends a fixed Node program and JSON input through `manager.exec` to that space. Git creates separate detached snapshots for the test and fix SHAs. The command runs as an argv, without a shell, with `{files}` expanded from the test commit. Missing commands, signals, output limits and snapshot cleanup failures are inconclusive. The proof never checks out or resets the agent's checkout. The outer container command has a 300-second limit and the host call a 330-second limit. A caller's abort is checked before and after execution; Docker exec currently does not forward that signal to its runner, so it cannot promise immediate cancellation inside the container.
 
+### Why proof transport accepts an admitted source
+
+`isolated-proof.ts` owns the private `createIsolatedProofExecutor(manager)`
+transport. Its returned function takes a verified `{ spaceId, directory }`,
+the existing test/fix candidate and configured command, and optional cancellation.
+The trusted caller owns admission of that exact source and command; these types
+do not establish authority. Model output and public route input cannot supply
+execution authority. The legacy stage owner retains binding lookup and readiness
+verification before delegating. Native runtime remains unmounted.
+
+The fixed program, execution bounds, strict response parser, associated SHA and
+command checks, and failure codes are shared rather than copied into another
+proof engine. The program remains re-exported by `isolated-stages.ts` for the
+existing local production driver. `isolated-proof.test.js` runs a synthetic
+calculator through a local exec stand-in and covers cancellation and result
+failures; it establishes no container-isolation guarantee.
+
 `isolated.exportSnapshot({ projectId, itemId })` delegates to the existing code-out quarantine and returns `{ spaceId, directory, repository, resultSha }`. The production worktree owner's `adoptIsolated({ project, bot, item, resultSha })` adopts that verified result before host-side inspection/publication. Reading the unchanged host worktree as the isolated fix would be incorrect. `bindingFor(request)` resolves a recorded binding by item, session or unique host checkout. It exposes no secret. SDK create/get record answers pass through `unwrapOpenCodeResponse` before their identity or metadata is trusted.
 
 ### Isolated bot tool channel

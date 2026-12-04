@@ -10,6 +10,10 @@ import type { createLaterPages } from './later-pages.js';
 import type { createSharePagesRuntime } from '../share-pages/runtime.js';
 import type { createBotArtifactCapture } from '../bots/artifacts-capture.js';
 import type { BotArtifactReference } from '../bots/artifacts-contract.js';
+import type { createNativeArtifactCapture } from '../bots/native-artifacts-capture.js';
+import { renderFile } from './render-file.js';
+import { normalizeRenderPageInput, TITLE_ENTITIES } from './render-page-input.js';
+export { RENDER_PAGE_MAX_HTML_LENGTH, RENDER_PAGE_MAX_TITLE_LENGTH, renderPageTitleFromHtml } from './render-page-input.js';
 
 export type PageImageInspection = { source: string } & (LocalImageInspection | { status: 'too-heavy'; size: number });
 export interface PageAnswerInput {
@@ -44,6 +48,7 @@ export interface PageAnswersOptions {
   onWaitChange?: ((change: PageWaitChange) => void) | undefined;
 }
 export interface RenderPageContext extends ActionContext {
+  readonly nativeBot?: boolean | undefined;
   sessionId?: string | null;
   callId?: string | null;
   readonly messageId?: string | undefined;
@@ -57,11 +62,10 @@ export interface RenderPageDependencies {
   laterPages?: ReturnType<typeof createLaterPages> | null;
   sharePages?: ReturnType<typeof createSharePagesRuntime> | null;
   artifacts?: Pick<ReturnType<typeof createBotArtifactCapture>, 'capture' | 'isInteractiveSession'> | null;
+  readonly nativeArtifacts?: Pick<ReturnType<typeof createNativeArtifactCapture>, 'capture'> | null;
 }
 const isText = (value: unknown): value is string => isString(value);
 
-export const RENDER_PAGE_MAX_HTML_LENGTH = 200_000;
-export const RENDER_PAGE_MAX_TITLE_LENGTH = 120;
 const RENDER_PAGE_MAX_SUMMARY_LENGTH = 500;
 const RENDER_PAGE_MAX_ANSWER_DATA_LENGTH = 16_000;
 
@@ -122,18 +126,6 @@ const describeHiddenImages = async (html: string, directory: string | null | und
       : 'Some local images on the page do not show; images.notShown says which and why.',
   };
 };
-
-const TITLE_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
-const elementText = (html: string, pattern: RegExp) => (pattern.exec(html)?.[1] ?? '')
-  .replace(/<[^>]*>/g, ' ')
-  .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, entity: keyof typeof TITLE_ENTITIES) => TITLE_ENTITIES[entity])
-  .replace(/\s+/g, ' ')
-  .trim();
-export const renderPageTitleFromHtml = (html: string) => (
-  elementText(html, /<title\b[^>]*>([\s\S]*?)<\/title>/i)
-  || elementText(html, /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i)
-).slice(0, RENDER_PAGE_MAX_TITLE_LENGTH).trim();
-const RENDER_PAGE_FALLBACK_TITLE = 'Page';
 
 const RENDER_PAGE_MAX_QUESTION_LENGTH = 2_000;
 export const renderPageQuestion = (field: string, content: string) => {
@@ -274,10 +266,12 @@ const isOperatorChild = async (readSession: NonNullable<RenderPageDependencies['
   }
 };
 
-export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null, artifacts = null }: RenderPageDependencies) => async (input: ControlInput & { readonly artifactKind?: unknown; readonly artifactFor?: unknown }, { sessionId, callId, messageId, directory, signal, onArtifactCaptured }: RenderPageContext = {}) => {
+export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, readSession = async () => null, laterPages = null, sharePages = null, artifacts = null, nativeArtifacts = null }: RenderPageDependencies) => async (input: ControlInput & { readonly artifactKind?: unknown; readonly artifactFor?: unknown }, context: RenderPageContext = {}) => {
+  const { sessionId, callId, messageId, directory, signal, onArtifactCaptured } = context;
   if (!await isEnabled()) {
     throw new OpenChamberControlError('The render tool is turned off in OpenChamber settings', 403);
   }
+  if (input.file !== undefined) return renderFile(input, context, artifacts);
   if ((input.awaitAnswer === true || input.answerLater === true) && sessionId && await isOperatorChild(readSession, sessionId)) {
     throw new OpenChamberControlError(OPERATOR_CHILD_REFUSAL, 403);
   }
@@ -295,37 +289,24 @@ export const createRenderPageAction = ({ isEnabled, pageAnswers, hasUnreadChat, 
       throw new OpenChamberControlError('share and answerLater do not go together: a shared page is answered by other people, not in this chat. Drop answerLater', 400);
     }
   }
-  const html = isText(input.html) ? input.html : '';
-  const ui = isText(input.ui) ? input.ui : '';
-  if (html.trim() && ui.trim()) {
-    throw new OpenChamberControlError('Send html or ui, not both', 400);
-  }
-  if (!html.trim() && !ui.trim()) {
-    throw new OpenChamberControlError('html or ui is required: one complete, self-contained HTML document, or one complete openui-lang program. Send it and title together in one call', 400);
-  }
-  const [field, content] = ui.trim() ? ['ui', ui] as const : ['html', html] as const;
-  if (content.length > RENDER_PAGE_MAX_HTML_LENGTH) {
-    throw new OpenChamberControlError(`${field} is ${content.length} characters; the limit is ${RENDER_PAGE_MAX_HTML_LENGTH}. Make the page smaller`, 400);
-  }
-  const title = (isText(input.title) ? input.title.trim() : '')
-    || (html ? renderPageTitleFromHtml(html) : '')
-    || RENDER_PAGE_FALLBACK_TITLE;
-  if (title.length > RENDER_PAGE_MAX_TITLE_LENGTH) {
-    throw new OpenChamberControlError(`title is ${title.length} characters; the limit is ${RENDER_PAGE_MAX_TITLE_LENGTH}`, 400);
-  }
-  if ((input.artifactKind !== undefined || input.artifactFor !== undefined) && !artifacts) {
+  const { html, body: { format: field, content }, title } = normalizeRenderPageInput(input);
+  if ((input.artifactKind !== undefined || input.artifactFor !== undefined) && !(context.nativeBot ? nativeArtifacts : artifacts)) {
     throw new OpenChamberControlError('Bot artifact capture is unavailable on this server', 503);
   }
   if (input.answerLater === true && input.awaitAnswer === true) {
     throw new OpenChamberControlError('Send awaitAnswer or answerLater, not both: awaitAnswer waits for the answer, answerLater returns at once and the answer comes later as a message', 400);
   }
-  const artifact = await artifacts?.capture({
-    body: { format: field, content }, title, artifactKind: input.artifactKind, artifactFor: input.artifactFor,
+  const captureInput = {
+    body: { format: field, content } as const, title, artifactKind: input.artifactKind, artifactFor: input.artifactFor,
     awaitAnswer: input.awaitAnswer, answerLater: input.answerLater, share: input.share,
-  }, { sessionId, callId, messageId, directory, signal });
-  if (artifact) await onArtifactCaptured?.(artifact);
+  };
+  const captureContext = { sessionId, callId, messageId, directory, signal };
+  const legacyArtifact = context.nativeBot ? null : await artifacts?.capture(captureInput, captureContext);
+  if (legacyArtifact) await onArtifactCaptured?.(legacyArtifact);
+  const nativeArtifact = context.nativeBot ? await nativeArtifacts?.capture(captureInput, captureContext) : null;
+  const artifact = legacyArtifact ?? nativeArtifact;
   const withArtifact = <Result>(result: Result) => artifact ? { ...result, artifact } : result;
-  const hidden = !artifact && html ? await describeHiddenImages(html, directory) : null;
+  const hidden = !context.nativeBot && !artifact && html ? await describeHiddenImages(html, directory) : null;
   const withHidden = <Result>(result: Result, note: string) => withArtifact(hidden
     ? { ...result, note: `${note} ${hidden.note}`, images: hidden.images }
     : { ...result, note });

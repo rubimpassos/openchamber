@@ -7,26 +7,50 @@ import { resolveRepositoryIdentity } from '../source-control/repository-identity
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { botMigrationPathSchema, sameBotMigrationPath } from '../spaces/transfer-bundle.js';
 import { requiredFailureProperty } from '../spaces/failure.js';
-import { botGit, createBotCheckoutGit, isLocalBotCheckout, localRepositoryId } from './production-git.js';
-import { adoptionOf, fail, ownerFields, ownerSchema, reservationsSchema } from './production-worktree-contracts.js';
-import type { CheckoutLocation, CheckoutOwner, CheckoutIdentityRequest, MigrationRequest, Reservation, Reservations } from './production-worktree-contracts.js';
+import { botGit, createBotCheckoutGit, isLocalBotCheckout, localBotCheckoutBase, localRepositoryId } from './production-git.js';
+import { adoptionOf, fail, nativeCheckoutOwnerKeySchema, nativeCheckoutRecordSchema, ownerSchema, publicationOwner, reservationsSchema } from './production-worktree-contracts.js';
+import type { CheckoutLocation, CheckoutOwner, CheckoutIdentityRequest, MigrationRequest, NativeCheckoutBinding, NativeCheckoutOwner,
+  NativeCheckoutInspectionAdmission, NativeCheckoutRecord, NativeCheckoutRequest, Reservation, Reservations } from './production-worktree-contracts.js';
+import { clean, createNativeCheckoutAdoption } from './production-worktree-adoption.js';
+import { createNativeCheckoutPublication } from './production-worktree-publication.js';
+import { readCheckoutSnapshot } from './production-worktree-snapshot.js';
+import { registeredTransferProject } from '../agent-server/registered-transfer-project.js';
+export { clean } from './production-worktree-adoption.js';
+export { publicationOwner, reservedFor } from './production-worktree-contracts.js';
 
 export const statId = (stat: Stats) => `${stat.dev}:${stat.ino}`;
 export const repositoryIdOf = async (directory: string) => {
   const identity = await resolveRepositoryIdentity(directory);
   return identity.supported ? identity.repositoryId : undefined;
 };
-const repositoryId = async (directory: string, record: CheckoutOwner) => await repositoryIdOf(directory)
+const repositoryId = async (directory: string, record: Pick<CheckoutOwner, 'projectId' | 'identityId'>) => await repositoryIdOf(directory)
   ?? (isLocalBotCheckout(record) ? localRepositoryId(record.projectId) : undefined);
-export const publicationOwner = (record: CheckoutOwner) => Object.fromEntries(Object.entries(record)
-  .filter(([key, value]) => Object.hasOwn(ownerFields, key) && value !== undefined));
-export const reservedFor = (registry: Reservations, { botId, itemId }: Pick<CheckoutOwner, 'botId' | 'itemId'>) => registry.reservations.find((entry) => entry.owner.botId === botId && entry.owner.itemId === itemId);
 export const exists = async (name: string) => {
   try { await fs.lstat(name); return true; } catch (error) { if (requiredFailureProperty(error, 'code') === 'ENOENT') return false; throw error; }
 };
-export const clean = async (record: CheckoutOwner, includeIgnored = false) => {
-  const { run } = await createBotCheckoutGit(record.directory);
-  if ((await run(['status', '--porcelain=v1', '-z', '--untracked-files=all', ...(includeIgnored ? ['--ignored=matching'] : [])])).length) fail('BOT_WORKTREE_DIRTY');
+const saveJson = async (file: string, value: CheckoutOwner | Reservations | NativeCheckoutRecord) => {
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
+    await fs.rename(temporary, file);
+  } finally { await fs.rm(temporary, { force: true }); }
+};
+type CheckoutFilesystem = Pick<CheckoutOwner, 'projectId' | 'repositoryId' | 'identityId' | 'directory'
+  | 'directoryIdentity' | 'gitDirectory' | 'gitIdentity' | 'branch'>;
+const verifyCheckoutDirectory = async (projectPath: string, record: CheckoutFilesystem, adoptedSha?: string) => {
+  const stat = await fs.lstat(record.directory);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || statId(stat) !== record.directoryIdentity
+    || await fs.realpath(record.directory) !== record.directory) fail('BOT_WORKTREE_OWNERSHIP');
+  const gitDirectory = (await botGit(record.directory, ['rev-parse', '--absolute-git-dir'])).trim();
+  const head = (await botGit(record.directory, ['rev-parse', '--symbolic-full-name', 'HEAD'])).trim();
+  const detachedAdoption = adoptedSha !== undefined && head === 'HEAD'
+    && (await botGit(record.directory, ['rev-parse', 'HEAD'])).trim() === adoptedSha;
+  if (gitDirectory !== record.gitDirectory || statId(await fs.stat(gitDirectory)) !== record.gitIdentity
+    || await repositoryId(record.directory, record) !== record.repositoryId
+    || head !== `refs/heads/${record.branch}` && !detachedAdoption) fail('BOT_WORKTREE_OWNERSHIP');
+  const topology = await getWorktrees(projectPath);
+  if (!topology.some((entry) => path.resolve(entry.path) === record.directory && (entry.branch === record.branch || detachedAdoption && !entry.branch))
+    || topology.some((entry) => entry.branch === record.branch && path.resolve(entry.path) !== record.directory)) fail('BOT_WORKTREE_OWNERSHIP');
 };
 
 export function createCheckoutOwner(dataDir: string) {
@@ -43,13 +67,6 @@ export function createCheckoutOwner(dataDir: string) {
     const record = await read(request);
     if (!record) fail('BOT_WORKTREE_OWNERSHIP');
     return record;
-  };
-  const saveJson = async (file: string, value: CheckoutOwner | Reservations) => {
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      await fs.writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: 'wx' });
-      await fs.rename(temporary, file);
-    } finally { await fs.rm(temporary, { force: true }); }
   };
   const save = (request: CheckoutLocation, record: CheckoutOwner) => saveJson(location(request).file, ownerSchema.parse(record));
   const locked = async <Result>(request: CheckoutLocation, operation: () => Promise<Result>): Promise<Result> => {
@@ -101,19 +118,7 @@ export function createCheckoutOwner(dataDir: string) {
   };
   const verifyCheckout = async (request: CheckoutIdentityRequest, record: CheckoutOwner) => {
     await validateRecord(request, record);
-    const stat = await fs.lstat(record.directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || statId(stat) !== record.directoryIdentity
-      || await fs.realpath(record.directory) !== record.directory) fail('BOT_WORKTREE_OWNERSHIP');
-    const gitDirectory = (await botGit(record.directory, ['rev-parse', '--absolute-git-dir'])).trim();
-    const head = (await botGit(record.directory, ['rev-parse', '--symbolic-full-name', 'HEAD'])).trim();
-    const detachedAdoption = record.state === 'adopting' && head === 'HEAD'
-      && (await botGit(record.directory, ['rev-parse', 'HEAD'])).trim() === adoptionOf(record).resultSha;
-    if (gitDirectory !== record.gitDirectory || statId(await fs.stat(gitDirectory)) !== record.gitIdentity
-      || await repositoryId(record.directory, record) !== record.repositoryId
-      || head !== `refs/heads/${record.branch}` && !detachedAdoption) fail('BOT_WORKTREE_OWNERSHIP');
-    const topology = await getWorktrees(request.project.path);
-    if (!topology.some((entry) => path.resolve(entry.path) === record.directory && (entry.branch === record.branch || detachedAdoption && !entry.branch))
-      || topology.some((entry) => entry.branch === record.branch && path.resolve(entry.path) !== record.directory)) fail('BOT_WORKTREE_OWNERSHIP');
+    await verifyCheckoutDirectory(request.project.path, record, record.state === 'adopting' ? adoptionOf(record).resultSha : undefined);
   };
   const removalFinished = async (request: CheckoutIdentityRequest, record: CheckoutOwner) => {
     await validateRecord(request, record);
@@ -132,3 +137,108 @@ export function createCheckoutOwner(dataDir: string) {
     readReservations, validateReservation, validateRecord, verifyCheckout, removalFinished };
 }
 export type CheckoutOwnerStore = ReturnType<typeof createCheckoutOwner>;
+
+export function createNativeCheckoutOwner(dataDir: string): NativeCheckoutOwner {
+  const root = path.join(dataDir, 'bot-worktrees', 'native');
+  const location = ({ owner }: NativeCheckoutRequest) => {
+    const key = createHash('sha256').update(owner.sessionId).digest('hex');
+    return { file: path.join(root, `${key}.json`), directory: path.join(root, key), branch: `bot-native/${key}` };
+  };
+  const read = async (request: NativeCheckoutRequest): Promise<NativeCheckoutRecord | null> => {
+    try { return nativeCheckoutRecordSchema.parse(JSON.parse(await fs.readFile(location(request).file, 'utf8'))); }
+    catch (error) { if (requiredFailureProperty(error, 'code') === 'ENOENT') return null; throw error; }
+  };
+  const locked = async <Result>(request: NativeCheckoutRequest, operation: () => Promise<Result>): Promise<Result> => {
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    return withSourceControlFileLock(`${location(request).file}.lock`, operation, { waitMs: 10_000 });
+  };
+  const save = (request: NativeCheckoutRequest, record: NativeCheckoutRecord) =>
+    saveJson(location(request).file, nativeCheckoutRecordSchema.parse(record));
+  const verifyCheckout = async (request: NativeCheckoutRequest, record: NativeCheckoutRecord): Promise<void> => {
+    const expected = location(request);
+    if (record.owner.kind !== request.owner.kind || record.owner.sessionId !== request.owner.sessionId
+      || record.owner.botId !== request.owner.botId || record.projectId !== request.project.id
+      || record.projectPath !== await fs.realpath(request.project.path)
+      || record.repositoryId !== await repositoryIdOf(request.project.path)
+      || record.directory !== expected.directory || record.branch !== expected.branch) fail('BOT_WORKTREE_OWNERSHIP');
+    switch (record.state) {
+      case 'preparing': return fail('BOT_WORKTREE_CREATE_UNSETTLED');
+      case 'adopting':
+        return verifyCheckoutDirectory(request.project.path, record, record.adoption.resultSha);
+      case 'ready':
+        return verifyCheckoutDirectory(request.project.path, record);
+      default:
+        record satisfies never;
+        return fail('BOT_WORKTREE_OWNERSHIP');
+    }
+  };
+  const verify = async (request: NativeCheckoutRequest, record: NativeCheckoutRecord): Promise<NativeCheckoutBinding> => {
+    await verifyCheckout(request, record);
+    switch (record.state) {
+      case 'preparing':
+      case 'adopting': return fail('BOT_WORKTREE_CREATE_UNSETTLED');
+      case 'ready': return Object.freeze({ ...record, owner: Object.freeze(record.owner) });
+      default:
+        record satisfies never;
+        return fail('BOT_WORKTREE_OWNERSHIP');
+    }
+  };
+  return Object.freeze({
+    adoptIsolated: createNativeCheckoutAdoption(dataDir, { locked, read, save, verifyCheckout }),
+    ...createNativeCheckoutPublication({ locked, read, save, verify }, createCheckoutOwner(dataDir)),
+    create: (request: NativeCheckoutRequest) => locked(request, async () => {
+      const previous = await read(request);
+      if (previous) return verify(request, previous);
+      const { file, directory, branch } = location(request);
+      const repositoryId = await repositoryIdOf(request.project.path);
+      if (!repositoryId) fail('BOT_WORKTREE_OWNERSHIP');
+      if (await exists(directory) || (await botGit(request.project.path, ['for-each-ref', '--format=%(refname)', `refs/heads/${branch}`])).trim()) fail('BOT_WORKTREE_UNOWNED');
+      const record = nativeCheckoutRecordSchema.parse({ version: 1, owner: request.owner,
+        projectId: request.project.id, projectPath: await fs.realpath(request.project.path), repositoryId,
+        identityId: 'local', directory, branch, ...await localBotCheckoutBase(request.project.path), state: 'preparing' });
+      await saveJson(file, record);
+      await botGit(request.project.path, ['-c', 'core.longpaths=true', 'worktree', 'add', '--no-checkout', '--detach', directory, record.baseSha]);
+      const gitDirectory = (await botGit(directory, ['rev-parse', '--absolute-git-dir'])).trim();
+      const prepared = { ...record, gitDirectory, gitIdentity: statId(await fs.stat(gitDirectory)),
+        directoryIdentity: statId(await fs.lstat(directory)) };
+      await saveJson(file, prepared);
+      const { run } = await createBotCheckoutGit(directory);
+      await run(['-c', 'core.longpaths=true', 'checkout', '--detach', '--no-guess', '--no-overwrite-ignore', '--no-recurse-submodules', record.baseSha]);
+      await botGit(directory, ['update-ref', `refs/heads/${branch}`, record.baseSha, '0'.repeat(40)]);
+      await botGit(directory, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`]);
+      const binding = await verify(request, { ...prepared, state: 'ready' });
+      await saveJson(file, binding);
+      return binding;
+    }),
+    resolve: (request: NativeCheckoutRequest) => locked(request, async () => {
+      const record = await read(request);
+      return record ? verify(request, record) : null;
+    }),
+    inspect: (input: NativeCheckoutRequest, admission: NativeCheckoutInspectionAdmission) => {
+      const request = Object.freeze({ project: Object.freeze({ ...input.project }),
+        owner: Object.freeze(nativeCheckoutOwnerKeySchema.parse(input.owner)) });
+      return locked(request, async () => {
+        const inspectState = async () => {
+          const project = await registeredTransferProject(request.project.path, admission.readSettings);
+          if (project.id !== request.project.id) fail('BOT_WORKTREE_OWNERSHIP');
+          const record = await read(request);
+          if (!record) fail('BOT_WORKTREE_OWNERSHIP');
+          const binding = await verify(request, record);
+          await clean(binding, true);
+          const { run } = await createBotCheckoutGit(binding.directory);
+          if ((await run(['ls-files', '-v', '-z'])).split('\0').filter(Boolean).some((entry) => !entry.startsWith('H '))) fail('BOT_ISOLATED_INDEX_FLAGS');
+          return { binding, headSha: (await botGit(binding.directory, ['rev-parse', 'HEAD'])).trim() };
+        };
+        await admission.assertCurrent(request);
+        const before = await inspectState();
+        const snapshot = await readCheckoutSnapshot(before.binding.directory,
+          { baseSha: before.binding.baseSha, baseBranch: before.binding.baseBranch, remoteSha: null });
+        await admission.assertCurrent(request);
+        const after = await inspectState();
+        if (JSON.stringify(before.binding) !== JSON.stringify(after.binding)) fail('BOT_WORKTREE_OWNERSHIP');
+        if (before.headSha !== snapshot.headSha || after.headSha !== snapshot.headSha) fail('BOT_GIT_HEAD_CHANGED');
+        return snapshot;
+      });
+    },
+  });
+}

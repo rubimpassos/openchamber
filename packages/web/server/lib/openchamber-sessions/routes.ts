@@ -1,6 +1,5 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import express from 'express';
-import { z } from 'zod';
 import path from 'node:path';
 import {
   createWorktree as createWorktreeDefault,
@@ -18,7 +17,7 @@ import {
   waitForActiveWorktreeBootstrap as waitForActiveWorktreeBootstrapDefault,
 } from '../git/index.js';
 import { isAutoModel } from '../routing/defaults.js';
-import { CHATS_SCOPE_PUBLIC_ID, readChatsDefaults } from '../scheduled-tasks/chats-scope.js';
+import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import type { createSessionGoal } from '../session-goal/create.js';
 import { OpenChamberControlError, asControlError, controlErrorFields } from '../openchamber-control/error.js';
 import type { ControlErrorDetails } from '../openchamber-control/error.js';
@@ -31,15 +30,18 @@ import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-
 import { createSessionMetadataStore, createOpenCodeSessionMetadata } from './session-metadata-store.js';
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
 import { createSession } from './create-session.js';
-import { fetchSelectionInputs } from './selection-inputs.js';
-import { EMPTY_SESSION_AUTO_ERROR, assertEmptySessionModel, resolveRequestedModel, splitModel } from './requested-model.js';
+import { createNativeSession } from './native-creation.js';
+import { expandSnippets } from '../snippets/snippets.js';
+import { createSessionSelection } from './selection.js';
+import type { SessionSelectionSettings as SessionSettings } from './selection-defaults.js';
+import { EMPTY_SESSION_AUTO_ERROR, assertEmptySessionModel, resolveRequestedModel } from './requested-model.js';
 import { buildLinkedIssuesPatch, parseLinkOperation } from './session-linked-issues.js';
 import { createSessionWorktreeMover } from './worktree-move.js';
 import { sessionParentId } from '../session-lineage.js';
 import { listArchivedSubsessions } from './archived-subsessions.js';
 import { createStartDirectoryResolver } from './worktree-start-directory.js';
 import { hasMessage } from './contracts.js';
-import type { AgentInfo, ModelInfo, SessionForkInput } from '@opencode/client';
+import type { SessionForkInput } from '@opencode/client';
 import type { SessionClient } from './opencode-client-contract.js';
 import type { SessionMetadata, MetadataDecider } from './session-metadata-store.js';
 import type { SessionMoveWorktree } from './worktree-move.js';
@@ -52,7 +54,7 @@ import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { createWorktreeBootstrapStore } from '../git/worktree-bootstrap-storage.js';
 import type { SessionDispatchAdmission } from './dispatch-admission.js';
 import { createPromptDispatch, SessionSelectionError } from './prompt-dispatch.js';
-import type { ModelSelection, Selection, SessionSelectionInput, GoalInput, DispatchResult } from './prompt-dispatch.js';
+import type { ModelSelection, Selection, GoalInput } from './prompt-dispatch.js';
 import { createSessionGoal as createDefaultSessionGoal } from '../session-goal/create.js';
 
 export interface SessionPayload {
@@ -87,17 +89,6 @@ interface WorktreeFields {
   branchName?: unknown;
   startRef?: unknown;
   existingBranch?: unknown;
-}
-
-interface SessionSettings {
-  projects?: unknown;
-  defaultAgent?: unknown;
-  defaultModel?: unknown;
-  defaultVariant?: unknown;
-  chatsDefaultAgent?: unknown; chatsDefaultModel?: unknown; chatsDefaultVariant?: unknown;
-  lastUsedEfforts?: unknown;
-  hiddenModels?: unknown;
-  lastSelectedModel?: unknown;
 }
 
 interface SessionProject { id: string; path: string }
@@ -163,11 +154,6 @@ export interface SessionCreatedEvent {
   createdAt: number;
 }
 
-interface SelectionRequest {
-  requestedModel: ModelSelection | null;
-  requestedAgent: string | null | undefined;
-  requestedVariant: string | null | undefined;
-}
 export interface CreateResult {
   sessionId: string;
   directory: string;
@@ -193,14 +179,18 @@ export interface ExistingResult extends CreateResult {
   model: ModelSelection;
 }
 interface CreateOptions {
+  readonly allocation?: { readonly sessionId: string; readonly beforeCreate: (directory: string) => Promise<void> };
+  readonly place?: (input: {
+    readonly directory: string;
+    readonly selection: Selection;
+  }) => Promise<{ readonly directory: string; readonly client: SessionClient; readonly initialMessageId: string }>;
   titleByUser?: boolean;
   startedByExtension?: string | null;
   operatorParentId?: string | null;
   readonly metadata?: Parameters<typeof createSession>[0]['metadata'];
+  readonly permissions?: Parameters<typeof createSession>[0]['permissions'];
   readonly onSessionCreated?: (session: { readonly sessionId: string; readonly directory: string }) => Promise<void>;
 }
-interface ProjectFields { id?: unknown; path?: unknown; defaultAgent?: unknown; defaultModel?: unknown; defaultVariant?: unknown }
-interface ModelFields { providerID?: unknown; modelID?: unknown }
 interface PullRequestInput { number: number; name?: string; branchName?: string }
 interface ServiceErrorBody extends Pick<ControlErrorDetails, 'partial' | 'partialAction' | 'sessionId' | 'directory'> { error: string }
 interface SetupInput { startCommand?: string; createCommand?: string }
@@ -214,20 +204,12 @@ const hasWorktreeFields = (value: unknown): value is WorktreeFields => value !==
 const worktreeFields = ({ worktree }: Pick<SessionPayload, 'worktree'>) => hasWorktreeFields(worktree) ? worktree : undefined;
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
-const isText = (value: unknown): value is string => typeof value === 'string';
-const isList = (value: unknown): value is unknown[] => Array.isArray(value);
 const asList = <T>(value: readonly T[] | null | undefined): readonly T[] => Array.isArray(value) ? value : [];
-const hasProjectFields = (value: unknown): value is ProjectFields => value !== null && value !== undefined;
-const hasModelFields = (value: unknown): value is ModelFields => value !== null && value !== undefined;
-const hasEffortEntries = (value: unknown): value is Record<string, unknown> => value !== null && value !== undefined;
-const hasText = (value: unknown): value is string => Boolean(asNonEmptyString(value));
 const requiredDataDir = (value: string | null) => {
   if (value === null) throw new Error('openchamber session routes need either both stores or a dataDir');
   return value;
 };
 
-const FALLBACK_PROVIDER_ID = 'opencode';
-const FALLBACK_MODEL_ID = 'big-pickle';
 const MIN_GOAL_TOKEN_BUDGET = 1_000;
 const MAX_GOAL_TOKEN_BUDGET = 100_000_000;
 
@@ -250,196 +232,6 @@ const resolveGoalInput = (payload: SessionPayload, prompt: string | null): GoalI
     return { ok: false, error: `goalTokenBudget must be an integer from ${MIN_GOAL_TOKEN_BUDGET} to ${MAX_GOAL_TOKEN_BUDGET}` };
   }
   return { ok: true, enabled, tokenBudget };
-};
-
-const isPrimaryAgentMode = (mode: AgentInfo['mode']) => !mode || mode === 'primary' || mode === 'all';
-
-const findCatalogModel = (models: readonly ModelInfo[], providerID: string, ref: string) => {
-  const ofProvider = models.filter((model) => model?.providerID === providerID);
-  return ofProvider.find((model) => model?.id === ref)
-    || ofProvider.find((model) => model?.modelID === ref)
-    || null;
-};
-
-const isMissingFromCatalog = (models: readonly ModelInfo[], model: ModelSelection) => {
-  if (models.length === 0 || isAutoModel(model)) return false;
-  const entry = findCatalogModel(models, model.providerID, model.modelID);
-  return !entry || entry.enabled === false;
-};
-
-const resolveVariant = (models: readonly ModelInfo[], providerID: string, modelID: string, variant: string | null | undefined) => {
-  const normalized = asNonEmptyString(variant);
-  if (!normalized) return undefined;
-  const model = findCatalogModel(models, providerID, modelID);
-  if (!model) return normalized;
-  return asList(model.variants).some((entry) => entry?.id === normalized) ? normalized : undefined;
-};
-
-const findAgentBySetting = (agents: readonly AgentInfo[] | null, wantedName: string | null | undefined) => {
-  const wanted = asNonEmptyString(wantedName)?.toLowerCase();
-  if (!wanted) return null;
-  if (agents === null) throw new TypeError("Cannot read properties of null (reading 'find')");
-  return agents.find((agent) => agent?.id === wantedName)
-    || agents.find((agent) => isText(agent?.name) && agent.name.toLowerCase() === wanted)
-    || agents.find((agent) => isText(agent?.id) && agent.id.toLowerCase() === wanted)
-    || null;
-};
-
-const resolveSelectionVariant = ({
-  settings,
-  projectDefaults,
-  agents,
-  agentName,
-  models,
-  providerID,
-  modelID,
-}: {
-  settings: SessionSettings | null;
-  projectDefaults: ReturnType<typeof resolveProjectDefaults>;
-  agents: readonly AgentInfo[] | null;
-  agentName: string | null | undefined;
-  models: readonly ModelInfo[];
-  providerID: string;
-  modelID: string;
-}) => {
-  const model = findCatalogModel(models, providerID, modelID);
-  if (!model) return undefined;
-  const offered = asList(model.variants)
-    .map((entry) => asNonEmptyString(entry?.id))
-    .filter((value) => value !== null);
-  if (offered.length === 0) return undefined;
-
-  const agent = findAgentBySetting(agents, agentName);
-  const agentModel = agent?.model;
-  const agentVariant = agentModel?.providerID === providerID && agentModel?.id === modelID
-    ? agentModel.variant
-    : undefined;
-  const projectDefaultModel = splitModel(projectDefaults?.defaultModel);
-  const settingsDefaultModel = splitModel(asNonEmptyString(settings?.defaultModel));
-  const isThisModel = (candidate: ModelSelection | null) => candidate?.providerID === providerID && candidate.modelID === modelID;
-  const settingsVariant = isThisModel(settingsDefaultModel) ? settings?.defaultVariant ?? undefined : undefined;
-  const scopeVariant = isThisModel(projectDefaultModel) ? projectDefaults?.defaultVariant ?? undefined : undefined;
-  const remembered = hasEffortEntries(settings?.lastUsedEfforts) ? settings.lastUsedEfforts[`${providerID}/${modelID}`] : undefined;
-  const sources = !isThisModel(projectDefaultModel) ? [agentVariant, settingsVariant, remembered]
-    : scopeVariant === undefined ? [agentVariant, remembered, settingsVariant] : [agentVariant, scopeVariant, remembered];
-
-  for (const source of sources) {
-    if (source === null) return null;
-    const parsed = z.enum(offered).safeParse(source);
-    if (parsed.success) return parsed.data;
-  }
-  return undefined;
-};
-
-const isModelHidden = (hiddenModels: readonly unknown[], providerID: string, modelID: string) => hiddenModels.some(
-  (hidden) => hasModelFields(hidden) && hidden.providerID === providerID && hidden.modelID === modelID,
-);
-
-const resolveFallbackModel = (models: readonly ModelInfo[], hiddenModels: readonly unknown[]) => {
-  const isVisible = (providerID: string, modelID: string) => !isModelHidden(hiddenModels, providerID, modelID);
-  const candidates = models.filter(
-    (entry) => asNonEmptyString(entry?.providerID) && asNonEmptyString(entry?.id),
-  );
-  const bigPickle = findCatalogModel(candidates, FALLBACK_PROVIDER_ID, FALLBACK_MODEL_ID);
-  const pick = (bigPickle && isVisible(bigPickle.providerID, bigPickle.id) ? bigPickle : null)
-    || candidates.find((entry) => isVisible(entry.providerID, entry.id))
-    || bigPickle
-    || candidates[0];
-  return pick ? { providerID: pick.providerID, modelID: pick.id } : null;
-};
-
-const resolveProjectDefaults = (settings: SessionSettings | null, directory: string, projectId: string | undefined) => {
-  if (projectId === CHATS_SCOPE_PUBLIC_ID) return readChatsDefaults(settings);
-  const projects: readonly unknown[] = Array.isArray(settings?.projects) ? settings.projects : [];
-  const matchedProject = projects.find((entry) => hasProjectFields(entry) && (projectId ? entry.id === projectId : entry.path === directory)) || null;
-  const project = hasProjectFields(matchedProject) ? matchedProject : undefined;
-  return {
-    defaultAgent: asNonEmptyString(project?.defaultAgent),
-    defaultModel: asNonEmptyString(project?.defaultModel),
-    defaultVariant: asNonEmptyString(project?.defaultVariant),
-  };
-};
-
-const resolveDefaultSelection = ({ agents, models, settings, projectDefaults, config, autoAvailable, requireDefaultAgent }: {
-  agents: readonly AgentInfo[];
-  models: readonly ModelInfo[];
-  settings: SessionSettings | null;
-  projectDefaults: ReturnType<typeof resolveProjectDefaults>;
-  config: NonNullable<Awaited<ReturnType<typeof fetchSelectionInputs>>['config']>;
-  autoAvailable: boolean;
-  requireDefaultAgent: boolean;
-}) => {
-  const primaryAgents = agents.filter((agent) => isPrimaryAgentMode(agent?.mode) && agent?.hidden !== true);
-  let resolvedAgent: AgentInfo | null = null;
-  const projectDefaultAgent = asNonEmptyString(projectDefaults?.defaultAgent);
-  const settingsDefaultAgent = asNonEmptyString(settings?.defaultAgent);
-  const opencodeDefaultAgent = config.defaultAgent;
-  const opencodeDefaultModel = config.defaultModel;
-  const configuredAgent = projectDefaultAgent || settingsDefaultAgent || opencodeDefaultAgent;
-  if (requireDefaultAgent && configuredAgent && !findAgentBySetting(agents, configuredAgent)) {
-    throw new OpenChamberControlError(`Configured agent '${configuredAgent}' is not available in this directory. Update the default agent in the project, Chats or global settings, or in OpenCode config, or pass an explicit agent.`, 503);
-  }
-  if (projectDefaultAgent) resolvedAgent = findAgentBySetting(agents, projectDefaultAgent);
-  if (!resolvedAgent && settingsDefaultAgent) resolvedAgent = findAgentBySetting(agents, settingsDefaultAgent);
-  if (!resolvedAgent && opencodeDefaultAgent) {
-    const candidate = agents.find((agent) => agent?.id === opencodeDefaultAgent) || null;
-    if (candidate && isPrimaryAgentMode(candidate.mode) && candidate.hidden !== true) {
-      resolvedAgent = candidate;
-    }
-  }
-  if (!resolvedAgent) {
-    resolvedAgent = primaryAgents.find((agent) => agent?.id === 'build') || primaryAgents[0] || agents[0] || null;
-  }
-
-  let model: ModelSelection | null = null;
-  let variant: string | undefined;
-  const projectDefaultModel = splitModel(projectDefaults?.defaultModel);
-  const settingsDefaultModel = splitModel(asNonEmptyString(settings?.defaultModel));
-  const runnable = (candidate: ModelSelection | null): candidate is ModelSelection => !!candidate && !isMissingFromCatalog(models, candidate);
-  if (runnable(projectDefaultModel)) {
-    model = projectDefaultModel;
-    variant = resolveVariant(models, model.providerID, model.modelID, projectDefaults?.defaultVariant);
-  }
-  if (!model && runnable(settingsDefaultModel)) {
-    model = settingsDefaultModel;
-    variant = resolveVariant(models, model.providerID, model.modelID, asNonEmptyString(settings?.defaultVariant));
-  }
-
-  const agentModel = resolvedAgent?.model;
-  if (!model && hasText(agentModel?.providerID) && hasText(agentModel?.id)
-    && runnable({ providerID: agentModel.providerID, modelID: agentModel.id })) {
-    model = { providerID: agentModel.providerID, modelID: agentModel.id };
-    variant = resolveVariant(models, model.providerID, model.modelID, agentModel.variant);
-  }
-
-  if (!model && opencodeDefaultModel && runnable(opencodeDefaultModel)) {
-    model = { providerID: opencodeDefaultModel.providerID, modelID: opencodeDefaultModel.modelID };
-    variant = resolveVariant(models, model.providerID, model.modelID, opencodeDefaultModel.variant);
-  }
-
-  const hiddenModels = isList(settings?.hiddenModels) ? settings.hiddenModels : [];
-  const lastSelectedModel = splitModel(asNonEmptyString(settings?.lastSelectedModel));
-  if (!model
-    && runnable(lastSelectedModel)
-    && !isModelHidden(hiddenModels, lastSelectedModel.providerID, lastSelectedModel.modelID)
-    && (autoAvailable || !isAutoModel(lastSelectedModel))) {
-    model = lastSelectedModel;
-  }
-
-  if (!model) model = resolveFallbackModel(models, hiddenModels);
-
-  return {
-    agent: resolvedAgent?.id,
-    model,
-    variant,
-  };
-};
-
-const resolveNamedAgentModel = (agents: readonly AgentInfo[], agentID: string, models: readonly ModelInfo[]) => {
-  const bound = agents.find((entry) => entry?.id === agentID)?.model;
-  if (!hasText(bound?.providerID) || !hasText(bound?.id)) return null;
-  const model = { providerID: bound.providerID, modelID: bound.id };
-  return { model, variant: resolveVariant(models, model.providerID, model.modelID, bound.variant) };
 };
 
 const forkSession = async ({ client, sessionID, messageID }: { client: SessionClient; sessionID: string; messageID: string | undefined }) => {
@@ -765,152 +557,13 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return { setupStillRunning: false };
   };
 
-  const fetchSessionSelection = async ({ client, sessionID }: { client: SessionClient; sessionID: string }) => {
-    try {
-      const session = await client.session.get({ sessionID });
-      const providerID = asNonEmptyString(session?.model?.providerID);
-      const modelID = asNonEmptyString(session?.model?.id);
-      return {
-        model: providerID && modelID ? { providerID, modelID } : null,
-        agent: asNonEmptyString(session?.agent),
-        variant: asNonEmptyString(session?.model?.variant),
-      };
-    } catch {
-      return null;
-    }
-  };
-
-  const validateRequestedSelection = async ({ directory, requestedModel, requestedAgent, requestedVariant, requireModelMatch = false }: SelectionRequest & { directory: string; requireModelMatch?: boolean }) => {
-    if (!requestedModel && !requestedAgent && !requestedVariant) return requestedModel;
-    const { models, agents, notReadyReason } = await fetchSelectionInputs({
-      client: clientFor(directory),
-      readSettingsFromDiskMigrated,
-    });
-
-    if (requestedAgent && agents && agents.length > 0) {
-      const agent = agents.find((entry) => entry?.id === requestedAgent) || null;
-      if (!agent && notReadyReason) {
-        throw new SessionSelectionError(`Session selection is not ready: ${notReadyReason}`, 503);
-      }
-      if (!agent) {
-        throw new SessionSelectionError(`Unknown agent '${requestedAgent}' for ${directory}`, 400);
-      }
-      if (!isPrimaryAgentMode(agent.mode)) {
-        throw new SessionSelectionError(`Agent '${requestedAgent}' is a subagent and cannot receive a prompt directly`, 400);
-      }
-    }
-
-    if (requestedModel && requireModelMatch && models.length === 0) throw new SessionSelectionError(`Session selection is not ready: ${notReadyReason ?? 'the model catalog is unavailable'}`, 503);
-    if (requestedModel && models.length > 0) {
-      const entry = findCatalogModel(models, requestedModel.providerID, requestedModel.modelID);
-      if (!entry) {
-        throw new SessionSelectionError(
-          `Unknown model '${requestedModel.providerID}/${requestedModel.modelID}' for ${directory}`,
-          400,
-        );
-      }
-      if (requestedVariant
-        && !resolveVariant(models, requestedModel.providerID, requestedModel.modelID, requestedVariant)) {
-        throw new SessionSelectionError(
-          `Unknown variant '${requestedVariant}' for model '${requestedModel.providerID}/${requestedModel.modelID}'`,
-          400,
-        );
-      }
-      return { providerID: entry.providerID, modelID: entry.id };
-    }
-    return requestedModel;
-  };
-
-  const selectForSession = async ({
-    client,
-    sessionID,
-    directory,
-    projectId,
-    requestedModel,
-    requestedAgent,
-    requestedVariant,
-    reuseSessionSelection = false,
-  }: SessionSelectionInput) => {
-    let model = requestedModel;
-    let agent = requestedAgent;
-    let variant = requestedVariant, reusedModel = false;
-    let selectionInputs: Awaited<ReturnType<typeof fetchSelectionInputs<SessionSettings | null>>> | null = null;
-    const readSelectionInputs = async () => {
-      selectionInputs ??= await fetchSelectionInputs({ client, readSettingsFromDiskMigrated, waitForAgents: !model || !agent });
-      return selectionInputs;
-    };
-    if (reuseSessionSelection && (!model || !agent)) {
-      if (sessionID === undefined) throw new Error('Session selection requires a session id');
-      const previous = await fetchSessionSelection({ client, sessionID });
-      if (previous) {
-        if (!model && previous.model) {
-          [model, reusedModel] = [previous.model, true];
-          if (variant == null) variant = previous.variant ?? undefined;
-        }
-        if (!agent && previous.agent) agent = previous.agent;
-      }
-    }
-    if (!model || !agent) {
-      const inputs = await readSelectionInputs();
-      if (inputs.notReadyReason) {
-        throw new OpenChamberControlError(`Session selection is not ready: ${inputs.notReadyReason}`, 503);
-      }
-      if (!inputs.agents || !inputs.agents.length || inputs.config === null) {
-        throw new OpenChamberControlError('Session selection is not ready: agent configuration is unavailable', 503);
-      }
-      if (agent && !inputs.agents.some((entry) => entry?.id === agent)) {
-        throw new OpenChamberControlError(`Agent '${agent}' is not available in this directory`, 503);
-      }
-      if (!model && agent) {
-        const named = resolveNamedAgentModel(inputs.agents, agent, inputs.models);
-        if (named) {
-          model = named.model;
-          if (variant == null) variant = named.variant;
-        }
-      }
-      if (!model || !agent) {
-        const autoAvailable = isAutoModel(splitModel(asNonEmptyString(inputs.settings?.lastSelectedModel)))
-          && isAutoReady !== null
-          && await isAutoReady().catch(() => false);
-        const defaults = resolveDefaultSelection({
-          ...inputs,
-          agents: inputs.agents,
-          projectDefaults: resolveProjectDefaults(inputs.settings, directory, projectId),
-          autoAvailable,
-          requireDefaultAgent: !agent,
-        });
-        if (!model) {
-          model = defaults.model;
-          if (variant == null) variant = defaults.variant;
-        }
-        agent = agent || defaults.agent;
-      }
-    }
-    if (!model) {
-      const error = Object.assign(new Error('No model is configured or available for the requested directory'), { statusCode: 400 });
-      throw error;
-    }
-    if (variant == null && !isAutoModel(model) && !reusedModel) {
-      try {
-        const inputs = await readSelectionInputs();
-        variant = resolveSelectionVariant({
-          settings: inputs.settings,
-          projectDefaults: resolveProjectDefaults(inputs.settings, directory, projectId),
-          agents: inputs.agents,
-          agentName: agent,
-          models: inputs.models,
-          providerID: model.providerID,
-          modelID: model.modelID,
-        });
-      } catch {
-        void 0;
-      }
-    }
-    return { model, agent, variant };
-  };
+  const { validateRequestedSelection, selectForSession } = createSessionSelection({
+    clientFor, readSettings: readSettingsFromDiskMigrated, isAutoReady,
+  });
 
   const dispatchPrompt = createPromptDispatch({
     select: selectForSession, getAdmission: () => dispatchAdmission, resolveAutoSelection,
+    expandPrompt: expandSnippets,
     createGoal: createSessionGoalOverride || createDefaultSessionGoal, sessionKnowledgeRuntime,
     writeMetadata: async (sessionID, patch, directory) => { await writeMetadata(sessionID, patch, directory); },
   });
@@ -981,7 +634,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return sessionArchive.unarchive(parsed.ids);
   };
 
-  const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, onSessionCreated, metadata }: CreateOptions = {}, onCreated = () => {}) => {
+  const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, onSessionCreated, metadata, permissions, allocation, place }: CreateOptions = {}, onCreated = () => {}) => {
     const title = asNonEmptyString(payload.title);
     const prompt = asNonEmptyString(payload.prompt);
     const goalInput = resolveGoalInput(payload, prompt);
@@ -1008,6 +661,9 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
     const pullRequestInput = resolvePullRequestInput(payload);
     const worktreeInput = pullRequestInput ? null : resolveWorktreeInput(payload);
+    if (place && (!allocation || !prompt || goalInput.enabled || pullRequestInput || worktreeInput)) {
+      throw new OpenChamberControlError('Placed session creation requires a recorded allocation and one plain prompt', 400);
+    }
     let worktree: SessionMoveWorktree | null = null;
     let sessionDirectory = resolvedDirectory.directory;
     if (payload?.worktree && !worktreeInput && !pullRequestInput) {
@@ -1109,6 +765,11 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       });
     }
 
+    const placed = place ? await place({ directory: sessionDirectory, selection }) : null;
+    if (placed) {
+      client = placed.client;
+      sessionDirectory = placed.directory;
+    }
     const baseUrl = openCodeBaseUrl();
     const authHeaders = getOpenCodeAuthHeaders();
     let createInput: Parameters<typeof createSession>[0] = {
@@ -1119,45 +780,28 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       operatorParentId,
     };
     if (metadata !== undefined) createInput = { ...createInput, metadata };
+    if (permissions !== undefined) createInput = { ...createInput, permissions };
     if (!prompt) {
       createInput.model = selection.model;
       createInput.variant = selection.variant ?? null;
     }
     if (title) createInput.title = title;
-    const sessionID = await createSession(createInput);
-    onCreated();
-    try {
-      await onSessionCreated?.({ sessionId: sessionID, directory: sessionDirectory });
-    } catch (error) {
-      throw new OpenChamberControlError(error instanceof Error ? error.message : 'Failed to record created session', 500,
-        { partial: true, partialAction: 'create', sessionId: sessionID, directory: sessionDirectory });
-    }
-
-    let dispatch: Selection & Omit<DispatchResult, 'model'> = { ...selection, promptDispatched: false, dispatchedAsCommand: false };
-    if (prompt) {
-      try {
-        dispatch = await dispatchPrompt({
-          client,
-          baseUrl,
-          authHeaders,
-          sessionID,
-          directory: sessionDirectory,
-          projectId: resolvedDirectory.chats ? CHATS_SCOPE_PUBLIC_ID : resolvedDirectory.projectId,
-          prompt,
-          goalInput,
-          requestedModel: selection.model,
-          requestedAgent: selection.agent,
-          requestedVariant: selection.variant,
-          promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
-        });
-      } catch (error) {
-        throw new OpenChamberControlError(
-          error instanceof Error ? error.message : 'Failed to dispatch created session',
-          Number(controlErrorFields(error)?.statusCode) || 500,
-          { partial: true, partialAction: 'create', sessionId: sessionID, directory: sessionDirectory },
-        );
-      }
-    }
+    let nativeInput: Parameters<typeof createNativeSession>[0] = {
+      session: createInput, selection,
+      prompt: prompt ? {
+        projectId: resolvedDirectory.chats ? CHATS_SCOPE_PUBLIC_ID : resolvedDirectory.projectId,
+        prompt, goalInput,
+        promptedBySessionId: asNonEmptyString(payload.promptedBySessionId),
+        initialMessageId: placed?.initialMessageId,
+      } : null,
+    };
+    if (allocation) nativeInput = { ...nativeInput, allocation };
+    let nativeOwners: Parameters<typeof createNativeSession>[1] = {
+      onCreated,
+      dispatchPrompt: (input) => dispatchPrompt({ ...input, baseUrl, authHeaders }),
+    };
+    if (onSessionCreated) nativeOwners = { ...nativeOwners, onSessionCreated };
+    const { sessionId: sessionID, dispatch } = await createNativeSession(nativeInput, nativeOwners);
 
     const result: CreateResult = {
       sessionId: sessionID,

@@ -8,6 +8,19 @@ executes named operations against registered parent projects and private Bot
 checkouts. This transport uses the existing authenticated loopback upstream.
 Provider adapters retain their existing enterprise destination checks.
 
+The private, unwired native main-session increment and its parent composition
+contract are documented in [bot-service-main.md](bot-service-main.md).
+
+The independent unmounted native checkout allocation/resolve adapter, mandatory
+current-owner admission and exact guard obligations are documented in
+[bot-service-native-checkout.md](bot-service-native-checkout.md). Its two private
+operations reuse this registry, authenticated route and association codec.
+
+The independent unmounted initial native host work operation, exact main/work
+receipt and required owner admission are documented in
+[bot-service-native-work.md](bot-service-native-work.md). It uses the existing
+authenticated service without enabling public split work.
+
 ## Integration
 
 `createAgentBotServices(upstream, { dataDir, resolveProject, listProjects, readItem, readBot })`

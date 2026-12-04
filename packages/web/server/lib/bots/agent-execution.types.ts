@@ -17,6 +17,7 @@ import type { readPullFeedback, readFeedbackAuthorPermission, readFailedChecks }
 import type { readRepositoryPolicyFiles } from './repository-policy.js';
 import type { botMigrationPathSchema } from '../spaces/transfer-bundle.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
+import type { SessionSelectionSettings } from '../openchamber-sessions/selection-defaults.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import type { createBotChildServer } from './host-child.js';
 
@@ -33,16 +34,13 @@ export type ExecutionStageRecord = {
 };
 type StageOptions = Parameters<typeof createBotStageSessions>[0];
 type StageService = StageOptions['sessionService'];
-type ExecutionClient = {
-  readonly session: Pick<SessionClient['session'], 'get' | 'create' | 'update' | 'interrupt' | 'synthetic' | 'prompt' | 'command' | 'switchModel' | 'switchAgent'>;
-  readonly message: Pick<SessionClient['message'], 'list'>;
-};
 export type ExecutionDependencies = {
   readonly agentServer: boolean;
   readonly dataDir: string;
-  readonly readSettings: () => Promise<{ readonly projects?: readonly ExecutionScope['project'][] }>;
+  readonly chatsDir?: string;
+  readonly readSettings: () => Promise<SessionSelectionSettings & { readonly projects?: readonly ExecutionScope['project'][] }>;
   readonly listProjects?: () => Promise<readonly ExecutionScope['project'][]>;
-  readonly clientFor: (directory: string) => ExecutionClient;
+  readonly clientFor: (directory: string) => SessionClient;
   readonly sessionService?: StageService;
   readonly openChamberSessionService?: StageService;
   readonly readOnlySessionService?: StageService;

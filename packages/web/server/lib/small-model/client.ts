@@ -1,7 +1,8 @@
+import net from 'node:net';
 import { OpenCode } from '@opencode/client';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import type { SmallModelClient } from './contracts.js';
-import { asNonEmptyString } from '../shared/guards.js';
+import { asNonEmptyString, isString } from '../shared/guards.js';
 
 export interface OpenCodeRuntimeProviders {
   buildOpenCodeUrl: (requestPath: string, query: string) => string;
@@ -160,6 +161,37 @@ export function findModelInfo<ProviderID, ModelID>(models: ModelInfo[], provider
     ?? ofProvider.find((model) => model.modelID === modelID)
     ?? null;
 }
+
+export const resolveModelVariant = (modelInfo: ModelInfo | null, variant: string | undefined) => {
+  const normalized = asNonEmptyString(variant);
+  if (!normalized) return undefined;
+  if (!modelInfo) return normalized;
+  const variants = Array.isArray(modelInfo.variants) ? modelInfo.variants : [];
+  return variants.some((entry) => entry?.id === normalized) ? normalized : undefined;
+};
+
+const LOCAL_NETWORKS = new net.BlockList();
+for (const [address, prefix] of [['0.0.0.0', 32], ['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16], ['100.64.0.0', 10]] satisfies [string, number][]) {
+  LOCAL_NETWORKS.addSubnet(address, prefix, 'ipv4');
+}
+for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]] satisfies [string, number][]) {
+  LOCAL_NETWORKS.addSubnet(address, prefix, 'ipv6');
+}
+const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.lan', '.internal', '.home.arpa'];
+
+export const isLocalModelEndpoint = (modelInfo: ModelInfo | null) => {
+  const endpoint = modelInfo?.settings?.baseURL ?? modelInfo?.settings?.endpoint;
+  if (!isString(endpoint) || !endpoint) return false;
+  let host;
+  try {
+    host = new URL(endpoint).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  } catch {
+    return false;
+  }
+  const family = net.isIP(host);
+  if (family) return LOCAL_NETWORKS.check(host, family === 6 ? 'ipv6' : 'ipv4');
+  return host === 'localhost' || !host.includes('.') || LOCAL_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+};
 
 export async function readOpenCodeCatalog(directory: string | null) {
   const client = getSmallModelClient(directory);

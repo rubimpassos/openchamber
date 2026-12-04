@@ -38,6 +38,7 @@ const schedule = z.object({
   cron: text.default('0 9 * * 1-5'), timezone: text.optional(),
 }).refine((value) => value.kind !== 'weekly' || value.weekdays.length > 0, 'weekly schedules need weekdays');
 
+export const botProofConfigurationSchema = z.object({ command: text, args: z.array(z.string().max(20_000)) });
 export const botDefinitionSchema = z.object({
   id: z.string().regex(/^[A-Za-z0-9_-]+$/), name: text, enabled: z.boolean().default(true), mission: text,
   avatar: avatar.nullable().optional(),
@@ -60,7 +61,7 @@ export const botDefinitionSchema = z.object({
     jira: z.object({ identityId: text }).optional(), discord: z.object({ identityId: text }).optional(),
   }).prefault({}),
   limits: z.object({ dailyTokens: tokens, maxPendingHuman: positive.nullable().default(null) }).prefault({}),
-  proof: z.object({ command: text, args: z.array(z.string().max(20_000)) }).optional(),
+  proof: botProofConfigurationSchema.optional(),
   jira: z.object({ doneTransition: text.optional() }).optional(),
   discord: botDiscordConfigSchema.prefault({}),
   projects: z.record(z.string().min(1), z.enum(['read', 'pr', 'merge'])).default({}),
@@ -215,6 +216,16 @@ export const createBotsConfig = ({ projectConfigRuntime, dataDir, fsImpl = fs }:
       }
       const { revision, definitions } = await readGlobal();
       return { revision, definitions, unreadable };
+    },
+    createDefinition: async (input: z.input<typeof botDefinitionSchema>, expectedRevision: number) => {
+      const definition = botDefinitionSchema.parse(input);
+      return withGlobal(async () => {
+        const current = await readGlobal();
+        if (current.revision !== expectedRevision) throw Object.assign(new Error('Bot definitions changed'), { code: 'BOT_DEFINITIONS_CHANGED', statusCode: 409 });
+        if (current.definitions.some((entry) => entry.id === definition.id)) throw Object.assign(new Error('Bot already exists'), { code: 'BOT_DEFINITION_EXISTS', statusCode: 409 });
+        const next = await writeGlobal({ ...current, revision: current.revision + 1, definitions: [...current.definitions, definition] });
+        return { revision: next.revision };
+      });
     },
     saveDefinitions: async (edited: readonly z.input<typeof botDefinitionSchema>[], expectedRevision: number) => {
       const definitions = botDefinitionsSchema.parse(edited);

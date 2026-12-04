@@ -2,16 +2,17 @@ import path from 'node:path';
 import {
   BOT_ARTIFACT_PAYLOAD_BYTES, BotArtifactError, artifactBindingSchema, artifactBodySchema, artifactHash,
   artifactIdFor, artifactKindSchema, artifactManifestSchema, artifactRequirementSchema, artifactCallSchema, artifactInteractionSchema,
-  assertArtifactManifest, artifactText,
+  assertArtifactManifest, artifactText, artifactFilePathSchema,
 } from './artifacts-contract.js';
-import type { BotArtifactBinding, BotArtifactBody, BotArtifactCall, BotArtifactManifest, BotArtifactMetadata, BotArtifactPage, BotArtifactReference } from './artifacts-contract.js';
+import type { BotArtifactBinding, BotArtifactBody, BotArtifactCall, BotArtifactManifest, BotArtifactMetadata, BotArtifactPage, BotArtifactPayload, BotArtifactReference } from './artifacts-contract.js';
 import { captureArtifactImages } from './artifacts-images.js';
+import { captureArtifactFile } from './artifacts-file.js';
 import { createBotArtifactStore } from './artifacts-store.js';
 
 export type BotRenderCaptureInput = {
-  readonly body: BotArtifactBody; readonly title: string; readonly artifactKind?: unknown; readonly artifactFor?: unknown;
+  readonly title: string; readonly artifactKind?: unknown; readonly artifactFor?: unknown;
   readonly awaitAnswer?: unknown; readonly answerLater?: unknown; readonly share?: unknown;
-};
+} & ({ readonly body: BotArtifactBody; readonly file?: never } | { readonly file: string; readonly body?: never });
 export type BotRenderCaptureContext = {
   readonly sessionId?: string | null | undefined; readonly callId?: string | null | undefined;
   readonly directory?: string | null | undefined; readonly signal?: AbortSignal | undefined;
@@ -36,7 +37,7 @@ export function createBotArtifactCapture({ dataDir, resolveSession, onCaptured, 
     if (input.artifactFor !== undefined && !artifactRequirementSchema.safeParse(input.artifactFor).success) {
       throw new BotArtifactError('BOT_ARTIFACT_REQUIREMENT_INVALID', 400);
     }
-    const categorized = input.artifactKind !== undefined || input.artifactFor !== undefined;
+    const categorized = input.file !== undefined || input.artifactKind !== undefined || input.artifactFor !== undefined;
     if (!context.sessionId) {
       if (categorized) throw new BotArtifactError('BOT_ARTIFACT_SESSION_REQUIRED', 400);
       return null;
@@ -56,22 +57,41 @@ export function createBotArtifactCapture({ dataDir, resolveSession, onCaptured, 
     if (binding.producer.role === 'stage' && interaction !== 'none') {
       throw new BotArtifactError('BOT_ARTIFACT_WORKER_READONLY', 403);
     }
+    if (input.file !== undefined && (interaction !== 'none' || !context.messageId)) {
+      throw new BotArtifactError('BOT_ARTIFACT_FILE_CONTEXT_REQUIRED', 400);
+    }
     context.signal?.throwIfAborted();
-    const body = artifactBodySchema.parse(input.body);
+    const selection = input.file === undefined ? { body: artifactBodySchema.parse(input.body) }
+      : { file: artifactFilePathSchema.parse(input.file) };
     const kind = artifactKindSchema.parse(input.artifactKind ?? 'evidence');
     const requirement = input.artifactFor === undefined ? undefined : artifactRequirementSchema.parse(input.artifactFor);
-    const inputDigest = artifactHash(JSON.stringify({ binding, body, kind, title: input.title, interaction, requirement }));
+    const inputDigest = artifactHash(JSON.stringify({ binding, ...selection, kind, title: input.title, interaction, requirement }));
     const manifest = await store.capture(artifactSessionScope(call.sessionId), { id: artifactIdFor(call), inputDigest }, async () => {
-      const assets = await captureArtifactImages(body, {
-        directory: binding.directory, temporaryRoot: path.join(dataDir, 'bots', 'artifact-capture-temporary'),
-      });
-      const bytes = Buffer.from(JSON.stringify({ version: 1, body, assets }));
+      let payload: BotArtifactPayload;
+      if (selection.file !== undefined) {
+        payload = { version: 2, file: await captureArtifactFile(binding.directory, selection.file, context.signal) };
+      } else {
+        const assets = await captureArtifactImages(selection.body, {
+          directory: binding.directory, temporaryRoot: path.join(dataDir, 'bots', 'artifact-capture-temporary'),
+        });
+        payload = { version: 1, body: selection.body, assets };
+      }
+      const bytes = Buffer.from(JSON.stringify(payload));
       if (bytes.length > BOT_ARTIFACT_PAYLOAD_BYTES) throw new BotArtifactError('BOT_ARTIFACT_PAYLOAD_TOO_LARGE', 413);
       const source: BotArtifactMetadata['source'] = { ...call, producer: binding.producer };
       if (context.messageId) source.messageId = artifactText.parse(context.messageId);
       const metadata: BotArtifactMetadata = { id: artifactIdFor(call), kind, title: input.title, createdAt: now(),
         source,
-        interaction, incompleteAssets: assets.filter((asset) => asset.status !== 'ready') };
+        interaction, incompleteAssets: [] };
+      switch (payload.version) {
+        case 1: metadata.incompleteAssets = payload.assets.filter((asset) => asset.status !== 'ready'); break;
+        case 2: {
+          const { data: _data, ...file } = payload.file;
+          metadata.file = file;
+          break;
+        }
+        default: assertNever(payload);
+      }
       if (requirement) metadata.requirement = requirement;
       return { bytes, manifest: artifactManifestSchema.parse({
         version: 1, binding, metadata, inputDigest, payloadDigest: artifactHash(bytes), payloadBytes: bytes.length,
@@ -123,3 +143,5 @@ export function createBotArtifactCapture({ dataDir, resolveSession, onCaptured, 
   const isInteractiveSession = async (sessionId: string) => (await resolveSession(sessionId))?.producer.role !== 'stage';
   return { capture, list, manifest, chunk, flush, isInteractiveSession };
 }
+
+function assertNever(value: never): never { throw new TypeError(`Unexpected artifact payload: ${String(value)}`); }

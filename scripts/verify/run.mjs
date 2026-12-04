@@ -201,7 +201,7 @@ export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir
   await page.client.send("Browser.grantPermissions", { permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"], origin: stand.uiUrl, browserContextId: page.browserContextId }).catch(() => undefined)
   const downloadDir = join(dir, "downloads")
   await page.allowDownloads(downloadDir)
-  const ctx = { page, stand, vocabulary, vars: { project: stand.project }, background: [], requests: new Set(), dir, downloadDir, shots: 0, artifacts: result.artifacts, defaultModel: DEFAULT_MODEL }
+  const ctx = { page, stand, vocabulary, vars: { project: stand.project, projectId: stand.projectId }, background: [], requests: new Set(), dir, downloadDir, shots: 0, artifacts: result.artifacts, defaultModel: DEFAULT_MODEL }
   for (const [index, step] of scenario.steps.entries()) {
     try {
       await runStep(step, ctx)

@@ -1,11 +1,9 @@
-import { z } from 'zod';
 import { isFunction, isPrimitiveString } from '../shared/guards.js';
 import { createOwnerBotGateway } from './bot-owner-gateway.js';
-import { readBoundedBody } from './agent-upstream.js';
+import { createBotServiceCall } from './bot-service-call.js';
 import { createBotOwnerScope } from './bot-owner-scope.js';
 import { publicBinding, selectIdentity } from './bot-owner-bindings.js';
-import { checkedBotServiceReply, parseBotServiceInput } from './bot-service-codec.js';
-import type { BotServiceInput, BotServiceOperation, BotServiceReply, BotEffectInput } from './bot-service-contract.js';
+import type { BotServiceInput, BotServiceReply, BotEffectInput } from './bot-service-contract.js';
 import type { AgentBotServicesOptions, BotUpstream, CallOptions, EffectOperation, EffectOptions,
   GatewayOptions, PreparedRequest, Project, ReadRequest, ScopeLookup, ScopedEffect, SessionEntry, SessionExtra, SessionOperation,
   StageExtra, StageOperation, StageRequest, StageSessionEntry, WatchAuthority, WatchFeedbackInput, WatchInput, WatchReference } from './bot-services.types.js';
@@ -19,46 +17,16 @@ import type { AdoptionRequest } from '../bots/production-worktree-contracts.js';
 import { createOwnerBotConversations } from './bot-owner-conversations.js';
 import { createAgentBotArtifactTransport } from './bot-artifact-services.js';
 import type { createBotHostTools } from '../bots/host-tools.js';
-import { BOT_SERVICE_BYTES, BOT_SERVICE_INPUT_BYTES, BOT_SERVICE_ROUTE, BOT_SERVICE_TIMEOUT_MS,
-  assertBotEffectInput, botBoundaryError, botReplySchema, botRequestAssociation, botScopeSchema, botWatchAuthoritySchema } from './bot-service-contract.js';
+import type { QueueRecord } from '../message-queue/runtime.js';
+import { assertBotEffectInput, botBoundaryError, botScopeSchema, botWatchAuthoritySchema } from './bot-service-contract.js';
 
-const errorReply = z.object({ code: z.string().regex(/^(?:BOT_[A-Z0-9_]+|SOURCE_CONTROL_[A-Z0-9_]+|agent_[a-z0-9_]+|enterprise_mode)$/).max(200),
-  state: z.enum(['needs-you', 'outcome-unknown', 'failed', 'refused']).optional() });
 const same = <Left, Right>(left: Left, right: Right) => JSON.stringify(left) === JSON.stringify(right);
-const errorCode = z.object({ code: z.unknown().optional() });
 
 export function createAgentBotServices(upstream: BotUpstream, options: AgentBotServicesOptions = {}) {
   const owner = createBotOwnerScope(options);
   const { projectFor, identityProject, scopeFor, entryScope, stageScope, directoryScope, watchMigration } = owner;
   if (!isFunction(upstream?.request)) throw new TypeError('Bot services require an authenticated agent upstream');
-  const call = async <Operation extends BotServiceOperation, Value>(operation: Operation, value: Value, { signal }: CallOptions = {}): Promise<BotServiceReply<Operation>> => {
-    const captured = parseBotServiceInput(operation, value);
-    const association = botRequestAssociation(operation, captured);
-    const body = JSON.stringify(captured);
-    if (Buffer.byteLength(body) > BOT_SERVICE_INPUT_BYTES) throw botBoundaryError('BOT_EXECUTION_REQUEST_TOO_LARGE', 400, 'failed');
-    let response;
-    try {
-      response = await upstream.request({ path: `${BOT_SERVICE_ROUTE}/${operation}`, method: 'POST', body, signal,
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        timeoutMs: ['proof', 'worktree-create', 'worktree-inspect', 'worktree-adopt-isolated', 'worktree-accept-published',
-          'worktree-remove', 'service-execute', 'pull-failed-checks'].includes(operation) ? 600_000 : BOT_SERVICE_TIMEOUT_MS });
-      let raw: unknown;
-      try { raw = JSON.parse(await readBoundedBody(response, BOT_SERVICE_BYTES)); }
-      catch (error) { throw botBoundaryError(errorCode.safeParse(error).data?.code === 'agent_response_too_large' ? 'BOT_EXECUTION_RESPONSE_TOO_LARGE' : 'BOT_EXECUTION_INVALID_RESPONSE'); }
-      if (response.statusCode !== 200) {
-        const failure = errorReply.safeParse(raw);
-        throw botBoundaryError(failure.success ? failure.data.code : 'BOT_EXECUTION_FAILED',
-          response.statusCode >= 400 && response.statusCode <= 599 ? response.statusCode : 502, failure.success ? failure.data.state : undefined);
-      }
-      const reply = botReplySchema(operation).safeParse(raw);
-      if (!reply.success || !same(reply.data.association, association)) throw botBoundaryError('BOT_EXECUTION_INVALID_RESPONSE');
-      return checkedBotServiceReply(operation, captured, reply.data.result);
-    } catch (error) {
-      if (signal?.aborted) throw signal.reason;
-      if (errorReply.safeParse(error).success) throw error;
-      throw botBoundaryError('BOT_EXECUTION_FAILED');
-    }
-  };
+  const call = createBotServiceCall(upstream);
   const inventoryFor = async (project?: Project) => call('identity-list', { project: project ?? await identityProject() });
   const sessionCall = async <Operation extends SessionOperation>(operation: Operation, entry: StageSessionEntry, extra: SessionExtra = {}) => call(operation, { scope: await entryScope(entry), sessionId: entry.sessionId, ...extra });
   const stageCall = async <Operation extends StageOperation>(operation: Operation, request: StageRequest, extra: StageExtra = {}) => call(operation, { scope: await stageScope(request), request, ...extra });
@@ -74,7 +42,7 @@ export function createAgentBotServices(upstream: BotUpstream, options: AgentBotS
     isWorking: (entry: SessionEntry) => sessionCall('activity', entry),
     readTokens: (entry: SessionEntry, options: { readonly since?: number | undefined } = {}) => sessionCall('tokens', entry, { since: options.since }),
     syncKnowledge: (entry: SessionEntry, options: { readonly includeMemorySaveRule?: boolean | undefined } = {}) => sessionCall('knowledge-sync', entry, { includeMemorySaveRule: options.includeMemorySaveRule !== false }),
-    deliverNotice: (entry: SessionEntry & { readonly notice: Record<string, unknown>; readonly id: string; readonly text: string; readonly description?: string | undefined }) => sessionCall('synthetic-deliver', entry, { eventId: entry.notice.eventId, messageId: entry.id,
+    deliverNotice: (entry: SessionEntry & { readonly notice: QueueRecord; readonly id: string; readonly text: string; readonly description?: string | undefined }) => sessionCall('synthetic-deliver', entry, { eventId: entry.notice.eventId, messageId: entry.id,
       text: entry.text, description: entry.description ?? entry.text }),
     pullTools: (entry: SessionEntry) => sessionCall('tools-pull', entry),
     settleTool: (entry: SessionEntry, settlement: Parameters<Parameters<typeof createBotHostTools>[0]['execution']['settleTool']>[1]) => sessionCall('tools-settle', entry, { settlement }),

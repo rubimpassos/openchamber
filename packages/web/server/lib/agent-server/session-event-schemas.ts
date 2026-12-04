@@ -38,6 +38,13 @@ const metadata = z.object({ openchamber: z.object({
   context_obligatory_last_compaction_message_id: optional(id),
 }).optional() });
 
+export const botMainCreatePendingEventSchema = z.object({
+  type: z.literal('openchamber:session-metadata'),
+  properties: z.object({ sessionID: sessionId, metadata: z.object({
+    openchamber: z.object({ botMainCreatePending: z.string().regex(/^[a-f0-9]{64}$/) }),
+  }) }),
+});
+
 export const sessionEventSchemas = {
   'openchamber:session-metadata': z.object({ sessionID: sessionId, metadata }),
   'openchamber:session-assist': z.object({ sessionID: sessionId, directory: directory.nullable(), pending: z.boolean() }),

@@ -40,7 +40,10 @@ leave each caller responsible for choosing the right error object.
   retracting it. An empty list is never cached: OpenCode 2 answers with one
   while it starts, and caching it hid every provider from the pickers.
 - `index.ts` — `generateSmallModelText()`, `describeSmallModel()`,
-  `listAuthenticatedProviders(directory?)`.
+  `listAuthenticatedProviders(directory?)`, and the private-composition
+  `createSmallModelBackend()`.
+- `generation.ts` owns prompt budgets, text caching and the single generation
+  loop shared by the default service and captured backends.
 - `routes.ts` — `GET /api/small-model` (resolution preview, including the
   thinking variant) and
   `POST /api/small-model/generate` (`{ prompt, system?, maxOutputTokens?,
@@ -311,6 +314,103 @@ Returns `null` when OpenCode is not reachable.
 
 Mounted lazily from `feature-routes-runtime.js` (same pattern as quota): the
 module is imported on first request, not at server startup.
+
+## Captured generation backend
+
+`createSmallModelBackend({ client, directory, readSettings, readModelInfos,
+admitGeneration })` is a trusted local composition port. It returns
+`generateSmallModelText(options)` and `describeSmallModel(options?)` with the same
+resolution, variant and budget rules as the default module exports. It binds one
+already scoped OpenCode client and its execution directory. A call's `directory`
+cannot replace that binding. The composition owns ensuring that the client's
+transport and directory header actually match it.
+
+All five dependencies are required. The captured `readSettings()` supplies only
+the three small-model settings fields; the usual parsing and precedence still
+apply. `readModelInfos()` supplies the captured catalog on every existing catalog
+read. A rejection propagates before inference. This path never uses the module's
+global catalog cache or its stale answer on failure. Title-agent and default-model
+reads go through the supplied client, with the existing missing-title and
+default-response handling. No missing dependency selects host settings, a host
+catalog or the default client.
+
+The ordinary exports still create a client at call time, read merged host
+settings and use the existing 30-second catalog cache and stale-on-failure behavior.
+There is no HTTP option to install or select a captured backend, and no application
+composition mounts one.
+
+### Per-request admission
+
+Immediately before each SDK generation call, `admitGeneration(attempt)` must return
+`{ kind: 'admitted' }` or `{ kind: 'refused' }`. Its context contains the actual
+resolved `providerID`, `modelID`, validated `variant` and resolution `source`, the
+captured `directory`, optional `sessionID`, final `prompt` and shared deadline/
+cancellation `signal`. The zero-based `attempt` counts all sends in this generation;
+`catalogAttempt` counts sends in the current catalog retry loop;
+`structuredOutputAttempt` is 0 for the initial pass and 1 for the JSON retry.
+Every catalog resend, including one inside the JSON retry, receives fresh admission.
+
+Refusal throws `SmallModelAdmissionRefusedError` carrying that context before any
+generation request. Admission exceptions propagate unchanged. Both occur outside
+provider retry and timeout conversion, so they cannot become catalog unavailability
+or initiate another send. After asynchronous admission, cancellation is checked
+again before dispatch. Provider failures remain provider failures, even when their
+payload uses the refusal class's name. Callers distinguish the local class with
+`instanceof` before their ordinary provider-error handling.
+
+An admitted result may include a private `dispatch(submit)` callback. `submit()`
+runs the existing SDK generation once and returns a typed `returned` text,
+`known-unsent` cancellation detected before the SDK call, or `uncertain` thrown
+SDK failure. No thrown SDK error certifies non-dispatch, including catalog
+errors. The callback is awaited before output parsing or any retry, and its
+exceptions remain outside provider retry and timeout conversion. Ordinary
+callers need no callback and retain their existing error handling.
+
+`bots/work-goal-inference.ts` uses this callback to settle each claimed attempt
+before proceeding. Returned answers allow a separately admitted structured
+retry; uncertain errors prevent another effect through its ledger. This private
+composition installs no runtime or route.
+
+A text-cache hit performs no generation and requires no generation admission.
+Structured output still bypasses the text cache. A captured caller owns any cache
+it supplies. `preferredProviderID` remains a resolution preference: explicit,
+settings and title-agent selections may name another provider. The application
+admission callback must authorize the actual resolved provider against the current
+grant and owner, on every send.
+
+### Fitting and audit integration
+
+The returned generation port can serve objective distillation and progress checks;
+the preview port supplies fitting/readiness budgets from the same captured
+settings and catalog. No second fitting algorithm, audit parser or goal loop is
+introduced here.
+
+`session-goal/runtime.ts` already accepts `getSmallModelService`, which can return
+this backend. Its checker-level `admitAudit` remains separate from this per-send
+admission. Future composition must handle `SmallModelAdmissionRefusedError` as
+owner refusal before the runtime's ordinary checker-failure fallback or unchecked
+continuation policy.
+
+`session-goal/create.ts` accepts captured generation, objective storage and
+metadata persistence together through its private preparation port. Local
+admission refusal propagates before trimming or activation. Private goal/attempt
+registration must bind the Space, root, canonical session, execution directory and
+logical goal and recheck current inference authority. The continuation admission
+and known-unsent refund port must be composed too. Production Bot goal/queue
+composition and `prepareGoalInCapturedSpace` remain unmounted.
+
+### Why captured dependencies share the existing loop
+
+Resolution preferences do not establish inference authority. Capturing the client,
+settings and catalog prevents host fallback, while admission at the actual send
+also covers internal retries after a grant or goal owner changes. A separate
+generator or a check only around its entry point would miss those resends.
+
+`backend.test.js` drives the real SDK through a controlled OpenCode wire peer. It
+covers independent instances, fresh catalogs despite a warm global cache, captured
+settings/title/default selection, catalog failure, exact retry context, refusal,
+admission exceptions and cancellation. These checks establish local composition and
+dispatch behavior, with no live-provider or container-isolation claim.
 
 ## TypeScript boundary
 

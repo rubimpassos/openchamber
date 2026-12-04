@@ -8,13 +8,18 @@ in the work record. `artifacts-store.ts` owns immutable blobs and locked catalog
 attachment. Neither the producer nor the browser chooses an owner project or
 item through render input.
 
-The body is opaque HTML or an OpenUI program. `evidence` and `decision` are
-categories only. There is no graph, benchmark, measurement or template contract.
+Pages keep opaque HTML or an OpenUI program. An explicitly selected file keeps
+its bounded bytes as data. `evidence` and `decision` are categories only. There
+is no graph, benchmark, measurement or template contract.
 Optional `requirement` (render input `artifactFor`) names the bot definition's
-required artifact the page presents; the coordinator counts presented
+required artifact the page or file presents; the coordinator counts presented
 requirements before judgment. An absent requirement keeps earlier input digests.
 `packages/ui/src/lib/bots/artifacts.ts` parses metadata, references and payloads
 and reads them through `runtimeFetch` with the existing Bot runtime lifetime.
+
+The unmounted native-work attachment adapter is documented in
+[native-artifacts.md](native-artifacts.md). It shares payload validation and blob
+storage while retaining a separate binding schema and catalog namespace.
 
 | Runtime | Behavior |
 | --- | --- |
@@ -39,6 +44,9 @@ and reads them through `runtimeFetch` with the existing Bot runtime lifetime.
   Conversations retain the existing page answer, later-page and sharing owners.
   The artifact stores interaction intent and canonical session/call, never an
   independent answer or answer lifecycle. Archive viewers are read-only.
+- A native Bot main or work chat has no legacy item artifact binding. Its
+  in-chat render follows the ordinary page owner; the legacy capture reader
+  only resolves stage and item-conversation records.
 - Source remains capped at 200,000 characters. Local PNG, JPEG, GIF and WebP
   discovery uses `renderPageImageSources`; validation uses `inspectLocalImage`,
   including validation of the frozen bytes. The existing 10 MiB image and
@@ -50,6 +58,18 @@ and reads them through `runtimeFetch` with the existing Bot runtime lifetime.
   Generated paths, computed network resources and non-image dependencies cannot
   be captured by literal discovery. Pages must be self-contained as the render
   contract already requires.
+- `render.page` additionally accepts `file`, a canonical POSIX path relative to
+  the recorded item's work directory. It excludes `html`, `ui`, waits and sharing.
+  A file needs authenticated session, message and call IDs, an exact canonical
+  binding and a regular, single-link source of at most 10 MiB. Empty files work.
+  Only the producer opens that path. Linux descriptor-relative traversal rejects
+  symlinks at every component, verifies the root and opened file's canonical
+  paths, bounds the read and refuses a source that changes during capture.
+  Producers without Linux descriptor traversal return
+  `BOT_ARTIFACT_FILE_CAPTURE_UNSUPPORTED` with 501; there is no path-based fallback.
+- File reads return canonical base64 in authenticated JSON with `nosniff`.
+  They never serve a file as HTML, run it, or give the browser a filesystem URL.
+  Their opaque artifact ID uses the same owner scope and immutable store as pages.
 - Immutable payload blobs are synced before atomic catalog attachment. Failed
   attachment leaves the old catalog valid and an unreferenced blob that an
   identical retry reuses. Interrupted transfer attaches nothing. Successful
@@ -57,8 +77,9 @@ and reads them through `runtimeFetch` with the existing Bot runtime lifetime.
 - Capture catalogs live in `<execution-data-dir>/bots/artifact-captures`.
   Published catalogs live in `<owner-data-dir>/bots/artifacts`. Both are
   independent of sessions, worktrees and item archival. No lifecycle deletion,
-  retention eviction or sweeping is installed. This adds a version 1 format;
-  existing stored Bot data needs no conversion.
+  retention eviction or sweeping is installed. Catalogs and manifests keep
+  version 1. Page payloads remain version 1; file payloads use version 2.
+  Existing stored Bot data needs no conversion.
 - Each session or item catalog has a 4 MiB, 4,096-entry ceiling. Reads are bounded,
   ordered by creation time then stable ID, and paginated. A full catalog refuses
   another attachment rather than evicting evidence. Malformed catalogs and I/O
@@ -89,6 +110,22 @@ An execution server cannot push into owner authority. The owner initiates typed,
 bounded pulls for its recorded binding and independently authorizes attachment.
 This works for the existing agent connection and Space dispatcher without new
 credentials, grants, listeners or filesystem authority.
+
+### Why files use the render capture seam
+
+A recorded tool call already supplies immutable identity, canonical provenance
+and the owner pull lifecycle. The optional file input reuses those contracts
+without manufacturing an HTML page or introducing another publication action.
+File bytes stay on the existing authenticated execution-to-owner connection.
+This adds no external destination, credential or listener, so enterprise mode
+uses the same local and authenticated owner transport as page capture.
+
+### Why file reads use bounded JSON
+
+The existing authenticated artifact read can return at most 10 MiB of file
+bytes as base64. A client can decode it into an octet-stream download Blob.
+A raw-file route would add browser URL authentication and executable-content
+handling without adding a needed capability.
 
 ### Why blobs precede the catalog
 
@@ -252,6 +289,49 @@ and `settle-delivery`, with the same exact binding and authentication checks.
 When `pageError` is present, `page` is absent and the viewer has no projected
 answer authority. The retained body remains available.
 
+## File wire contract
+
+The managed `openchamber_render` tool keeps action `render.page`. Its file
+parameters are `{ file, title?, artifactKind?, artifactFor? }`. `file` contains
+no absolute path, URL, backslash, colon, control character, empty component,
+`.` or `..`. Omitted title uses the basename, capped at 120 characters.
+Files are read-only for workers and conversations.
+
+`GET /api/projects/:projectId/bots/items/:itemId/artifacts` keeps its existing
+paginated metadata envelope. A file entry adds:
+
+```ts
+file: {
+  path: string; // Canonical item-relative path.
+  name: string; // Its basename, at most 255 characters.
+  mediaType: 'application/octet-stream';
+  size: number; // 0 through 10 * 1024 * 1024.
+  sha256: string; // Lowercase SHA-256 of the decoded file bytes.
+}
+```
+
+`GET` on the same route plus `/:artifactId` returns `{ artifact, payload }`.
+File `payload` is `{ version: 2, file: { ...artifact.file, data: string } }`,
+where `data` is canonical base64. Files have neither `page` nor `pageError`.
+The response remains authenticated JSON, `Cache-Control: no-store` and
+`X-Content-Type-Options: nosniff`, with no query or filesystem selector.
+Existing page metadata omits `file`; its `{ version: 1, body, assets }`
+payload and optional page projection remain unchanged.
+
+Strict pull manifests carry the same optional file metadata. The existing
+256 KiB chunk protocol transfers the serialized snapshot, never a producer
+path for the owner to open. Owner attachment verifies decoded length, digest,
+canonical base64, exact metadata, message provenance and the input digest.
+The optional requirement participates in both page and file input digests;
+an absent requirement preserves historical digests.
+
+The server-only `artifacts.presented(scope)` projection gives the judge the
+existing `{ requirement, title, createdAt, content }` records. Page `content`
+keeps its first 20,000 characters. File `content` is bounded JSON containing
+only the file metadata above, never base64 or file instructions. Presence meets
+the coordinator's presentation check; the judge still decides whether that
+evidence proves its requirement.
+
 ## Renderer integration
 
 `ShownPage.tsx` owns the transcript composition. `BotRenderArtifactView.tsx`
@@ -301,6 +381,12 @@ The focused `artifacts-capture.test.js`, `artifacts-owner.test.js` and
 render/page-answer integration, owner-authenticated HTTP routes, typed pull
 routes, interrupted transfer, restart, content conflicts, binding refusal,
 atomic write failure and a 25 MiB image snapshot.
+
+`artifacts-files.test.js` exercises the real render/capture/owner path, file
+provenance and requirements, symlink and root replacement refusal, hard links,
+out-of-root paths, regular-file and size limits, empty and binary files,
+checkout cleanup, replay, authenticated JSON reads and interrupted transfer.
+These filesystem and controlled HTTP checks make no live Space-isolation claim.
 
 `production-artifacts.test.js` exercises the actual control/capture/owner path
 and deferred-answer admission. The separated composition tests collect a final

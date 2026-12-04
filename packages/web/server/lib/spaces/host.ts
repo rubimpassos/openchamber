@@ -8,8 +8,8 @@ import { z } from 'zod';
 
 import { getProviderAuth, getStoredLogin, renewStoredLogin } from '../opencode/auth.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
-import { createCodeIn } from './code-in.js';
-import { createCodeOut } from './code-out.js';
+import { createSpaceCodeTransfer } from './host-code-transfer.js';
+import type { NativeTransferSourceResolver } from './host-code-transfer.js';
 import { createSpaceDispatcher } from './dispatcher.js';
 import { SpaceError } from './errors.js';
 import { createGatekeeperChannel } from './gatekeeper-channel.js';
@@ -110,6 +110,7 @@ interface KnownSpace {
 export interface SpacesHostOptions {
   frontDoor?: ReturnType<typeof createAgentUpstream> | false;
   dataDir: string;
+  resolveNativeTransferSource?: NativeTransferSourceResolver | undefined;
   dockerPath?: string;
   colimaPath?: string | null;
   findProgram?: (name: string) => string | null;
@@ -214,6 +215,7 @@ const protectedMcpSubjects: McpSubjects = {
 export function createSpacesHost({
   frontDoor = false,
   dataDir,
+  resolveNativeTransferSource,
   dockerPath = 'docker',
   colimaPath = null,
   findProgram = () => null,
@@ -266,7 +268,7 @@ export function createSpacesHost({
     locate: async (spaceId) => records.read(spaceId).record?.placeId ?? null,
     recall: async () => records.list()
       .map(({ id, record }) => ({ placeId: record.placeId, id, purpose: record.purpose, name: record.name ?? id,
-        project: record.repository === null ? '' : hashProjectDirectory(record.source?.kind === 'bot-checkout' ? record.source.projectDirectory : record.repository),
+        project: record.repository === null ? '' : hashProjectDirectory(record.source && record.source.kind !== 'project' ? record.source.projectDirectory : record.repository),
         created: record.created ?? '' })),
   });
   const serverInside = createSpaceServerChannel({ exec: manager.exec });
@@ -281,8 +283,8 @@ export function createSpacesHost({
   };
   const git = frontDoor ? null : createHostGit({ runCommand, gitPath, environment: hostEnvironment });
   // In a front door code moves through the agent server, which is `frontDoor`; without it `upstream` is false.
-  const codeIn = createCodeIn({ git, place: manager, upstream: frontDoor, dataDir, gitPath, environment: hostEnvironment, runCommand });
-  const codeOut = createCodeOut({ git, place: manager, upstream: frontDoor, dataDir, gitPath, environment: hostEnvironment, runCommand });
+  const { codeIn, codeOut } = createSpaceCodeTransfer({ git, place: manager, upstream: frontDoor, dataDir,
+    gitPath, environment: hostEnvironment, runCommand, resolveNativeTransferSource });
 
   const listSpaces = async () => (await manager.listAllSpaces()).spaces;
   const unreachableIds = async (): Promise<Set<string>> => new Set((await knownSpaces()).filter((space) => space.state === 'unreachable').map((space) => space.id));

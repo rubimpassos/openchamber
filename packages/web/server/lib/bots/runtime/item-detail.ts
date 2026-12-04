@@ -11,7 +11,12 @@ export function createRuntimeItemDetail(context: RuntimeContext, journal: Return
       ?? (await context.store.readArchive(projectId)).find((entry) => entry.id === itemId);
     if (!item) throw runtimeError('BOT_ITEM_NOT_FOUND', 404);
     const execution = await journal.read(projectId, itemId);
+    const questionKey = z.string().nullish().parse(execution.data.pendingQuestion) ?? undefined;
+    const pending = questionKey === undefined ? undefined : z.record(z.string(), z.unknown()).parse(execution.data.questions)[questionKey];
+    const questions = questionKey === undefined ? undefined : z.object({
+      input: z.object({ questions: z.array(z.string().min(1)).min(1) }),
+    }).parse(pending).input.questions;
     return { item, reports: execution.data.outcomes ?? {}, snapshot: execution.data.snapshot ?? null,
-      questionKey: z.string().nullish().parse(execution.data.pendingQuestion) ?? undefined };
+      questionKey, questions };
   };
 }

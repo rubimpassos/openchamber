@@ -12,15 +12,16 @@ export interface OpenCodeClientOptions {
   baseUrl: string;
   headers?: Parameters<typeof OpenCode.make>[0]['headers'];
   directory?: string | undefined;
+  fetchImpl?: Parameters<typeof OpenCode.make>[0]['fetch'];
 }
 
 export function createOpenCodeClient(options: OpenCodeClientOptions): SessionClient;
-export function createOpenCodeClient({ baseUrl, headers, directory }: OpenCodeClientOptions) {
+export function createOpenCodeClient({ baseUrl, headers, directory, fetchImpl }: OpenCodeClientOptions) {
   return OpenCode.make({
     baseUrl,
     headers: { ...headers, ...buildDirectoryHeaders(directory) },
     fetch: async (...args) => {
-      const response = await globalThis.fetch(...args);
+      const response = await (fetchImpl ?? globalThis.fetch)(...args);
       assertOpenCodeApiResponse(response);
       return response;
     },

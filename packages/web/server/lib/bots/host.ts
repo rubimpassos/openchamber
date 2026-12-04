@@ -15,7 +15,7 @@ import { createBotEvents } from './events.js';
 import { createBotsRuntime } from './runtime.js';
 import { createBotHostSessions } from './host-sessions.js';
 import { createBotConversationSessions } from './conversation-sessions.js';
-import { createBotMainSessions } from './main-sessions.js';
+import { createBotChatSessions } from './chat-sessions.js';
 import { botInputDigest } from './effects.js';
 import { waitExplanation } from './wait-explanations.js';
 import { createBotConversationHttpGuard } from './conversation-http.js';
@@ -36,6 +36,8 @@ import { createHostCheckouts } from './host-checkouts.js';
 import { createHostStages } from './host-stages.js';
 import { createHostLifecycle } from './host-lifecycle.js';
 import { createHostPayloadProcessor } from './host-events.js';
+import { createBotSetupOwner } from './setup-owner.js';
+import { createBotSetupMembership } from './setup-membership.js';
 import { failureCode, discoveryPending } from './host-failures.js';
 import type { HostOptions, ReportHostAttention } from './host-contracts.js';
 import type { BotItem } from './schema.js';
@@ -44,15 +46,19 @@ import type { BotAuthority, Loop } from '../pr-fix-loop/contracts.js';
 import type { Suggestion } from '../suggested-tasks/store.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { createBotIdentityStore } from './identities.js';
+import { createBotWorkGoalQueues } from './work-queue-goals.js';
+import type { MessageQueueOptions } from '../message-queue/runtime.js';
 
 export { createBotChildServer } from './host-child.js';
 
-export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConfigRuntime, scheduledTasksRuntime,
+export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, projectConfigRuntime, scheduledTasksRuntime,
   listProjects, resolveProject, sessionService, readOnlySessionService, clientFor,
   permissionAutoAcceptRuntime, sessionKnowledgeRuntime: localKnowledge, readSessionDefaults: localDefaults,
   buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost, getSpaceArchive, messageQueueRuntime,
   notificationCenter, notify, broadcast, getFixLoopRuntime, disposeInstance,
-  reviewApps = [], logger = console, fetchImpl, policyOptions, executionServices = null, withWatchAdmission, updateMetadata, readArtifactPage }: HostOptions<NotifyResult>) {
+  reviewApps = [], logger = console, fetchImpl, policyOptions, executionServices = null, withWatchAdmission, updateMetadata, readArtifactPage, readSetupProposal, workQueueHub, splitMain }: HostOptions<NotifyResult> & {
+    readonly workQueueHub?: MessageQueueOptions['globalEventHub'];
+  }) {
   const config = createBotsConfig({ projectConfigRuntime, dataDir });
   const store = createBotStore({ projectsDirPath: projectsDir });
   executionServices?.bindOwner({ dataDir, resolveProject, listProjects, store, config });
@@ -70,12 +76,31 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     return createBotConversationSessions({ dataDir, clientFor, activity, readTokens, knowledge: localKnowledge });
   })();
   if (!conversations) throw new TypeError('Bot conversations require their selected execution owner');
-  const mainSessions = executionServices || !localKnowledge ? null : createBotMainSessions({ dataDir, clientFor, knowledge: localKnowledge });
-  const requireMain = () => {
-    if (!mainSessions) throw Object.assign(new BotServiceError('BOT_MAIN_UNAVAILABLE', 'The bot main chat needs a local OpenCode.'), { statusCode: 501 });
-    return mainSessions;
-  };
+  let chatLocation: Pick<Parameters<typeof createBotChatSessions>[0], 'dataDir' | 'chatsDir'> = { dataDir };
+  if (chatsDir) chatLocation = { ...chatLocation, chatsDir };
+  const chats = createBotChatSessions({ ...chatLocation, clientFor, knowledge: localKnowledge, getSpacesHost,
+    separated: Boolean(executionServices), resolveProject, listProjects, readBot: (botId) => definitionFor(botId), assertStarted: () => lifecycle.assertStarted(),
+    select: (...args) => stages.select(...args), readLegacyWork: (botId) => runtime.botWork(botId),
+    takeOverAvailable: !executionServices && Boolean(updateMetadata), splitMain });
+  const { main: mainSessions, work: workSessions } = chats;
+  const workQueues = !executionServices && workQueueHub ? createBotWorkGoalQueues({
+    dataDir, work: workSessions, globalEventHub: workQueueHub,
+    onGoalChanged: (sessionId) => {
+      if (!lifecycle.started || lifecycle.stopping) return;
+      lifecycle.observe((async () => {
+        const target = await workQueues?.goals.ownedTarget(sessionId);
+        if (target) await workQueues?.goals.project(target, (session) => broadcast({
+          type: 'openchamber:session-metadata', properties: { sessionID: sessionId, metadata: session.metadata },
+        }));
+      })());
+    },
+    publishCapturedQueueUpdate: ({ capture, event }) => {
+      const update = { ...event, properties: { ...event.properties, queueOwner: 'bot-work' as const, spaceId: capture.spaceId } };
+      broadcast(update);
+    },
+  }) : null;
   const handleTool = async (request: Parameters<ReturnType<typeof createBotsRuntime>['handleTool']>[0]) => {
+    if (request.action === 'work.checkpoint') throw new BotServiceError('BOT_WORK_SPACE_REQUIRED', 'Checkpoint requests must come from their recorded Space work chat.', 'refused', 403);
     const mainBot = mainSessions ? await mainSessions.botFor(request.sessionId) : null;
     if (mainBot) { assertStarted(); return z.json().parse(await runtime.handleMainTool({ botId: mainBot, action: request.action, input: request.input })); }
     return z.json().parse(await api.handleTool(request));
@@ -92,7 +117,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     handleTool, readToolOutcome, collectArtifacts: (sessionId) => artifacts.collect(sessionId) });
   const journal = createBotExecutionStore({ store });
   const placement = createBotPlacement({ dataDir, journal, isolated, getSpaceArchive });
-  const artifacts = createHostArtifacts({ dataDir, store, journal, placement, isolated, listProjects, resolveProject, clientFor, updateMetadata, readArtifactPage, executionServices, broadcast,
+  const artifacts = createHostArtifacts({ dataDir, store, journal, placement, isolated, listProjects, resolveProject, clientFor, updateMetadata, readArtifactPage, executionServices, broadcast, getSpaceArchive,
     activity, dispatchConversationNative: (input, admissionId) => runtime.dispatchConversationNative(input, admissionId) });
   const assertStarted = () => lifecycle.assertStarted();
   const sessions = createBotHostSessions({ dataDir, isolated, clientFor, hostQueue: messageQueueRuntime,
@@ -107,6 +132,13 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
   const owners = createHostOwners({ dataDir, store, authority, execution: executionServices, fetchImpl, policyOptions, disposeInstance,
     resolveDiscordTarget: (request) => providers.resolveDiscordTarget(request) });
   const { services, context, identities } = owners;
+  const setup = createBotSetupOwner({ config, listProjects, listIdentities: identities.list,
+    readProposal: (id) => {
+      if (!readSetupProposal) throw new BotServiceError('BOT_SETUP_UNAVAILABLE', 'Bot setup is unavailable.', 'failed', 501);
+      return readSetupProposal(id);
+    },
+    onCreated: (projectId) => broadcast({ type: 'openchamber:bots-changed', properties: { projectId } }),
+  });
   const productionWorktrees = owners.worktrees;
   const { worktrees, proof } = createHostCheckouts({ dataDir, store, resolveProject, isolated, placement, productionWorktrees,
     remoteSameTree: executionServices ? (request) => executionServices.worktrees.sameTree(request) : null, collectArtifacts: artifacts.beforeRemove });
@@ -166,23 +198,11 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     }
     return proof.run({ ...input, isolated: recorded.isolated }, options);
   };
-  const presentedArtifacts: RuntimeOptions['presentedArtifacts'] = async (projectId, itemId) => {
-    const scope = { projectId, itemId };
-    const presented = [];
-    for (let offset: number | null = 0; offset !== null;) {
-      const page = await artifacts.artifacts.list(scope, { offset, limit: 100 });
-      for (const metadata of page.artifacts) {
-        if (!metadata.requirement) continue;
-        const { payload } = await artifacts.artifacts.read(scope, metadata.id);
-        presented.push({ requirement: metadata.requirement, title: metadata.title, createdAt: metadata.createdAt, content: payload.body.content.slice(0, 20_000) });
-      }
-      offset = page.nextOffset;
-    }
-    return presented;
-  };
+  const presentedArtifacts: RuntimeOptions['presentedArtifacts'] = (projectId, itemId) => artifacts.artifacts.presented({ projectId, itemId });
   const runtime: ReturnType<typeof createBotsRuntime> = createBotsRuntime({ config, store, resolveProject, listProjects, stages, conversations, worktrees, services,
     serviceContext: context.serviceContext, runProof, pullRequests, sources, attention, notices, scheduler, events, questions, readPolicy, presentedArtifacts });
   const admitConversationMessage: typeof runtime.admitConversationMessage = async (input) => {
+    await workSessions.admitDispatch(input);
     if (executionServices && !await runtime.isConversationSession(input.sessionId)) throw new BotServiceError('BOT_CONVERSATION_SCOPE_MISMATCH', 'The owner queue requires a recorded Bot conversation.');
     if (await runtime.isConversationSession(input.sessionId)) assertStarted();
     return runtime.admitConversationMessage(input);
@@ -194,7 +214,21 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     assertStarted();
     return runtime.dispatchConversationNative(input, admissionId);
   });
-  const conversationGuard = createBotConversationHttpGuard({ runtime, assertStarted, queue: messageQueueRuntime });
+  const conversationGuard = createBotConversationHttpGuard({ runtime, assertStarted, queue: messageQueueRuntime, getSpaceArchive,
+    admitMainSession: (sessionId) => chats.split?.admitMainSession(sessionId) ?? Promise.resolve(null),
+    admitAgentWorkSession: (input) => {
+      if (!chats.split) throw new BotServiceError('BOT_WORK_PLACEMENT_UNAVAILABLE', 'Agent work needs its current split owner.', 'refused', 503);
+      return chats.split.admitAgentWorkSession(input);
+    },
+    workQueues: workQueues?.queues, workGoals: workQueues, readQueueSpace: workSessions.readQueueSpace,
+    admitWorkSession: workSessions.admitNative,
+    admitDirectWorkSession: (input) => workSessions.admitDirectNative(input,
+      (sessionId) => chats.split?.admitMainSession(sessionId) ?? Promise.resolve(null)),
+    readWorkSession: workSessions.read,
+    ownsRunningWorker: (sessionId) => {
+      const entry = sessions.get(sessionId);
+      return entry !== undefined && entry.role !== 'conversation';
+    } });
   const providerOptions = { dataDir, config, store, identities, services, runtime, listProjects, resolveProject,
     serviceContext: context.serviceContext, onNeedsYou: reportAttention, readPolicy };
   const providers: ReturnType<typeof createBotProviderRuntime> = owners.kind === 'separated'
@@ -221,7 +255,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     if (item.wait) lines.push(`Waiting: ${item.wait.reason}. ${waitExplanation(item.wait.reason)}`);
     if (pending && data.pendingQuestion) lines.push(`Question ${data.pendingQuestion} for the user: ${pending.input.questions.join(' ')}`);
     if (item.conversation) lines.push(`Item conversation: ${item.conversation.sessionId}.`);
-    await requireMain().notice(item.botId, { eventId: `main:${item.id}:${digest}`, text: lines.join('\n') });
+    await mainSessions.notice(item.botId, { projectId, itemId: item.id, eventId: `main:${item.id}:${digest}`, text: lines.join('\n') });
     mainNotices.set(key, digest);
   };
   const release = events.subscribe((event) => {
@@ -234,8 +268,8 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
       if (event.item.conversation && artifacts.hasPendingDelivery(event.item.conversation.sessionId)) await artifacts.collect(event.item.conversation.sessionId);
     })());
   });
-  const lifecycle = createHostLifecycle({ runtime, isolated, sessions, providers, discovery, hostTools, artifacts, listProjects, refreshIndex, reportAttention, release, logger });
-  const processPayload = createHostPayloadProcessor({ lifecycle, runtime, sessions, isolated, discovery, hostTools, artifacts, reportAttention });
+  const lifecycle = createHostLifecycle({ runtime, isolated, sessions, providers, discovery, hostTools, artifacts, listProjects, refreshIndex, reportAttention, release, logger, splitMain: chats.split, workQueues, workSessions, nativeArtifacts: chats.nativeArtifacts });
+  const processPayload = createHostPayloadProcessor({ lifecycle, runtime, sessions, isolated, discovery, hostTools, artifacts, nativeArtifacts: chats.nativeArtifacts, reportAttention });
   const hostApi = createBotHostApi({ runtime, placement, sessions, providers, discovery, runScheduled,
     assertStarted, refreshIndex, broadcast, reportAttention, failureCode: (error) => failureCode.parse(error) });
   const definitionFor = async (botId: string) => {
@@ -246,22 +280,8 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
   };
   const api = {
     ...hostApi,
-    async chats(botId: string) {
-      await definitionFor(botId);
-      return { main: mainSessions ? await mainSessions.read(botId) : null, ...await runtime.botWork(botId),
-        available: { mainChat: mainSessions !== null, takeOver: !executionServices && Boolean(updateMetadata) } };
-    },
-    async ensureMain(botId: string) {
-      assertStarted();
-      const bot = await definitionFor(botId);
-      const session = await requireMain().ensure(botId, async () => {
-        const projectId = Object.keys(bot.projects)[0];
-        if (!projectId) throw Object.assign(new BotServiceError('BOT_PROJECT_ACCESS_REQUIRED', 'Give the bot access to a project first.'), { statusCode: 409 });
-        return { selection: z.object({ providerID: z.string(), modelID: z.string(), variant: z.string().optional(), agent: z.string().optional() })
-          .parse(await stages.select(projectId, bot, 'investigation')), title: bot.name };
-      });
-      return { session };
-    },
+    chats: chats.chats,
+    ensureMain: chats.ensureMain,
     async takeOver(projectId: string, itemId: string) {
       assertStarted();
       if (executionServices || !updateMetadata) throw Object.assign(new BotServiceError('BOT_TAKE_OVER_UNAVAILABLE', 'Take over needs a local OpenCode.'), { statusCode: 501 });
@@ -279,8 +299,45 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     remove: async (...args: Parameters<Identities['remove']>) => { const result = await identities.remove(...args); await providers.reconfigure(); return result; },
   };
   return {
-    artifacts, isConversationSession: runtime.isConversationSession,
-    reconnect: (spaceId?: string) => { if (lifecycle.started && !lifecycle.stopping) lifecycle.observe(artifacts.recover(spaceId)); },
+    setup,
+    splitMain: chats.split,
+    correctNativeWork: chats.correctNativeWork,
+    checkpointNativeWork: chats.checkpointNativeWork,
+    proveNativeWork: chats.proveNativeWork,
+    isBotSession: createBotSetupMembership({ store, listProjects, mainBotFor: async (sessionId) =>
+      (await workSessions.read(sessionId))?.botId ?? mainSessions?.botFor(sessionId) }),
+    admitControl: workSessions.admit,
+    ownsNativeWork: async (sessionId: string) => (await workSessions.read(sessionId)) !== null,
+    resolveDispatchBackend: workSessions.dispatchBackend,
+    answerPlacedPage: (answer: Parameters<typeof workSessions.answerPlacedPage>[0]) => workSessions.answerPlacedPage(answer,
+      (sessionId) => chats.split?.admitMainSession(sessionId) ?? Promise.resolve(null)),
+    wakeMain: lifecycle.wakeMain,
+    reconnectMain: lifecycle.reconnectMain,
+    processSplitPayload: lifecycle.processSplitPayload,
+    pullWorkDelegation: async (...args: Parameters<typeof workSessions.pullDelegation>) => {
+      assertStarted();
+      const operation = chats.split ? chats.split.pullWorkDelegation(args[0], args[1]) : workSessions.pullDelegation(...args);
+      lifecycle.observe(operation);
+      return operation;
+    },
+    recoverWorkDelegations: async (...args: Parameters<typeof workSessions.recoverDelegations>) => {
+      assertStarted();
+      const operation = chats.split ? chats.split.recoverWorkDelegations(args[0]) : workSessions.recoverDelegations(...args);
+      lifecycle.observe(operation);
+      return operation;
+    },
+    readSessionPurpose: async (sessionId: string) => {
+      const binding = await workSessions.read(sessionId);
+      const botId = binding?.botId ?? await mainSessions?.botFor(sessionId);
+      if (!botId) return null;
+      const bot = (await runtime.getDefinitions()).definitions.find((entry) => entry.id === botId);
+      return bot ? { role: binding?.role ?? 'main' as const, name: bot.name, mission: bot.mission } : null;
+    },
+    assertSessionInference: workSessions.assertInference,
+    artifacts, nativeArtifacts: chats.nativeArtifacts, isConversationSession: runtime.isConversationSession,
+    reconnect: (spaceId?: string) => { if (lifecycle.started && !lifecycle.stopping) {
+      lifecycle.observe(artifacts.recover(spaceId)); if (chats.nativeArtifacts) lifecycle.observe(chats.nativeArtifacts.recover(spaceId)); lifecycle.reconnectSpace(spaceId);
+    } },
     conversationGuard, admitConversationMessage,
     assertConversationControlTarget: async (action: string, sessionId: string | undefined) => {
       if (sessionId && await runtime.isConversationSession(sessionId)) assertBotLeadAction(action);
@@ -308,7 +365,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
     },
     registerRoutes: (app: Application) => {
       app.use(conversationGuard);
-      artifacts.registerRoutes(app);
+      artifacts.registerRoutes(app, chats.nativeArtifacts);
       app.use('/api/openchamber/bots/isolated-tools', (_req, res) => res.status(403).json({ code: 'BOT_ISOLATED_CHILD_REQUIRED' }));
       registerBotRoutes(app, { botsRuntime: api, identities: publicIdentities });
     },
@@ -323,6 +380,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
       const item = await runtime.admit(projectId, botId, { source: { kind: 'suggestion', id: suggestion.id }, title: suggestion.title, description, evidence: suggestion.evidence ?? [] });
       await runtime.pump(projectId); return { itemId: item.id };
     },
-    start: lifecycle.start, stop: lifecycle.stop,
+    start: lifecycle.start,
+    stop: lifecycle.stop,
   };
 }

@@ -67,6 +67,124 @@ The optional constructor dependency `advanceCheckout` defaults to `advanceBotChe
 
 `readItem` returns the complete authoritative item for cleanup admission. Account selections require exactly one registered matching `github-account` identity. App selections name an exact private identity ID. Missing or ambiguous identities refuse. Selected Discord identities require server-owned captured routing through `resolveDiscordTarget`.
 
+### Native local checkout foundation
+
+`createNativeCheckoutOwner(dataDir)` in `production-worktree-owner.ts` exposes
+`create(request)`, `resolve(request)`, private guarded `adoptIsolated` and native
+publication reservation bind/read, with the typed `NativeCheckoutOwner`
+contract in `production-worktree-contracts.ts`. The request carries a registered
+`project: { id, path }` and an owner key
+`{ kind: 'native-session', botId, sessionId }`. Its caller must establish private
+session ownership and current project grants before using it. The binding alone
+grants no inference, correction, transfer, cleanup or publication authority.
+Local native isolated work placement uses creation only after current registered
+project and correction-access admission; see [work Space placement](work-space-placement.md).
+
+One session ID selects one record under `bot-worktrees/native/<sha256(sessionId)>.json`
+and one checkout beside it, on `bot-native/<sha256(sessionId)>`. Another bot,
+project or canonical project path cannot rebind that session. Legacy item records,
+`${projectId}\0${itemId}` locations, checkout keys, `bot/<itemId>` branches,
+migration authorities and publication reservations retain their existing contracts.
+Native records cannot be supplied as item records.
+
+Creation uses the existing local base resolver and bounded Git wrapper to allocate
+a detached checkout without files. After capturing filesystem identities, it uses
+`createBotCheckoutGit` and guarded native checkout for population, then creates
+the exact local ref with a zero-old-SHA comparison. Local gitlinks remain
+unpopulated, with submodule recursion disabled. Allocation and population retain
+the existing operation-local `core.longpaths=true` override.
+It resolves no provider credential and performs no network action. A binding
+returns only after the shared directory/Git inode, canonical path, repository,
+HEAD and topology verifier passes. Both methods take the session's cross-process
+file lock. `resolve` returns null only for a missing descriptor; a malformed
+descriptor, changed ownership, missing checkout or unfinished creation throws.
+
+Version-1 native records are a separate strict format. Atomic mode-0600 writes
+persist `preparing` before materialization and capture filesystem identities
+before attaching the branch. The final write records `ready`. Failure before
+the first write leaves creation retryable; later failure retains the preparing
+descriptor and any local checkout/ref for inspection. It neither removes local
+data nor replays materialization. Ready bindings can reopen after restart and
+need no stored-data migration. Returned binding objects and owner keys are frozen.
+
+### Private native adoption
+
+`adoptIsolated(request, admission)` accepts `NativeCheckoutAdoptionRequest`:
+`{ project: { id, path }, owner: { kind: 'native-session', botId, sessionId },
+resultSha, association: { spaceId, source } }`. The source must be the strict
+`native-bot-checkout` descriptor derived from this private checkout. The return
+value is exactly `{ headSha }`. This is an injectable internal operation with no
+runtime, route or tool mounting.
+
+`NativeCheckoutAdoptionAdmission` requires `readSettings` and
+`assertCurrent(request)`. Under the same session file lock as creation and
+resolution, adoption checks current registered canonical project membership and
+the exact project ID, private owner, filesystem identities and topology. It
+requires the bounded transfer sidecar, exact native source and checkout directory,
+recorded start ref and that Space's exact promoted result ref. Native adoption
+has no global promoted-ref search and accepts no migration authority.
+
+The application callback runs inside that lock before an intent write or
+materialization, on every attempt including recovery and unchanged-result replay.
+It must recheck current correction access, private Bot session ownership and the
+session's captured Space against the supplied association. The checkout owner
+cannot establish those application facts from its storage descriptor. The request,
+owner, project and association source passed to the callback are frozen. An absent
+dependency or a refused callback leaves the checkout and intent unchanged.
+
+The adoption module shares exact association checks, filter-safe clean/index
+inspection, guarded materialization and branch CAS with the legacy item owner.
+The result must descend from the native recorded base and current checkout head.
+Before materialization a native `adopting` record durably retains
+`{ fromSha, resultSha, resultRef, association }`. Only that state carries an
+intent, and its association is mandatory. Old preparing/ready native records and
+legacy item descriptors retain version 1 and need no conversion.
+
+Ordinary native create and resolve refuse `adopting`; transfer resolution
+therefore cannot make an interrupted checkout available. Retrying the exact
+result and association with fresh admission can finish a clean old checkout, a
+fully materialized detached result, or a completed branch update. Failure keeps
+the intent and local files for recovery; changed history, partial files or new
+local data refuse rather than resetting them. Finalization removes only the
+intent and returns the owner to `ready`. No cleanup, proof, effects, signing,
+publication or merge capability is provided by this operation.
+
+`createNativeBotTransferSourceResolver({ dataDir, readSettings })` in
+`native-transfer-source.ts` is the private receiver port for an existing native
+checkout. It accepts only the separate `native-bot-checkout` transfer descriptor,
+rechecks the registered canonical project and exact project ID, then returns only
+`createNativeCheckoutOwner(dataDir).resolve`'s verified directory for
+`{ kind: 'native-session', botId, sessionId }`. Missing owners and unfinished or
+changed checkouts refuse. This port neither creates a checkout nor reads a
+legacy item.
+
+Trusted receiver composition may inject this function as
+`registerSpaceTransferRoutes(..., { resolveNativeTransferSource })`. Omission
+refuses native sources with `agent_source_unavailable`. Local server composition
+injects it into Spaces and the authenticated agent transfer routes. The transfer source contains no checkout address,
+migration authority, admission or publication capability. The parent still owns
+native session/project-grant admission and must pass the verified checkout
+directory through the journey's private `sourceDirectory` option.
+
+The unmounted split-owner allocation/resolve adapter uses the same native owner
+through the authenticated Bot service. Its bounded, ID-only inputs, current
+admission dependency and placement-only reply are documented in
+[the private checkout port](../agent-server/bot-service-native-checkout.md).
+It changes no native descriptor or transfer association format.
+
+Same-process composition supplies that function as
+`createSpacesHost({ resolveNativeTransferSource })`, using the local server's
+registered-project reader and checkout data directory. The local transfer owner
+checks the resolver and persisted source on every associated operation, and
+keeps the same bounded snapshot sidecar and source-associated result receipt.
+Native admission belongs to the work-session owner; adoption remains unmounted.
+
+`production-worktree-module.test.js` exercises this API through actual emitted
+owners with disposable local repositories. It covers concurrent replay, restart,
+legacy coexistence, primary staged/unstaged/untracked data, identity/topology
+refusal, unowned paths/refs, failed writes, arriving-data refusal with retention
+and local gitlinks without submodule fetching.
+
 ### Why context types reuse provider contracts
 
 The context uses the credential resolver's identity fields and GitHub-specific
@@ -106,7 +224,112 @@ A new reservation rejects the recorded or current default branch and every preex
 
 Reservations live in `bot-worktrees/<sha256(repositoryId)>.publications.json`. The version-1 registry contains the repository ID and exclusive `{ publicationBranch, owner }` entries. Each entry captures all fixed private ownership fields, including project/path, repository, bot/item, local branch, checkout key, filesystem identities, base and selected identity revision. No credentials are stored. The optional owner `publicationBranch` is additive; legacy version-1 owners without it remain valid.
 
-The lock order is owner record, then repository reservation. A read first locates a reservation under the repository lock, releases it, then takes both locks in that order and revalidates the complete linkage. Each JSON write uses a unique same-directory mode-0600 temporary file and rename. The registry commits before the owner's optional field. If the owner write fails, the reservation remains spent and the old owner remains valid. Repeating binding with the same owner and branch completes that write without treating a now-existing remote as new ownership. A different owner or replacement branch refuses. Reads refuse the incomplete linkage until this replay finishes. No automatic rollback frees the branch.
+The registry accepts two strict owner shapes. Legacy item entries retain their
+original shape, key and serialized fields. A native entry has the native checkout
+fields, its separate `{ kind: 'native-session', botId, sessionId }` owner key and
+a required `publication` binding. The kind scopes uniqueness, so an item ID and
+session ID with the same text cannot alias. Branch names remain exclusive across
+both shapes. Existing version-1 documents require no conversion; older readers
+that do not recognize native entries cannot consume a mixed registry.
+
+### Private native publication reservations
+
+`createNativeCheckoutOwner(dataDir)` exposes:
+
+```ts
+bindPublication(request: NativeCheckoutRequest & { branch: string },
+  admission: NativePublicationAdmission): Promise<{ publicationBranch: string }>;
+readPublication(request: NativeCheckoutRequest,
+  admission: Pick<NativePublicationAdmission, 'readSettings' | 'assertCurrent'>):
+  Promise<NativePublicationView | null>;
+```
+
+These methods are private and unmounted. The bind request selects a candidate
+remote branch, never a checkout directory or local branch. Both methods resolve
+the exact private ready native checkout and current registered canonical project.
+Preparing or adopting checkouts, changed filesystem identities and wrong native
+owners refuse.
+
+The required application port has `readSettings` and
+`assertCurrent({ checkout, publication, publicationBranch })`.
+`checkout` is the verified native binding; `publication` is the captured binding
+or null, including a reservation whose owner projection has not committed yet.
+The port must recheck current project publication access, exact private Bot
+session ownership, selected identity and publication history. With no captured
+reservation it must refuse prior publication effects or PR history. With a
+reservation it must permit replay only when that history belongs to the same
+captured publication. The port returns exactly
+`{ identityId, identityRevision, target: { repositoryId, owner, repo } }`.
+
+Bind additionally requires `readDefaultBranch(identity)` and
+`readRemoteBranch(identity, branch)`. The latter returns
+`{ kind: 'present', headSha }` or `{ kind: 'missing' }`; only an authoritative
+provider 404 may become `missing`. Permission errors, unreadable responses and
+network failures must throw. Only these provider reads run here. The operation
+rejects the recorded base, the current provider default and any existing remote
+branch, even at the same SHA. A committed reservation replays without repeating
+absence checks, because the remote may now legitimately exist.
+
+Every callback runs with the native owner lock followed by the same repository
+lock legacy reservations use. The captured publication identity and target are
+immutable. Native local `identityId: 'local'` keeps its filesystem-ownership
+meaning; the selected provider identity lives only in `publication`. Bind saves
+the shared registry first, then the additive native owner `publication` field.
+A failed or ambiguously completed write retains committed reservations. The same
+owner, identity, target and branch can finish the owner write after restart.
+Another owner or replacement branch cannot claim it. Read refuses incomplete or
+lost linkage and returns null only for a verified, admitted unbound checkout.
+Its bound view is the captured publication plus `{ localBranch, directory }`.
+
+`repositoryId` is the existing local repository filesystem identity, shared by
+linked worktrees. The publication target must carry exactly that same ID; no
+distinct provider repository ID is introduced. The captured GitHub `owner` and
+`repo` separately fix the remote destination. Another clone has its own local
+registry, as it does for legacy items.
+
+A reservation grants no permission to push, sign, open a PR or merge. The eventual
+caller must still obtain current execution admission and use guarded provider
+creation, because an external actor can create the remote branch after this read.
+No publication mutation, effect dispatch or runtime composition is provided here.
+
+### Private native reservation adapter
+
+`createNativeWorkPublicationReservation` in
+`native-work-publication-reservation.ts` composes these bind/read operations with
+the actual `createBotServiceContext().github`, `defaultBranch` and `remoteHead`
+readers. Its methods accept only a session ID and, for binding, a candidate branch.
+Bind returns `{ publicationBranch }`; read returns the captured publication
+identity/target/branch or null, without a directory, local ref or credential.
+It adds no storage format, registry, policy evaluator, route or tool.
+
+The required `NativeWorkPublicationAdmission` supplies registered-project
+`readSettings`, trusted `withCurrent(sessionId, operation)` and `assertHistory`.
+`withCurrent` must supply the authoritative Bot definition and exact stored work
+under its private owner lock. The adapter requires local mode, an enabled Bot,
+an own project grant equal to `pr` or `merge`, and the exact work root and project.
+It captures the request in a short initial callback, then repeats current
+admission under the checkout owner's lock. It never holds the work lock while
+entering the checkout owner.
+
+`assertHistory(current, scope, identity)` is mandatory on every bind/read,
+including unbound reads and replay. Its owner must refuse publication history
+without a captured reservation, and admit later history only for that same
+captured publication. Required proof/judgment admission belongs to this trusted
+port. Native correction supplies a candidate, not this history authority.
+There is currently no production native publication-history/proof admission
+port or composition here. Omission has no permissive default; no legacy item,
+empty effects ledger or inferred authority is synthesized.
+
+Current selection resolves without a captured identity override so the checkout
+owner can detect identity and revision changes. Provider branch/default reads
+resolve the exact returned binding again, retaining repository-target checks and
+keeping credentials inside the context. Only `remoteHead`'s provider 404 becomes
+absence. The checkout owner retains all reservation, immutable replay and
+persistence recovery rules. Credential acquisition remains with the existing
+service context, including its App installation authentication exchange; this
+adapter adds only repository/default and branch GET queries.
+
+The lock order is owner record, then repository reservation. A legacy read first locates a reservation under the repository lock, releases it, then takes both locks in that order and revalidates the complete linkage. Each JSON write uses a unique same-directory mode-0600 temporary file and rename. The registry commits before the owner's optional field. If the owner write fails, the reservation remains spent and the old owner remains valid. Repeating binding with the same owner and branch completes that write without treating a now-existing remote as new ownership. A different owner or replacement branch refuses. Reads refuse the incomplete linkage until this replay finishes. No automatic rollback frees the branch.
 
 Cleanup retains both files indefinitely, including removed owner metadata. It removes only the original local ref and owned checkout. There is no retention eviction or power-loss durability guarantee.
 
@@ -147,6 +370,34 @@ fixLoopRuntime = createFixLoopRuntime({ ...existingFixLoopDependencies, botWatch
 
 ## Decisions
 
+### Why native session ownership has its own descriptor
+
+A native work root has no legacy item or effects ledger. A session-keyed record
+can reuse the existing checkout verifier and guarded Git materializer without
+inventing an item or acquiring item publication authority. The separate namespace
+keeps legacy formats and migration paths unchanged.
+Native transfer likewise has its own `native-bot-checkout` descriptor and
+receiver dependency, so an item lookup cannot stand in for native ownership.
+
+### Why native adoption requires application admission under the checkout lock
+
+The private descriptor attributes a local checkout but cannot prove a current
+project grant or captured Space in the application session owner. Requiring the
+application check on each locked attempt keeps a queued or restarted adoption
+from relying on earlier access, while leaving session policy in its existing
+owner. Sharing materialization with legacy adoption preserves one recovery and
+CAS protocol without inheriting the legacy global promoted-ref compatibility path.
+
+### Why native population retains an unfinished checkout
+
+The generic detached-worktree helper forcibly removes a checkout when population
+fails. Native creation captures its filesystem identities before guarded checkout
+and retains its preparing record and local files on failure, because local data
+can arrive between allocation and population. The existing `createBotCheckoutGit`
+supplies filter exclusion; the fixed checkout command refuses to overwrite
+untracked or ignored data. Its base is an existing local commit, so it preserves
+ordinary gitlinks without taking isolated adoption's imported-tree restrictions.
+
 ### Why checkout mechanics have separate typed owners
 
 The lifecycle composes a private descriptor store, publication reservation owner,
@@ -164,9 +415,23 @@ check, so a moved check is still exercised through the production constructor.
 `production-worktree-module.test.js` also creates a checkout through this emitted
 graph without removing any protection.
 
+### Why snapshot readers leave admission with their callers
+
+`readCheckoutSnapshot` and `readRegressionFiles` inspect commit data only.
+Their callers own current admission, checkout locking and stability checks;
+candidate test-file recognition cannot establish executed red/green proof.
+
 ### Why publication reservations precede the private owner projection
 
 An owner-first write could lose repository exclusivity if the process stops before the reservation commits. Reserving first spends the remote name and lets the exact same owner finish the additive write after restart. Retaining reservations after cleanup prevents another item from claiming that publication's history.
+
+### Why native and item reservations share version 1 and one lock
+
+An additive strict native owner shape preserves existing item records while
+letting the existing repository registry enforce branch exclusion for both kinds.
+A separate registry would let an item and session claim the same remote name.
+Native provider identity is captured separately from local checkout identity,
+so binding publication cannot reassign filesystem ownership.
 
 ### Why the local branch keeps its original ownership name
 
@@ -202,5 +467,36 @@ Status and read-back can invoke clean filters selected by imported attributes. T
 `production-isolated.test.js` drives real Git and the actual code-in snapshot/code-out quarantine owners against a local upload-pack stand-in. It covers exact files/index/head, server-observed proof commits, publication snapshot admission, live filter positive controls, durable interruption, partial-write retention, hidden index edits and ancestry/promoted-result refusal. The module driver and sensitivity driver report their controlled boundary explicitly. These checks establish host adoption behavior, not Docker isolation, live provider signing/publication, or live model execution.
 
 `production-worktrees.test.js` drives real temporary checkout owners with controlled provider responses. Its publication cases cover exact API returns, immutable replay, concurrent same-repository conflicts, preexisting same-SHA refusal, interrupted owner writes, private linkage validation and retained removing/removed ownership. Run only this file with `bun run test server/lib/bots/production-worktrees.test.js` from `packages/web`. It establishes private reservation and local checkout behavior; live repository rules, provider publication and coordinator projection wiring require their owning integration checks.
+
+`production-worktree-publication-native.test.js` exercises emitted native and
+legacy owners against one disposable local repository and controlled provider
+read ports. It covers mixed version-1 records, cross-kind exclusion, concurrent
+binding, replay after registry/owner persistence interruptions, current admission,
+identity/destination mismatches and default/existing-remote refusals. Run it with
+`bun run test -- server/lib/bots/production-worktree-publication-native.test.js --maxWorkers=1`
+from `packages/web`. It proves reservation behavior, with no provider mutation or
+mounted application-admission claim.
+
+`native-work-publication-reservation.test.js` uses the emitted private native
+checkout owner, real selected-identity store and actual service context with a
+controlled loopback provider. Disposable Git fixtures cover selected revision,
+repository target, retained staged/unstaged/untracked primary data, current
+grants and work ownership, required controlled history admission, changed
+selection/revision/destination, replay and provider failures. These tests make
+no production history-admission, provider mutation or mounted capability claim.
+Sensitivity cases remove history admission, exact publication access and current
+identity selection in disposable adapter copies. The refusal assertions must
+fail against those copies and pass against the unchanged adapter.
+Run from `packages/web` with
+`bun run test -- server/lib/bots/native-work-publication-reservation.test.js --maxWorkers=1`.
+
+`production-worktree-module.test-adoption.test.js` drives emitted checkout owners
+with already promoted ordinary commits in disposable local repositories. It owns
+native adoption, current locked admission, project/source/ref mismatches,
+interrupted persistence and reopening, alongside legacy adoption compatibility
+and primary staged/unstaged/untracked preservation. Run only this suite with
+`bun run test -- server/lib/bots/production-worktree-module.test-adoption.test.js --maxWorkers=1`
+from `packages/web`. Its sidecars and promotion refs are fixtures at the transfer
+boundary; it makes no transfer, container isolation or mounted admission claim.
 
 Run the focused suite with `bun run test server/lib/bots/production-isolated.test.js` from `packages/web`. From the repository root, `node packages/web/server/lib/bots/production-isolated.driver.mjs` exercises adoption, actual isolated-proof program execution in the local source stand-in, publication snapshot validation and cleanup. `node packages/web/server/lib/bots/production-isolated-mutation.driver.mjs` removes filter exclusion, durable intent, ignored-file refusal and current-head ancestry in disposable module copies and requires each behavioral probe to turn red before rerunning the original probes.

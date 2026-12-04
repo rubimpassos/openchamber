@@ -11,6 +11,7 @@ import { AGENT_BOT_RECORDS, copyEntry, entries, isMigrationObject, ownTree, read
 import { FIX_LOOPS, splitBotControl, splitFixLoops, splitProjects } from './migration-projects.js';
 import { splitMessageQueue } from './migration-queue.js';
 import { retainBotWorktrees } from './migration-worktrees.js';
+import { prepareBotMainMigration } from './migration-main-sessions.js';
 import type { MigrateAccountsOptions, MigrationContext, MigrationManifest, MigrationFile, MigrationValue, ProjectSharing, RefusedProject } from './migration-types.js';
 export { ownTree, requirePhysicalDirectory } from './migration-copy.js';
 export { readOptionalText as readOptional } from './host-files.js';
@@ -49,7 +50,8 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
   const { root = '/', system, accounts, envFile, dryRun = false, sharing, trustedBotWorktrees = [], say = () => {} } = options;
   const at = (file: string) => path.join(root, file);
   const { human, front, agent } = accounts;
-  const oldData = oldDataDirectory(await readOptional(envFile), human);
+  const oldEnvironment = await readOptional(envFile);
+  const oldData = oldDataDirectory(oldEnvironment, human);
   const source = at(oldData);
   const frontData = at(`${FRONT_HOME}/.config/openchamber`);
   const agentData = at(`${agent.home}/.config/openchamber`);
@@ -73,6 +75,10 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
     }
   }
   try {
+    const chatsLine = (oldEnvironment ?? '').split('\n').find((line) => /^\s*OPENCHAMBER_CHATS_DIR=/.test(line));
+    const chatsValue = chatsLine?.slice(chatsLine.indexOf('=') + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    const commitMains = await prepareBotMainMigration(context, { oldData,
+      oldChats: chatsValue ? path.isAbsolute(chatsValue) ? path.resolve(chatsValue) : chatsValue : path.join(oldData, 'chats'), agentHome: agent.home });
     for (const name of await entries(source)) {
       const kind = classify(name);
       if (name === 'projects') { await splitProjects(context); continue; }
@@ -103,6 +109,7 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
       const from = at(path.join(human.home, suffix));
       if (await fs.lstat(from).catch(() => null)) await copyEntry(context, { source: from, target: at(path.join(agent.home, suffix)), account: 'agent', kind: 'opencode', filter });
     }
+    await commitMains();
     manifest.worktrees = (await entries(at(`${human.home}/.local/share/opencode/worktree`))).map((name) => `${human.home}/.local/share/opencode/worktree/${name}`);
     if (!dryRun && sharing) manifest.projects = await shareSettingsProjects({ settings, sharing, say });
     for (const directory of manifest.worktrees) say(`Existing OpenCode worktree left in place: ${directory}`);

@@ -2,6 +2,8 @@ import { createBotArtifactBindings } from './artifacts-bindings.js';
 import { createBotArtifacts } from './artifacts-owner.js';
 import { createBotArtifactExecution } from './artifacts-execution.js';
 import { registerBotArtifactRoutes } from './artifacts-routes.js';
+import { registerNativeArtifactReadRoutes } from './native-artifacts-routes.js';
+import type { createNativeArtifactHost } from './native-artifacts-host.js';
 import type { HostOptions, HostIsolated, HostPlacement } from './host-contracts.js';
 import type { createBotStore } from './store.js';
 import type { createBotExecutionStore } from './execution-store.js';
@@ -11,7 +13,7 @@ import type { createBotsRuntime } from './runtime.js';
 import type { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { BotArtifactError } from './artifacts-contract.js';
 
-type Options = Pick<HostOptions, 'dataDir' | 'listProjects' | 'resolveProject' | 'clientFor' | 'updateMetadata' | 'readArtifactPage' | 'executionServices' | 'broadcast'> & {
+type Options = Pick<HostOptions, 'dataDir' | 'listProjects' | 'resolveProject' | 'clientFor' | 'updateMetadata' | 'readArtifactPage' | 'executionServices' | 'broadcast' | 'getSpaceArchive'> & {
   readonly store: ReturnType<typeof createBotStore>;
   readonly journal: ReturnType<typeof createBotExecutionStore>;
   readonly placement: HostPlacement;
@@ -115,6 +117,18 @@ export function createHostArtifacts(options: Options) {
       try { await artifacts.flush(); } catch (error) { failures.push(error); }
       if (failures.length) throw new AggregateError(failures, 'Bot artifact shutdown could not fully drain');
     },
-    registerRoutes: (app: Application) => registerBotArtifactRoutes(app, { artifacts }),
+    registerRoutes: (app: Application, nativeArtifacts: Pick<ReturnType<typeof createNativeArtifactHost>, 'read'> | null = null) => {
+      registerNativeArtifactReadRoutes(app, nativeArtifacts);
+      registerBotArtifactRoutes(app, { artifacts, origin: async (scope, id) => {
+        const manifest = await artifacts.ownedManifest(scope, id);
+        const { sessionId, messageId } = manifest.metadata.source;
+        const binding = (await bindings.forItem(scope)).find((entry) => entry.sessionId === sessionId);
+        if (!binding || !messageId) throw new BotArtifactError('BOT_ARTIFACT_ORIGIN_UNAVAILABLE', 404);
+        const space = binding.producer.role === 'stage' ? await isolated.readBinding(scope) : null;
+        const directory = space?.state === 'removed' ? options.getSpaceArchive?.()?.sessionDirectory(space.spaceId, sessionId) : binding.directory;
+        if (!directory) throw new BotArtifactError('BOT_ARTIFACT_ORIGIN_UNAVAILABLE', 404);
+        return { sessionId, messageId, directory };
+      } });
+    },
   };
 }

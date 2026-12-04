@@ -1,6 +1,5 @@
 import os from 'node:os';
 import path from 'node:path';
-import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
 
 import { asNonEmptyString, isBoolean } from '../shared/guards.js';
@@ -58,10 +57,13 @@ import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-t
 import { createCallbackAddress } from './callback-address.js';
 import { mcpToolAliasName } from './mcp-alias.js';
 import { BOT_TOOL_ACTIONS, BOT_TOOL_PARAMETERS, BOT_RENDER_PARAMETERS } from '../bots/tool.js';
+import { BOT_SETUP_ACTIONS, BOT_SETUP_PARAMETERS, BOT_SETUP_TOOL } from '../bots/setup-contract.js';
+import type { createBotSetupAgent } from '../bots/setup-agent.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import { RENDER_CAPTURE_MEDIA_TYPE, RENDER_CAPTURE_SETUP } from './render-capture.js';
 import { createAgentToolCallback } from './callback.js';
+import { executeBotTool } from './bot-execution.js';
 import type { McpToolReport, createMcpToolsRuntime } from '../mcp-tools/runtime.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { ControlOptions, createOpenChamberControlService } from '../openchamber-control/service.js';
@@ -126,6 +128,7 @@ export interface PluginOptions {
 }
 
 export interface AgentToolDependencies {
+  readonly executeBotSetupAction?: ReturnType<typeof createBotSetupAgent>['execute'];
   crypto: Pick<typeof import('node:crypto'), 'randomBytes' | 'timingSafeEqual'>;
   fsPromises: Pick<typeof import('node:fs/promises'), 'mkdir' | 'writeFile'>;
   path: Pick<typeof import('node:path'), 'join'>;
@@ -194,6 +197,7 @@ const AGENT_TOOL_ACTION_TITLES = Object.fromEntries(
     ...OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS,
     ...OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS,
     ...OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS,
+    ...BOT_SETUP_ACTIONS,
   ].map(({ action, title }) => [action, title]),
 );
 
@@ -470,7 +474,7 @@ const RENDER_TOOL_DESCRIPTION = "Draw a finished HTML page inline in the chat, a
   + "Never for data: tables, charts, comparisons, steps and flows are openui-lang UI blocks in your reply, even when the user asks to see them. "
   + "A choice that sets the direction of the work: send ui with awaitAnswer; the form adds a note field for the user's conditions. A decision the rest of the task does not wait on: answerLater instead, and keep working. html is for mockups and custom drawings. "
   + "The page is part of your reply and sits on the chat's background: leave html, body and the outermost element without a background, add no outer card, border or banner title, and set boxes apart by tone. Style with the theme variables listed under html. "
-  + "How to write a page is in the descriptions of the ui and html parameters, how to ask on one in awaitAnswer's and answerLater's; there is no read action.";
+  + "How to write a page is in the descriptions of the ui and html parameters, how to ask on one in awaitAnswer's and answerLater's; there is no read action. A recorded Bot item session can publish an immutable file with file.";
 
 const RENDER_TOOL_SHARE_SENTENCE = " share sends the page to other people.";
 
@@ -811,6 +815,13 @@ const createPluginSource = (options: Required<PluginOptions>) => {
     parameters: BOT_TOOL_PARAMETERS,
     codeMode: false,
   }));
+  if (includeControl) entries.push(createToolEntry({
+    name: BOT_SETUP_TOOL,
+    description: 'Prepare a bot the user asked to create. Ordinary sessions only. Use existing project IDs and redacted identity references. The person reviews the exact proposal and creates the bot in the app. This tool cannot approve, save, schedule or start a bot.',
+    definitions: BOT_SETUP_ACTIONS,
+    parameters: BOT_SETUP_PARAMETERS,
+    codeMode: false,
+  }));
   if (includeControl) {
     entries.push(`    for (const id of ${JSON.stringify(OPENCODE_TOOLS_REPLACED_BY_CONTROL)}) tools.remove(id)
 `);
@@ -977,6 +988,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     getActiveHost = () => null,
     executeAction,
     executeBotAction,
+    executeBotSetupAction,
     resolveSessionDirectory,
     mcpToolsRuntime,
   } = dependencies;
@@ -1035,20 +1047,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   };
 
   const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
-    if (payload.tool === 'openchamber_bot') {
-      const { action: rawAction, ...input } = payload.input ?? {};
-      const action = asNonEmptyString(rawAction);
-      const sessionId = asNonEmptyString(payload.sessionID);
-      if (!sessionId || !action || !BOT_TOOL_ACTIONS.some((entry) => entry.action === action)) return createResult({ ok: false, action, error: { message: 'An authenticated bot session and supported action are required', kind: 'usage' } });
-      try {
-        if (!(executeBotAction instanceof Function)) throw new Error('Bot runtime is unavailable');
-        const callId = asNonEmptyString(payload.callID);
-        const request = { sessionId, action, input: z.json().parse(input), ...(callId ? { callId } : {}) };
-        return createResult({ ok: true, action, data: await executeBotAction(request, options) });
-      } catch (error) {
-        return createResult({ ok: false, action, error: { message: error instanceof Error ? error.message : 'Bot operation failed', kind: 'runtime' } });
-      }
-    }
+    if (payload.tool === BOT_SETUP_TOOL || payload.tool === 'openchamber_bot') return createResult(await executeBotTool(payload, options, { executeBotAction, executeBotSetupAction }));
     const requested = asNonEmptyString(payload.input?.action);
     const resolution = resolveAgentToolAction(requested, asNonEmptyString(payload.tool));
     if (resolution.error !== undefined) {

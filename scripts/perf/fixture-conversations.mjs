@@ -789,14 +789,15 @@ export const planScriptedResponse = (messages) => {
   const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool").length
   let callsBefore = 0
   for (const [stepIndex, step] of (turn.steps ?? []).entries()) {
+    const calls = step.callsForPrompt ? step.callsForPrompt(prompt) : step.calls
     if (toolResults <= callsBefore) {
       return {
         reasoning: step.reasoning,
         text: `${step.text}\n\n`,
-        toolCalls: step.calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
+        toolCalls: calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
       }
     }
-    callsBefore += step.calls.length
+    callsBefore += calls.length
   }
   return { text: turn.answer, toolCalls: [] }
 }

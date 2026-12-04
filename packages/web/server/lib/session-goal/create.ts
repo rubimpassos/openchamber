@@ -1,5 +1,15 @@
 import { GOAL_MISSION_INSTRUCTIONS, GOAL_REPORT_INSTRUCTIONS } from './audit.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, writeObjective } from './objectives.js';
+import { SmallModelAdmissionRefusedError } from '../small-model/generation.js';
+import { isFunction } from '../shared/guards.js';
+import type { generateSmallModelText } from '../small-model/index.js';
+
+export class GoalPreparationRefusedError extends Error {
+  override readonly name = 'GoalPreparationRefusedError';
+  constructor(options: ErrorOptions) {
+    super('Goal preparation was refused by its application owner', options);
+  }
+}
 
 export interface CreatedSessionGoal {
   id: string;
@@ -30,6 +40,13 @@ export interface CreateSessionGoalInput {
   persistSessionGoal?: ((sessionID: string, directory: string, goal: CreatedSessionGoal) => void) | null;
 }
 
+interface GoalPreparationDependencies {
+  readonly identity?: { readonly id: string; readonly createdAt: number };
+  readonly generateSmallModelText: typeof generateSmallModelText;
+  readonly writeObjective: typeof writeObjective;
+  readonly persistSessionGoal: NonNullable<CreateSessionGoalInput['persistSessionGoal']>;
+}
+
 const hasMessage = (value: unknown): value is { message?: unknown } => value != null;
 
 const TRIM_MARKER = '\n\n[… objective trimmed for the auditor — the full prompt was delivered in the chat message …]\n\n';
@@ -53,13 +70,12 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
   providerID: unknown;
   modelID: unknown;
   warn: (message: string, cause: unknown) => void;
-}) => {
+}, generate: typeof generateSmallModelText) => {
   if (objective.length <= GOAL_OBJECTIVE_CHAR_LIMIT) return objective;
 
   let distilled = null;
   try {
-    const { generateSmallModelText } = await import('../small-model/index.js');
-    const generated = await generateSmallModelText({
+    const generated = await generate({
       prompt: objective,
       system: [
         'You distill a large task description into the COMPLETION CRITERIA a progress auditor will judge against.',
@@ -76,6 +92,7 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
     });
     distilled = generated?.text.trim() ?? null;
   } catch (error) {
+    if (error instanceof SmallModelAdmissionRefusedError || error instanceof GoalPreparationRefusedError) throw error;
     warn('goal objective distillation failed', error);
   }
 
@@ -95,7 +112,17 @@ export const createSessionGoal = async ({
   modelID,
   onWarning,
   persistSessionGoal,
-}: CreateSessionGoalInput) => {
+}: CreateSessionGoalInput, preparation?: GoalPreparationDependencies) => {
+  if (preparation && (
+    !isFunction(preparation.generateSmallModelText)
+    || !isFunction(preparation.writeObjective)
+    || !isFunction(preparation.persistSessionGoal)
+  )) throw new TypeError('goal preparation needs captured generation, objective storage and metadata persistence');
+  const generate: typeof generateSmallModelText = preparation
+    ? preparation.generateSmallModelText
+    : async (options) => (await import('../small-model/index.js')).generateSmallModelText(options);
+  const storeObjective = preparation ? preparation.writeObjective : writeObjective;
+  const persistGoal = preparation ? preparation.persistSessionGoal : persistSessionGoal;
   const warn = (message: string, cause: unknown) => {
     if (onWarning) {
       onWarning(message, cause);
@@ -110,20 +137,21 @@ export const createSessionGoal = async ({
     providerID,
     modelID,
     warn,
-  });
+  }, generate);
   if (!objectiveText) throw new Error('goal objective is required');
 
   let objectiveFile = false;
   try {
-    await writeObjective(sessionID, objectiveText);
+    await storeObjective(sessionID, objectiveText);
     objectiveFile = true;
   } catch (error) {
+    if (error instanceof SmallModelAdmissionRefusedError || error instanceof GoalPreparationRefusedError) throw error;
     warn('goal objective file write failed, falling back to inline', error);
   }
 
-  const now = Date.now();
+  const now = preparation?.identity?.createdAt ?? Date.now();
   const goal: CreatedSessionGoal = {
-    id: `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+    id: preparation?.identity?.id ?? `${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`,
     objective: objectiveFile ? '' : objectiveText.slice(0, GOAL_OBJECTIVE_CHAR_LIMIT),
     objectiveFile,
     status: 'active',
@@ -139,9 +167,9 @@ export const createSessionGoal = async ({
   };
   void baseUrl;
   void authHeaders;
-  if (!persistSessionGoal) {
+  if (!persistGoal) {
     throw new Error('goal mode needs a session metadata store to save the goal in');
   }
-  await persistSessionGoal(sessionID, directory, goal);
+  await persistGoal(sessionID, directory, goal);
   return goal;
 };

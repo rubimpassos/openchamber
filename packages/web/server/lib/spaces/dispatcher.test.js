@@ -245,6 +245,7 @@ describe('space routes and directories', () => {
     expect(classifySpacePath('/api/git/project-worktrees')).toBe('refused_across_boundary');
     expect(classifySpacePath('/api/git/integrate/merge')).toBe('refused_across_boundary');
     expect(classifySpacePath('/api/session/ses_1/move')).toBe('refused_across_boundary');
+    expect(classifySpacePath('/api/openchamber/bots/work-space-inbox/settle')).toBe('refused_across_boundary');
     // Express inside routes without regard to case.
     expect(classifySpacePath('/api/Config/Settings')).toBe('host_only');
     expect(classifySpacePath('/api/FS/Preview/x')).toBe('refused_across_boundary');

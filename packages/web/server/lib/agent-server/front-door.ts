@@ -11,6 +11,7 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { createSpacesHost } from '../spaces/host.js';
 import type { AgentUpstream } from './agent-upstream.js';
+import { createFrontDoorPageAnswers, type AnswerPlacedPage } from './front-door-page-answers.js';
 
 type SocketOptions = Parameters<typeof createSpaceWebSocketForwarder>[0];
 type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOriginAllowed'> & {
@@ -18,6 +19,7 @@ type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOrigi
   readonly getSpacesHost: () => Pick<ReturnType<typeof createSpacesHost>, 'index' | 'middleware' | 'mergeSessionList'> | null;
   readonly hub: Pick<GlobalMessageStreamHub, 'start' | 'subscribeEvent'>;
   readonly maxEventQueueBytes?: number;
+  readonly answerPlacedPage?: AnswerPlacedPage | undefined;
 };
 
 const listSchema = z.union([
@@ -28,16 +30,17 @@ const upstreamFailure = z.object({ code: z.enum(['agent_login_failed', 'agent_se
 
 export const frontDoorRequestGate: RequestHandler = (req, res, next) => {
   const url = normalizedRequestUrl(req);
-  if (/^\/api\/openchamber\/(?:host-credentials|fix-loop-services|bot-services)(?:\/|$)/i.test(url?.pathname ?? '')) return res.status(403).json({ code: 'front_door_refused' });
+  if (/^\/api\/openchamber\/(?:host-credentials|fix-loop-services|bot-services|bot-setup-agent)(?:\/|$)/i.test(url?.pathname ?? '')) return res.status(403).json({ code: 'front_door_refused' });
   if (!url || classify(req) === 'refused') return res.status(403).json({ code: 'front_door_refused', error: 'This action is unavailable in front door mode.' });
   req.url = `${url.pathname}${url.search}`;
   req.originalUrl = req.url;
   next();
 };
 
-export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController, isRequestOriginAllowed, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
+export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController, isRequestOriginAllowed, answerPlacedPage, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
   const isSpaceSession = (id: string) => Boolean(getSpacesHost()?.index?.claimedBy(id));
   const dispatcher = createSpaceDispatcher({ upstream });
+  const pageAnswers = answerPlacedPage ? createFrontDoorPageAnswers(upstream, answerPlacedPage) : null;
   const sockets = createSpaceWebSocketForwarder({
     dispatcher, connect: upstream.connect, uiAuthController, isRequestOriginAllowed,
     target: { host: upstream.host, routeOf: (req, url) => classify(req) === 'agent' ? { spaceId: 'agent', path: url.pathname } : null },
@@ -91,6 +94,9 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
     }
     if (owner !== 'agent') return next();
     if (!url) return res.status(403).json({ code: 'front_door_refused' });
+    if (pageAnswers && req.method === 'POST' && url.pathname.toLowerCase() === '/api/openchamber/render/answer') {
+      return pageAnswers(req, res, next);
+    }
     const actedSession = /^\/api\/session\/([^/]+)/i.exec(url.pathname)?.[1];
     if (actedSession && isSpaceSession(actedSession)) return res.status(403).json({ code: 'agent_session_refused', error: 'The session belongs to a space.' });
     stripCredentialQuery(url);

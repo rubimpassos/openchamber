@@ -108,12 +108,14 @@ interface PageRecoveryOptions {
   readonly getClient: (directory?: string | null) => Promise<ControlClient>;
   readonly pageAnswers: ReturnType<typeof createPageAnswers>;
   readonly laterPages: ReturnType<typeof createLaterPages> | null;
+  readonly canRecoverPage?: ((sessionId: string) => Promise<boolean>) | undefined;
 }
 
-export const createPageRecovery = ({ getClient, pageAnswers, laterPages, artifacts }: PageRecoveryOptions) => {
+export const createPageRecovery = ({ getClient, pageAnswers, laterPages, artifacts, canRecoverPage }: PageRecoveryOptions) => {
   const read: ReadRecoveredPage = async (identity) => {
     const { sessionId, messageId, callId } = identity;
     if (pageAnswers.has(sessionId, callId)) return null;
+    if (canRecoverPage && !await canRecoverPage(sessionId)) return null;
     const options = { signal: AbortSignal.timeout(READ_TIMEOUT_MS) };
     const session = await (await getClient()).session.get({ sessionID: sessionId }, options);
     if (session.id !== sessionId || isOperatorChildSession(session) || session.revert) return null;

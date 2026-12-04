@@ -18,6 +18,12 @@ the user can want independently:
 - `openchamber` — projects, sessions, worktrees, and showing a file to the
   user (`file.open`). Enabled while the persisted `agentControlToolEnabled`
   setting is not `false`.
+- `openchamber_bot_setup` — an ordinary session prepares a bot for the person
+  to review and create in the app. It follows the control-tool setting, stays
+  direct so the transcript can show Review configuration, and has no commit
+  action. Existing project IDs and redacted identity references are its only
+  authority inputs. Bot sessions and Spaces are refused before inventory
+  reads. The owner split and approval contract live in [Bot setup](../bots/setup.md).
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -53,8 +59,10 @@ the user can want independently:
   syncs. Ordinary calls keep no server copy; recorded Bot sessions use the
   same action's durable [artifact capture](../bots/artifacts.md), with optional
   `artifactKind: evidence | decision` and evidence as the default. The body stays
-  arbitrary HTML or OpenUI. `../openchamber-control/render-page.js`
-  checks the input (`html` at most 200,000 characters so the callback
+  arbitrary HTML or OpenUI. An explicit `file` input from a recorded Bot item
+  session preserves immutable bytes through the same capture and pull owner.
+  File publication accepts no page content or interaction fields.
+  `../openchamber-control/render-page.js` checks the input (`html` at most 200,000 characters so the callback
   body stays under its 1 MB limit, `title` at most 120) and the setting.
   On by default: enabled while `agentRenderToolEnabled` is not `false`, and the
   control service refuses the action when it is, so a stale plugin cannot
@@ -667,6 +675,9 @@ Express uses `../shared/http-contracts.js`.
 
 `callback.ts` owns the admitted HTTP call's cancellation, in-flight registration
 and final response. The runtime authenticates before invoking it.
+`bot-execution.ts` owns Bot action and setup dispatch, preserving their distinct
+usage/runtime failures and authenticated session and call identities. The runtime
+still wraps both paths with the same versioned result envelope.
 `render-capture.ts` owns capture progress framing and the generated plugin's
 reader. Both progress and final results use the existing tool envelope.
 

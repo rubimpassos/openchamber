@@ -106,6 +106,7 @@ export interface ControlInput {
   role?: unknown;
   last?: unknown;
   html?: unknown;
+  readonly file?: unknown;
   readonly artifactKind?: unknown;
   readonly artifactFor?: unknown;
   ui?: unknown;

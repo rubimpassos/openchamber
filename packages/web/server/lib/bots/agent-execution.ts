@@ -6,14 +6,27 @@ import { createBotExecutionOwner, fail } from './agent-execution-owner.js';
 import { createBotExecutionHandlers } from './agent-execution-handlers.js';
 import type { CallOptions, ExecutionDependencies, ExecutionScope } from './agent-execution.types.js';
 import { assertBotLeadAction } from '../session-lead/bot-guidance.js';
+import { createBotMainCreateInbox } from './main-create-inbox.js';
+import { createBotMainExecutionAccess } from './agent-execution-main.js';
+import type { BotMainCreateResult } from '../agent-server/bot-service-main-inbox-contract.js';
+import type { ControlInput } from '../openchamber-control/contracts.js';
+import type { ControlOptions } from '../openchamber-control/service.js';
 
 export function createBotExecutionServices(deps: ExecutionDependencies) {
   const owner = createBotExecutionOwner(deps);
   const { gateway, inbox, registeredProject, registeredScope, watchScope, trustRetainedCheckout, worktreesFor } = owner;
-  const handlers = createBotExecutionHandlers(owner);
+  const main = createBotMainExecutionAccess(owner);
+  const mainInbox = createBotMainCreateInbox(owner, { onPending: async ({ sessionId, requestId }) => {
+    if (!deps.updateMetadata) throw botBoundaryError('BOT_EXECUTION_METADATA_UNAVAILABLE', 503);
+    await deps.updateMetadata(sessionId, { openchamber: { botMainCreatePending: requestId } });
+  } });
+  const handlers = createBotExecutionHandlers(owner, mainInbox);
   let stopping = false;
   let shutdown: Promise<void> | null = null;
   const activeProofs = new Map<AbortController, Promise<unknown>>();
+  const activeMainCreates = new Map<AbortController, {
+    readonly running: Promise<BotMainCreateResult>; readonly signal: AbortSignal;
+  }>();
   const cleanupTimeoutMs = deps.proofCleanupTimeoutMs ?? 30_000;
   if (!Number.isSafeInteger(cleanupTimeoutMs) || cleanupTimeoutMs < 1 || cleanupTimeoutMs > 60_000) throw new TypeError('Proof cleanup needs a bounded deadline');
   const perform = async <Operation extends BotServiceOperation, Input>(operation: Operation, raw: Input, { signal }: CallOptions = {}): Promise<BotServiceReply<Operation>> => {
@@ -39,6 +52,32 @@ export function createBotExecutionServices(deps: ExecutionDependencies) {
     void running.then(() => activeProofs.delete(controller), () => activeProofs.delete(controller));
     return running;
   };
+  const handleMainCreate = async <Value>(input: ControlInput | undefined,
+    context: Pick<ControlOptions, 'callerSessionId' | 'contextSessionId' | 'contextCallId' | 'signal'>,
+    ordinary: () => Promise<Value>) => {
+    if (stopping) throw botBoundaryError('BOT_EXECUTION_STOPPED', 503);
+    context.signal?.throwIfAborted();
+    const sessionId = context.callerSessionId;
+    if (!sessionId) throw botBoundaryError('BOT_MAIN_CALLER_REQUIRED', 400);
+    const claimed = await main.lookup(sessionId);
+    if (stopping) throw botBoundaryError('BOT_EXECUTION_STOPPED', 503);
+    context.signal?.throwIfAborted();
+    if (claimed === null) return ordinary();
+    if (context.contextSessionId !== sessionId || !context.contextCallId) throw botBoundaryError('BOT_MAIN_CALLER_REQUIRED', 400);
+    const controller = new AbortController();
+    const signal = context.signal ? AbortSignal.any([context.signal, controller.signal]) : controller.signal;
+    const running = mainInbox.request({ sessionId, callId: context.contextCallId }, input, { signal }).catch((failure) => {
+      if (signal.aborted) throw signal.reason;
+      throw failure;
+    });
+    activeMainCreates.set(controller, { running, signal });
+    void running.then(() => activeMainCreates.delete(controller), () => activeMainCreates.delete(controller));
+    return running;
+  };
+  const resolveMainDirectory = async (sessionId: string) => {
+    const record = await main.lookup(sessionId);
+    return record === null ? null : main.locate(record).session.directory;
+  };
   const resolveTransferSource = async <Input>(value: Input, { trustedMigrationPath }: { readonly trustedMigrationPath?: ExecutionScope['trustedMigrationPath'] } = {}) => {
     if (stopping) throw botBoundaryError('BOT_EXECUTION_STOPPED', 503);
     const source = transferSourceSchema.parse(value);
@@ -54,7 +93,11 @@ export function createBotExecutionServices(deps: ExecutionDependencies) {
     if (shutdown) return shutdown;
     stopping = true;
     for (const controller of activeProofs.keys()) controller.abort();
-    const pending = [...activeProofs.values(), Promise.resolve().then(() => gateway.stop())];
+    for (const controller of activeMainCreates.keys()) controller.abort();
+    const mainCalls = [...activeMainCreates.values()].map(({ running, signal }) => running.catch((failure) => {
+      if (!signal.aborted || failure !== signal.reason) throw failure;
+    }));
+    const pending = [...activeProofs.values(), ...mainCalls, Promise.resolve().then(() => gateway.stop())];
     const cleanup = (async () => {
       const deadline = AbortSignal.timeout(cleanupTimeoutMs);
       const { promise: expired, reject } = Promise.withResolvers<never>();
@@ -73,7 +116,8 @@ export function createBotExecutionServices(deps: ExecutionDependencies) {
     });
     return shutdown;
   };
-  return Object.freeze({ agentServer: true as const, execute, worktrees: Object.freeze({ resolveTransferSource }),
+  return Object.freeze({ agentServer: true as const, execute, handleMainCreate, resolveMainDirectory, worktrees: Object.freeze({ resolveTransferSource }),
+    isBotSession: async (sessionId: string) => Boolean(await owner.resolveArtifactBinding(sessionId)),
     artifacts: owner.artifacts,
     assertConversationControlTarget: async (action: string, sessionId: string | undefined) => {
       if (sessionId && (await owner.resolveArtifactBinding(sessionId))?.producer.role === 'conversation') assertBotLeadAction(action);

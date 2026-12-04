@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
 import { isRecord, isString } from '../shared/object-guards.js';
-import type { Application, Response as HttpResponse } from '../shared/http-contracts.js';
+import type { Router, Response as HttpResponse } from '../shared/http-contracts.js';
 import type { GlobalMessageStreamHub, GlobalStreamEvent } from '../event-stream/global-hub.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
@@ -14,14 +14,14 @@ import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { attachmentHint } from '../routing/runtime.js';
-import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
+import { buildGoalIntroText, type CreateSessionGoalInput } from '../session-goal/create.js';
 import { botNoticeIds, botNoticeSchema, requireBotNotice } from './bot-notice.js';
 import type { createAutomationAdmission } from '../session-automation/runtime.js';
 import { parseAttachment, type QueuedAttachment } from './attachments.js';
 import type { SessionDispatchAdmission, SessionNativeDispatch } from '../openchamber-sessions/dispatch-admission.js';
 import { createQueuedSessionDispatch } from './dispatch-admission.js';
-import { createQueueSessionSnapshot } from './snapshots.js';
-import type { MessageQueueSessionSnapshot } from './snapshots.js';
+import { createQueueSessionSnapshot, type MessageQueueSessionSnapshot } from './snapshots.js';
+import { prepareQueuedSessionGoal, type PrepareQueuedSessionGoal } from './goal-preparation.js';
 export type { MessageQueueSessionSnapshot, PublicQueuedItem } from './snapshots.js';
 
 const QUEUE_FILE_NAME = 'message-queue.json';
@@ -94,7 +94,7 @@ export interface SessionQueue {
 }
 
 export interface MessageQueueOptions {
-  readonly queueOwner?: 'bot-conversation';
+  readonly queueOwner?: 'bot-conversation' | 'bot-work';
   readonly assertDispatchAdmission?: SessionDispatchAdmission;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus'>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -106,7 +106,8 @@ export interface MessageQueueOptions {
   validateScheduledTaskTarget?: ReturnType<typeof createExistingSessionTasks>['validateTarget'];
   onScheduledTaskResult?: ReturnType<typeof createExistingSessionTasks>['result'];
   resolveAutoSelection?: ReturnType<typeof createRoutingRuntime>['resolveAutoSelection'] | null;
-  persistSessionGoal?: Parameters<typeof createSessionGoal>[0]['persistSessionGoal'];
+  persistSessionGoal?: CreateSessionGoalInput['persistSessionGoal'];
+  readonly prepareSessionGoal?: PrepareQueuedSessionGoal;
   isDeliveryHeld?: (sessionId: string) => boolean;
   deliveryHoldReady?: Promise<unknown>;
   automation?: ReturnType<typeof createAutomationAdmission> | null;
@@ -389,6 +390,7 @@ export function createMessageQueueRuntime({
   onScheduledTaskResult,
   resolveAutoSelection = null,
   persistSessionGoal = null,
+  prepareSessionGoal,
   isDeliveryHeld = () => false,
   deliveryHoldReady = Promise.resolve(),
   automation = null,
@@ -687,14 +689,12 @@ export function createMessageQueueRuntime({
 
     if (item.goal) {
       await assertAdmission();
-      await createSessionGoal({
-        persistSessionGoal,
-        sessionID: sessionId,
-        directory,
-        objective: item.goal.objective || item.text,
-        tokenBudget: item.goal.tokenBudget,
-        providerID: model.providerID,
-        modelID: model.id,
+      await prepareQueuedSessionGoal({
+        sessionID: sessionId, directory,
+        objective: item.goal.objective || item.text, tokenBudget: item.goal.tokenBudget,
+        providerID: model.providerID, modelID: model.id,
+      }, {
+        persistSessionGoal, prepareSessionGoal,
         onWarning: (message: string, cause: unknown) => console.warn(`[message-queue] ${message}:`, (hasReadableFields(cause) ? cause.message : undefined) || cause),
       });
     }
@@ -1155,7 +1155,7 @@ export function createMessageQueueRuntime({
   };
 }
 
-export function registerMessageQueueRoutes(app: Application, runtime: ReturnType<typeof createMessageQueueRuntime>) {
+export function registerMessageQueueRoutes(app: Pick<Router, 'get' | 'post' | 'put' | 'delete'>, runtime: ReturnType<typeof createMessageQueueRuntime>) {
   const respondError = (res: HttpResponse, cause: unknown, fallback: string) => {
     const statusValue = hasReadableFields(cause) ? cause.status : undefined;
     const status = cause instanceof TypeError ? 400 : (isInteger(statusValue) ? statusValue : 500);

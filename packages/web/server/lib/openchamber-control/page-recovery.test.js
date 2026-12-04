@@ -108,6 +108,17 @@ describe('stranded render awaits', () => {
     expect(env.posts).toHaveLength(0);
   });
 
+  it('does not wake a stranded page after its owner restricts recovery', async () => {
+    const env = await fixture();
+    await env.recover().expect(200);
+
+    const restricted = env.make({ canRecoverPage: async (sessionId) => sessionId !== identity.sessionId });
+    await restricted.submit().expect(404);
+
+    expect(restricted.laterPages.snapshot().pages).toEqual([expect.objectContaining({ status: 'closed' })]);
+    expect(env.posts).toEqual([]);
+  });
+
   it.each([
     { type: 'session.status', properties: { sessionID: identity.sessionId, status: { type: 'busy' } } },
     { type: 'message.updated', properties: { info: { sessionID: identity.sessionId, role: 'user', id: 'msg_chat' } } },

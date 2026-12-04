@@ -8,12 +8,13 @@ import type { ControlClient } from './opencode-client.js';
 import type { ControlDependencies, ControlOptions } from './service.js';
 import type { ControlInput } from './contracts.js';
 
-type PageControlOptions = Pick<ControlDependencies, 'onPageWaitChange' | 'artifacts' | 'laterPages' | 'sharePages'> & {
+type PageControlOptions = Pick<ControlDependencies, 'onPageWaitChange' | 'artifacts' | 'laterPages' | 'sharePages' | 'canRecoverPage'> & {
   readonly getClient: (directory?: string | null) => Promise<ControlClient>;
   readonly isEnabled: RenderPageDependencies['isEnabled'];
+  readonly nativeArtifacts?: RenderPageDependencies['nativeArtifacts'];
 };
 
-export function createPageControl({ getClient, isEnabled, onPageWaitChange, artifacts, laterPages = null, sharePages = null }: PageControlOptions) {
+export function createPageControl({ getClient, isEnabled, onPageWaitChange, artifacts, nativeArtifacts, laterPages = null, sharePages = null, canRecoverPage }: PageControlOptions) {
   const hasUnreadChat = async (sessionID: string) => {
     try {
       const items = await (await getClient()).session.inbox.list({ sessionID });
@@ -25,21 +26,23 @@ export function createPageControl({ getClient, isEnabled, onPageWaitChange, arti
   };
   const pageAnswers = createPageAnswers({ onWaitChange: onPageWaitChange });
   const readPageProjection = createRenderedPageProjection({ getClient, pageAnswers, laterPages });
-  const { recover: recoverPage, answer: answerPage } = createPageRecovery({ getClient, pageAnswers, laterPages, artifacts });
+  const { recover: recoverPage, answer: answerPage } = createPageRecovery({ getClient, pageAnswers, laterPages, artifacts, canRecoverPage });
   const readSession = async (sessionID: string) => (await getClient()).session.get({ sessionID });
   let renderOptions: RenderPageDependencies = { isEnabled, pageAnswers, hasUnreadChat, readSession, laterPages, sharePages };
   if (artifacts !== undefined) renderOptions = { ...renderOptions, artifacts };
+  if (nativeArtifacts !== undefined) renderOptions = { ...renderOptions, nativeArtifacts };
   const renderPage = createRenderPageAction(renderOptions);
   return {
     hasUnreadChat, readSession, readPageProjection, recoverPage, answerPage,
     release: pageAnswers.release,
-    render: (input: ControlInput, directory: ControlInput['directory'], options: ControlOptions) => renderPage(input, {
+    render: (input: ControlInput, directory: ControlInput['directory'], options: ControlOptions & { readonly nativeBot?: boolean | undefined }) => renderPage(input, {
       sessionId: asNonEmptyString(options.contextSessionId),
       callId: asNonEmptyString(options.contextCallId),
       messageId: options.contextMessageId,
       onArtifactCaptured: options.onArtifactCaptured,
       directory: asNonEmptyString(directory),
       signal: options.signal,
+      nativeBot: options.nativeBot,
     }),
   };
 }

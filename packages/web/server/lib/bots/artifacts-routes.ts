@@ -10,7 +10,10 @@ const fail = (res: Response, error: Error) => {
   return res.status(error instanceof z.ZodError ? 400 : 500).json({ code: 'BOT_ARTIFACT_READ_FAILED' });
 };
 
-export function registerBotArtifactRoutes(app: Router, { artifacts }: { readonly artifacts: Pick<ReturnType<typeof createBotArtifacts>, 'list' | 'read'> }) {
+export function registerBotArtifactRoutes(app: Router, { artifacts, origin }: {
+  readonly artifacts: Pick<ReturnType<typeof createBotArtifacts>, 'list' | 'read'>;
+  readonly origin?: (scope: z.output<typeof scopeSchema>, artifactId: string) => Promise<{ readonly sessionId: string; readonly messageId: string; readonly directory: string }>;
+}) {
   const root = '/api/projects/:projectId/bots/items/:itemId/artifacts';
   app.get(root, async (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -25,10 +28,21 @@ export function registerBotArtifactRoutes(app: Router, { artifacts }: { readonly
   });
   app.get(`${root}/:artifactId`, async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
     try {
       if (Object.keys(req.query).length) throw new BotArtifactError('BOT_ARTIFACT_QUERY_INVALID', 400);
       const { artifactId, ...scope } = detailSchema.parse(req.params);
       return res.json(await artifacts.read(scope, artifactId));
+    } catch (error) {
+      if (error instanceof Error) return fail(res, error);
+      throw error;
+    }
+  });
+  if (origin) app.get(`${root}/:artifactId/origin`, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const { artifactId, ...scope } = detailSchema.parse(req.params);
+      return res.json(await origin(scope, artifactId));
     } catch (error) {
       if (error instanceof Error) return fail(res, error);
       throw error;

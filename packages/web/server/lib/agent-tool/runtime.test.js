@@ -943,7 +943,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: true });
     const tool = await loadTools(dataDir, 'memory');
 
-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_memory']);
+    expect(Object.keys(tool)).toEqual(['openchamber_bot_setup', 'openchamber', 'openchamber_memory']);
     expect(Object.keys(tool.openchamber_memory.input.properties.parameters.properties).sort())
       .toEqual(['body', 'memoryId', 'scope', 'title', 'type']);
     // Memory inputs must not leak into the control tool's schema, which the
@@ -956,7 +956,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
     const tool = await loadTools(dataDir, 'nomemory');
 
-    expect(Object.keys(tool)).toEqual(['openchamber']);
+    expect(Object.keys(tool)).toEqual(['openchamber_bot_setup', 'openchamber']);
   });
 
   it('injects the plugin when memory is the only tool left on', async () => {
@@ -972,14 +972,14 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeNotify: true });
     const tool = await loadTools(dataDir, 'notify');
 
-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_notify']);
+    expect(Object.keys(tool)).toEqual(['openchamber_bot_setup', 'openchamber', 'openchamber_notify']);
     expect(Object.keys(tool.openchamber_notify.input.properties.parameters.properties).sort())
       .toEqual(['body', 'showWhenFocused', 'title']);
     expect(Object.keys(tool.openchamber.input.properties.parameters.properties)).not.toContain('showWhenFocused');
 
     const { runtime: plain, dataDir: plainDir } = await createRuntime();
     await prepareManagedEnv(plain, { includeControl: true, includeWeb: false, includeMemory: false });
-    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber']);
+    expect(Object.keys(await loadTools(plainDir, 'nonotify'))).toEqual(['openchamber_bot_setup', 'openchamber']);
   });
 
   it('exposes image generation as its own tool only when switched on, never behind Code Mode', async () => {
@@ -987,7 +987,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeImage: true });
     const tool = await loadTools(dataDir, 'image');
 
-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_image']);
+    expect(Object.keys(tool)).toEqual(['openchamber_bot_setup', 'openchamber', 'openchamber_image']);
     expect(Object.keys(tool.openchamber_image.input.properties.parameters.properties).sort())
       .toEqual(['aspect', 'count', 'images', 'path', 'prompt', 'resolution']);
     expect(tool.openchamber_image.options).toEqual({ codemode: false });
@@ -1052,7 +1052,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeRender: true, includeShare: true });
     const shared = await loadTools(dataDir, 'render-share');
     const parameters = shared.openchamber_render.input.properties.parameters.properties;
-    expect(Object.keys(parameters).sort()).toEqual(['answerLater', 'artifactFor', 'artifactKind', 'awaitAnswer', 'html', 'share', 'title', 'ui']);
+    expect(Object.keys(parameters).sort()).toEqual(['answerLater', 'artifactFor', 'artifactKind', 'awaitAnswer', 'file', 'html', 'share', 'title', 'ui']);
     expect(parameters.share.required).toEqual(['recipients']);
     expect(shared.openchamber_render.description).toContain('share sends the page');
     expect(shared.openchamber_render.description.length).toBeLessThanOrEqual(2048);
@@ -1068,8 +1068,8 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false, includeRender: true });
     const tool = await loadTools(dataDir, 'render');
 
-    expect(Object.keys(tool)).toEqual(['openchamber', 'openchamber_render']);
-    expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'artifactFor', 'artifactKind', 'awaitAnswer', 'html', 'title', 'ui']);
+    expect(Object.keys(tool)).toEqual(['openchamber_bot_setup', 'openchamber', 'openchamber_render']);
+    expect(Object.keys(tool.openchamber_render.input.properties.parameters.properties).sort()).toEqual(['answerLater', 'artifactFor', 'artifactKind', 'awaitAnswer', 'file', 'html', 'title', 'ui']);
     expect(tool.openchamber_render.input.properties.parameters.properties.answerLater.type).toBe('boolean');
     // It names the clients that cannot answer such a page, and where the question must be.
     const later = tool.openchamber_render.input.properties.parameters.properties.answerLater.description;
@@ -1308,7 +1308,7 @@ describe('managed agent tool runtime', () => {
     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: false, includeMemory: false });
     const tools = await loadTools(dataDir, 'schedule');
 
-    expect(Object.keys(tools)).toEqual(['openchamber', 'openchamber_schedule']);
+    expect(Object.keys(tools)).toEqual(['openchamber_bot_setup', 'openchamber', 'openchamber_schedule']);
     const scheduleActions = tools.openchamber_schedule.input.properties.action.enum;
     expect(scheduleActions).toEqual(['schedule.list', 'schedule.create', 'schedule.update', 'schedule.run', 'schedule.delete', 'schedule.toggle']);
     expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
@@ -1354,6 +1354,7 @@ describe('managed agent tool runtime', () => {
 
     expect(Object.keys(tools).sort()).toEqual([
       'openchamber',
+      'openchamber_bot_setup',
       'openchamber_image',
       'openchamber_knowledge',
       'openchamber_memory',
@@ -1375,16 +1376,16 @@ describe('managed agent tool runtime', () => {
   it('returns the answer a page waited for, or ends the wait when the user writes in the chat', async () => {
     const pageWaits = createPageWaitSignals();
     const captureDirectory = await fs.mkdtemp('/tmp/opencode/tool-page-origin-'); temporaryDirectories.push(captureDirectory);
-    const canonical = { id: 'ses_caller', location: { directory: '/repo' }, metadata: { openchamber: {
+    const canonical = { id: 'ses_caller', location: { directory: captureDirectory }, metadata: { openchamber: {
       lead: { at: 1 }, automation: { source: 'bot', role: 'conversation', projectId: 'project', botId: 'bot', itemId: 'item' },
     } } };
     const artifacts = createBotArtifactCapture({ dataDir: captureDirectory,
       resolveSession: async () => botArtifactBindingFromSession(canonical), onCaptured: async () => {} });
     const service = createOpenChamberControlService({ ...callerControlOptions, artifacts,
       createClient: () => ({ session: { get: async () => canonical, inbox: { list: async () => [] } } }),
-      sessionService: { resolveDirectory: async () => '/repo' }, onPageWaitChange: pageWaits.onPageWaitChange });
+      sessionService: { resolveDirectory: async () => captureDirectory }, onPageWaitChange: pageWaits.onPageWaitChange });
     const { runtime, dataDir } = await createRuntime({
-      resolveSessionDirectory: async () => '/repo',
+      resolveSessionDirectory: async () => captureDirectory,
       executeAction: (...args) => service.execute(...args),
     });
     const prepared = await prepareManagedEnv(runtime, { includeControl: false, includeWeb: false, includeMemory: false, includeRender: true });
@@ -1439,6 +1440,16 @@ describe('managed agent tool runtime', () => {
       expect(fetchSpy.mock.lastCall?.[1]).toMatchObject({ timeout: false });
       await ask('call_shown', false);
       expect(fetchSpy.mock.lastCall?.[1]).not.toHaveProperty('timeout');
+      await fs.writeFile(path.join(captureDirectory, 'repro.md'), '# Reproduction');
+      const file = await tools.openchamber_render.execute(
+        { parameters: { file: 'repro.md', contextMessageId: 'msg_forged' } },
+        { sessionID: 'ses_caller', messageID: 'msg_real_file', id: 'call_file', signal: new AbortController().signal,
+          progress: async (value) => { metadata.set('call_file', value); } },
+      );
+      expect(JSON.parse(file.content)).toMatchObject({ ok: true, data: { artifact: {
+        file: { name: 'repro.md', size: 14 }, source: { sessionId: 'ses_caller', callId: 'call_file', messageId: 'msg_real_file' },
+      } } });
+      expect(file.metadata.openchamber.artifact).toEqual(metadata.get('call_file').openchamber.artifact);
 
       const closed = ask('call_2');
       await pageWaits.ready('call_2');
@@ -1545,13 +1556,14 @@ describe('managed agent tool runtime', () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeSchedule: true, includeWeb: true, includeMemory: true, includeKnowledge: true, includeNotify: true, includeRender: true });
     const namespaces = [];
-    const { openchamber_render: render, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
+    const { openchamber_render: render, openchamber_bot_setup: setup, ...behindExecute } = await loadTools(dataDir, 'codemode', {}, [], namespaces);
     const names = ['openchamber', 'openchamber_knowledge', 'openchamber_memory', 'openchamber_notify', 'openchamber_schedule', 'openchamber_web'];
     expect(Object.keys(behindExecute).sort()).toEqual(names);
     for (const tool of Object.values(behindExecute)) {
       expect(tool.options).toEqual({ codemode: true });
     }
     expect(render.options).toEqual({ codemode: false });
+    expect(setup.options).toEqual({ codemode: false });
     // Names stay as they are; each tool gets a namespace of its own name, so
     // its catalog row says what it is even when the catalog lists none of it.
     expect(namespaces.map((namespace) => namespace.name).sort()).toEqual(names);

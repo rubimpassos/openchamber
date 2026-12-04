@@ -1,4 +1,34 @@
 import { GOAL_MISSION_INSTRUCTIONS, GOAL_REPORT_INSTRUCTIONS } from './audit.js';
+import type { SessionGoal } from './runtime.js';
+import type { KnownUnsentContinuation } from './interruption.js';
+import type { createGoalBackend } from './backend.js';
+
+export type GoalContinuationDispatch = (continuation: {
+  readonly sessionId: string;
+  readonly directory: string;
+  readonly goal: SessionGoal;
+  readonly text: string;
+  readonly isCurrent: () => boolean;
+  readonly signal: AbortSignal;
+  readonly submit: () => Promise<void>;
+}) => Promise<KnownUnsentContinuation | void>;
+
+export const createGoalContinuation = (
+  request: ReturnType<typeof createGoalBackend>['request'],
+  dispatch: GoalContinuationDispatch,
+) => (continuation: Pick<Parameters<GoalContinuationDispatch>[0], 'sessionId' | 'directory' | 'goal'>, isCurrent: () => boolean, signal: AbortSignal) => {
+  const text = buildContinuationPrompt(continuation.goal);
+  return dispatch({
+    ...continuation, text, isCurrent, signal,
+    submit: async () => {
+      await request(`/api/session/${encodeURIComponent(continuation.sessionId)}/prompt`, {
+        directory: continuation.directory,
+        method: 'POST',
+        body: { text },
+      });
+    },
+  });
+};
 
 interface ContinuedGoal {
   objective: string;

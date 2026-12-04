@@ -167,12 +167,18 @@ describe('agent server streams', () => {
     });
   });
 
-  it('reconstructs metadata and tracked-item states without carrying nested authority claims', async () => {
-    const { send, broadcastUiEvent } = setup();
+  it('privately forwards main-create hints while preserving metadata and tracked-item projections', async () => {
+    // Given the existing authenticated readers and an owner wake consumer.
+    const onBotMainCreatePending = vi.fn();
+    const { send, broadcastUiEvent, broadcastGlobalUiEvent } = setup({
+      onBotMainCreatePending, isSpaceSession: (id) => id === 'ses_space',
+    });
+    const pending = 'a'.repeat(64);
+    // When valid metadata arrives on control, then only its candidate id wakes.
     await send('openchamber:session-metadata', { sessionID: 'ses_agent', metadata: {
       spaceId: 'claim', origin: 'host', settings: { password: 'private' },
-      openchamber: { spaceId: 'claim', work: { state: 'open', openedAt: 1, spaceId: 'claim' }, unknown: { spaceId: 'claim' } },
-    } });
+      openchamber: { botMainCreatePending: pending, spaceId: 'claim', work: { state: 'open', openedAt: 1, spaceId: 'claim' }, unknown: { spaceId: 'claim' } },
+    } }, 'control', { origin: 'space', spaceId: 'claimed' });
     await send('openchamber:tracked-items.changed', { states: [{
       key: 'linear|ABC-1', item: { provider: 'linear', kind: 'work-item', identifier: 'ABC-1', spaceId: 'claim' },
       state: { identifier: 'ABC-1', title: 'Task', spaceId: 'claim', state: { name: 'Todo', category: 'todo', spaceId: 'claim' } },
@@ -181,6 +187,27 @@ describe('agent server streams', () => {
     expect(broadcastUiEvent.mock.calls[0][0].properties.metadata).toEqual({ openchamber: { work: { state: 'open', openedAt: 1 } } });
     expect(broadcastUiEvent).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(broadcastUiEvent.mock.calls)).not.toMatch(/claim|password|settings|unknown/);
+    expect(onBotMainCreatePending).toHaveBeenCalledExactlyOnceWith('ses_agent');
+
+    // Other sources, invalid hints and authoritative Space ownership cannot wake.
+    const properties = { sessionID: 'ses_other', metadata: { openchamber: { botMainCreatePending: pending } } };
+    await send('openchamber:session-metadata', properties, 'notifications');
+    await send('openchamber:session-activity', { ...properties, sessionId: 'ses_other', phase: 'busy' }, 'notifications');
+    await send('openchamber:session-metadata', { ...properties, sessionID: 'ses_space' });
+    await send('openchamber:session-metadata', { ...properties, sessionID: '/spaces/one/session' });
+    await send('openchamber:session-metadata', { sessionID: 'ses_other', metadata: {} });
+    await send('openchamber:session-metadata', { sessionID: 'ses_other', metadata: { openchamber: {
+      botMainCreatePending: pending, work: { state: 'invalid' },
+    } } });
+    for (const botMainCreatePending of [null, true, {}, [], '', 'a'.repeat(63), 'a'.repeat(65), 'z'.repeat(64)]) {
+      await send('openchamber:session-metadata', { sessionID: 'ses_other', metadata: { openchamber: {
+        botMainCreatePending, work: { state: 'open', openedAt: 1 },
+      } } });
+      expect(broadcastUiEvent.mock.lastCall[0].properties.metadata).toEqual({ openchamber: { work: { state: 'open', openedAt: 1 } } });
+    }
+    expect(onBotMainCreatePending).toHaveBeenCalledExactlyOnceWith('ses_agent');
+    expect(broadcastGlobalUiEvent.mock.calls.map(([event]) => event.type)).toEqual(['openchamber:session-activity']);
+    expect(JSON.stringify([...broadcastUiEvent.mock.calls, ...broadcastGlobalUiEvent.mock.calls])).not.toContain('botMainCreatePending');
   });
 
   it('drops unknown, settings-authority, render and secret actions and logs only bounded types', async () => {

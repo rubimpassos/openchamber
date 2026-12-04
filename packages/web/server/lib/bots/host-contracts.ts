@@ -28,12 +28,16 @@ import type { SessionDispatchAdmission } from '../openchamber-sessions/dispatch-
 import type { BotArtifactTransport } from '../agent-server/bot-artifact-service-contract.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { RenderedPageOrigin, RenderedPageProjection } from '../openchamber-control/page-projection.js';
+import type { NativeSpaceCheckpoint, NativeSpaceExport } from '../spaces/journey.js';
+import type { SplitBotHostPorts } from './host-split.js';
+import type { BotSetupProposal } from './setup-contract.js';
 
 export type HostSessions = ReturnType<typeof createBotHostSessions>;
 export type HostEntry = NonNullable<ReturnType<HostSessions['get']>>;
 export type HostStages = BotStageAdapter;
 export type HostIsolated = ReturnType<typeof createBotIsolatedStages>;
 export type HostPlacement = ReturnType<typeof createBotPlacement>;
+type SpacesHost = NonNullable<ReturnType<Parameters<typeof createBotIsolatedStages>[0]['getSpacesHost']>>;
 type StageOptions = Parameters<typeof createBotStageSessions>[0];
 type Worktrees = ReturnType<typeof createProductionBotWorktrees>;
 type PullOptions = Parameters<typeof createProductionBotPullRequests>[0];
@@ -72,9 +76,11 @@ export type HostExecution = {
   readonly createGateway: NonNullable<Parameters<typeof createBotProviderRuntime>[0]['createGateway']>;
 };
 export type HostOptions<NotifyResult = void> = {
+  readonly readSetupProposal?: ((id: string) => Promise<BotSetupProposal>) | undefined;
   readonly updateMetadata?: ((sessionId: string, patch: SessionMetadata) => Promise<void>) | undefined;
   readonly readArtifactPage?: ((origin: RenderedPageOrigin) => Promise<RenderedPageProjection | null>) | undefined;
   readonly dataDir: string; readonly projectsDir: string;
+  readonly chatsDir?: string;
   readonly projectConfigRuntime: Parameters<typeof createBotsConfig>[0]['projectConfigRuntime'] & Parameters<typeof createBotScheduler>[0]['projectConfigRuntime'];
   readonly scheduledTasksRuntime: Parameters<typeof createBotScheduler>[0]['scheduledTasksRuntime'];
   readonly listProjects: RuntimeOptions['listProjects']; readonly resolveProject: RuntimeOptions['resolveProject'];
@@ -89,12 +95,18 @@ export type HostOptions<NotifyResult = void> = {
   readonly readSessionDefaults: StageOptions['readSessionDefaults'];
   readonly buildOpenCodeUrl: SessionActivityOptions['buildOpenCodeUrl'] & Parameters<typeof createTokenSnapshotReader>[0]['buildOpenCodeUrl'];
   readonly getOpenCodeAuthHeaders: SessionActivityOptions['getOpenCodeAuthHeaders'];
-  readonly getSpacesHost: Parameters<typeof createBotIsolatedStages>[0]['getSpacesHost'];
+  readonly getSpacesHost: () => (SpacesHost & {
+    readonly journey: SpacesHost['journey'] & {
+      readonly exportNativeResult?: NativeSpaceExport | undefined;
+      readonly snapshotNativeCheckpoint?: NativeSpaceCheckpoint | undefined;
+    };
+  }) | null;
   readonly getSpaceArchive: Parameters<typeof createBotPlacement>[0]['getSpaceArchive'];
   readonly messageQueueRuntime: Parameters<typeof createBotHostSessions>[0]['hostQueue'];
   readonly notificationCenter: Parameters<typeof createBotAttention>[0]['center'];
   readonly notify: (payload: Parameters<Parameters<typeof createBotAttention>[0]['notify']>[0]) => NotifyResult | Promise<NotifyResult>;
   readonly broadcast: Parameters<typeof createBotHostSessions>[0]['broadcast'] &
+    ((event: { readonly type: 'openchamber:session-metadata'; readonly properties: { readonly sessionID: string; readonly metadata: SessionMetadata } }) => void) &
     ((event: { readonly type: 'openchamber:bots-changed'; readonly properties: { readonly projectId: string } }) => void);
   readonly getFixLoopRuntime: PullOptions['getFixLoopRuntime'];
   readonly disposeInstance?: Parameters<typeof createProductionBotWorktrees>[0]['disposeInstance'];
@@ -103,5 +115,6 @@ export type HostOptions<NotifyResult = void> = {
   readonly fetchImpl?: BotServicesOptions['fetchImpl'];
   readonly policyOptions?: BotServicesOptions['policyOptions'];
   readonly executionServices?: HostExecution | null;
+  readonly splitMain?: SplitBotHostPorts | undefined;
   readonly withWatchAdmission?: PullOptions['withWatchAdmission'];
 };

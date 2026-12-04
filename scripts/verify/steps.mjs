@@ -379,7 +379,9 @@ const ACTIONS = {
       const { ok } = await waitForState(ctx, target, (state) => state.shown > 0, timeoutOf(step))
       if (!ok) fail("the composer did not enter shell mode")
     }
-    await ctx.page.insertText(step.command ? fixtureCommand(step.command, ctx.stand.project) : step.text)
+    const text = step.command ? fixtureCommand(step.command, ctx.stand.project)
+      : step.interpolate ? fill(step.text, step, ctx.vars) : step.text
+    await ctx.page.insertText(text)
   },
   async press(step, ctx) {
     for (let count = 0; count < (step.times ?? 1); count += 1) await ctx.page.press(step.key, step.mods ?? [])

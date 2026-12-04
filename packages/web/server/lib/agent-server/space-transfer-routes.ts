@@ -14,6 +14,7 @@ import { registeredTransferProject, registeredTransferDirectorySchema as directo
 export { registeredTransferDirectory } from './registered-transfer-project.js';
 import { requireSpaceId } from '../spaces/labels.js';
 import { SPACE_TRANSFER_ROUTE, botMigrationPathSchema, bundleFailure, receiveBundle, streamBundle, transferCaps, transferSourceSchema, withBundleDirectory } from '../spaces/transfer-bundle.js';
+import type { NativeBotCheckoutSource } from '../spaces/transfer-bundle.js';
 
 const snapshotSchema = z.object({ mode: z.enum(['clean', 'uncommitted']) }).strict();
 const branchSchema = z.object({ branch: z.string().min(1).max(256) }).strict();
@@ -28,9 +29,10 @@ export interface SpaceTransferRoutesOptions extends Omit<AgentSpaceTransferOptio
   readonly readSettings: ReadTransferProjectSettings;
   readonly caps?: AgentSpaceTransferOptions['caps'];
   readonly resolveTransferSource?: (source: Extract<NonNullable<TransferOwner['source']>, { kind: 'bot-checkout' }>, options: Pick<TransferOwner, 'trustedMigrationPath'>) => Promise<string>;
+  readonly resolveNativeTransferSource?: ((source: NativeBotCheckoutSource) => Promise<string>) | undefined;
 }
 
-export function registerSpaceTransferRoutes(app: Router, { agent = false, readSettings, dataDir, resolveGitPath, resolveTransferSource, environment, caps = transferCaps() }: SpaceTransferRoutesOptions) {
+export function registerSpaceTransferRoutes(app: Router, { agent = false, readSettings, dataDir, resolveGitPath, resolveTransferSource, resolveNativeTransferSource, environment, caps = transferCaps() }: SpaceTransferRoutesOptions) {
   if (!agent) return;
   const transfer = createAgentSpaceTransfer({ dataDir, caps, resolveGitPath, environment });
   app.all<unknown, { spaceId: string; operation: string }>(`${SPACE_TRANSFER_ROUTE}/:spaceId/:operation`, async (req, res) => {
@@ -64,12 +66,24 @@ export function registerSpaceTransferRoutes(app: Router, { agent = false, readSe
         catch { throw bundleFailure('agent_transfer_invalid_request'); }
         if (source.kind !== 'bot-checkout') throw bundleFailure('agent_transfer_invalid_request');
       }
-      if (source.kind === 'bot-checkout') {
-        if (source.projectId !== parent.id) throw bundleFailure('agent_project_mismatch');
-        if (!resolveTransferSource) throw bundleFailure('agent_source_unavailable');
-        directory = await resolveTransferSource(source, { trustedMigrationPath });
-        if (!directorySchema.safeParse(directory).success) throw bundleFailure('agent_directory_invalid');
+      switch (source.kind) {
+        case 'project': break;
+        case 'bot-checkout':
+          if (source.projectId !== parent.id) throw bundleFailure('agent_project_mismatch');
+          if (!resolveTransferSource) throw bundleFailure('agent_source_unavailable');
+          directory = await resolveTransferSource(source, { trustedMigrationPath });
+          break;
+        case 'native-bot-checkout':
+          if (source.projectId !== parent.id) throw bundleFailure('agent_project_mismatch');
+          if (!resolveNativeTransferSource) throw bundleFailure('agent_source_unavailable');
+          directory = await resolveNativeTransferSource(source);
+          if (directory === parent.directory) throw bundleFailure('agent_source_mismatch');
+          break;
+        default:
+          source satisfies never;
+          throw bundleFailure('agent_transfer_invalid_request');
       }
+      if (source.kind !== 'project' && !directorySchema.safeParse(directory).success) throw bundleFailure('agent_directory_invalid');
       const json = async <Schema extends z.ZodType>(schema: Schema): Promise<z.output<Schema>> => {
         const raw = req.body === undefined ? await readBoundedBody(req, caps.metadataBytes) : JSON.stringify(req.body);
         if (Buffer.byteLength(raw) > caps.metadataBytes) throw bundleFailure('agent_metadata_too_large');

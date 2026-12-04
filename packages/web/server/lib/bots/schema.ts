@@ -34,6 +34,13 @@ export const botEffectSchema = z.discriminatedUnion('state', [
   z.object({ ...effectFields, state: z.literal('outcome-unknown'), code: text }).strict(),
 ]);
 
+export const botProofSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('absent'), reason: text }).strict(),
+  z.object({ status: z.enum(['passed', 'failed', 'inconclusive']), testSha: text, fixSha: text,
+    command: text, args: z.array(z.string()), testExitCode: z.number().int().nullable(), fixExitCode: z.number().int().nullable(), reason: text.optional() }).strict(),
+]).default({ status: 'absent', reason: 'Not run' });
+export const botJudgmentSchema = z.object({ decision: z.enum(['auto', 'review', 'ask']), reason: text, headSha: text, baseSha: text,
+  policyFingerprint: text, reviewers: z.array(text).default([]), questions: z.array(text).default([]) }).strict();
 export const botItemSchema = z.object({
   id: text, botId: text, source, title: text, description: z.string().max(100_000).default(''),
   state, revision, createdAt: time, updatedAt: time, finishedAt: time.optional(),
@@ -43,13 +50,8 @@ export const botItemSchema = z.object({
   conversation: botConversationSchema.optional(),
   pr: z.object({ number: z.number().int().positive(), url: text, headSha: text, baseSha: text.optional() }).strict().optional(),
   evidence: z.array(evidence).default([]),
-  proof: z.discriminatedUnion('status', [
-    z.object({ status: z.literal('absent'), reason: text }).strict(),
-    z.object({ status: z.enum(['passed', 'failed', 'inconclusive']), testSha: text, fixSha: text,
-      command: text, args: z.array(z.string()), testExitCode: z.number().int().nullable(), fixExitCode: z.number().int().nullable(), reason: text.optional() }).strict(),
-  ]).default({ status: 'absent', reason: 'Not run' }),
-  judgment: z.object({ decision: z.enum(['auto', 'review', 'ask']), reason: text, headSha: text, baseSha: text,
-    policyFingerprint: text, reviewers: z.array(text).default([]), questions: z.array(text).default([]) }).strict().optional(),
+  proof: botProofSchema,
+  judgment: botJudgmentSchema.optional(),
   wait: z.object({ reason: text, since: time, channel: z.enum(['ui', 'jira', 'discord', 'github']), people: z.array(text).default([]) }).strict().optional(),
   tokens: z.object({ total: time, conversation: time.default(0), byStage: z.object({ investigation: time, fixing: time, judge: time }).strict(), byDay: z.record(z.string().regex(/^\d{4}-\d{2}-\d{2}$/), time) }).strict()
     .default({ total: 0, conversation: 0, byStage: { investigation: 0, fixing: 0, judge: 0 }, byDay: {} }),

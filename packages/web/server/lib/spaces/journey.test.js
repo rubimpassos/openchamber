@@ -42,6 +42,7 @@ const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCata
   const codeInHeld = new Promise((resolve) => { releaseCodeIn = resolve; });
   let releaseCodeOut = () => {};
   const codeOutHeld = new Promise((resolve) => { releaseCodeOut = resolve; });
+  const codeOutStarted = Promise.withResolvers();
   if (dataDir === null) {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-journey-'));
     folders.push(dataDir);
@@ -104,7 +105,7 @@ const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCata
     },
   };
   const codeOut = {
-    bringCodeOut: async (request) => { calls.push(['bringCodeOut', request]); if (holdCodeOut) await codeOutHeld; fail('bringCodeOut'); return { result: 'c'.repeat(40), changedPaths: 3, changedBytes: 10, nestedRepositories: { count: 0, paths: [] }, unmerged: { count: 0, paths: [] } }; },
+    bringCodeOut: async (request) => { calls.push(['bringCodeOut', request]); codeOutStarted.resolve(); if (holdCodeOut) await codeOutHeld; fail('bringCodeOut'); return { result: 'c'.repeat(40), changedPaths: 3, changedBytes: 10, nestedRepositories: { count: 0, paths: [] }, unmerged: { count: 0, paths: [] } }; },
     describeApplyState: async (request) => { calls.push(['describeApplyState', request]); return { closed: false, newPaths: 3 }; },
     applyAsBranch: async (request) => { calls.push(['applyAsBranch', request]); fail('applyAsBranch'); return { branch: request.branch, commit: 'c'.repeat(40) }; },
     applyAsChanges: async (request) => { calls.push(['applyAsChanges', request]); fail('applyAsChanges'); return { status: failAt === 'nothing' ? 'nothing_to_apply' : 'applied', appliedPaths: 3, remembered: true }; },
@@ -137,7 +138,7 @@ const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCata
     logger,
     now: () => new Date(clock.time),
   });
-  return { journey, place, records, calls, events, changes, manager, releaseCodeIn, releaseCodeOut, releaseReady, releaseLoginRow, gatekeeper, dataDir, idle, defaultMode, userTaskTitles, clock };
+  return { journey, place, records, calls, events, changes, manager, releaseCodeIn, releaseCodeOut, codeOutStarted: codeOutStarted.promise, codeOut, releaseReady, releaseLoginRow, gatekeeper, dataDir, idle, defaultMode, userTaskTitles, clock };
 };
 
 const REQUEST = { projectDirectory: PROJECT, name: ' Fix login ', start: 'uncommitted', network: NETWORK };
@@ -1108,15 +1109,112 @@ describe('the journey: grants', () => {
   });
 
   it('says nothing about access while an action holds the space', async () => {
-    const { journey, id, releaseCodeOut } = await ready({ holdCodeOut: true });
+    const { journey, id, releaseCodeOut, codeOutStarted } = await ready({ holdCodeOut: true });
     await journey.grantAccess(id, registry);
     expect((await journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'granted' });
     const applying = journey.applySpace(id, { as: 'changes' });
-    await sleep(20);
+    await codeOutStarted;
     expect((await journey.listSpaces({ access: true }))[0]).toMatchObject({ access: null, needsAccess: [] });
     releaseCodeOut();
     await applying;
     expect((await journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'granted' });
+  });
+
+  it('verifies fresh access during preview while keeping competing actions exclusive', async () => {
+    const f = await ready({ holdCodeOut: true });
+    await f.journey.grantAccess(f.id, registry);
+    const preview = f.journey.previewApply(f.id);
+    await f.codeOutStarted;
+    try {
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'granted' });
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'granted' });
+      await expect(f.journey.previewApply(f.id)).rejects.toMatchObject({ code: 'space_busy' });
+      await expect(f.journey.stopSpace(f.id)).rejects.toMatchObject({ code: 'space_busy' });
+      await expect(f.journey.grantAccess(f.id, registry)).rejects.toMatchObject({ code: 'space_busy' });
+      f.gatekeeper.forget(f.id);
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'needs_access' });
+      f.gatekeeper.readPolicy = async () => { throw new SpaceError('gatekeeper_unreachable', 'Fixture policy unavailable'); };
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({ access: 'unknown' });
+    } finally {
+      f.releaseCodeOut();
+      await preview;
+    }
+  });
+
+  it('keeps an in-flight access read valid when only a preview starts', async () => {
+    const f = await ready({ holdCodeOut: true });
+    await f.journey.grantAccess(f.id, registry);
+    const entered = Promise.withResolvers();
+    const released = Promise.withResolvers();
+    const readPolicy = f.gatekeeper.readPolicy;
+    f.gatekeeper.readPolicy = async (spaceId) => {
+      const policy = await readPolicy(spaceId);
+      entered.resolve();
+      await released.promise;
+      return policy;
+    };
+    const reading = f.journey.listSpaces({ access: true });
+    await entered.promise;
+    const preview = f.journey.previewApply(f.id);
+    await f.codeOutStarted;
+    try {
+      released.resolve();
+      expect((await reading)[0]).toMatchObject({ access: 'granted' });
+    } finally {
+      released.resolve();
+      f.releaseCodeOut();
+      await Promise.all([reading, preview]);
+    }
+  });
+
+  it.each([
+    { operation: 'applySpace', boundary: 'codeOut', method: 'bringCodeOut', input: { as: 'changes' } },
+    { operation: 'stopSpace', boundary: 'place', method: 'stop' },
+    { operation: 'restartSpace', boundary: 'place', method: 'stop' },
+    { operation: 'grantAccess', boundary: 'gatekeeper', method: 'addGrant', input: registry },
+  ].flatMap((operation) => ['resolved', 'rejected'].map((policyOutcome) => ({ ...operation, policyOutcome }))))('withholds access during $operation and discards $policyOutcome policy replies crossing its completed interval', async ({ operation, boundary, method, input, policyOutcome }) => {
+    const f = await ready();
+    await f.journey.grantAccess(f.id, registry);
+    const policyEntered = Promise.withResolvers();
+    const policyReleased = Promise.withResolvers();
+    const operationEntered = Promise.withResolvers();
+    const operationReleased = Promise.withResolvers();
+    const readPolicy = f.gatekeeper.readPolicy;
+    let holdPolicy = true;
+    f.gatekeeper.readPolicy = async (spaceId) => {
+      const policy = await readPolicy(spaceId);
+      if (holdPolicy) {
+        holdPolicy = false;
+        policyEntered.resolve();
+        await policyReleased.promise;
+        if (policyOutcome === 'rejected') throw new SpaceError('gatekeeper_unreachable', 'Fixture policy interrupted');
+      }
+      return policy;
+    };
+    const perform = f[boundary][method];
+    f[boundary][method] = async (...args) => {
+      operationEntered.resolve();
+      await operationReleased.promise;
+      return perform(...args);
+    };
+    const reading = f.journey.listSpaces({ access: true });
+    await policyEntered.promise;
+    const mutation = f.journey[operation](f.id, input);
+    await operationEntered.promise;
+    try {
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({ access: null });
+      operationReleased.resolve();
+      await mutation;
+      policyReleased.resolve();
+      expect((await reading)[0]).toMatchObject({ access: null, needsAccess: [] });
+      expect((await f.journey.listSpaces({ access: true }))[0]).toMatchObject({
+        access: operation === 'stopSpace' ? null : 'granted',
+      });
+    } finally {
+      operationReleased.resolve();
+      policyReleased.resolve();
+      await Promise.all([reading, mutation]);
+    }
   });
 
   it('does not remember a grant the gatekeeper refused', async () => {

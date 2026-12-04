@@ -38,6 +38,7 @@ function agentTransfer(options: AgentBundleOptions) {
   let migrationPaths: ReturnType<typeof readTrustedBotMigrationPaths> | undefined;
   const sourceOf = (input: TransferSourceRequest) => {
     const record = input.spaceId ? createSpaceRecords({ dataDir: transferValue(dataDir) }).read(input.spaceId).record : null;
+    if (record?.source?.kind === 'native-bot-checkout' && record.repository !== input.repository) throw bundleFailure('agent_source_mismatch');
     const saved = record?.repository === input.repository ? record.source : undefined;
     const source = transferSourceSchema.parse(input.source ?? saved ?? { kind: 'project', directory: input.repository });
     if (saved && !sameTransferSource(saved, source)) throw bundleFailure('agent_source_mismatch');
@@ -45,6 +46,7 @@ function agentTransfer(options: AgentBundleOptions) {
   };
   const migrationPathOf = async (input: TransferSourceRequest) => {
     const source = sourceOf(input);
+    if (source.kind === 'native-bot-checkout' && input.trustedMigrationPath !== undefined) throw bundleFailure('agent_source_mismatch');
     if (source.kind !== 'bot-checkout') return undefined;
     migrationPaths ??= readTrustedBotMigrationPaths({ dataDir: transferValue(dataDir) });
     const captured = (await migrationPaths).find((entry) => entry.projectId === source.projectId && entry.itemId === source.itemId);
@@ -94,8 +96,9 @@ function agentTransfer(options: AgentBundleOptions) {
       const metadata = parseSnapshotMetadata(await responseJson(response), input.spaceId);
       const source = sourceOf(input);
       const actual = metadata.source ?? { kind: 'project', directory: metadata.directory } as const;
-      if (source.kind === 'bot-checkout' ? !sameTransferSource(actual, source)
+      if (source.kind !== 'project' ? !sameTransferSource(actual, source)
         : actual.kind !== 'project' || actual.directory !== metadata.directory) throw bundleFailure('agent_source_mismatch');
+      if (source.kind === 'native-bot-checkout' && metadata.directory !== input.repository) throw bundleFailure('agent_source_mismatch');
       const trustedMigrationPath = await migrationPathOf(input);
       if (Boolean(metadata.trustedMigrationPath) !== Boolean(trustedMigrationPath)
         || trustedMigrationPath && !sameBotMigrationPath(metadata.trustedMigrationPath, trustedMigrationPath)) throw bundleFailure('agent_source_mismatch');
@@ -111,7 +114,7 @@ function agentTransfer(options: AgentBundleOptions) {
   };
   const withMirror = <Result>(input: TransferRequest, metadata: SnapshotMetadata, work: (context: TransferMirror) => Promise<Result>): Promise<Result> => withBundleDirectory({ ...options, caps,
     temporaryDirectory: options.temporaryDirectory ?? path.join(transferValue(dataDir), 'spaces', 'transfers') }, async ({ directory, git }) => {
-    const name = path.basename(sourceOf(input).kind === 'bot-checkout' ? input.repository : metadata.repository);
+    const name = path.basename(sourceOf(input).kind !== 'project' ? input.repository : metadata.repository);
     if (name === '' || name === '.' || name === '..') throw bundleFailure('agent_metadata_invalid');
     await fs.mkdir(path.join(directory, 'mirror'), { mode: 0o700 });
     const repository = path.join(directory, 'mirror', name);
@@ -187,8 +190,8 @@ export function createAgentCodeOut(options: AgentCodeOutOptions) {
         timeoutMs: remote.caps.timeoutMs });
       const parsed = summarySchema.safeParse(await remote.responseJson(response));
       if (!parsed.success || parsed.data.result !== summary.result) throw bundleFailure('agent_metadata_invalid');
-      const result: CodeOutSummary & { association?: { spaceId: string; source: Extract<z.infer<typeof transferSourceSchema>, { kind: 'bot-checkout' }> } } = { ...summary };
-      if (metadata.source?.kind === 'bot-checkout') result.association = { spaceId: input.spaceId, source: metadata.source };
+      const result: CodeOutSummary & { association?: { spaceId: string; source: Exclude<z.infer<typeof transferSourceSchema>, { kind: 'project' }> } } = { ...summary };
+      if (metadata.source && metadata.source.kind !== 'project') result.association = { spaceId: input.spaceId, source: metadata.source };
       return result;
     });
   };

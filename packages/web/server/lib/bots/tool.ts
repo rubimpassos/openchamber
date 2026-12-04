@@ -1,4 +1,5 @@
 export const BOT_TOOL_ACTIONS = [
+  { action: 'work.checkpoint', title: 'Seal a correction checkpoint', description: 'Local correction work root in its recorded Space only. Input is {phase:"regression"|"fix"} with no other parameters. Seal regression after adding only the regression tests, before changing the implementation. Keep those tests unchanged, implement the fix, then seal fix. Each phase is immutable; retry returns its retained checkpoint. This records private Git snapshots for later proof. It runs no shell or tests and does not publish, open a PR or merge.' },
   { action: 'item.report', title: 'Report bot evidence', description: 'Attach evidence to this item. Input is {evidence:[{source,summary,url?}],critical?:boolean}. This action accepts no operationId. Mark critical only for an incident or security issue that needs immediate attention.' },
   { action: 'item.ask', title: 'Ask about the bot item', description: 'Ask a person a question and wait. Supply a stable operationId and reuse it for retries. People are IDs from the approved project directory; requestedRole is an optional role from that directory.' },
   { action: 'git.push', title: 'Publish bot commits', description: 'Publish the owned item branch using the bot identity. The server chooses the repository, branch and commits.' },
@@ -13,6 +14,7 @@ export const BOT_TOOL_ACTIONS = [
 ];
 
 export const BOT_TOOL_PARAMETERS = {
+  phase: { type: 'string', enum: ['regression', 'fix'], description: 'For work.checkpoint only: seal the tests-only regression before implementation, then seal the fix with those tests unchanged. Checkpointing is not publication.' },
   operationId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$', description: 'Stable ID for this logical write. Keep the same ID after an uncertain result; never invent another ID to retry it.' },
   body: { type: 'string', description: 'Message text for a comment or Discord send.' },
   question: { type: 'string', description: 'The question for item.ask.' },
@@ -29,6 +31,7 @@ export const BOT_TOOL_PARAMETERS = {
 };
 
 export const BOT_RENDER_PARAMETERS = {
+  file: { type: 'string', minLength: 1, maxLength: 4096, description: 'Publish one file from this recorded Bot item session as a durable artifact. Give its path relative to the item work directory, using /. At most 10 MiB; regular files only, with no symlinks. Send file with optional title, artifactKind and artifactFor. It is saved as downloadable bytes. Do not combine with html, ui or page interaction fields.' },
   artifactKind: { type: 'string', enum: ['evidence', 'decision'], description: "For a recorded bot session, categorize this durable page as evidence or decision. Defaults to evidence. Choose any HTML or OpenUI representation; this category does not prescribe its content. Worker sessions can only show read-only pages; the item's conversation can ask through the normal page controls." },
-  artifactFor: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,64}$', description: "For a recorded bot session: the ID of the required artifact this page presents, from the bot's artifact list. The work counts as done only when every required artifact has a page." },
+  artifactFor: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,64}$', description: "For a recorded bot session: the ID of the required artifact this page or file presents, from the bot's artifact list." },
 };
