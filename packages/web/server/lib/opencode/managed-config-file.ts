@@ -2,6 +2,7 @@ import { appendManagedCommand, appendManagedPermissions, appendManagedPolicies, 
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
+import { materializeMcpPromptCachePlugin } from './mcp-prompt-cache-plugin.js';
 import { materializeLocalMcpPlugin } from './mcp-local-plugin.js';
 export { retireClaudePlugin } from './retired-plugins.js';
 import { collectSkillEntriesFromRoots, createExternalPluginBridgeRuntime, registerExternalPluginBridgeRoutes } from './external-plugin-bridge.js';
@@ -191,6 +192,7 @@ export const createManagedConfigRuntime = ({
       directories.push(await limitFailoverRuntime.materializePlugin());
     }
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir }));
+    directories.push(await materializeMcpPromptCachePlugin({ fsPromises, path, instanceDir }));
     const disabled = [
       ...DISABLED_BUILTIN_PLUGINS,
       ...(includeImage ? [BUILTIN_IMAGE_PLUGIN] : []),

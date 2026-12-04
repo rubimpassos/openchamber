@@ -246,6 +246,39 @@ message. A plugin's relative path is resolved against the config that declares
 it; the last matching statement in the earliest matching config decides whether
 the denial can take effect.
 
+### Why MCP availability notices keep their position in the model transcript
+
+OpenCode records Code Mode and MCP instruction changes at the end of the
+conversation. The [Anthropic Messages adapter in OpenCode 2.4.0](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/ai/src/protocols/anthropic-messages.ts#L834-L874)
+holds native system updates until the next assistant message or the end of
+the request. If a step produces no replayable assistant message, the next
+request can put the new user prompt where the previous one cached the notice.
+
+`mcp-prompt-cache-plugin.ts` projects these notices in place as
+`<system-update>` text in the `anthropic` provider's `context`, `generate`,
+and `compaction` hooks. This is OpenCode's own fallback for providers without
+native system updates. The hook checks the effective model and adapter when
+it finds an eligible notice. The OpenCode 2.4.0 transcript builder drops
+system message IDs. Without source metadata, the hook checks the rendered
+sections against the core catalog and MCP instruction format; free text in
+plugin-defined namespace descriptions can make an update ambiguous.
+Ambiguous or mixed updates keep their native role, as do notices behind
+an earlier native update still held by the adapter. Stored messages, tool
+definitions, permissions and the top-level system stay unchanged.
+Existing sessions may write the cache once when previously sent notices
+first use this representation.
+
+The web and Electron servers load the plugin in their managed OpenCode,
+including for mobile clients and when all optional tools are off. External
+OpenCode and the VS Code extension's separate runtime do not load it.
+
+Keep remote MCPs behind Code Mode for a stable tool list. A server configured
+with `codemode: false`, or an agent denied `execute`, can use direct MCP
+tools. OpenCode adds and removes those in the provider's `tools` array and
+[discards hook additions absent from its live snapshot](https://github.com/anomalyco/opencode/blob/v2.4.0/packages/core/src/session/model-request.ts#L281-L314).
+Preserving the prefix in direct mode requires OpenCode to send tool changes
+in the transcript on routes that support it.
+
 ## Entrypoints and structure
 - `packages/web/server/lib/opencode/index.js`: public entrypoint (currently baseline placeholder).
 - `packages/web/server/lib/opencode/auth.js`: provider authentication file operations.
