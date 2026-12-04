@@ -59,7 +59,9 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - A subsession in a folder outside every project (a removed worktree, a folder outside the projects) shows under its parent and opens through the parent's folder; its own folder is never registered. A root session there stays hidden.
 - The agent's sidebar row shows no running/finished count of its `ownWork` sessions: they keep the row working and sit in its subtree.
 - A lead decides what its `ownWork` sessions ask; it is never a proxy for their questions. Its digest's Needs you holds only the lead's own questions, never a count of its children's pending permissions or questions. A lead stays one session with a brief and a digest: no per-lead task tracker, groups of leads or lead workspaces.
-- Bots have an editable photo, name and purpose, and their work opens in ordinary session conversations with lead supervision and a work context panel. Evidence and decisions reuse the agent's render artifacts, with flexible content rather than prescribed chart, diagram or decision-tree formats, so the conversation and work record show the same proof. Approved with the bot UX prototype in the maintainer session.
+- Bots put an editable identity, purpose and project grants over ordinary sessions. Talk freely in the main chat, open independent work chats in parallel, and reach them through the Bot's session tree. The Bots page is for configuration; work has no separate Items tab. A work chat can delegate auxiliary sessions when needed through the existing Session Lead mechanisms. Opening an auxiliary session changes no ownership.
+- A Bot asks the person through an existing interactive OpenChamber page in the work chat that needs the decision. The result returns to that chat and leaves other work running. The main chat can point at the waiting work. Use the session's ordinary attention and answer lifecycle, not a second form or stage coordinator for this flow.
+- A Bot with correction access can ask the server to record a failing regression test and then its fix as private commits for proof in the work's Space. The server checks access and commit order. The operation leaves the primary checkout untouched and grants no shell or publication authority. Approved in the session-first Bots checkpoint decision.
 - Between sessions, an idle session has answered: nothing an agent asked another session for waits on that session's subagents, workflow agents or `ownWork` sessions. Signals for the user and for review keep waiting on them, because the parent wakes again on each result: the "ready" notification, the extensions' `turn-finished` event and automatic review.
 
 ## Agent tools
@@ -69,6 +71,7 @@ Sections: Runtimes and backends, Platform scope, Localization, Composer, Session
 - OpenChamber never reads, detects or writes another plugin's private state files, such as oh-my-openagent's. An extension can.
 - No inference debug dump.
 - One tool per job: while an OpenChamber tool is on, the OpenCode built-in that does the same job is disabled in the managed config (`opencode.tool.image-generate` for `openchamber_image`, `opencode.tool.automation` for `openchamber_schedule`).
+- A regular session can propose a new bot with project access and existing identities. The person reviews the proposal before creation; drafting grants no access and starts no work. Approved with the Orca-inspired Bots mockup.
 
 ## Extensions
 
