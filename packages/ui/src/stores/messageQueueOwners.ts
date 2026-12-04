@@ -2,13 +2,22 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 
 export const CONVERSATION_QUEUE_OWNER = 'bot-conversation';
+export const WORK_QUEUE_OWNER = 'bot-work';
+export const workQueueOwner = (spaceId: string): string => `${WORK_QUEUE_OWNER}:${spaceId}`;
 
 type QueueIdentity = { readonly runtimeKey: string; readonly directory: string; readonly sessionId: string };
 type QueueSessions = { readonly sessions: readonly { readonly sessionId: string }[] };
+type WorkSnapshot = { readonly sessions: readonly { readonly queueOwner?: string; readonly directory: string }[] };
 
 export const ownerSnapshotDirectory = (owner: string): string | null => (
-    owner && owner !== CONVERSATION_QUEUE_OWNER ? `/spaces/${owner}` : null
+    owner && owner !== CONVERSATION_QUEUE_OWNER ? `/spaces/${owner.replace(/^bot-work:/, '')}` : null
 );
+
+export const isWorkSnapshotForSpace = (snapshot: WorkSnapshot, owner: string): boolean => {
+    const spaceId = spaceIdOfDirectory(ownerSnapshotDirectory(owner));
+    return spaceId !== null && snapshot.sessions.every((session) => session.queueOwner === WORK_QUEUE_OWNER
+        && spaceIdOfDirectory(session.directory) === spaceId);
+};
 
 export const snapshotOwning = <Snapshot extends QueueSessions>(
     snapshot: Snapshot & { readonly conversation?: Snapshot },
@@ -26,13 +35,28 @@ export function createMessageQueueOwners(identityOfKey: (key: string) => QueueId
     const appliedRevisions = new Map<string, number>();
     const snapshotRevisions = new Map<string, number>();
     const conversationSessions = new Set<string>();
+    const workSessions = new Set<string>();
     const scoped = (runtimeKey: string, name: string): string => `${runtimeKey}\n${name}`;
 
     const ownerOf = (directory: string, sessionId?: string, runtimeKey = getRuntimeKey()): string => (
-        sessionId && conversationSessions.has(scoped(runtimeKey, sessionId))
+        sessionId && workSessions.has(scoped(runtimeKey, `${spaceIdOfDirectory(directory)}\n${sessionId}`))
+            ? workQueueOwner(spaceIdOfDirectory(directory) ?? '')
+            : sessionId && conversationSessions.has(scoped(runtimeKey, sessionId))
             ? CONVERSATION_QUEUE_OWNER
             : spaceIdOfDirectory(directory) ?? ''
     );
+
+    const adoptWorkSession = (identity: QueueIdentity): void => {
+        const spaceId = spaceIdOfDirectory(identity.directory);
+        const session = scoped(identity.runtimeKey, `${spaceId}\n${identity.sessionId}`);
+        if (workSessions.has(session)) return;
+        workSessions.add(session);
+        for (const key of appliedRevisions.keys()) {
+            const current = identityOfKey(key);
+            if (current?.runtimeKey === identity.runtimeKey && spaceIdOfDirectory(current.directory) === spaceId
+                && current.sessionId === identity.sessionId) appliedRevisions.delete(key);
+        }
+    };
 
     const adoptConversationSession = (runtimeKey: string, sessionId: string): void => {
         const session = scoped(runtimeKey, sessionId);
@@ -76,10 +100,13 @@ export function createMessageQueueOwners(identityOfKey: (key: string) => QueueId
         for (const session of conversationSessions) {
             if (session.startsWith(prefix)) conversationSessions.delete(session);
         }
+        for (const session of workSessions) {
+            if (session.startsWith(prefix)) workSessions.delete(session);
+        }
     };
 
     return {
-        appliedRevisions, ownerOf, adoptConversationSession, newestSessionRevision,
+        appliedRevisions, ownerOf, adoptConversationSession, adoptWorkSession, newestSessionRevision,
         snapshotRevision, recordSnapshotRevision, forgetRuntime,
     };
 }

@@ -44,6 +44,7 @@ type ServerSession = MessageQueueUpdatedEvent["properties"]["session"]
 type ServerReply = {
   revision: number
   conversation?: { revision: number; sessions: ServerSession[] }
+  work?: { revision: number; sessions: ServerSession[] }
   session?: ServerSession
   sessions?: ServerSession[]
   item?: ServerItem
@@ -723,6 +724,131 @@ describe("a session in an isolated space", () => {
 
   beforeEach(() => {
     useMessageQueueStore.getState().forgetQueue(spaceTarget)
+  })
+
+  test("work snapshots and empty events isolate native, host and two Space revision namespaces", async () => {
+    const otherSpace = '0f0f0f0f0f0f'
+    const work = { ...spaceSession([serverItem('work', 'Work')]), queueOwner: 'bot-work' }
+    const other = { ...work, directory: `/spaces/${otherSpace}/repo` }
+    const otherKey = getMessageQueueKey({ ...spaceTarget, directory: other.directory })
+    const native = { ...spaceSession([serverItem('native', 'Native')]), sessionId: 'native' }
+    const nativeKey = getMessageQueueKey({ ...spaceTarget, sessionId: 'native' })
+    respond = () => json({ revision: 1000, sessions: [native], work: { revision: 4, sessions: [work] } })
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    respond = () => json({ revision: 1, sessions: [], work: { revision: 400, sessions: [other] } })
+    await useMessageQueueStore.getState().refreshSpaceQueue(otherSpace)
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((item) => item.id)).toEqual(['work'])
+    expect(useMessageQueueStore.getState().queuedMessages[nativeKey]?.map((item) => item.id)).toEqual(['native'])
+    const pending = deferredResponse()
+    respond = () => pending.promise
+    const refresh = useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    applyMessageQueueUpdatedEvent({ ...updated(5, { ...work, items: [] }), properties: {
+      revision: 5, session: { ...work, items: [] }, spaceId: SPACE,
+    } }, activeRuntimeKey)
+    pending.resolve(json({ revision: 1001, sessions: [spaceSession([serverItem('resurrected', 'Stale child')])],
+      work: { revision: 4, sessions: [work] } }))
+    await refresh
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+    expect(useMessageQueueStore.getState().queuedMessages[otherKey]?.map((item) => item.id)).toEqual(['work'])
+    respond = () => json({ revision: 9000, sessions: [] })
+    await useMessageQueueStore.getState().hydrate()
+    expect(useMessageQueueStore.getState().queuedMessages[otherKey]?.map((item) => item.id)).toEqual(['work'])
+  })
+
+  test("an empty work snapshot blocks unmarked child resurrection and older marked replies", async () => {
+    const work = { ...spaceSession([serverItem('work', 'Work')]), queueOwner: 'bot-work' }
+    respond = () => json({ revision: 90, sessions: [], work: { revision: 1, sessions: [work] } })
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    respond = () => json({ revision: 91, sessions: [], work: { revision: 3, sessions: [] } })
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    for (const changed of [spaceSession([serverItem('native-stale', 'Child')]), work]) {
+      applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated',
+        properties: { revision: changed.queueOwner ? 2 : 10000, session: changed, spaceId: SPACE } }, activeRuntimeKey)
+    }
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+  })
+
+  test("a partial Space response updates work while preserving the unreadable child queue", async () => {
+    const native = { ...spaceSession([serverItem('native', 'Native')]), sessionId: 'native' }
+    const nativeKey = getMessageQueueKey({ ...spaceTarget, sessionId: 'native' })
+    respond = () => json({ revision: 90, sessions: [native] })
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    respond = () => new Response(JSON.stringify({ work: { revision: 1, sessions: [
+      { ...spaceSession([serverItem('work', 'Work')]), queueOwner: 'bot-work' },
+    ] } }))
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    expect(useMessageQueueStore.getState().queuedMessages[nativeKey]?.map((item) => item.id)).toEqual(['native'])
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((item) => item.id)).toEqual(['work'])
+  })
+
+  test("marked mutation replies adopt work and failed recovery with missing work preserves it", async () => {
+    respond = () => json({ revision: 1000, sessions: [] })
+    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    respond = () => json({ revision: 1, session: { ...spaceSession([serverItem('work', 'Work')]), queueOwner: 'bot-work' } })
+    await useMessageQueueStore.getState().addToQueue(spaceTarget, { content: 'Work', sendConfig: { providerID: 'p', modelID: 'm' } })
+    respond = (call) => call.method === 'POST' ? new Response(null, { status: 503 }) : json({ revision: 2000, sessions: [] })
+    await expect(useMessageQueueStore.getState().takeForSend(spaceTarget, 'work')).rejects.toThrow()
+    expect(calls.at(-1)?.directory).toBe(`/spaces/${SPACE}`)
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((item) => item.id)).toEqual(['work'])
+    for (const foreign of [
+      { ...spaceSession([]), sessionId: 'foreign', queueOwner: 'bot-work', directory: '/spaces/0f0f0f0f0f0f/repo' },
+      { ...spaceSession([]), sessionId: 'foreign', queueOwner: 'unknown' },
+    ]) {
+      respond = (call) => call.method === 'POST' ? new Response(null, { status: 503 })
+        : json({ revision: 2000, sessions: [], work: { revision: 100, sessions: [foreign] } })
+      await expect(useMessageQueueStore.getState().takeForSend(spaceTarget, 'work')).rejects.toThrow()
+      expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((item) => item.id)).toEqual(['work'])
+    }
+    respond = () => json({ revision: 2001, sessions: [], work: { revision: 2, sessions: [] } })
+    await expect(useMessageQueueStore.getState().takeForSend(spaceTarget, 'work')).rejects.toThrow()
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+  })
+
+  test("work markers require matching Space provenance and runtime while unknown markers keep native ownership", () => {
+    const work = { ...spaceSession([serverItem('wrong', 'Wrong owner')]), queueOwner: 'bot-work' }
+    for (const spaceId of [undefined, '0f0f0f0f0f0f']) {
+      applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated',
+        properties: { revision: 1000, session: work, spaceId } }, activeRuntimeKey)
+    }
+    applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated',
+      properties: { revision: 1000, session: work, spaceId: SPACE } }, 'runtime-other')
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+    applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated',
+      properties: { revision: 1, session: { ...work, queueOwner: 'future-owner' }, spaceId: SPACE } }, activeRuntimeKey)
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((item) => item.id)).toEqual(['wrong'])
+  })
+
+  test("runtime cleanup forgets work adoption and revisions for two Spaces even before hydration", () => {
+    const spaces = [SPACE, '0f0f0f0f0f0f']
+    for (const spaceId of spaces) {
+      applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated', properties: {
+        revision: 100, spaceId, session: { ...spaceSession([serverItem('work', 'Work')]),
+          directory: `/spaces/${spaceId}/repo`, queueOwner: 'bot-work' },
+      } }, activeRuntimeKey)
+    }
+    useMessageQueueStore.getState().resetForRuntimeSwitch(activeRuntimeKey)
+    expect(useMessageQueueStore.getState().queuedMessages).toEqual({})
+    for (const spaceId of spaces) {
+      const directory = `/spaces/${spaceId}/repo`
+      applyMessageQueueUpdatedEvent({ type: 'openchamber:message-queue.updated', properties: {
+        revision: 1, spaceId, session: { ...spaceSession([serverItem('native', 'Native')]), directory },
+      } }, activeRuntimeKey)
+      expect(useMessageQueueStore.getState().queuedMessages[getMessageQueueKey({ ...spaceTarget, directory })]?.map((item) => item.id)).toEqual(['native'])
+    }
+  })
+
+  test("a Space work read started before a runtime round trip cannot restore its old projection", async () => {
+    const pending = deferredResponse()
+    respond = () => pending.promise
+    const refresh = useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    useMessageQueueStore.getState().resetForRuntimeSwitch(activeRuntimeKey)
+    activateRuntime('runtime-other')
+    activateRuntime('runtime-a')
+    pending.resolve(json({ revision: 1000, sessions: [], work: { revision: 1000, sessions: [
+      { ...spaceSession([serverItem('old', 'Old runtime')]), queueOwner: 'bot-work' },
+    ] } }))
+    await refresh
+    expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
   })
 
   test("its queue requests go to the space, and the space's answer settles the projection", async () => {

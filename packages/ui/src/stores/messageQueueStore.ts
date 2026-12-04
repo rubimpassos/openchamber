@@ -5,9 +5,13 @@ import type { SyncEvent } from '@/lib/opencode/events';
 import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
 import type { AttachedFile } from './types/sessionTypes';
-import { serverAttachmentSchema, toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
-import { CONVERSATION_QUEUE_OWNER, createMessageQueueOwners, ownerSnapshotDirectory, snapshotOwning } from './messageQueueOwners';
-import { contextPartMetadataSchema, type ContextPartMetadata } from '@/lib/messages/contextParts';
+import { toAttachedFile, toServerAttachment, type ServerQueueAttachmentInput } from './messageQueueAttachments';
+import { serverSendConfigSchema, serverSessionSchema, serverSnapshotSchema, serverSessionResponseSchema,
+    serverTakeResponseSchema, serverTakeAllResponseSchema, type QueueScheduledTask, type ServerQueueOrigin,
+    type OwnerSnapshot, type ServerQueueSnapshot, type ServerQueueSession, type ServerQueueItem } from './messageQueueWire';
+import { CONVERSATION_QUEUE_OWNER, WORK_QUEUE_OWNER, workQueueOwner, createMessageQueueOwners, isWorkSnapshotForSpace, ownerSnapshotDirectory, snapshotOwning } from './messageQueueOwners';
+import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import type { ContextPartMetadata } from '@/lib/messages/contextParts';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -88,9 +92,9 @@ export interface QueuedMessage {
     createdAt: number;
     sendConfig?: QueuedMessageSendConfig;
     goal?: QueuedMessageGoal;
-    scheduledTask?: z.infer<typeof scheduledTaskSchema>;
+    scheduledTask?: QueueScheduledTask;
     /** A server feature queued it (a bot, the PR fix loop, a restack). */
-    origin?: z.infer<typeof serverOriginSchema>;
+    origin?: ServerQueueOrigin;
 }
 
 interface QueuedMessageInput {
@@ -129,77 +133,6 @@ export const parseMessageQueueKey = (key: string): MessageQueueTarget | null => 
     const [runtimeKey, directory, ...sessionParts] = key.split('\n');
     return createMessageQueueTarget(sessionParts.join('\n'), directory, runtimeKey);
 };
-
-const serverSendConfigSchema = z.object({
-    providerID: z.string().min(1),
-    modelID: z.string().min(1),
-    agent: z.string().optional(),
-    variant: z.string().optional(),
-});
-
-const serverGoalSchema = z.object({
-    objective: z.string().min(1).optional(),
-    tokenBudget: z.number().int().positive().nullable(),
-});
-
-const serverContextPartSchema = z.discriminatedUnion('kind', [
-    z.object({
-        kind: z.literal('context'),
-        text: z.string(),
-        metadata: contextPartMetadataSchema,
-        instructions: z.string().optional(),
-    }),
-    z.object({ kind: z.literal('instruction'), text: z.string() }),
-    z.object({ kind: z.literal('synthetic'), text: z.string() }),
-]);
-
-const serverItemBaseSchema = z.object({
-    id: z.string().min(1),
-    createdAt: z.number(),
-    content: z.string(),
-    text: z.string(),
-    agentMention: z.string().optional(),
-    attachments: z.array(serverAttachmentSchema),
-    context: z.array(serverContextPartSchema).optional(),
-    contextPreview: z.string().optional(),
-    sendConfig: serverSendConfigSchema,
-    goal: serverGoalSchema.optional(),
-});
-
-const scheduledTaskSchema = z.object({
-    projectId: z.string().min(1), taskId: z.string().min(1),
-});
-const serverOriginSchema = z.object({ kind: z.enum(['pr-fix-loop', 'pr-stack', 'bot']), id: z.string().min(1) });
-const serverItemSchema = z.union([
-    serverItemBaseSchema.extend({ scheduledTask: scheduledTaskSchema, sendConfig: serverSendConfigSchema.partial() }),
-    serverItemBaseSchema.extend({ origin: serverOriginSchema, sendConfig: serverSendConfigSchema.partial() }),
-    serverItemBaseSchema,
-]);
-
-const serverSessionSchema = z.object({
-    queueOwner: z.literal(CONVERSATION_QUEUE_OWNER).optional(),
-    sessionId: z.string().min(1),
-    directory: z.string(),
-    items: z.array(serverItemSchema),
-    sendingId: z.string().nullable(),
-});
-
-const ownerSnapshotSchema = z.object({
-    revision: z.number(),
-    sessions: z.array(serverSessionSchema),
-});
-const serverSnapshotSchema = ownerSnapshotSchema.extend({ conversation: ownerSnapshotSchema.optional() });
-
-const serverSessionResponseSchema = z.object({
-    revision: z.number(),
-    session: serverSessionSchema,
-});
-
-const serverTakeResponseSchema = serverSessionResponseSchema.extend({ item: serverItemSchema });
-const serverTakeAllResponseSchema = serverSessionResponseSchema.extend({ items: z.array(serverItemSchema) });
-
-type ServerQueueSession = z.infer<typeof serverSessionSchema>;
-type ServerQueueItem = z.infer<typeof serverItemSchema>;
 
 const toQueuedMessage = (item: ServerQueueItem): QueuedMessage => {
     const message: QueuedMessage = {
@@ -416,8 +349,18 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                 let resyncRequested = false;
                 const applyServerSession = (session: ServerQueueSession, revision: number, expectedRuntimeKey: string, owner = '') => {
                     if (expectedRuntimeKey !== getRuntimeKey()) return;
-                    if (session.queueOwner) queueOwners.adoptConversationSession(expectedRuntimeKey, session.sessionId);
-                    const revisionOwner = session.queueOwner ?? owner;
+                    let revisionOwner = owner;
+                    if (session.queueOwner === WORK_QUEUE_OWNER) {
+                        const spaceId = spaceIdOfDirectory(session.directory);
+                        if (!spaceId || ownerSnapshotDirectory(owner) !== `/spaces/${spaceId}`) return;
+                        revisionOwner = workQueueOwner(spaceId);
+                        queueOwners.adoptWorkSession({ runtimeKey: expectedRuntimeKey, directory: session.directory, sessionId: session.sessionId });
+                    } else if (session.queueOwner === CONVERSATION_QUEUE_OWNER) {
+                        queueOwners.adoptConversationSession(expectedRuntimeKey, session.sessionId);
+                        revisionOwner = CONVERSATION_QUEUE_OWNER;
+                    } else if (owner.startsWith(`${WORK_QUEUE_OWNER}:`)) {
+                        return;
+                    }
                     if (queueOwnerOf(session.directory, session.sessionId, expectedRuntimeKey) !== revisionOwner) return;
                     if (queueOwners.snapshotRevision(expectedRuntimeKey, revisionOwner) > revision) return;
                     const target = createMessageQueueTarget(session.sessionId, session.directory, expectedRuntimeKey);
@@ -428,6 +371,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     }
                     const key = getMessageQueueKey(target);
                     if (newestSessionRevision(expectedRuntimeKey, revisionOwner, session.sessionId) > revision) return;
+                    serverOwnedRuntimeKeys.add(expectedRuntimeKey);
                     set((state) => {
                         const cleared = clearSessionProjection(state, expectedRuntimeKey, session.sessionId, revision, revisionOwner);
                         appliedRevisions.set(key, revision);
@@ -446,9 +390,16 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     const owner = queueOwnerOf(target.directory, target.sessionId, target.runtimeKey);
                     try {
                         const snapshot = await readOwnerSnapshot(owner);
-                        const ownedSnapshot = snapshotOwning(snapshot, owner, target.sessionId);
+                        if (owner.startsWith(`${WORK_QUEUE_OWNER}:`)
+                            && (!snapshot.work || !isWorkSnapshotForSpace(snapshot.work, owner))) return;
+                        const nativeSnapshot = 'sessions' in snapshot ? snapshot : null;
+                        const ownedSnapshot = owner.startsWith(`${WORK_QUEUE_OWNER}:`)
+                            ? snapshot.work
+                            : nativeSnapshot && snapshotOwning(nativeSnapshot, owner, target.sessionId);
+                        if (!ownedSnapshot) return;
                         const session = ownedSnapshot.sessions.find((entry) => entry.sessionId === target.sessionId)
-                            ?? { sessionId: target.sessionId, directory: target.directory, items: [], sendingId: null };
+                            ?? { sessionId: target.sessionId, directory: target.directory, items: [], sendingId: null,
+                                queueOwner: owner.startsWith(`${WORK_QUEUE_OWNER}:`) ? WORK_QUEUE_OWNER : undefined };
                         applyServerSession(session, ownedSnapshot.revision, target.runtimeKey, owner);
                     } catch {
                         // Offline: keep the optimistic projection; the next broadcast or hydration corrects it.
@@ -470,11 +421,21 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     }
                 };
 
-                const applyOwnerSnapshot = (snapshot: z.infer<typeof serverSnapshotSchema>, runtimeKey: string, owner: string): boolean => {
-                    if (snapshot.conversation) {
+                const applyOwnerSnapshot = (snapshot: ServerQueueSnapshot | OwnerSnapshot, runtimeKey: string, owner: string): boolean => {
+                    if ('work' in snapshot && snapshot.work) {
+                        const spaceId = spaceIdOfDirectory(ownerSnapshotDirectory(owner));
+                        if (spaceId && isWorkSnapshotForSpace(snapshot.work, owner)) {
+                            for (const session of snapshot.work.sessions) {
+                                queueOwners.adoptWorkSession({ runtimeKey, directory: session.directory, sessionId: session.sessionId });
+                            }
+                            applyOwnerSnapshot(snapshot.work, runtimeKey, workQueueOwner(spaceId));
+                        }
+                    }
+                    if ('conversation' in snapshot && snapshot.conversation) {
                         for (const session of snapshot.conversation.sessions) queueOwners.adoptConversationSession(runtimeKey, session.sessionId);
                         applyOwnerSnapshot(snapshot.conversation, runtimeKey, CONVERSATION_QUEUE_OWNER);
                     }
+                    if (!('sessions' in snapshot)) return false;
                     if (queueOwners.snapshotRevision(runtimeKey, owner) > snapshot.revision) return false;
                     queueOwners.recordSnapshotRevision(runtimeKey, owner, snapshot.revision);
                     set((state) => {
@@ -794,7 +755,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
 
                             do {
                                 resyncRequested = false;
-                                let snapshot: z.infer<typeof serverSnapshotSchema>;
+                                let snapshot: ServerQueueSnapshot;
                                 try {
                                     snapshot = await readOwnerSnapshot('', AbortSignal.timeout(15_000));
                                 } catch (error) {
@@ -822,13 +783,14 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     refreshSpaceQueue: async (spaceId) => {
                         if (!isServerOwnedMessageQueue()) return;
                         const runtimeKey = getRuntimeKey();
-                        let snapshot: z.infer<typeof serverSnapshotSchema>;
+                        const generation = hydrationGeneration;
+                        let snapshot: ServerQueueSnapshot;
                         try {
                             snapshot = await readOwnerSnapshot(spaceId, AbortSignal.timeout(15_000));
                         } catch {
                             return;
                         }
-                        if (runtimeKey !== getRuntimeKey()) return;
+                        if (runtimeKey !== getRuntimeKey() || generation !== hydrationGeneration) return;
                         serverOwnedRuntimeKeys.add(runtimeKey);
                         applyOwnerSnapshot(snapshot, runtimeKey, spaceId);
                     },

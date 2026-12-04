@@ -627,7 +627,8 @@ queue directory's live status map, like a direct send: a parent idle while its
 background subagents or commands run gets the next queued message, as on the
 server (`packages/web/server/lib/message-queue/DOCUMENTATION.md`).
 On web, desktop, and mobile the server delivers the queue independently of the
-UI. The store projects authoritative snapshots and revisioned session updates.
+UI. `messageQueueWire.ts` parses server snapshots and mutation replies; the
+store applies their revisions to the current runtime.
 Scheduled queue items also retain their `scheduledTask` provenance. An inherited
 scheduled item has no pinned send config; ordinary items keep their captured
 provider and model. Both appear in the same queue. Scheduled items allow reorder
@@ -674,6 +675,46 @@ drops the revisions recorded for it under the native numbering, a re-read after
 a failed round-trip takes the conversation's snapshot for such a session, and a
 runtime switch forgets that runtime's owners and revisions. A native snapshot
 therefore never clears or overwrites a conversation queue, and the reverse.
+
+Placed Bot work adds a host-owned queue per Space. A Space-addressed
+`GET /api/message-queue` can return this additive shape:
+
+```ts
+type SpaceQueueSnapshot = {
+  revision?: number;
+  sessions?: QueueSession[];
+  work?: { revision: number; sessions: WorkQueueSession[] };
+};
+type WorkQueueSession = QueueSession & { queueOwner: 'bot-work' };
+```
+
+`QueueSession` retains `sessionId`, the full `/spaces/<spaceId>/...` directory,
+`items` and nullable `sendingId`. Native `revision` and `sessions` must occur
+together and describe a complete successful child read. If that read fails,
+omit both while returning `work`; never manufacture an empty native snapshot.
+At least one complete owner snapshot is required. Omitted `work` means unread
+or unsupported and preserves its previous projection; successful empty work
+is `{ revision, sessions: [] }`. A malformed or mismatched work snapshot never
+clears its previous projection.
+
+Mutation replies remain `{ revision, session }`; work sessions carry
+`queueOwner: 'bot-work'`, including empty updates, and their directory must
+match the Space captured from the mutation target. Events remain
+`{ type: 'openchamber:message-queue.updated', properties: { revision, session,
+spaceId } }`, with the same marker and matching Space directory and `spaceId`.
+These are response expectations for the separately mounted server adapter.
+The UI adds no route or ownership inference from the selected Space.
+
+### Why placed work keeps a separate revision namespace
+
+The host work queue and child native queue number revisions independently.
+`messageQueueOwners.ts` adopts marked sessions under runtime plus Space plus
+session identity and applies the existing reconciliation under `bot-work:<spaceId>`.
+Adoption survives empty updates until runtime cleanup, so an unmarked child
+snapshot cannot resurrect delivered work. Work snapshots cannot clear native,
+conversation, host or another Space's queues. Unknown markers retain legacy
+ownership. Web, Electron, hosted mobile and Capacitor share this projection;
+VS Code keeps local foreground delivery and does not read these snapshots.
 
 Mutations are optimistic and then settled on the server's copy; failed
 round-trips re-read instead of guessing. Empty legacy events without a directory
