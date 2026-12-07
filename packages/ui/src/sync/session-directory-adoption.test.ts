@@ -31,7 +31,7 @@ const indexSessionIn = (
 }
 
 let manager: ChildStoreManager
-const originalGetSession = opencodeClient.getSession
+const originalGetSessionUnscoped = opencodeClient.getSessionUnscoped
 const originalProjects = useProjectsStore.getState().projects
 let resolveDetail: (session: Session) => void
 const record = (directory: string): Session => ({
@@ -48,13 +48,13 @@ beforeEach(() => {
   useSessionUIStore.getState().setCurrentSession(null)
   useProjectsStore.setState({ projects: [{ id: "repo", path: PARENT }, { id: "windows", path: "C:/repo" }] })
   const detail = new Promise<Session>((resolve) => { resolveDetail = resolve })
-  opencodeClient.getSession = () => detail
+  opencodeClient.getSessionUnscoped = () => detail
 })
 afterEach(async () => {
   useSessionUIStore.getState().setCurrentSession(null)
   resolveDetail(record(WORKTREE))
   await settle()
-  opencodeClient.getSession = originalGetSession
+  opencodeClient.getSessionUnscoped = originalGetSessionUnscoped
   useProjectsStore.setState({ projects: originalProjects })
 })
 

@@ -9,6 +9,11 @@ auxiliaries retain separate canonical goal owners. It uses the real
 inference adapter and durable attempt authority. It starts no loop, subscription,
 continuation, queue, route or UI projection.
 
+Captured split Space work uses the same lifecycle with the explicit
+`work.splitQueueAdmission(withMainAdmission)` overrides described in
+[the queue handoff contract](work-queue.md#ownership). Construction alone enables
+nothing; the ordinary work owner keeps its existing local-only goal admission.
+
 The host record owns authoritative goal metadata. The existing goal payload,
 fitting rules, objective limit and inline storage fallback remain shared.
 The child session's goal metadata is untouched. Ordinary goals and other sessions keep
@@ -61,9 +66,75 @@ its captured Space, or its existing inline fallback. An unavailable or changed
 file refuses; it does not select a host file.
 
 `project(target)` returns the actual captured native session with only
-`metadata.openchamber.goal` replaced. `projectMetadata(target, metadata)` applies
+`metadata.openchamber.goal` replaced and the trusted top-level wire marker
+`openchamberGoalProjection: 'projected'`. Any copied child marker is overwritten.
+`project(target, publish)` invokes its optional synchronous publication callback
+under the same owner lock. This is the parent host's integration point for native
+`session.metadata.updated` or existing control-event publication; the marker goes
+beside metadata in the chosen event's `data` or `properties` respectively.
+`projectMetadata(target, metadata)` applies
 the same namespace rule to an already read record. Both recheck current work
 admission. Unrelated metadata remains the captured child's state.
+
+`projectChildMetadata` is the separate read-only port for accepted child list
+rows and metadata events. It uses the same durable lifecycle record and lock:
+
+```ts
+const result = await goals.projectChildMetadata({
+  source: { sessionId, spaceId, directory },
+  metadata: childMetadata,
+  access: { readBot, listProjects },
+  publish: async (metadata) => publishAcceptedMetadata(metadata),
+});
+```
+
+`source` comes from the host's already accepted Space/session association, with
+the exact row directory. It is never inferred from child metadata. The existing
+`createBotWorkGoalQueues(...).goals` exposes the same method through its lifecycle.
+No new constructor capability or route is required. Omit `publish` for a list
+read. For event ingress, the optional callback is awaited while the lifecycle
+owner remains held; it receives the complete projected metadata record.
+
+The result distinguishes three cases:
+
+- `ordinary`: no private goal record exists. Keep the original row or event,
+  including its goal and all display metadata. A privately registered work
+  without a private goal remains ordinary for this purpose.
+- `projected`: `metadata` replaces only `openchamber.goal` with the persisted
+  current payload. Pending preparation projects null. Runtime settlement,
+  Pause and completed goals retain their saved status and counters.
+- `unavailable`: a private record cannot be read, its exact work/root/Space
+  association differs, current Bot/project access refuses, or child metadata is
+  malformed. `code` identifies the refusal; no metadata is returned and read or
+  admission failures do not invoke publication. A failed publication also returns
+  unavailable. Keep prior authoritative goal state and continue unrelated rows. Never treat
+  this as `ordinary`, fall back to the child goal, or replace host goal state
+  with an empty success.
+
+The refusal code is a stable typed union. `BOT_PROJECT_ACCESS_REQUIRED` names a
+known disabled Bot or missing grant, `BOT_DEFINITION_REQUIRED` a confirmed deleted
+Bot, and `BOT_WORK_GOAL_PROJECT_REGISTRATION_CHANGED` a successfully read current
+project list without exactly one registration at the captured host path.
+These codes are returned only after exact durable work/root/source checks.
+Transient I/O, unreadable private state and a wrong returned Bot identity stay
+unavailable; unknown errors never establish revocation. The Spaces projection
+adapter maps those three confirmed refusals to the `revoked` wire marker.
+
+Read admission requires an enabled Bot with its exact ID, a current project
+grant, and exactly one current registration of that project at the recorded
+host path. Existing `read`, `pr` and `merge` grants all allow this persisted
+projection. Missing definitions or grants refuse conservatively; this port adds
+no read-after-revocation capability. It checks the durable work and root records,
+including private auxiliary parent/main association. Child lineage and automation
+markers supply no authority.
+
+Projection of an accepted cached row works while its Space is stopped or
+unreachable and while the native session is archived at the captured address.
+It reads no native session, catalog, provider or Space runtime, restores no
+grants and writes no native permissions. This does not establish current
+activity or authorize inference. An imported host archive has a different
+directory and remains with the archive owner; this port refuses that address.
+The caller owns list completeness, stale marks and the existing archive path.
 
 `control({ target, registration, action, changeId, signal, isCurrent })` requires
 the exact registration selected at request admission. Pause and Resume reuse the
@@ -87,7 +158,7 @@ without changing historical command receipts.
 ## Invariants
 
 - The required work owner holds its existing canonical session owner lock during
-  admission and each lifecycle commit. It verifies a local native session and
+  admission and each lifecycle commit. It verifies a captured native session and
   its privately captured root association, the
   exact private binding, current Bot enablement and project access, archive
   state, permission refresh, captured provider and current Space readiness.
@@ -142,6 +213,20 @@ lifecycle file locks, then the goal authority owner and its file locks. File rea
 locks before another owner is entered. Admission preflight releases its goal
 authority lock before acquiring the work owner, as the ledger already requires.
 
+The explicit split admission takes the existing main owner before the existing
+work owner, matching main-to-work creation. Its parent-supplied main admission
+body runs inside that held main owner and must not reacquire it. Root dispatch
+and auxiliary admission reuse current split project and placement checks.
+No work lock calls the locking public main admission.
+
+Each captured fetch revalidates current admission before effects. A fetch
+retained by fitting or audit after the original callback completes reacquires
+main then work admission and compares the complete captured target. It cannot
+reuse an expired lock scope or redirect to a different Space/provider.
+That preflight releases both execution locks before awaiting inference, so a
+pending model response cannot block lifecycle admission. Native continuation
+inside an active admitted callback retains its existing bounded send/ack lock.
+
 Model inference and Space objective writes run after releasing the work owner.
 Their result callbacks reacquire it and compare the exact current generation
 before saving. No work owner is held while calling the inference adapter, whose
@@ -152,6 +237,15 @@ send and acknowledgement commit, after the attempt claim has released its locks.
 Interruption cleanup can take the lifecycle owner alone, without work admission,
 only for an exact turn refund or Pause. It checks the registration at commit;
 no denied execution grant prevents cleanup or becomes inference permission.
+
+Read-only projection takes only the lifecycle owner. The immutable work and root
+bindings use short file reads whose locks are released before current project
+admission and publication. It never acquires the execution work-owner lock.
+Its awaited publication callback must not call a goal or work-owner operation,
+including reads that enter execution admission: those paths acquire the same
+lifecycle owner and would deadlock. The caller supplies ordered ingress; the
+callback lets that ingress publish before a newer goal commit can acquire the
+owner. There is no second projection cache or persisted state.
 
 ## Decisions
 
@@ -169,6 +263,25 @@ interrupt. The server selects the current registration for each request and
 retains it through dispatch. It cannot infer a correlation between those two
 requests. A registration replaced while an admitted operation waits must refuse
 instead of controlling the later goal.
+
+### Why controls return the admitted session snapshot
+
+Pause and Resume commit their host-owned goal before replying. The response
+projects that committed goal onto the session snapshot read during admission,
+so a later Space read cannot turn a successful transition into an HTTP failure.
+Stop without `resume=true` returns only the native interruption result and skips
+that session projection read; its captured interrupt effect still rechecks the
+native session, archive state, current grant and permissions before dispatch.
+Stop with `resume=true` retains the session read because it validates the
+captured model before retrying the native turn.
+
+### Why child list and event projection has its own read admission
+
+Execution admission refreshes native permissions and requires a live,
+unarchived session. Accepted list snapshots can outlive that runtime. Checking
+the private goal/work association and current registered project grant reads
+the persisted goal without those execution effects. A known unavailable result
+preserves the host's authority while the caller continues unrelated records.
 
 ### Why unrelated metadata retains the child's conditional writer
 
@@ -205,11 +318,16 @@ Pause-then-interrupt sequence remains intact. Unsupported goal edits, clear,
 manual completion and conditional goal patches refuse before child forwarding.
 Ordinary goals keep their existing routes.
 
-Global merged session lists and child metadata events still need host-goal
-projection at their existing composition boundaries. The guard does not own
-either path. Publishing full metadata on host goal changes alone cannot prevent
-a later child record from replacing it. Production hub injection and final
-runtime proof remain with the parent.
+Global merged session lists and child metadata events have opt-in host-goal
+projection ports at their existing composition boundaries, documented in
+[Spaces sessions and events](../spaces/DOCUMENTATION.md#sessions-and-events).
+They share the trusted success, unavailable and revoked mapping. The opt-in
+host's `workGoalProjection` binds both ports to this same queued owner and its
+current Bot/project readers. The event adapter supplies the existing publication
+callback while this owner's lock is held. Host lifecycle changes inject marked,
+captured native metadata events into the same global hub. The guard does not
+own either path. Production mounting and final runtime proof remain with the
+parent, as described in [host composition](host-composition.md).
 
 Private continuation uses the existing tick's reservation
 and interruption refund, with exact durable attempt identity. The native composer queue and
@@ -217,7 +335,9 @@ and interruption refund, with exact durable attempt identity. The native compose
 [the queued goal composition](work-queue.md). It uses the queued item's stable
 operation ID and defers tick activation until delivery succeeds. The ordinary
 work-session preparation port and production/public mounting remain closed.
-Split ownership is unsupported here.
+Split Space ownership requires the explicit admission port with the private
+split owner's `withMainAdmission` callback above. The parent still owns its
+host/runtime mounting.
 
 Web, Electron, hosted mobile and Capacitor keep their existing server behavior.
 VS Code has no native Bot goal owner.
@@ -234,7 +354,15 @@ objective and interrupt paths through the constructed opt-in host, real metadata
 parsers, SDK and controlled captured Space. It covers Pause ordering, native
 retry, persistence and child failures, scope refusals, ordinary goals, conditional
 pins, stale registrations and shutdown before native dispatch.
-`work-goal-controls.mutation.test.js` removes sibling preservation, Pause ordering
-and registration checks in disposable copies and requires those proofs to fail.
+`work-goal-controls.mutation.test.js` removes sibling preservation, Pause ordering,
+the unnecessary Stop preflight read and registration checks in disposable copies
+and requires those proofs to fail.
+
+`work-goal-projection.test.js` exercises the read-only port through real durable
+goal and work owners, including reconstruction, ordinary goals, root/auxiliary
+association, current grant and registration refusal, malformed records, pending
+and settled payloads, stopped/archive snapshots and awaited publication.
+No native request is allowed during the projection. Its disposable mutation
+checks remove read-admission and namespace preservation independently.
 
 The parent owns the combined compiler and runtime validation.

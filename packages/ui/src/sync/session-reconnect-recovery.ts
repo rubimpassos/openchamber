@@ -5,6 +5,7 @@ import { retry } from "./retry"
 import { hasPromptInFlight } from "./prompts-in-flight"
 import { stripSessionDiffSnapshots } from "./sanitize"
 import { upsertSessionRecord } from "./session-records"
+import { reconcileSessionGoalRead } from "@/lib/opencode/session-goal-projection"
 import { syncDebug } from "./debug"
 import { opencodeClient } from "@/lib/opencode/client"
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -48,7 +49,10 @@ export async function resyncDirectoryAfterReconnect(
     markRecordedInterruptedTurn(store, sessionId)
     if (!session) return
 
-    const nextSession = stripSessionDiffSnapshots(session)
+    const sessionAtStart = current.session.find((record) => record.id === sessionId)
+    const nextSession = stripSessionDiffSnapshots(reconcileSessionGoalRead(
+      session, sessionAtStart, store.getState().session.find((record) => record.id === sessionId),
+    ))
     store.setState((state: DirectoryStore) => {
       const sessions = upsertSessionRecord(state.session, nextSession)
       let sessionTotal = state.sessionTotal

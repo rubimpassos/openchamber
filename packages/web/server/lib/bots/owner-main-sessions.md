@@ -35,6 +35,9 @@ request. The agent still derives its own execution directory and permissions.
 - Allocation is persisted before the first agent call. Selection and title
   are not recomputed after an interrupted call. Repeated opens, concurrent
   owner instances and reconstruction use the captured identity.
+  The enabled Bot's current name and mission travel separately on each existing
+  ensure, adoption and sync call. They never change the version-1 owner record,
+  captured title, migration digest or session identity.
 - The ready write follows a successful associated execution reply. Failed
   allocation writes start no execution; a failed ready write retains the
   allocation and an already created session for the same-identity retry.

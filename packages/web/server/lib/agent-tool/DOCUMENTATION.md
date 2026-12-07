@@ -11,6 +11,22 @@ item and fixing session before each operation. Public control actions cannot
 substitute for that authority. Disabling optional session-control tools does not
 disable an active bot's item-only tool.
 
+The same Bot registration includes `openchamber_checkpoint`, a direct tool whose
+strict input contains only `phase: regression | fix`. Every agent denies it by
+default. Separated work grants this tool only after the host admits its exact
+native root and ready captured Space with correction access and a mounted
+checkpoint owner. Creation and resumed dispatch use that same admission.
+`openchamber_bot` remains denied for separated work. Its existing local grants
+and action catalog remain compatible.
+
+The generated checkpoint entry uses the shared callback transport but sends its
+original phase input without the ordinary action/parameter normalization.
+`bot-execution.ts` parses it through the existing checkpoint request schema,
+supplies the fixed `work.checkpoint` action and takes session/call identity only
+from authenticated plugin context. Unknown model fields are refused. The child
+then uses the existing work inbox and checkpoint ledger; this tool adds no
+executor, publication action or public submission route.
+
 This module exposes OpenChamber to agents as typed OpenCode custom tools. There
 are two, because controlling sessions and driving a page are separate intents
 the user can want independently:

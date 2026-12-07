@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { BOT_TOOL_ACTIONS } from '../bots/tool.js';
+import { BOT_TOOL_ACTIONS, BOT_CHECKPOINT_TOOL } from '../bots/tool.js';
+import { botWorkCheckpointToolRequestSchema } from '../bots/work-space-inbox.js';
 import { BOT_SETUP_TOOL } from '../bots/setup-contract.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import type { ControlOptions } from '../openchamber-control/service.js';
@@ -23,6 +24,22 @@ export async function executeBotTool(
     } catch (error) {
       return { ok: false, action: payload.input?.action,
         error: { message: error instanceof Error ? error.message : 'Bot setup failed', kind: 'usage' } };
+    }
+  }
+  if (payload.tool === BOT_CHECKPOINT_TOOL) {
+    const parsed = botWorkCheckpointToolRequestSchema.safeParse({
+      sessionId: payload.sessionID, callId: payload.callID,
+      action: 'work.checkpoint', input: payload.input,
+    });
+    if (!parsed.success) return { ok: false, action: 'work.checkpoint',
+      error: { message: 'Use only phase: regression or fix from an authenticated work call.', kind: 'usage' } };
+    try {
+      if (!executeBotAction) return { ok: false, action: 'work.checkpoint',
+        error: { message: 'Bot runtime is unavailable', kind: 'runtime' } };
+      return { ok: true, action: 'work.checkpoint', data: await executeBotAction(parsed.data, options) };
+    } catch (error) {
+      return { ok: false, action: 'work.checkpoint',
+        error: { message: error instanceof Error ? error.message : 'Checkpoint operation failed', kind: 'runtime' } };
     }
   }
   const { action: rawAction, ...input } = payload.input ?? {};

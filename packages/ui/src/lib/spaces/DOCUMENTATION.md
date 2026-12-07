@@ -6,7 +6,7 @@ This module owns the UI's runtime-scoped view of spaces, place choice, creation 
 
 ## Invariants
 
-- Journey, provider, action, creation-request, and model-choice state belongs to one runtime. Results overtaken by a runtime switch cannot update the next runtime's state. Archive state also resets on a runtime switch, but stays available while the feature is off because archived chats remain.
+- Journey, provider, action, creation-request, and model-choice state belongs to one runtime. Results overtaken by a runtime switch cannot update the next runtime's state. The archive list belongs to the runtime it was read from: `space-archives.ts` drops it when the runtime key changes, in every window, and a list read started on another runtime is never kept (*Why the archive list drops itself on a runtime switch*). It stays available while the feature is off because archived chats remain.
 - A failed list read preserves the last answer and remains distinguishable from an authoritative empty list. An unread provider catalog or an unanswered gatekeeper does not justify a model-access refusal. Unknown network configuration does not mean open internet, and an unread switch-off impact list remains unknown even if switching off succeeds.
 - Progress events, locally added creations, and accepted grants supersede list reads that begin before them. A read that begins afterwards is authoritative again; an accepted provider grant also clears that provider's creation failure.
 - Session-list marks distinguish complete, partial, stale, and unknown answers. Reconnecting a stream alone cannot establish list freshness. The sidebar includes journey-only creations immediately without treating their absent session lists as stale.
@@ -88,6 +88,12 @@ The busy status remains until journey and relevant session lists reflect the act
 ### Why cache seeding requires a known space
 
 A deleted space's cached chats belong to its archive and their old space prefix returns 404. Space directories wait for current runtime lists before using browser cache; host directories can seed normally.
+
+### Why the archive list drops itself on a runtime switch
+
+The list is keyed by absolute path, and the same path can be a deleted Space's archive on one host and a live folder on the next. It used to be cleared only by the app-wide reset (`apps/runtimeEndpointReset.ts`), which the Mini Chat window does not install: after a host switch there, the old host's list still admitted that folder without a trust check, showed its chat as read-only and skipped its pending inbox. The list now clears itself on the page's runtime-switch event when the runtime key changes, so every reader of it is covered in every window. Installing the app-wide reset in Mini Chat was rejected: it resets far more than this list. A switch that keeps the runtime key (a renewed sign-in, a LAN or relay swap) reaches the same server, so the list stays and an open archived chat stays read-only; the main window's app-wide reset still clears it there, as before.
+
+The first archive read installs one page-lifetime subscription before starting the request. Importing the module before a window exists cannot consume that subscription as a no-op. Runtime resets retire in-flight reads; their completions cannot repopulate the next runtime's list or release its pending read.
 
 ### Why closing a project preserves active spaces
 

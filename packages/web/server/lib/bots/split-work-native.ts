@@ -96,7 +96,8 @@ export async function createSplitPlacedWork(owners: {
     onSessionCreated: creation.onSessionCreated,
     dispatchPrompt: async (dispatchInput) => {
       const response = await fetchImpl(`${origin}/api/config/snippets/expand`, {
-        method: 'POST', headers: { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(placed.directory) },
+        method: 'POST', headers: { 'content-type': 'application/json',
+          'x-opencode-directory': encodeURIComponent(placed.directory), 'x-opencode-directory-encoding': 'uri' },
         body: JSON.stringify({ text: dispatchInput.prompt }),
       });
       const expanded = z.object({ text: z.string() }).parse(await response.json());

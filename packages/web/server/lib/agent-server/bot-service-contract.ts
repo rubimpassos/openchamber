@@ -14,6 +14,7 @@ import { BOT_CONVERSATION_OPERATIONS } from './bot-conversation-service-contract
 import { BOT_MAIN_OPERATIONS } from './bot-service-main-contract.js';
 import { BOT_MAIN_CREATE_OPERATIONS } from './bot-service-main-inbox-contract.js';
 import { BOT_NATIVE_CHECKOUT_OPERATIONS } from './bot-service-native-checkout-contract.js';
+import { botCheckoutFileSchema as file, botSnapshotSchema } from './bot-service-native-checkout-snapshot-contract.js';
 import { BOT_NATIVE_WORK_OPERATIONS } from './bot-service-native-work-contract.js';
 import { BOT_PROVIDER_READS, botPublicIdentitySchema, identityDefinition, binding, githubBinding, botContextReplySchema, commitMap, receipts,
   botGatewayCursorSchema, botDiscordFrameSchema } from './bot-provider-contract.js';
@@ -27,9 +28,6 @@ export const BOT_SERVICE_TIMEOUT_MS = 30_000;
 export const botBoundaryError = (code: string, status = 502, state: BotServiceErrorState = 'needs-you') => Object.assign(new Error(code), { code, status, state });
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const body = z.string().max(200_000);
-const file = z.string().min(1).max(4096).refine((value) => !value.startsWith('/') && !value.includes('\\')
-  && ![...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
-  && value.split('/').every((part) => part !== '..' && part !== ''));
 const policyFileSchema = z.string().regex(/^(?:\.agents\/areas\/[^/]+\.md|\.openchamber\/people\.json)$/).max(4096);
 const botProjectSchema = z.object({ id: text, path: projectDirectorySchema });
 const botStageSchema = z.enum(['investigation', 'fixing', 'judge']);
@@ -49,9 +47,6 @@ export const botScopeSchema = z.object({ project: botProjectSchema, bot: botDefi
     || value.trustedMigrationPath.projectId === value.project.id && value.trustedMigrationPath.itemId === value.item.id
       && (!value.item.worktree || value.item.worktree === value.trustedMigrationPath.directory)));
 const botCheckoutSchema = z.object({ directory: projectDirectorySchema, branch, baseBranch: branch, baseSha: sha });
-const botSnapshotSchema = z.object({ baseSha: sha, headSha: sha, baseBranch: branch, remoteSha: sha.nullable(),
-  changes: z.array(z.object({ oldPath: file.optional(), newPath: file.optional() }).refine((value) => value.oldPath || value.newPath)).max(100_000),
-  diff: z.string().max(3 * 1024 * 1024), testSha: sha.optional(), fixSha: sha.optional(), testFiles: z.array(file).max(2000).optional() });
 const publication = z.object({ sourceHeadSha: sha, headSha: sha, commitMap });
 const publicationReply = z.object({ publicationBranch: branch, localBranch: branch, directory: projectDirectorySchema,
   identityId: opaqueId, identityRevision: revision }).nullable();

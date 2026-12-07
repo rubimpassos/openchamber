@@ -148,8 +148,8 @@ it.each(['lost-reply', 'wrong-association'])('keeps %s export unresolved across 
 
 it.each([
   { name: 'locked admission',
-    from: 'const admission = { readSettings: options.admission.readSettings, assertCurrent: () => assertCurrent(capture) };',
-    to: 'const admission = { readSettings: options.admission.readSettings, assertCurrent: async () => {} };' },
+    from: 'const admission = () => assertCurrent(capture);',
+    to: 'const admission = async () => {};' },
   { name: 'export intent', from: "await records.write(key, { version: 1, capture, state: 'exporting' });", to: 'void 0;' },
   { name: 'candidate replay',
     from: "let record = await records.read(key);\n      if (record && JSON.stringify(record.capture) !== JSON.stringify(capture)) refuse('BOT_WORK_SCOPE_MISMATCH');\n      if (!record) {",

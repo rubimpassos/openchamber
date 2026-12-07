@@ -2,8 +2,10 @@
 import { z } from 'zod';
 
 import { sanitizeSessionListItem } from '../opencode/proxy.js';
+import type { SanitizedSessionListItem } from '../opencode/proxy.js';
 import { isDirectoryOfSpace } from './dispatcher.js';
 import { SPACE_HOME } from './layout.js';
+import type { SpaceSessionGoalProjectionMarker } from './session-goal-projection.js';
 
 const HOST_ID_MEMORY = 50_000;
 
@@ -37,9 +39,12 @@ export interface SessionOwnership {
   spaceId: string;
   isHostSessionId: (id: string) => boolean;
 }
+export type SpaceSessionRecord = SanitizedSessionListItem
+  & Pick<z.output<typeof recordSchema>, 'id' | 'location'>
+  & { readonly openchamberGoalProjection?: SpaceSessionGoalProjectionMarker };
 export interface SpaceSessionList {
   spaceId: string;
-  records: unknown[];
+  records: SpaceSessionRecord[];
   state: 'unknown' | 'complete' | 'partial' | 'stale';
 }
 export interface NamedSpaceSessionList extends SpaceSessionList {
@@ -50,7 +55,7 @@ export interface NamedSpaceSessionList extends SpaceSessionList {
 }
 
 export function filterSpaceSessionRecords({ spaceId, records, isHostSessionId, claimedBy }: SessionOwnership & { records: unknown[]; claimedBy: (id: string) => string | null }) {
-  const kept: unknown[] = [];
+  const kept: SpaceSessionRecord[] = [];
   const dropped: Record<string, number> = {};
   const seen = new Set<string>();
   const drop = (code: string) => { dropped[code] = (dropped[code] ?? 0) + 1; };
@@ -67,7 +72,7 @@ export function filterSpaceSessionRecords({ spaceId, records, isHostSessionId, c
     if (owner !== null && owner !== spaceId) { drop(SPACE_DROP_CODES.claimed); continue; }
     if (seen.has(id)) continue;
     seen.add(id);
-    kept.push(sanitizeSessionListItem(record));
+    kept.push({ ...sanitizeSessionListItem(parsed.data), id, location });
   }
   return { records: kept, dropped };
 }
@@ -120,6 +125,7 @@ export function createSpaceSessionIndex({ logger = console }: { logger?: { warn?
   const hostIds = new Map<unknown, boolean>();
   const spaces = new Map<string, SpaceSessionList>();
   const claims = new Map<unknown, string>();
+  const retired = new Set<string>();
 
   const rememberHostId = <Id>(id: Id) => {
     if (!idSchema.safeParse(id).success) return;
@@ -161,6 +167,9 @@ export function createSpaceSessionIndex({ logger = console }: { logger?: { warn?
       rememberHostId(parsed.data.data?.sessionID);
     },
     acceptSpaceList(spaceId: string, records: unknown[], { complete }: { complete: boolean }) {
+      // A retired space is removed; the read of its list that was under way when it went must not
+      // re-claim its sessions, and the id cannot be listed again in this process.
+      if (retired.has(spaceId)) return { spaceId, records: [], state: 'unknown' } satisfies SpaceSessionList;
       const filtered = filterSpaceSessionRecords({ spaceId, records, isHostSessionId, claimedBy });
       logDropped(spaceId, filtered.dropped);
       releaseClaims(spaceId);
@@ -171,15 +180,23 @@ export function createSpaceSessionIndex({ logger = console }: { logger?: { warn?
       return entry;
     },
     markUnreachable(spaceId: string) {
+      if (retired.has(spaceId)) return;
       const entry = entryOf(spaceId);
       if (entry.state !== 'unknown') entry.state = 'stale';
-      return entry;
     },
     forget(spaceId: string) {
       spaces.delete(spaceId);
       releaseClaims(spaceId);
     },
+    retire(spaceId: string) {
+      spaces.delete(spaceId);
+      releaseClaims(spaceId);
+      retired.add(spaceId);
+    },
+    isRetired: (spaceId: string) => retired.has(spaceId),
     acceptSpaceEvent<Payload>(spaceId: string, payload: Payload) {
+      // A retired space is removed; a straggler event of its stream must not claim a session.
+      if (retired.has(spaceId)) return false;
       const code = spaceEventDropCode({ spaceId, payload, isHostSessionId });
       if (code !== null) {
         if (!(code === SPACE_DROP_CODES.eventOutsideRoot && isSpaceHomeEvent(payload))) {

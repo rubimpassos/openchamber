@@ -116,7 +116,8 @@ export function createBotExecutionServices(deps: ExecutionDependencies) {
     });
     return shutdown;
   };
-  return Object.freeze({ agentServer: true as const, execute, handleMainCreate, resolveMainDirectory, worktrees: Object.freeze({ resolveTransferSource }),
+  return Object.freeze({ agentServer: true as const, execute, handleMainCreate, resolveMainDirectory,
+    readMainPurpose: main.readPurpose, worktrees: Object.freeze({ resolveTransferSource }),
     isBotSession: async (sessionId: string) => Boolean(await owner.resolveArtifactBinding(sessionId)),
     artifacts: owner.artifacts,
     assertConversationControlTarget: async (action: string, sessionId: string | undefined) => {

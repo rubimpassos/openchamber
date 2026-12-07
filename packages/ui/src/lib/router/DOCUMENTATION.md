@@ -71,6 +71,10 @@ window focus, acknowledgement deadlines, and document-navigation fallback.
 - Cold session opens may guess the directory before the global session list
   loads. The loaded list corrects selection only while the initial target remains
   selected. Only synchronous selection notifications during a redirect replace history.
+- A session no list names opens through the session store's own detail read,
+  which finds its folder; the route keeps its `?session=` meanwhile. The launch
+  restore waits for that open, so the link wins when its session exists
+  (`sync/DOCUMENTATION.md`, *Session admission*).
 - Message-focus requests accept plain identifier characters because session and
   message IDs pass through URLs into DOM attribute selectors.
 - Legacy settings section IDs remain intact during parsing because route

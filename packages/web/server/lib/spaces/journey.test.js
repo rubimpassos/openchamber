@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 /** A journey on fresh stand-ins. `failAt` names a stand-in step that rejects. */
-const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCatalog = undefined, failAt = null, place = createMemoryPlace(), morePlaces = [], projects = [PROJECT], historyStatus = 'sent', holdCodeIn = false, holdCodeOut = false, holdIdleSave = false, holdReady = false, holdLoginRow = false, hostEnvironment = {}, hostLogin = null, dataDir = null, archiveChats = null, logger = quiet, resolveDirectory = undefined, captureTransferSource = undefined } = {}) => {
+const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCatalog = undefined, failAt = null, place = createMemoryPlace(), morePlaces = [], projects = [PROJECT], historyStatus = 'sent', holdCodeIn = false, holdCodeOut = false, holdIdleSave = false, holdReady = false, holdLoginRow = false, hostEnvironment = {}, hostLogin = null, dataDir = null, archiveChats = null, logger = quiet, resolveDirectory = undefined, captureTransferSource = undefined, retireSpace = undefined } = {}) => {
   // With `holdCodeIn`, code in waits until the test lets it go, so a creation stays under way;
   // `holdCodeOut` does the same for the fetch of an apply.
   let releaseCodeIn = () => {};
@@ -135,6 +135,7 @@ const journeyWith = ({ readHostLogin = null, hostProviders = undefined, hostCata
     readPermissionDefault: async () => ({ mode: defaultMode.saved }),
     announce: (spaceId, payload) => { events.push({ spaceId, ...payload.properties }); },
     onSpacesChanged: () => { changes.count += 1; },
+    retireSpace,
     logger,
     now: () => new Date(clock.time),
   });
@@ -745,6 +746,33 @@ describe('the journey: start, stop, remove', () => {
     const { journey, place, id } = await ready({ failAt: 'removeSpaceRefs' });
     const outcome = await journey.removeSpace(id);
     expect(outcome).toMatchObject({ id, removed: true, refsRemoved: false, failures: [expect.objectContaining({ code: 'removeSpaceRefs_failed' })] });
+    expect(await place.list()).toEqual([]);
+  });
+
+  it('releases a removed space\'s routing claims with the delete, before the answer', async () => {
+    const retired = [];
+    const { journey, records, id } = await ready({ retireSpace: (spaceId) => { retired.push(spaceId); } });
+    expect(await journey.removeSpace(id)).toMatchObject({ id, removed: true });
+    expect(retired).toEqual([id]);
+    expect(records.read(id).status).toBe('missing');
+  });
+
+  it('keeps a space\'s claims when its place refuses to let it go', async () => {
+    const retired = [];
+    const refusing = createMemoryPlace();
+    const { journey, records, id } = await ready({
+      place: { ...refusing, remove: async (spaceId) => { void spaceId; throw new SpaceError('place_refused', 'the place refuses'); } },
+      retireSpace: (spaceId) => { retired.push(spaceId); },
+    });
+    const outcome = await journey.removeSpace(id);
+    expect(outcome).toMatchObject({ id, removed: false, failures: [expect.objectContaining({ code: 'place_refused' })] });
+    expect(retired).toEqual([]);
+    expect(records.read(id).record).not.toBeNull();
+  });
+
+  it('does not count a failing retirement as a failed place deletion', async () => {
+    const { journey, place, id } = await ready({ retireSpace: () => { throw new Error('retire boom'); } });
+    await expect(journey.removeSpace(id)).rejects.toThrow('retire boom');
     expect(await place.list()).toEqual([]);
   });
 
@@ -1635,18 +1663,24 @@ describe('the journey: a provider of the user\'s own', () => {
     expect(JSON.stringify(await journey.listSpaces({ access: true }))).not.toContain('sk-lighthouse');
   });
 
-  it('gives OpenCode inside the window address of each custom provider chosen at creation at its start, so a project\'s own definition cannot win', async () => {
+  it('gives base model metadata only for custom providers chosen at creation, with window-owned connection settings', async () => {
     const memory = createMemoryPlace();
     const startConfigs = [];
     const place = { ...memory, create: async (spec, options) => { startConfigs.push(options.startConfig); return memory.create(spec, options); } };
-    const { journey, events } = journeyWith({ place, hostProviders: hostProvidersOf({ 'ollama-local': OLLAMA }) });
+    const reads = [];
+    const { journey, events } = journeyWith({ place, hostProviders: hostProvidersOf({ 'ollama-local': OLLAMA, lighthouse: LIGHTHOUSE }, reads) });
     // A provider the host no longer defines is left out; the grant itself fails as it would later.
     const { id } = await journey.createSpace({ ...REQUEST, grants: [{ kind: 'custom', provider: 'ollama-local' }, { kind: 'custom', provider: 'nowhere' }] });
     expect(await until(() => steps(events, id).includes('ready'))).toBe(true);
     expect(startConfigs).toHaveLength(1);
     expect(JSON.parse(startConfigs[0])).toEqual({
-      providers: { 'ollama-local': { settings: { baseURL: 'http://gatekeeper:8080/model/ollama-local', apiKey: 'space-window' } } },
+      providers: { 'ollama-local': {
+        package: 'aisdk:@ai-sdk/openai-compatible',
+        settings: { baseURL: 'http://gatekeeper:8080/model/ollama-local', apiKey: 'space-window' },
+        models: { 'qwen3:8b': { modelID: 'qwen3:8b', name: 'Qwen3 8B' } },
+      } },
     });
+    expect(reads.every(([provider, directory]) => provider !== 'lighthouse' && directory === PROJECT)).toBe(true);
 
     const { journey: plain, events: plainEvents } = journeyWith({ place: { ...memory, create: async (spec, options) => { startConfigs.push(options.startConfig); return memory.create(spec, options); } } });
     const { id: plainId } = await plain.createSpace(REQUEST);

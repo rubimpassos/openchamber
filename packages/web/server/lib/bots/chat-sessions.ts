@@ -7,7 +7,9 @@ import { conversationSelectionSchema } from './conversation-contract.js';
 import { createBotWorkSpacePlacement } from './work-space-placement.js';
 import { createNativeCheckoutOwner } from './production-worktree-owner.js';
 import { createNativeWorkCorrection } from './native-work-correction.js';
-import type { NativeWorkCheckpointOperation, NativeWorkCorrectionOperation } from './native-work-correction.js';
+import type { NativeWorkCheckpointExport, NativeWorkCheckpointOperation, NativeWorkCorrectionOperation } from './native-work-correction.js';
+import { createSplitNativeWorkCorrectionBackend } from './native-work-correction-split.js';
+import { createAgentSnapshotReader } from '../spaces/agent-code-transfer.js';
 import { createNativeArtifactOriginAuthority } from './native-artifacts-authority.js';
 import { createNativeArtifactHost } from './native-artifacts-host.js';
 import { nativeArtifactAdmissionReceipt } from './native-artifacts-contract.js';
@@ -58,6 +60,7 @@ export function createBotChatSessions(options: Options) {
     assertStarted: () => { if (nativeArtifacts) nativeArtifacts.assertWorkStarted(); else options.assertStarted(); },
     spacePlacement,
     checkpoint: (sessionId, phase) => checkpointNativeWork(sessionId, phase),
+    checkpointAvailable: () => Boolean(correction && options.getSpacesHost?.()?.journey.snapshotNativeCheckpoint),
     admitArtifactOrigin: (origin) => admitArtifactOrigin(origin),
     mainFor: async (sessionId) => {
       if (split) return split.mainFor(sessionId);
@@ -77,10 +80,18 @@ export function createBotChatSessions(options: Options) {
   const nativeAdmission = {
     readSettings: async () => ({ projects: await options.listProjects() }), withCurrent: work.withCorrectionAdmission,
   };
+  const splitCorrectionBackend = options.splitMain && spacePlacement ? createSplitNativeWorkCorrectionBackend({
+    upstream: options.splitMain.upstream, captureCurrent: work.captureCurrent,
+    readSnapshot: createAgentSnapshotReader({ upstream: options.splitMain.upstream, dataDir: options.dataDir, place: null }),
+  }) : null;
   const checkpointPort = async (sessionId: string) => {
     const snapshot = options.getSpacesHost?.()?.journey.snapshotNativeCheckpoint;
     if (!snapshot || !spacePlacement) {
       throw new BotServiceError('BOT_NATIVE_CHECKPOINT_UNAVAILABLE', 'Native checkpoints require their local Space owner.', 'needs-you', 501);
+    }
+    if (options.separated) {
+      await work.captureCurrent(sessionId);
+      return snapshot;
     }
     const binding = await work.withCorrectionAdmission(sessionId, async ({ placement }) => placement);
     const ready = await spacePlacement.reuse(binding);
@@ -91,6 +102,10 @@ export function createBotChatSessions(options: Options) {
       default: ready satisfies never; return correctionUnavailable();
     }
   };
+  const exportCheckpoint: NativeWorkCheckpointExport = async ({ sourceDirectory, spaceId, spacePath, source, parentSha }) => {
+    const snapshot = await checkpointPort(source.sessionId);
+    return snapshot({ sourceDirectory, spaceId, spacePath, source, parent: parentSha });
+  };
   const correction = nativeCheckouts ? createNativeWorkCorrection({
     dataDir: options.dataDir, checkouts: nativeCheckouts,
     admission: nativeAdmission,
@@ -99,10 +114,9 @@ export function createBotChatSessions(options: Options) {
       if (!host?.journey.exportNativeResult) return correctionUnavailable();
       return host.journey.exportNativeResult(capture);
     },
-    exportCheckpoint: async ({ sourceDirectory, spaceId, spacePath, source, parentSha }) => {
-      const snapshot = await checkpointPort(source.sessionId);
-      return snapshot({ sourceDirectory, spaceId, spacePath, source, parent: parentSha });
-    },
+    exportCheckpoint,
+  }) : splitCorrectionBackend ? createNativeWorkCorrection({
+    dataDir: options.dataDir, backend: splitCorrectionBackend, exportCheckpoint,
   }) : null;
   const correctNativeWork: NativeWorkCorrectionOperation = correction ?? (async () => correctionUnavailable());
   const checkpointNativeWork: NativeWorkCheckpointOperation = async (sessionId, phase) => {
@@ -112,21 +126,25 @@ export function createBotChatSessions(options: Options) {
   };
   const artifactAuthority = (sessionId: string) => {
     if (!spacePlacement) {
-      throw new BotServiceError('BOT_NATIVE_ARTIFACT_ORIGIN_UNAVAILABLE', 'Native artifact origin admission requires its local Space owner.', 'needs-you', 501);
+      throw new BotServiceError('BOT_NATIVE_ARTIFACT_ORIGIN_UNAVAILABLE', 'Native artifact origin admission requires its captured Space owner.', 'needs-you', 501);
     }
     return createNativeArtifactOriginAuthority({
       dataDir: options.dataDir, sessionId, work, placement: spacePlacement, readBot: options.readBot,
+      admitMainSession: (id) => split?.admitMainSession(id) ?? Promise.resolve(null),
     });
   };
   const admitArtifactOrigin = async (origin: NativeArtifactOrigin) =>
     nativeArtifactAdmissionReceipt(await artifactAuthority(origin.sessionId).admit(origin));
-  nativeArtifacts = !options.separated && spacePlacement ? createNativeArtifactHost({
+  nativeArtifacts = spacePlacement && (!options.separated || split) ? createNativeArtifactHost({
     dataDir: options.dataDir, work, authorityFor: artifactAuthority,
     getSpacesHost: () => options.getSpacesHost?.() ?? null, assertStarted: options.assertStarted,
   }) : null;
   const proveNativeWork: NativeWorkProofOperation = nativeCheckouts ? createNativeWorkProof({
     correct: correctNativeWork, checkouts: nativeCheckouts, admission: nativeAdmission,
     getSpacesHost: () => options.getSpacesHost?.() ?? null,
+  }) : splitCorrectionBackend ? createNativeWorkProof({
+    correct: correctNativeWork, getSpacesHost: () => options.getSpacesHost?.() ?? null,
+    captureCurrent: work.captureProofCurrent, backend: splitCorrectionBackend,
   }) : async () => {
     throw new BotServiceError('BOT_NATIVE_PROOF_UNAVAILABLE', 'Native work proof requires its local Space owner.', 'needs-you', 501);
   };

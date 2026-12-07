@@ -39,6 +39,7 @@ import {
 import { formatModelSelection, parseModelSelection } from "../modelIdentifier"
 import { workflowAgentParentId } from "../sessionWorkflowMetadata"
 import { operatorChildParentId } from "../sessionOperatorChild"
+import { readSessionGoalProjection, reconcileSessionGoalProjection, projectSessionGoalProjection } from "./session-goal-projection"
 
 /** v2 question forms carry the provider tool id in metadata, not `tool.callID`. */
 const questionFormMetadata = z.object({
@@ -95,8 +96,10 @@ export const sessionParentID = (record: { parentID?: string; metadata?: Session[
   record.parentID ?? linkedParentID(record.metadata)
 )
 
-export function withSessionMetadata(session: Session, metadata: Metadata): Session {
-  const next: Session = { ...session, metadata }
+export function withSessionMetadata(session: Session, metadata: Metadata, marker?: Session["openchamberGoalProjection"]): Session {
+  const next = reconcileSessionGoalProjection(projectSessionGoalProjection(compact({
+    ...session, metadata, openchamberGoalProjection: marker,
+  })), session)
   if (session.parentID !== linkedParentID(session.metadata)) return next
   const parentID = linkedParentID(metadata)
   if (parentID) next.parentID = parentID
@@ -105,7 +108,7 @@ export function withSessionMetadata(session: Session, metadata: Metadata): Sessi
 }
 
 export function projectSession(info: SessionInfo): Session {
-  return compact({
+  return projectSessionGoalProjection(compact({
     id: info.id,
     parentID: sessionParentID(info),
     projectID: info.projectID,
@@ -119,10 +122,11 @@ export function projectSession(info: SessionInfo): Session {
     outcome: info.outcome,
     time: compact({ ...info.time }),
     metadata: info.metadata,
+    openchamberGoalProjection: readSessionGoalProjection(info),
     permissions: info.permissions,
     revert: info.revert,
     fork: info.fork,
-  })
+  }))
 }
 
 export function projectProject(info: ProjectWire): Project {

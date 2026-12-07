@@ -21,6 +21,7 @@ export type BotWorkQueueTarget = {
 };
 export type BotWorkQueuedGoalPreparation = QueuedSessionGoalPreparation & { readonly operationId: string };
 export type BotWorkQueueSpace = {
+  readonly dispatchAdmission: 'queue' | 'captured';
   readonly fetchInCapturedSpace: NonNullable<MessageQueueOptions['fetchImpl']>;
   readonly syncKnowledgeInCapturedSpace: (target: BotWorkQueueTarget) => Promise<void>;
   readonly prepareGoalInCapturedSpace: (input: BotWorkQueuedGoalPreparation) => Promise<void>;

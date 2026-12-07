@@ -1,5 +1,6 @@
 import type { Session } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
+import { reconcileSessionGoalProjection } from '@/lib/opencode/session-goal-projection';
 
 export type GlobalSessionStructure = {
   activeSessionIds: readonly string[];
@@ -48,7 +49,8 @@ export const resolveGlobalSessionDirectory = (session: Session): string | null =
 };
 
 export const mergeSessionDirectoryMetadata = (incoming: Session, existing?: Session | null): Session => {
-  if (!existing) return incoming;
+  const projected = reconcileSessionGoalProjection(incoming, existing);
+  if (!existing) return projected;
 
   const incomingRecord = indexFields(incoming);
   const existingRecord = indexFields(existing);
@@ -64,7 +66,7 @@ export const mergeSessionDirectoryMetadata = (incoming: Session, existing?: Sess
     && incomingProjectIdentity !== existingProjectIdentity,
   );
   let changed = false;
-  const next: typeof incomingRecord = { ...incomingRecord };
+  const next: typeof incomingRecord = { ...projected };
 
   if (!incomingDirectory && existingDirectory) {
     next.directory = existingRecord.directory;
@@ -93,7 +95,7 @@ export const mergeSessionDirectoryMetadata = (incoming: Session, existing?: Sess
     changed = true;
   }
 
-  return changed ? next : incoming;
+  return changed ? next : projected;
 };
 
 const locationOf = (session: Session): SessionLocation | null => session.time?.archived ? null : ({

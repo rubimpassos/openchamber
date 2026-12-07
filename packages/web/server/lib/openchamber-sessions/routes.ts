@@ -25,6 +25,7 @@ import { readObjective, writeObjective } from '../session-goal/objectives.js';
 import { worktreeSetupOf } from '../projects/worktree-setup.js';
 import { createArchiveStore } from './archive-store.js';
 import { createOpenCodeSessionArchive, createSessionArchive } from './session-archive.js';
+import { createSessionArchiveOperations, registerSessionArchiveRoutes } from './archive-routes.js';
 import { applyForkInheritance, listForkMessages } from './fork-inheritance.js';
 import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-client.js';
 import { createSessionMetadataStore, createOpenCodeSessionMetadata } from './session-metadata-store.js';
@@ -178,7 +179,7 @@ export interface ExistingResult extends CreateResult {
   baselineIdleRecordId?: string | null;
   model: ModelSelection;
 }
-interface CreateOptions {
+export interface CreateOptions {
   readonly allocation?: { readonly sessionId: string; readonly beforeCreate: (directory: string) => Promise<void> };
   readonly place?: (input: {
     readonly directory: string;
@@ -275,38 +276,6 @@ const latestIdleRecordID = async ({ client, sessionID }: { client: SessionClient
     if (!latest || (message.time?.created || 0) >= (latest.time?.created || 0)) latest = message;
   }
   return latest ? latest.id : null;
-};
-
-const MAX_ARCHIVE_BATCH = 500;
-
-const parseIdBatch = (payload: SessionPayload): { ok: true; ids: string[] } | { ok: false; error: string } => {
-  const rawIds = payload?.ids;
-  if (!Array.isArray(rawIds) || rawIds.length === 0) {
-    return { ok: false, error: 'ids must be a non-empty array of session ids' };
-  }
-  if (rawIds.length > MAX_ARCHIVE_BATCH) {
-    return { ok: false, error: `ids must contain at most ${MAX_ARCHIVE_BATCH} session ids` };
-  }
-
-  const ids = [];
-  for (const value of rawIds) {
-    const id = asNonEmptyString(value);
-    if (!id) return { ok: false, error: 'ids must contain non-empty session ids' };
-    ids.push(id);
-  }
-  return { ok: true, ids };
-};
-
-const parseArchiveRequest = (payload: SessionPayload): { ok: true; ids: string[]; archivedAt: number } | { ok: false; error: string } => {
-  const parsed = parseIdBatch(payload);
-  if (!parsed.ok) return parsed;
-
-  const archivedAt = payload?.archivedAt;
-  if (archivedAt !== undefined && (!isSafeInteger(archivedAt) || archivedAt <= 0)) {
-    return { ok: false, error: 'archivedAt must be a positive integer timestamp' };
-  }
-
-  return { ok: true, ids: parsed.ids, archivedAt: archivedAt ?? Date.now() };
 };
 
 type ResolvedDirectory =
@@ -618,21 +587,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     return { metadata };
   };
 
-  const archive = async (payload: SessionPayload = {}) => {
-    const parsed = parseArchiveRequest(payload);
-    if (!parsed.ok) {
-      throw new OpenChamberControlError(parsed.error, 400);
-    }
-    return sessionArchive.archive(parsed.ids, parsed.archivedAt);
-  };
-
-  const unarchive = async (payload: SessionPayload = {}) => {
-    const parsed = parseIdBatch(payload);
-    if (!parsed.ok) {
-      throw new OpenChamberControlError(parsed.error, 400);
-    }
-    return sessionArchive.unarchive(parsed.ids);
-  };
+  const { archive, unarchive } = createSessionArchiveOperations(sessionArchive);
 
   const createInDirectory = async (payload: SessionPayload, { titleByUser = false, startedByExtension = null, operatorParentId = null, onSessionCreated, metadata, permissions, allocation, place }: CreateOptions = {}, onCreated = () => {}) => {
     const title = asNonEmptyString(payload.title);
@@ -1122,14 +1077,7 @@ export const registerOpenChamberSessionRoutes = (app: Application, dependencies:
     }
   });
 
-  app.post('/api/openchamber/sessions/archive', express.json({ limit: '1mb' }), async (req, res) => {
-    try {
-      return res.json(await service.archive(isPayload(req.body) ? req.body : {}));
-    } catch (error) {
-      console.error('[OpenChamberSessions] failed to archive sessions:', error);
-      return sendServiceError(res, error, 'Failed to archive sessions');
-    }
-  });
+  registerSessionArchiveRoutes(app, service);
 
   app.get('/api/openchamber/sessions/:sessionId/metadata', async (req, res) => {
     try {
@@ -1156,15 +1104,6 @@ export const registerOpenChamberSessionRoutes = (app: Application, dependencies:
   });
 
   registerConditionalMetadataRoute(app, service.compareAndSetMetadata, sendServiceError);
-
-  app.post('/api/openchamber/sessions/unarchive', express.json({ limit: '1mb' }), async (req, res) => {
-    try {
-      return res.json(await service.unarchive(isPayload(req.body) ? req.body : {}));
-    } catch (error) {
-      console.error('[OpenChamberSessions] failed to unarchive sessions:', error);
-      return sendServiceError(res, error, 'Failed to unarchive sessions');
-    }
-  });
 
   app.post('/api/openchamber/sessions/:sessionId/links', express.json({ limit: '1mb' }), async (req, res) => {
     try {

@@ -49,7 +49,7 @@ export async function fixture(createLifecycle = createBotWorkGoalLifecycle) {
     modelEnabled: true, spaceGranted: true, archived: false,
     settings: {}, answer: 'The calculator and its tests work.', generations: [], objectives: [], requests: [],
     beforeGeneration: async () => {}, beforeObjective: async () => {}, objectiveFailure: false,
-    beforeActivity: async () => {}, beforeMessages: async () => {},
+    beforeActivity: async () => {}, beforeMessages: async () => {}, beforeSessionRead: async () => {},
     beforeModelRead: async () => {}, beforePrompt: async () => {}, promptReply: null,
     beforePlacementCheck: async () => {},
     respond: async () => null,
@@ -116,6 +116,7 @@ export async function fixture(createLifecycle = createBotWorkGoalLifecycle) {
         const id = /^\/api\/session\/([^/]+)$/.exec(url.pathname)?.[1];
         const session = state.sessions.get(id);
         if (!session) throw new Error(`Unexpected captured route ${url.pathname}`);
+        if (input.method === 'GET') await state.beforeSessionRead(id);
         if (input.method === 'PATCH') {
           Object.assign(session, body);
           return { status: 204 };

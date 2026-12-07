@@ -163,12 +163,58 @@ instructions or a one-time mutable HEAD check would not establish it.
 
 ### Why repository-context parity remains unavailable
 
-There is no admitted independent read-only snapshot backend here that exposes
-the sealed tree to reviewer tools for the entire turn. Supplying one needs its
-actual placement, immutable content reader and grant owner. The host-diff source
-is explicitly a smaller evidence scope and must not be mounted as full
-production judgment. Its model report still cannot grant publication or human
-approval.
+The private local repository-content owner below supplies immutable content.
+There is still no admitted independent reviewer backend that exposes it for the
+entire turn. That separate admission needs actual placement and reviewer policy.
+The host-diff source remains a smaller evidence scope and must not be mounted as
+full production judgment. Its model report cannot grant publication or human approval.
+
+### Private immutable repository content
+
+`createNativeWorkReviewRepository({ candidateSource, checkouts, admission, limits? })`
+is an unmounted local content port. `candidateSource.read` must be the actual
+`readSealedCandidate` owner above. `checkouts` supplies the private native
+`withRead` scope. `admission.readSettings` supplies current project registration;
+`admission.assertCurrent(scope)` must independently admit the current exact read
+grant for that source ID, root, result, association and snapshot digest. It runs
+under the checkout lock and must not call a checkout or correction operation.
+The sealed source is read outside that lock before and after content collection.
+After the last source read, a final checkout-locked grant and identity admission
+precedes delivery, so an awaited correction read cannot outlive the independent
+read grant.
+
+`capture({ sessionId, resultSha })` returns a frozen `tracked-tree` view with
+`scope`, `treeSha`, `entries`, `totalBytes` and `readBlob(path): Promise<Buffer>`.
+Each entry contains the exact repository `path`, Git `mode`, `objectId` and
+`bytes`. Only the verified source chooses project and checkout owner. A bounded
+read of the full fixed result commit verifies its object identity and derives its
+tree. The whole tracked-tree listing and all blob sizes must fit before a view is
+returned. Failure returns no partial or truncated repository.
+
+The ceilings are 10,000 entries, 2 MiB of listing output, 1 MiB per blob,
+16 MiB of total listed content and a 10-second Git deadline per content operation.
+The private caller may lower these limits. Commit objects are limited to 64 KiB.
+Gitlinks and non-UTF-8 paths refuse the whole capture explicitly. No filesystem
+path is resolved from a repository selector. Symlinks remain mode-120000 blob
+data, never a followed host link. Binary blobs return exact bytes, with size and
+Git object identity checked before delivery.
+
+Every blob read selects only a captured manifest member, rechecks the sealed
+source, current read grant and exact checkout identity, then reads that member's
+fixed object ID. Later edits and untracked files in the producer never enter the
+view. Returned buffers are fresh, so modifying one cannot alter a later read.
+The owner runs no checkout, index refresh, export, adoption, ledger write or
+repository program. Temporary Git safety configuration uses the existing bundle
+runner and its timeout, output-limit and cleanup machinery.
+
+### Why repository content and reviewer runtime have separate admission
+
+A content grant proves which immutable bytes may be read. It grants no model,
+session, tool, shell, delegation or filesystem execution capability. Runtime
+selection, reviewer independence, turn-wide tool policy and total tool-call
+budgets remain with the later reviewer owner. Split placement remains unavailable
+until the same private adapter establishes these content and grant guarantees
+on its actual source. This local owner adds no Agent RPC or fallback path.
 
 ## Validation
 
@@ -193,6 +239,15 @@ counts. Missing, v1, incomplete, uncertain, unadopted, advanced, mismatched,
 unreadable and access-lost state refuse without producing new evidence. This is
 local source integration, not a production review-mode or immutable repository
 reader selection.
+
+`native-work-review-repository.test.js` uses real local checkpoint, correction,
+transfer and checkout owners on disposable Git. It reads a sealed calculator,
+an unchanged tracked constant, binary bytes and symlink data after later
+unexported producer edits and a new untracked file. It checks exact member
+selection, current read-grant loss before and after collection, project loss,
+oversize refusal and unchanged primary, native and producer HEAD/index and
+correction ledger. This is content evidence only, with no reviewer execution,
+container isolation or production enablement claim.
 
 The wiring suite follows the existing JavaScript integration-test convention
 because its real correction and checkpoint fixture graph remains JavaScript.

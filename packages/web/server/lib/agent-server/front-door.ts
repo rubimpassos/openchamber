@@ -10,8 +10,10 @@ import type { Request, RequestHandler, Response } from '../shared/http-contracts
 import type { JsonValue } from '../event-stream/contracts.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { createSpacesHost } from '../spaces/host.js';
+import type { ProjectSpaceSessionListGoal } from '../spaces/session-goal-projection.js';
 import type { AgentUpstream } from './agent-upstream.js';
 import { createFrontDoorPageAnswers, type AnswerPlacedPage } from './front-door-page-answers.js';
+import { createFrontDoorSessionArchive, type MainSessionArchive } from './front-door-session-archive.js';
 
 type SocketOptions = Parameters<typeof createSpaceWebSocketForwarder>[0];
 type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOriginAllowed'> & {
@@ -20,6 +22,8 @@ type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOrigi
   readonly hub: Pick<GlobalMessageStreamHub, 'start' | 'subscribeEvent'>;
   readonly maxEventQueueBytes?: number;
   readonly answerPlacedPage?: AnswerPlacedPage | undefined;
+  readonly mainSessionArchive?: MainSessionArchive | undefined;
+  readonly getProjectSessionListGoal?: () => ProjectSpaceSessionListGoal | undefined;
 };
 
 const listSchema = z.union([
@@ -37,10 +41,11 @@ export const frontDoorRequestGate: RequestHandler = (req, res, next) => {
   next();
 };
 
-export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController, isRequestOriginAllowed, answerPlacedPage, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
+export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController, isRequestOriginAllowed, answerPlacedPage, mainSessionArchive, getProjectSessionListGoal, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
   const isSpaceSession = (id: string) => Boolean(getSpacesHost()?.index?.claimedBy(id));
   const dispatcher = createSpaceDispatcher({ upstream });
   const pageAnswers = answerPlacedPage ? createFrontDoorPageAnswers(upstream, answerPlacedPage) : null;
+  const archives = mainSessionArchive ? createFrontDoorSessionArchive({ upstream, owner: mainSessionArchive, isSpaceSession }) : null;
   const sockets = createSpaceWebSocketForwarder({
     dispatcher, connect: upstream.connect, uiAuthController, isRequestOriginAllowed,
     target: { host: upstream.host, routeOf: (req, url) => classify(req) === 'agent' ? { spaceId: 'agent', path: url.pathname } : null },
@@ -94,6 +99,9 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
     }
     if (owner !== 'agent') return next();
     if (!url) return res.status(403).json({ code: 'front_door_refused' });
+    if (archives && req.method === 'POST' && /^\/api\/openchamber\/sessions\/(?:archive|unarchive)$/i.test(url.pathname)) {
+      return archives(req, res, next);
+    }
     if (pageAnswers && req.method === 'POST' && url.pathname.toLowerCase() === '/api/openchamber/render/answer') {
       return pageAnswers(req, res, next);
     }
@@ -107,7 +115,7 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
         const clean = Array.isArray(payload) ? sanitize(payload) : { ...payload, data: sanitize(payload.data) };
         const merge = !url.searchParams.has('cursor') && !requestedDirectories(req, url).some(Boolean);
         const spaces = getSpacesHost();
-        return res.json(merge && spaces ? await spaces.mergeSessionList(clean) : clean);
+        return res.json(merge && spaces ? await spaces.mergeSessionList(clean, getProjectSessionListGoal?.()) : clean);
       }
       if (req.method === 'GET' && /^\/api\/session\/[^/]+$/i.test(url.pathname)) {
         const payload = await upstream.json(`${url.pathname}${url.search}`, { headers: forwardRequestHeaders(req.headers, '', upstream.host) });

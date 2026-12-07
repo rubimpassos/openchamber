@@ -39,6 +39,10 @@ export interface NativeCheckpointRequest extends CodeOutRequest {
   readonly parent: string;
 }
 export type NativeCheckpointSummary = Readonly<CodeOutSummary> & { readonly parent: string };
+export interface CodeOutTransfer {
+  readonly bringCodeOut: (input: CodeOutRequest) => Promise<CodeOutSummary>;
+  readonly snapshotNativeCheckpoint: (input: NativeCheckpointRequest) => Promise<NativeCheckpointSummary>;
+}
 
 export interface ApplyRequest extends TransferOwner {
   repository: string;

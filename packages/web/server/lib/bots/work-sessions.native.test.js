@@ -81,6 +81,37 @@ it.each(['revoked', 'unregistered', 'provider'])('allocates no checkout when %s 
   await expect(fs.stat(nativeRoot(f))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+it('rechecks revoked project access on placed work without disturbing another authorized root', async () => {
+  const f = await fixture();
+  const beta = await open(f);
+  const alpha = await open(f, 'alpha');
+  const betaBinding = await f.chats.work.read(beta.sessionId);
+  const alphaBinding = await f.chats.work.read(alpha.sessionId);
+  const betaMessages = structuredClone(f.messages.get(beta.sessionId));
+  const alphaMessages = structuredClone(f.messages.get(alpha.sessionId));
+  await f.editBot({ projects: { alpha: 'read' } });
+  const spaceRequests = [...f.spaceRequests];
+  const hostRequests = [...f.hostRequests];
+
+  await expect(f.chats.work.admitNative({ sessionId: beta.sessionId, directory: beta.directory }))
+    .rejects.toMatchObject({ code: 'BOT_PROJECT_ACCESS_REQUIRED' });
+  expect(f.spaceRequests).toEqual(spaceRequests);
+  expect(f.hostRequests).toEqual(hostRequests);
+  expect(await f.chats.work.read(beta.sessionId)).toEqual(betaBinding);
+  expect(f.messages.get(beta.sessionId)).toEqual(betaMessages);
+  await expect(f.chats.work.admitNative({ sessionId: alpha.sessionId, directory: alpha.directory }))
+    .resolves.toBe(true);
+  const alphaRequests = f.spaceRequests.slice(spaceRequests.length);
+  expect(alphaRequests.filter(({ id, method, path }) => id === alphaBinding.space.spaceId
+    && method === 'GET' && path.includes(alpha.sessionId))).toHaveLength(1);
+  expect(alphaRequests.filter(({ id, method, path }) => id === alphaBinding.space.spaceId
+    && method === 'PATCH' && path.includes(alpha.sessionId))).toHaveLength(1);
+  expect(f.hostRequests).toEqual(hostRequests);
+  expect(await f.chats.work.read(alpha.sessionId)).toEqual(alphaBinding);
+  expect(f.messages.get(alpha.sessionId)).toEqual(alphaMessages);
+  expect(f.transfers).toHaveLength(2);
+});
+
 it('withholds a restarted native Space when its private checkout owner no longer matches', async () => {
   const f = await fixture();
   const work = await open(f);

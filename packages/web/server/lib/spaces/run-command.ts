@@ -255,7 +255,7 @@ export function runCommand(file: string, args: string[], options: CommandOptions
       }
       resolve({
         code,
-        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stdout: Buffer.concat(stdoutChunks).toString(options.stdoutEncoding ?? 'utf8'),
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
       });
     });

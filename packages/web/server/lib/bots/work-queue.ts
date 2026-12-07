@@ -50,11 +50,12 @@ export async function createBotWorkQueue(options: BotWorkQueueOptions) {
     }
   };
   const queueOptions: Parameters<typeof createMessageQueueRuntime>[0] = {
-    queueOwner: 'bot-work',
-    dataDir: path.join(options.dataDir, 'bots', 'work-queues', capture.spaceId),
-    globalEventHub: {
-      subscribeEvent: (listener) => options.globalEventHub.subscribeEvent((event) => {
-        if (event.spaceId !== capture.spaceId || event.directory !== capture.directory) return;
+      queueOwner: 'bot-work',
+      dataDir: path.join(options.dataDir, 'bots', 'work-queues', capture.spaceId),
+      globalEventHub: {
+        subscribeEvent: (listener) => options.globalEventHub.subscribeEvent((event) => {
+        if (event.spaceId !== capture.spaceId
+          || event.directory !== capture.directory && event.directory !== 'global') return;
         const accepted: TranslatedEvent[] = [];
         for (const payload of event.translated()) {
           const identity = eventSessionSchema.safeParse(payload.properties);
@@ -85,7 +86,7 @@ export async function createBotWorkQueue(options: BotWorkQueueOptions) {
       request.headers.set('x-opencode-directory', encodeURIComponent(capture.directory));
       request.headers.set('x-opencode-directory-encoding', 'uri');
       const space = await options.readReadyCapturedSpace(capture);
-      if (request.method !== 'GET' && request.method !== 'HEAD') {
+      if (request.method !== 'GET' && request.method !== 'HEAD' && space.dispatchAdmission === 'queue') {
         if (!target) refuse('BOT_WORK_QUEUE_SCOPE_MISMATCH');
         await options.assertCurrentWorkDispatch(target);
       }
@@ -99,7 +100,7 @@ export async function createBotWorkQueue(options: BotWorkQueueOptions) {
     sessionKnowledgeRuntime: { sync: async (sessionId, directory) => {
       const target = await targetFor(sessionId, directory);
       const space = await options.readReadyCapturedSpace(capture);
-      await options.assertCurrentWorkDispatch(target);
+      if (space.dispatchAdmission === 'queue') await options.assertCurrentWorkDispatch(target);
       assertOpen();
       await space.syncKnowledgeInCapturedSpace(target);
       return true;
@@ -110,7 +111,7 @@ export async function createBotWorkQueue(options: BotWorkQueueOptions) {
       const target = await targetFor(input.sessionID, input.directory);
       assertSelection(selectionSchema.parse({ providerID: input.providerID, modelID: input.modelID }));
       const space = await options.readReadyCapturedSpace(capture);
-      await options.assertCurrentWorkDispatch(target);
+      if (space.dispatchAdmission === 'queue') await options.assertCurrentWorkDispatch(target);
       assertOpen();
       await space.prepareGoalInCapturedSpace({ ...input, operationId: `queue:${itemId}` });
     },

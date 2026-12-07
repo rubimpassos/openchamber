@@ -22,16 +22,22 @@ type ValidationInput = Pick<SessionSelectionInput, 'directory' | 'requestedModel
   readonly projectId?: string;
   readonly requireModelMatch?: boolean;
 };
+export const sessionSelectionOf = (session: {
+  readonly model?: { readonly providerID?: unknown; readonly id?: unknown; readonly variant?: unknown } | null;
+  readonly agent?: unknown;
+} | null | undefined) => {
+  const providerID = asNonEmptyString(session?.model?.providerID);
+  const modelID = asNonEmptyString(session?.model?.id);
+  return {
+    model: providerID && modelID ? { providerID, modelID } : null,
+    agent: asNonEmptyString(session?.agent),
+    variant: asNonEmptyString(session?.model?.variant),
+  };
+};
+
 const fetchSessionSelection = async ({ client, sessionID }: { client: SessionClient; sessionID: string }) => {
   try {
-    const session = await client.session.get({ sessionID });
-    const providerID = asNonEmptyString(session?.model?.providerID);
-    const modelID = asNonEmptyString(session?.model?.id);
-    return {
-      model: providerID && modelID ? { providerID, modelID } : null,
-      agent: asNonEmptyString(session?.agent),
-      variant: asNonEmptyString(session?.model?.variant),
-    };
+    return sessionSelectionOf(await client.session.get({ sessionID }));
   } catch {
     return null;
   }

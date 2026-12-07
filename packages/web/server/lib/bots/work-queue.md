@@ -17,13 +17,13 @@ does not supply it yet. Production routes remain unmounted until the private
 goal composition below has passed the parent's runtime proof.
 
 `work-queue-contract.ts` owns the captured placement schema and queue ports.
-`createBotWorkGoalQueues` in `work-queue-goals.ts` is an explicit private local
+`createBotWorkGoalQueues` in `work-queue-goals.ts` is an explicit private
 composition of those retained queues, the actual host goal lifecycle and the
-existing generation-bound audit host. The local `createBotsHost` opt-in constructs
+existing generation-bound audit host. The `createBotsHost` opt-in constructs
 it when supplied its existing trusted `workQueueHub`; the conversation HTTP guard
 uses that owner's retained queues and unchanged Space event projection.
 
-The host lifecycle starts this same owner, then recovers only its recorded local
+The host lifecycle starts this same owner, then recovers only its recorded
 Space roots and auxiliaries. Space reconnect filters those bindings by Space ID;
 a host reconnect checks the same bounded recorded set. Every recovery rechecks
 current work admission and requires the originating delivery receipt. A merely
@@ -31,6 +31,39 @@ prepared goal is never activated by recovery. A refused session is reported with
 its session, project and Space IDs through the existing host logger, while other
 eligible sessions and legacy startup continue. No global session enumeration or
 child goal namespace supplies authority.
+
+Split Space work uses the same owner only when both `workQueueHub` and the trusted
+split owner are supplied. Host composition supplies its private admission port:
+
+```ts
+const admittedWork = {
+  ...work,
+  ...work.splitQueueAdmission(splitOwner.withMainAdmission),
+};
+const queuedGoals = createBotWorkGoalQueues({
+  dataDir, work: admittedWork, globalEventHub, publishCapturedQueueUpdate,
+});
+```
+
+`withMainAdmission` implements `SplitWorkQueueMainAdmission` from
+`split-work-dispatch.ts`. It takes the captured main session ID, holds that
+main's existing canonical owner lock, verifies its acknowledged current capture,
+and awaits the supplied operation. The operation receives the existing
+`admitMainSession` admission body without reacquiring the main owner lock.
+Each invocation verifies the requested ID, native main identity, archive state,
+current Bot and project registration/grant just as ordinary split main admission
+does. The callback cannot be the locking public `splitOwner.admitMainSession`.
+
+The private split owner exposes `withMainAdmission` with that contract. It shares
+the existing public admission body, disables purpose refresh for queue access,
+and closes its bound recheck when the callback ends. Its callback and rechecks
+use the existing shutdown admission tracking. Host composition passes
+`splitOwner.withMainAdmission` directly as shown above. Agent reconnect first
+recovers the main owner, then recovers goals for recorded Space roots and
+auxiliaries. Startup and Space reconnect use the same bounded recovery path,
+excluding non-Space agent work. The default work owner still refuses split goal admission.
+Split mains, non-Space work, ordinary Spaces and unplaced queues retain their
+existing routing.
 
 Web and Electron will use this server owner. Hosted mobile and Capacitor will
 use its authenticated routes and shared events. VS Code has no Bot backend and
@@ -49,23 +82,33 @@ remains unsupported. No UI files change in this integration.
   reads and dispatch must match its exact captured Space, root, Bot, project and
   directories. Display metadata grants no queue authority.
 - `assertCurrentWorkDispatch` receives the captured target immediately before
-  each dispatch write, after asynchronous Space readiness. The parent rechecks current Bot enablement,
-  project access, native session identity, archive state and permissions there.
-  The existing queue admission hook additionally requires the captured specific provider/model selection.
+  dispatch. Split scope entry rechecks current main/project admission and the
+  exact work and Space capture. Immediately before each captured fetch/effect,
+  the split transport also rechecks native session identity, archive state and
+  permissions. Ordinary work retains its existing native permission refresh at
+  dispatch. The existing queue admission hook additionally requires the captured
+  specific provider/model selection.
   Later UI selection and current Bot defaults cannot replace an item's selection.
 - `readReadyCapturedSpace` must check the captured placement's current readiness
   on every call and return only its scoped transport and preparation operations.
   It has no host transport or inference fallback. Directory-scoped OpenCode reads
   use `location[directory]` and the encoded directory header.
+- Its `dispatchAdmission` identifies which owner guards captured effects:
+  `queue` means the queue applies current dispatch admission before writes;
+  `captured` means the split transport rechecks current access and native
+  permissions itself before every fetch/effect. The queue skips its duplicate
+  check only for the latter.
 - Knowledge synchronization and complete goal preparation are required captured
   operations. The private composition fits and stores the objective through the
   captured Space, then commits authoritative metadata through the actual host
   goal lifecycle. It never activates the child's independent goal loop.
 - Only captured Space/session events reach the existing queue event reducer.
-  Queue membership supplies their synchronous filter; an event establishes no
-  binding. Dispatch still reads the private binding afresh. Global reconnects
-  recheck this queue through its captured transport. A move event cannot redirect
-  it outside its immutable directory.
+  A directoryless event normalized by the hub to `global` is accepted only for
+  the exact captured Space; the queue's session snapshot still must match the
+  immutable directory. Queue membership supplies their synchronous filter; an
+  event establishes no binding. Dispatch still reads the private binding afresh.
+  Global reconnects recheck this queue through its captured transport. A move
+  event cannot redirect it outside its immutable directory.
 - Start, idle checks, cancellation, reorder, take, retry, synthetic identities,
   file persistence and shutdown drain remain with the ordinary queue runtime.
   Composer entries keep attachment originals, context, commands, mentions and
@@ -152,9 +195,15 @@ retained queue entry without replaying its prompt. Only known-unsent attempts
 permit another freshly admitted delivery attempt. No owned goal send falls
 through to ordinary HTTP after refusal.
 
-Pause, Resume and replacement through this composition stop and drain the old
-generation before mounting the authoritative current registration. Only the
-existing audit host subscribes to captured Space events. `recover(sessionId)`
+Pause, Resume and Stop detach the stopped audit host before applying the
+transition. Late writes remain fenced by the stopped runtime and expected
+registration, while shutdown drains detached hosts. Replacement activation
+continues to drain the old mount before binding the authoritative current
+registration. Only the existing audit host subscribes to captured Space events.
+The control signal starts inside the serialized per-session operation, after
+any queued prompt activation releases that owner slot. The wait for that slot
+cannot expire a control before it starts.
+`recover(sessionId)`
 rebinds a confirmed goal on explicit startup/reconnect recovery, without replaying
 preparation or enumerating global sessions. It preserves the host runtime
 snapshot and existing attempt ledger. Failed preparations stay queued and have
@@ -171,13 +220,36 @@ existing lifecycle recovery before preparation permits any briefing or prompt.
 
 `work-sessions.ts` still refuses `prepareGoalInCapturedSpace` with
 `BOT_WORK_GOAL_UNAVAILABLE`. Only the explicit private composition replaces this
-port, and only for local native work. The running server supplies no
+port. The running server supplies no
 `workQueueHub`; no preparation HTTP route is registered or forwarded.
 The opt-in conversation guard supplies individual and Space-scoped goal
 projection and Pause/Resume/native interrupt controls. It selects a registration
 at admission, stops and drains only that generation, and clips pending native
 dispatch to the owner's lifetime. Global-list and child-event projection plus
 final live/runtime proof remain with the parent before enablement.
+
+The explicit `splitQueueAdmission` override permits captured split Space work
+and its privately associated auxiliaries. It changes no queue or goal format,
+native attempt identity, receipt recovery, reservation or refund. It uses the
+existing root dispatch admission and placement transport. The lock order and
+retained-fetch contract are in [goal lifecycle](work-goal-lifecycle.md#lock-order).
+
+### Why native permission refresh stays at the fetch boundary
+
+Split scope entry checks the current main, project and captured identity. Native
+session verification and permission refresh happen immediately before each
+captured fetch/effect, where a new revocation still refuses the request. Refreshing
+native permissions both when opening a scope and again before its first request
+repeats Space and OpenCode calls across the queued send pipeline and can exhaust
+the delivery deadline. A retained fetch still reacquires current admission.
+
+### Why captured transports own split dispatch admission
+
+The queue and split adapter both guard a captured write. Marking a split transport
+as `captured` makes the adapter the single owner of that revalidation; a raw
+transport remains `queue`-admitted. The captured fetch still checks main/project
+state, session identity, archive state and permissions immediately before the
+Space request.
 
 ### Why event filtering does not read bindings asynchronously
 
@@ -241,3 +313,21 @@ dual-owner snapshots, child outage/malformed reads, restart while unavailable,
 revoked access, capture mismatch, conflicting child ownership, goal refusal and
 shutdown while child synchronization is pending. These checks establish no live
 container, provider, account, UI reconciliation or deployment guarantee.
+
+`split-work-queue.test.js` composes this private port with the existing durable
+queue/goal owners, real main and work locks, authenticated main execution reader
+and controlled captured Space peer. It covers root/auxiliary preparation, current
+admission refusals, lock waits, retained fetches, captured provider and target,
+uncertain fitting recovery and stable native queue delivery.
+`split-work-queue.mutation.test.js` restores local-only admission and removes
+effect-time revalidation independently in disposable copies. A third mutation
+keeps fitting under the execution locks and must block the concurrent-admission
+control. Each changed control must fail before the original implementation passes.
+
+`host-split-work-queue.test.js` uses the constructed split host, real held-main
+admission and work owners, authenticated owner and Space peers, and the existing
+ordered hub. It checks composer admission, native delivery receipt, queue and goal
+reads, goal event provenance, withdrawal before delivery, startup and agent
+reconnect recovery, shutdown draining, and absent-hub/owner composition.
+The delivery assertions fail with the original local-only host gate.
+Runtime hub injection and application proof remain with the parent.

@@ -56,7 +56,7 @@ import { RENDER_PAGE_UI_DESCRIPTION } from './render-tool.js';
 import { SECRET_PARAMETER_PROPERTIES, SECRET_TOOL_DESCRIPTION } from './secret-tool.js';
 import { createCallbackAddress } from './callback-address.js';
 import { mcpToolAliasName } from './mcp-alias.js';
-import { BOT_TOOL_ACTIONS, BOT_TOOL_PARAMETERS, BOT_RENDER_PARAMETERS } from '../bots/tool.js';
+import { BOT_MANAGED_TOOL_ENTRIES, BOT_CHECKPOINT_TOOL, BOT_CHECKPOINT_INPUT, BOT_RENDER_PARAMETERS } from '../bots/tool.js';
 import { BOT_SETUP_ACTIONS, BOT_SETUP_PARAMETERS, BOT_SETUP_TOOL } from '../bots/setup-contract.js';
 import type { createBotSetupAgent } from '../bots/setup-agent.js';
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
@@ -662,7 +662,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
       name: ${JSON.stringify(name)},
       description: ${JSON.stringify(description)},
       options: { codemode: ${codeMode ? 'true' : 'false'} },
-      input: {
+      input: ${name === BOT_CHECKPOINT_TOOL ? JSON.stringify(BOT_CHECKPOINT_INPUT) : `{
         type: "object",
         properties: {
           action: ${JSON.stringify(actionSchema.property)},
@@ -672,7 +672,7 @@ const createToolEntry = ({ name, description, definitions, parameters, codeMode,
         // Models routinely put the inputs next to the action; the schema has to
         // let that reach execute() instead of rejecting the call.
         additionalProperties: true,
-      },
+      }`},
       async execute(input, context) {
         // Models routinely put the inputs next to the action instead of inside
         // the parameters object, and dropping them there produced a
@@ -729,7 +729,7 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
             // session id goes over instead and OpenChamber resolves the
             // directory on its own side. The signal fires when the session is
             // aborted, so the OpenChamber side stops the action too.
-            body: JSON.stringify({ input: args, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${JSON.stringify(name)} }),
+            body: JSON.stringify({ input: ${name === BOT_CHECKPOINT_TOOL ? 'input' : 'args'}, sessionID: context.sessionID, messageID: context.messageID, callID: context.id, tool: ${JSON.stringify(name)} }),
             signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}${name === 'openchamber_web' ? '\n            ...(args.action === "browser.requestHelp" ? { timeout: false } : {}),' : ''}
           })
           const content = await ${render ? 'readRenderResponse(response)' : 'response.text()'}
@@ -808,13 +808,7 @@ const createPluginSource = (options: Required<PluginOptions>) => {
     if (included[name]) entries.push(`    tools.namespace(${JSON.stringify({ name, description })})
 `);
   }
-  if (includeBot) entries.push(createToolEntry({
-    name: 'openchamber_bot',
-    description: 'Act for a bot through its server-owned identity. The item correction session publishes and reports; the bot chats answer waiting items, and the main bot chat lists and starts work. Never substitute shell or another account for a refused operation.',
-    definitions: BOT_TOOL_ACTIONS,
-    parameters: BOT_TOOL_PARAMETERS,
-    codeMode: false,
-  }));
+  if (includeBot) entries.push(...BOT_MANAGED_TOOL_ENTRIES.map(createToolEntry));
   if (includeControl) entries.push(createToolEntry({
     name: BOT_SETUP_TOOL,
     description: 'Prepare a bot the user asked to create. Ordinary sessions only. Use existing project IDs and redacted identity references. The person reviews the exact proposal and creates the bot in the app. This tool cannot approve, save, schedule or start a bot.',
@@ -886,7 +880,7 @@ export default {
       for (const { id } of agents.list()) {
         agents.update(id, (agent) => {
           agent.permissions.push({ action: ${JSON.stringify(mcpToolAliasName('*'))}, resource: "*", effect: "deny" })
-          ${includeBot ? 'agent.permissions.push({ action: "openchamber_bot", resource: "*", effect: "deny" })' : ''}
+          ${includeBot ? 'for (const action of ' + JSON.stringify(BOT_MANAGED_TOOL_ENTRIES.map(({ name }) => name)) + ') agent.permissions.push({ action, resource: "*", effect: "deny" })' : ''}
         })
       }
     })
@@ -1047,7 +1041,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   };
 
   const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
-    if (payload.tool === BOT_SETUP_TOOL || payload.tool === 'openchamber_bot') return createResult(await executeBotTool(payload, options, { executeBotAction, executeBotSetupAction }));
+    if (payload.tool === BOT_SETUP_TOOL || payload.tool === 'openchamber_bot' || payload.tool === BOT_CHECKPOINT_TOOL) return createResult(await executeBotTool(payload, options, { executeBotAction, executeBotSetupAction }));
     const requested = asNonEmptyString(payload.input?.action);
     const resolution = resolveAgentToolAction(requested, asNonEmptyString(payload.tool));
     if (resolution.error !== undefined) {

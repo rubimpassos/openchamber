@@ -3,7 +3,8 @@
 ## Ownership
 
 `createNativeArtifactOriginAuthority({ dataDir, sessionId, work, placement,
-readBot })` is a private host owner for one local native correction root. Its
+readBot, admitMainSession? })` is a private host owner for one captured native
+work root, either standalone or split. Its
 `sessionId` comes from the host's recorded work binding, never a request-selected
 root. It exposes:
 
@@ -17,17 +18,21 @@ readOrigins(spaceId: string): Promise<readonly NativeArtifactOrigin[]>;
 `admit` confirms a new exact session/message/call through the actual SDK before
 retaining source admission. `admission.readVerifiedRender` requires that retained
 admission, while `admission.withCurrent` reuses the actual work owner's held
-correction admission. The complete current Bot definition comes from `readBot`.
+artifact scope. The complete current Bot definition comes from `readBot`.
 No marker, caller directory, model description or tool result assigns scope.
 `readOrigins` checks current authority and the recorded Space before returning
 only detached already admitted identities, including when the catalog is empty.
 It does not require every origin's requirement to remain configured; collection
 checks those individually so one unavailable origin cannot block other evidence.
 
-The adapter consumes `work.withCorrectionAdmission` and `placement.reuse`.
-Its separate `readAdmission` consumes `work.withArtifactReadAdmission` and the
-durable placement capture only. It accepts a current project reader after a
-downgrade without exposing source or correction authority.
+The adapter consumes `work.withArtifactReadAdmission` and `placement.reuse`.
+The held artifact scope exposes `assertOriginAuthor` for new origin admission.
+For a split root that assertion checks the existing current-main mapping and
+registered work/setup projects. `admitMainSession` is the existing split owner's
+acknowledged live-main admission; its session ID and creation identity must match
+the placement's private main capture before and after source confirmation.
+Its separate `readAdmission` consumes only the durable scope. It accepts a
+current project reader after a downgrade without exposing source authority.
 It neither runs correction/checkpoints nor copies their ledger or readiness
 policy. The recording runtime still owns assets and durable artifact bytes;
 the artifact owner still validates attachment and supplies judgment presence.
@@ -38,8 +43,8 @@ Capacitor retain their existing server behavior. VS Code has no Bots backend.
 
 ## Invariants
 
-- Current admission uses the actual local work/placement records, registered
-  project, native correction root and current enabled Bot with its own `pr` or
+- Current admission uses the actual work/placement records, registered
+  project, captured native work root and current enabled Bot with its own `pr` or
   `merge` grant. Full current artifact requirements are read again. An auxiliary,
   absent root, moved project or revoked grant cannot supply origin admission.
 - This supports the correction owner's existing one-round-per-root contract.
@@ -48,7 +53,9 @@ Capacitor retain their existing server behavior. VS Code has no Bots backend.
   reset or replacement. The fixed producing scope fingerprints that owner key,
   original creator/main association, captured native source, native checkout
   directory, Space, execution directory and provider. No timestamp, model text,
-  current HEAD, checkpoint phase or caller-supplied round is used.
+  current HEAD, checkpoint phase or caller-supplied round is used. A split root
+  has its own fixed work scope, including the exact captured main request; it
+  neither claims to be local nor acquires correction/checkpoint authority.
 - The first confirmed origin anchors that root's binding. Every subsequent
   current projection compares against it. Changed private capture refuses;
   it cannot silently create another round or move an old origin. Supporting
@@ -77,13 +84,18 @@ Capacitor retain their existing server behavior. VS Code has no Bots backend.
   read or rewrite. Replacing or deleting a later SDK message cannot relabel the
   confirmed input. Callers receive newly parsed source data, not shared mutable
   catalog objects.
-- Source reads and attachment always recheck current private work scope, correction
+- Source reads and attachment always recheck current private work scope, authoring
   grant and requirement. Retained body reads recheck work scope and the current
   own project grant, including `read`, without requiring the old artifact
   requirement to remain configured. Retained source admission alone is not artifact presence or
   completeness. Only validated payload attachment contributes presentation.
   A previous admission can establish capture-time source after a notification
   failure or source disappearance; it grants neither completion nor approval.
+- Author admission requires the current acknowledged split main. Collection of
+  an already admitted origin instead rechecks its anchored durable association
+  and current `pr`/`merge` work-project grant without executing the main. Retained
+  read admission checks the work-project grant independently, including `read`.
+  Neither operation needs a live main after archival or shutdown.
 - Failed source reads, invalid SDK roots, stale captures, malformed catalogs,
   capacity refusal and failed writes preserve earlier records. No retry timer,
   eviction, deletion or replacement owner is introduced.
@@ -112,6 +124,15 @@ admission callback takes the work lock. Source admission releases work authority
 before reuse and SDK reads, then rechecks it before committing the origin.
 Origin catalog commits and current projections take work authority followed by
 short origin-file locks; they never invoke reuse inside that interval.
+
+### Why current-main admission belongs to new origin authoring
+
+An unacknowledged, archived or superseded main cannot authorize a new split
+origin. Once that origin is recorded, the immutable association and current
+work-project grant authorize collection without reopening the agent main.
+Requiring live main admission for every chunk would prevent an admitted
+transfer from draining when the split owner stops. Retained reads use only
+durable work/placement/origin records and attached bytes.
 
 ## Remaining sender and receiver
 
@@ -152,14 +173,13 @@ Space connection and exact admitted binding/origin, with 16 KiB requests,
 The host client checks this authority before each request; existing collection
 and attachment still recheck authoritative source and current scope.
 
-The local [native artifact host](native-artifacts-host.md) now resolves
+The [native artifact host](native-artifacts-host.md) resolves
 `botArtifactCaptured` only as a bounded hint, selects the recorded work root and
 Space and invokes the private collection owner over admitted exact origins.
 Startup and Space reconnect recover those durable origins independently of legacy
 artifact recovery. Host stop drains admitted transfers before transport teardown.
 No host operation reads a path the child supplied, and no successful render claims
-host retention. Runtime capture injection, UI and split artifact
-collection remain outside this mount.
+host retention. Runtime capture injection and UI remain outside this mount.
 
 ## Validation
 
@@ -182,3 +202,10 @@ disagreement, changed execution scope, plain pages, immutable replay, cancellati
 and child stop, including a held post-write notification. A native requirement
 also refuses when only the legacy capture backend is mounted. No account,
 provider, Git operation or container is involved.
+
+`native-artifacts-split.test.js` uses the actual acknowledged split owner and
+captured work-create flow, a controlled native-checkout service, real SDK wire
+reads and authenticated child routes. It covers `pr`/`merge` capture and exact
+attachment, current-main/project refusals, the held work lock, read-tier access
+after archive and source removal, and transfer drain after split stop. It performs
+no Git operation and makes no live Space or provider claim.

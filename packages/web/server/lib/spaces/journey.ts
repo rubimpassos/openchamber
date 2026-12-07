@@ -150,6 +150,7 @@ export interface SpaceJourneyOptions<HostSecret, ArchivedChats> {
   resolveDirectory?: typeof path.resolve;
   announce?: (spaceId: string, payload: { type: string; properties: object }) => void;
   onSpacesChanged?: () => void;
+  retireSpace?: (spaceId: string) => void;
   logger?: Pick<Console, 'warn'> & Partial<Pick<Console, 'info'>>;
   now?: () => Date;
 }
@@ -339,6 +340,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
   resolveDirectory = path.resolve,
   announce = () => {},
   onSpacesChanged = () => {},
+  retireSpace = () => {},
   logger = console,
   now = () => new Date(),
 }: SpaceJourneyOptions<HostSecret, ArchivedChats>) {
@@ -468,6 +470,9 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
       outcome.failures.push(failureOf(error));
       forgetRecord = error instanceof SpaceError && error.code === 'place_not_found';
     }
+    // Outside the catch: the place has answered, so a retirement failure must not be counted as
+    // the place failing to delete.
+    if (outcome.removed) retireSpace(spaceId);
     if (repository) {
       try {
         const input = { repository, spaceId, source, trustedMigrationPath };
@@ -543,7 +548,8 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
         throw new SpaceError('place_cannot_restrict_network', 'This place cannot keep a space away from the machine it runs on, so an allowlist would not hold. Use a newer Docker engine, or choose the open network with that in mind.');
       }
       progress(entry, 'creating');
-      const startConfig = buildStartConfig([...(await customDefinitionsOf(grants, projectDirectory)).keys()]);
+      const customProviders = await customDefinitionsOf(grants, projectDirectory);
+      const startConfig = buildStartConfig([...customProviders.keys()], customProviders);
       await prepareMcpSubject(entry.id, []);
       await manager.createSpace({ id: entry.id, placeId, projectDirectory, name, purpose, onStep: (step) => progress(entry, step), startConfig, activation });
       created = true;

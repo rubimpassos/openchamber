@@ -17,7 +17,8 @@ const fields = z.object({ id: z.string().optional(), text: z.string().optional()
 const failure = z.object({ code: z.string(), status: z.number().optional(), statusCode: z.number().optional() });
 type Owner = Pick<BotsRuntime, 'isConversationSession' | 'dispatchConversationNative' | 'stopConversationSession'>;
 type Options = { readonly runtime: Owner; readonly assertStarted: () => void;
-  readonly admitMainSession?: (sessionId: string) => Promise<{ readonly directory: string } | null>;
+  readonly admitMainSession?: (sessionId: string, options?: { readonly refreshPurpose?: boolean }) => Promise<{ readonly directory: string } | null>;
+  readonly renameMainSession?: (sessionId: string, input: { readonly directory: string; readonly title: string }) => Promise<Response | null>;
   readonly admitWorkSession?: ReturnType<typeof createBotWorkSessions>['admitNative'];
   readonly admitDirectWorkSession?: ReturnType<typeof createBotWorkSessions>['admitNative'];
   readonly admitAgentWorkSession?: ReturnType<typeof createAgentBotNativeWorkAdmission>['admit'];
@@ -37,7 +38,7 @@ const childQueueSchema = z.object({
   }).catchall(z.json())),
 });
 
-export function createBotConversationHttpGuard({ runtime, assertStarted, ownsRunningWorker, queue, admitWorkSession, admitDirectWorkSession, admitAgentWorkSession, readWorkSession, getSpaceArchive, workQueues, workGoals, readQueueSpace, admitMainSession }: Options): RequestHandler {
+export function createBotConversationHttpGuard({ runtime, assertStarted, ownsRunningWorker, queue, admitWorkSession, admitDirectWorkSession, admitAgentWorkSession, readWorkSession, getSpaceArchive, workQueues, workGoals, readQueueSpace, admitMainSession, renameMainSession }: Options): RequestHandler {
   const json = express.json({ limit: '4mb' });
   const queueJson = express.json({ limit: '40mb' });
   const queueRoutes = express.Router();
@@ -127,11 +128,25 @@ export function createBotConversationHttpGuard({ runtime, assertStarted, ownsRun
         await admitAgentWorkSession({ sessionId, directory: binding.directory });
         return next();
       }
-      const main = await admitMainSession?.(sessionId);
+      const main = await admitMainSession?.(sessionId, {
+        refreshPurpose: req.method === 'POST' && ['/prompt', '/command', '/synthetic'].includes(suffix),
+      });
       if (main) {
         assertStarted();
         if (route || requestedDirectories(req, url).some((directory) => directory !== main.directory)) {
           throw runtimeError('BOT_MAIN_SCOPE_MISMATCH', 403);
+        }
+        if (!queueMatch && req.method === 'PATCH' && suffix === '' && /^\/api\/session\//i.test(pathname)) {
+          if (!renameMainSession) throw runtimeError('BOT_MAIN_CONTROL_UNAVAILABLE', 403);
+          await new Promise<void>((resolve, reject) => json(req, res, (error) => error ? reject(error) : resolve()));
+          const payload = z.object({ title: z.unknown() }).strict().safeParse(req.body);
+          if (!payload.success || !Object.hasOwn(payload.data, 'title')) throw runtimeError('BOT_MAIN_CONTROL_UNAVAILABLE', 403);
+          const title = z.string().parse(payload.data.title);
+          const response = await renameMainSession(sessionId, { directory: main.directory, title });
+          if (!response) throw runtimeError('BOT_MAIN_CONTROL_UNAVAILABLE', 403);
+          const contentType = response.headers.get('content-type');
+          if (contentType) res.setHeader('content-type', contentType);
+          return res.status(response.status).send(await response.text());
         }
         if (queueMatch || req.method !== 'POST' || !/^\/api\/session\//i.test(pathname)
           || !['/prompt', '/command', '/synthetic', '/model', '/agent', '/interrupt', '/view'].includes(suffix)) {

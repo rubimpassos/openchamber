@@ -10,6 +10,14 @@ import { useSessionUIStore } from './session-ui-store';
 import { admitSession, isSessionAdmitted, subscribeSessionAdmission } from './session-admission';
 import { applySessionEventsToGlobalSessions } from './session-event-router';
 import type { SyncEvent } from '@/lib/opencode/events';
+import { opencodeClient } from '@/lib/opencode/client';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { useSpaceArchivesStore } from '@/lib/spaces/space-archives';
+import { openSessionFromRoute } from '@/lib/router/openSessionFromRoute';
+import { ChildStoreManager } from './child-store';
+import { SessionMessageLoader, setImperativeSessionMessageLoader } from './session-message-loader';
+import { clearLastActiveSession, persistLastActiveSession } from './last-session-cache';
+import { beginLastSessionRestore, restoreLastActiveSession } from './last-session-restore';
 
 const session = (id: string, directory: string): Session => ({
   id, directory, projectID: 'external', title: id, time: { created: 1, updated: 1 },
@@ -37,8 +45,12 @@ let registrationReads = 0;
 let registrationFailures = 0;
 let registeredProjectPath: string | null = null;
 let canonicalDirectory: string | null = null;
+type WireRequest = { url: URL; directory: string | null };
+/** A test's own server routes, asked before the shared ones below. */
+let wire: ((request: WireRequest) => Response | Promise<Response> | null) | null = null;
 
 beforeEach(() => {
+  wire = null;
   trusted = false; runsCode = true; registrations = []; trustWrites = 0;
   trustReads = 0; trustFailures = 0; registrationReads = 0; registrationFailures = 0; registeredProjectPath = null;
   canonicalDirectory = null;
@@ -48,8 +60,14 @@ beforeEach(() => {
   useGlobalSessionsStore.setState({ activeSessions: [], archivedSessions: [], entityById: new Map(), hasLoaded: true });
   useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null, availableWorktreesByProject: new Map() });
   spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = new URL(String(input));
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (wire) {
+      const named = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get('x-opencode-directory');
+      const answer = await wire({ url, directory: named === null ? null : decodeURIComponent(named) });
+      if (answer) return answer;
+    }
     if (url.pathname === '/api/fs/home') return Response.json({ home: '/home', chatsRoot: '/managed/chats' });
+    if (url.pathname === '/api/openchamber/spaces/archives') return Response.json({ archives: [] });
     if (url.pathname === '/api/opencode/trust') {
       if (init?.method === 'POST') { trusted = true; trustWrites += 1; }
       else {
@@ -448,5 +466,151 @@ describe('session admission', () => {
     expect(useSessionUIStore.getState().currentSessionId).toBeNull();
     expect(getOpenCodeTrustSnapshot()).toBeNull();
     expect(registrations).toEqual([]);
+  });
+});
+
+describe('a bookmark of a Bot work chat that no session list names', () => {
+  const ARCHIVE = '/data/spaces/archive/a1b2c3d4e5f6';
+  const LIVE_SPACE = '/spaces/0f1e2d3c4b5a/repo';
+  const DELETED_SPACE = '/spaces/a1b2c3d4e5f6/repo';
+  const LAST = 'ses_left_open';
+  const originalDirectory = opencodeClient.getDirectory();
+  let reads: string[];
+  let detail: Response | Promise<Response> | null;
+  /** The folder the chat is in: the host's archive, or a live space with its own OpenCode. */
+  let home: string;
+  let childStores: ChildStoreManager;
+  let loader: SessionMessageLoader;
+
+  // Each case names its own chat: a folder remembered for a session outlives the case that opened it.
+  const botRecord = (id: string) => Response.json({ data: {
+    id, projectID: 'global', title: 'Bot work', cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 2, ...(home === ARCHIVE ? { archived: 3 } : {}) }, location: { directory: home },
+  } });
+  const opened = async () => {
+    for (let round = 0; round < 10; round += 1) { await new Promise((resolve) => setTimeout(resolve, 5)); await settle(); }
+    return useSessionUIStore.getState();
+  };
+
+  beforeEach(() => {
+    reads = [];
+    detail = null;
+    home = ARCHIVE;
+    // The window has a project selected, the archive list unread and no record of the chat.
+    opencodeClient.reconnectToRuntimeBaseUrl();
+    opencodeClient.setDirectory('/kept');
+    useSpaceArchivesStore.getState().resetForRuntimeSwitch();
+    useGlobalSessionsStore.setState({ status: 'ready' });
+    useGlobalSessionsStore.getState().upsertSession(session(LAST, '/kept'));
+    childStores = new ChildStoreManager();
+    loader = new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey: getRuntimeKey() });
+    setImperativeSessionMessageLoader(loader);
+    wire = ({ url, directory }) => {
+      if (url.pathname === '/api/openchamber/spaces/archives') {
+        return Response.json({ archives: [{ spaceId: 'a1b2c3d4e5f6', name: 'gone', directory: ARCHIVE }] });
+      }
+      const read = /^\/api\/session\/(ses_bot_[a-z]+)(\/message|\/inbox)?$/.exec(url.pathname);
+      if (!read?.[1]) return null;
+      reads.push(`${read[2] === '/inbox' ? 'inbox' : read[2] ? 'transcript' : 'detail'} ${directory ?? 'unscoped'}`);
+      if (directory === DELETED_SPACE) return Response.json({ error: 'There is no such space.', code: 'space_not_found' }, { status: 404 });
+      // The server's Bot work guard: a read may name the chat's own folder only, and only the host's archive
+      // answers a read that names none. The archive answers the chat and its transcript, never its inbox.
+      const refused = directory !== home && (directory !== null || home !== ARCHIVE);
+      if (refused || (read[2] === '/inbox' && home === ARCHIVE)) return Response.json({ code: 'BOT_WORK_SCOPE_MISMATCH' }, { status: 403 });
+      return read[2] ? Response.json({ data: [], cursor: {} }) : detail ?? botRecord(read[1]);
+    };
+  });
+  afterEach(() => {
+    setImperativeSessionMessageLoader(null);
+    loader.dispose();
+    childStores.disposeAll();
+    clearLastActiveSession(getRuntimeKey());
+    useSpaceArchivesStore.getState().resetForRuntimeSwitch();
+    setRuntimeUrlResolver(originalResolver);
+    opencodeClient.reconnectToRuntimeBaseUrl();
+    opencodeClient.setDirectory(originalDirectory);
+  });
+
+  test('opens a deleted space\'s chat in its archive folder, without registering that folder', async () => {
+    await openSessionFromRoute('ses_bot_archived');
+    const ui = await opened();
+    expect(reads).toEqual(['detail unscoped', `transcript ${ARCHIVE}`]);
+    expect(ui.currentSessionId).toBe('ses_bot_archived');
+    expect(ui.currentSessionDirectory).toBe(ARCHIVE);
+    expect(trustReads).toBe(0);
+    expect(registrations).toEqual([]);
+  });
+
+  test('a chat of a live space is still read through the space the window is in', async () => {
+    home = LIVE_SPACE;
+    opencodeClient.setDirectory(LIVE_SPACE);
+    await openSessionFromRoute('ses_bot_live');
+    const ui = await opened();
+    expect(reads).toEqual([`detail ${LIVE_SPACE}`, `transcript ${LIVE_SPACE}`, `inbox ${LIVE_SPACE}`]);
+    expect(ui.currentSessionId).toBe('ses_bot_live');
+  });
+
+  test('a window left in the space that was since deleted finds the chat on the host', async () => {
+    opencodeClient.setDirectory(DELETED_SPACE);
+    await openSessionFromRoute('ses_bot_followed');
+    const ui = await opened();
+    expect(reads).toEqual([`detail ${DELETED_SPACE}`, 'detail unscoped', `transcript ${ARCHIVE}`]);
+    expect(ui.currentSessionId).toBe('ses_bot_followed');
+    expect(ui.currentSessionDirectory).toBe(ARCHIVE);
+  });
+
+  test('a refused read is not asked again under another address', async () => {
+    opencodeClient.setDirectory(LIVE_SPACE);
+    await openSessionFromRoute('ses_bot_refused');
+    const ui = await opened();
+    expect(reads).toEqual([`detail ${LIVE_SPACE}`]);
+    expect(ui.currentSessionId).toBeNull();
+  });
+
+  test('wins over the launch restore while its folder is still being read', async () => {
+    persistLastActiveSession(getRuntimeKey(), { sessionId: LAST, directory: '/kept' });
+    let answer!: (response: Response) => void;
+    detail = new Promise<Response>((resolve) => { answer = resolve; });
+    await openSessionFromRoute('ses_bot_racing');
+    // The mobile shell reopens at once; the bookmark is still resolving its folder.
+    const restore = beginLastSessionRestore({ selectNow: true, refresh: false })();
+    await settle();
+    expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+    answer(botRecord('ses_bot_racing'));
+    expect(await restore).toBe('none');
+    expect((await opened()).currentSessionId).toBe('ses_bot_racing');
+  });
+
+  test('leaves the launch to the restore when the bookmark names a chat that is gone', async () => {
+    persistLastActiveSession(getRuntimeKey(), { sessionId: LAST, directory: '/kept' });
+    detail = Response.json({ _tag: 'SessionNotFoundError', sessionID: 'ses_bot_gone', message: 'no such session' }, { status: 404 });
+    await openSessionFromRoute('ses_bot_gone');
+    expect(await restoreLastActiveSession({ refresh: false })).toBe('restored');
+    expect(useSessionUIStore.getState().currentSessionId).toBe(LAST);
+  });
+
+  test('a link left pending on the server the window switched away from holds nothing back and opens nothing', async () => {
+    persistLastActiveSession(getRuntimeKey(), { sessionId: LAST, directory: '/kept' });
+    let answer!: (response: Response) => void;
+    detail = new Promise<Response>((resolve) => { answer = resolve; });
+    await openSessionFromRoute('ses_bot_stranded');
+    const stranded = restoreLastActiveSession({ refresh: false });
+    // The restore has read the session list and now waits for the link.
+    await settle();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://switched.test' });
+    try {
+      persistLastActiveSession(getRuntimeKey(), { sessionId: LAST, directory: '/kept' });
+      beginLastSessionRestore({ selectNow: true, refresh: false });
+      expect(useSessionUIStore.getState().currentSessionId).toBe(LAST);
+      // Nothing is on screen when the answers for the old server arrive.
+      useSessionUIStore.getState().setCurrentSession(null);
+      answer(botRecord('ses_bot_stranded'));
+      expect(await stranded).toBe('none');
+      expect((await opened()).currentSessionId).toBeNull();
+    } finally {
+      clearLastActiveSession(getRuntimeKey());
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://admission.test' });
+    }
   });
 });

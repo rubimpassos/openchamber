@@ -42,5 +42,39 @@ export function createBotAdapterState<Value>({ dataDir, name, schema }: AdapterS
     }
     return entries;
   };
-  return { read, write, list, own: <Result>(key: unknown, operation: () => Result | Promise<Result>) => withSourceControlFileLock(`${fileFor(key)}.owner.lock`, operation, { waitMs: 10_000 }) };
+  const own = <Result>(key: unknown, operation: () => Result | Promise<Result>) => {
+    const traced = name === 'main-sessions' || name === 'work-sessions'
+      || name === 'work-goal-lifecycle' || name === 'work-goal-authority';
+    if (!traced) return withSourceControlFileLock(`${fileFor(key)}.owner.lock`, operation, { waitMs: 10_000 });
+    const keyDigest = digestMutationInput(key);
+    const startedAt = performance.now();
+    console.log('[qa-owner-lock-trace]', JSON.stringify({ phase: 'wait-start', store: name, keyDigest }));
+    let acquired = false;
+    const pending = withSourceControlFileLock(`${fileFor(key)}.owner.lock`, async () => {
+      acquired = true;
+      console.log('[qa-owner-lock-trace]', JSON.stringify({
+        phase: 'acquired', store: name, keyDigest, waitMs: performance.now() - startedAt,
+      }));
+      const callbackStartedAt = performance.now();
+      try { return await operation(); }
+      finally {
+        console.log('[qa-owner-lock-trace]', JSON.stringify({
+          phase: 'callback-finished', store: name, keyDigest, elapsedMs: performance.now() - callbackStartedAt,
+        }));
+      }
+    }, { waitMs: 10_000 });
+    return pending.then((result) => {
+      console.log('[qa-owner-lock-trace]', JSON.stringify({
+        phase: 'completed', store: name, keyDigest, elapsedMs: performance.now() - startedAt,
+      }));
+      return result;
+    }, (cause: unknown) => {
+      console.log('[qa-owner-lock-trace]', JSON.stringify({
+        phase: 'failed', store: name, keyDigest, acquired, elapsedMs: performance.now() - startedAt,
+        code: cause instanceof Error && 'code' in cause ? cause.code : undefined,
+      }));
+      throw cause;
+    });
+  };
+  return { read, write, list, own };
 }

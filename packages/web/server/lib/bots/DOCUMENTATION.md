@@ -50,6 +50,11 @@ The opt-in Docker proof for a native work chat is
 It packages the local child and runs OpenCode in a managed Space with a
 synthetic provider. It covers the first prompt, a live page answer and an
 auxiliary result. It uses a controlled peer for the host main chat.
+`work-sessions.docker.live.retention.test.js` uses the same opt-in flag to
+export and remove a real Space, then read its archived transcript and retained
+native artifact through authenticated host routes. Its archive importer is a
+controlled host peer; the Space export and removal run through the real Docker
+place.
 
 Production Git, isolated-result adoption, exact service context and PR-watch composition are documented in [production-worktrees.md](production-worktrees.md). The coordinator contract remains in [runtime-contract.md](runtime-contract.md).
 

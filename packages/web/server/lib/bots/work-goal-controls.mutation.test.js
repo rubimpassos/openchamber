@@ -64,6 +64,28 @@ async function pausesBeforeInterrupt(create) {
   expect(atInterrupt.status).toBe('paused');
 }
 
+async function stopsWithoutUnneededSessionRead(create) {
+  const f = await controlFixture(create);
+  let sessionReads = 0;
+  f.state.beforeSessionRead = async () => {
+    sessionReads += 1;
+    if (sessionReads === 2) throw new Error('The preflight session read failed.');
+  };
+  f.state.respond = async ({ route }) => route.endsWith('/interrupt')
+    ? { status: 200, body: { interrupted: true } } : null;
+  const stopped = await f.owner.control(command(f)).then(
+    (value) => ({ status: 'response', value }),
+    () => ({ status: 'error' }),
+  );
+
+  expect(stopped.status).toBe('response');
+  expect(stopped.value.interrupted).toBe(true);
+  expect(stopped.value.session).toBeNull();
+  expect(sessionReads).toBe(1);
+  f.state.beforeSessionRead = async () => {};
+  expect((await f.owner.read(f.sessionId)).goal.status).toBe('paused');
+}
+
 async function rejectsStaleControl(create) {
   const f = await controlFixture(create);
   await f.owner.apply(f.sessionId, { action: 'pause', changeId: 'pause', expected: f.active.registration });
@@ -73,18 +95,21 @@ async function rejectsStaleControl(create) {
 }
 
 it.each([
-  ['sibling metadata', preservesMetadata, [{
-    from: 'return { ...metadata, openchamber: { ...namespace, goal } };',
-    to: 'return { openchamber: { goal } };',
-  }]],
-  ['Pause before interrupt', pausesBeforeInterrupt, [{
-    from: "case 'stop': action = !input.resume && selected.status === 'active' ? 'pause' : null; break;",
-    to: "case 'stop': action = null; break;",
-  }]],
-  ['the selected registration', rejectsStaleControl, [
-    { from: 'const current = await owner.assertCurrent(record, input.registration);', to: 'const current = record;' },
-    { from: 'await owner.assertCurrent(record, registration);', to: '' },
-  ]],
+   ['sibling metadata', preservesMetadata, [{
+     from: 'return { ...metadata, openchamber: { ...namespace, goal: z.json().parse(goal) } };',
+     to: 'return { openchamber: { goal: z.json().parse(goal) } };',
+   }]],
+   ['Pause before interrupt', pausesBeforeInterrupt, [{
+     from: "case 'stop': action = !input.resume && selected.goal.status === 'active' ? 'pause' : null; break;",
+     to: "case 'stop': action = null; break;",
+   }]],
+   ['Stop preflight session read', stopsWithoutUnneededSessionRead, [{
+     from: 'return { goal, session: input.action === \'stop\' && !input.resume ? null : await readProjected(owner, scope, current) };',
+     to: 'return { goal, session: await readProjected(owner, scope, current) };',
+   }]],
+   ['the selected registration', rejectsStaleControl, [
+     { from: 'const current = await owner.assertCurrent(record, input.registration);', to: 'const current = record;' },
+   ]],
 ])('the control proof detects removal of %s', async (_name, check, mutations) => {
   await expect(check(await mutant(mutations))).rejects.toMatchObject({ name: 'AssertionError' });
   await check(createBotWorkGoalLifecycle);

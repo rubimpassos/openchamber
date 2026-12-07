@@ -1,5 +1,5 @@
 
-import type { JsonValue, Metadata } from "@/lib/opencode/model"
+import type { JsonValue, Metadata, Session } from "@/lib/opencode/model"
 import { z } from 'zod';
 
 import { toStoredLinkedIssue, type LinkedIssue } from '@/lib/linkedIssues';
@@ -117,11 +117,12 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 const metadataResponseSchema = z.object({
   metadata: z.record(z.string(), jsonValueSchema),
   conflict: z.boolean().optional(),
+  openchamberGoalProjection: z.enum(['projected', 'unavailable', 'revoked']).optional(),
 });
 
 export type SessionMetadataUpdateResult =
-  | { outcome: 'updated'; metadata: Metadata }
-  | { outcome: 'conflict'; metadata: Metadata; reason: string }
+  | { outcome: 'updated'; metadata: Metadata; openchamberGoalProjection?: Session['openchamberGoalProjection'] }
+  | { outcome: 'conflict'; metadata: Metadata; reason: string; openchamberGoalProjection?: Session['openchamberGoalProjection'] }
   | { outcome: 'unavailable'; reason: string; status?: number };
 
 // external: https://www.rfc-editor.org/rfc/rfc7386 The host merges metadata objects recursively and deletes keys assigned null.
@@ -165,12 +166,16 @@ export async function requestSessionMetadataUpdate(
   if (expected !== undefined && parsed.data.conflict === undefined) {
     return { outcome: 'unavailable', reason: 'server did not confirm conditional metadata update' };
   }
-  if (parsed.data.conflict) return { outcome: 'conflict', metadata: parsed.data.metadata, reason: 'metadata changed' };
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  const fields = {
+    metadata: parsed.data.metadata,
+    ...(parsed.data.openchamberGoalProjection ? { openchamberGoalProjection: parsed.data.openchamberGoalProjection } : {}),
+  };
+  if (parsed.data.conflict) return { outcome: 'conflict', ...fields, reason: 'metadata changed' };
+  return { outcome: 'updated', ...fields };
 }
 
 export type SessionLinksUpdateResult =
-  | { outcome: 'updated'; metadata: Metadata }
+  | { outcome: 'updated'; metadata: Metadata; openchamberGoalProjection?: Session['openchamberGoalProjection'] }
   | { outcome: 'unavailable'; reason: string };
 
 /**
@@ -224,5 +229,8 @@ export async function requestSessionLinksUpdate(
     return { outcome: 'unavailable', reason: `malformed links response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  return {
+    outcome: 'updated', metadata: parsed.data.metadata,
+    ...(parsed.data.openchamberGoalProjection ? { openchamberGoalProjection: parsed.data.openchamberGoalProjection } : {}),
+  };
 }

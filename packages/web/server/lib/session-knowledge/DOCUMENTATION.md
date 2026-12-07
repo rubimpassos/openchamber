@@ -86,6 +86,13 @@ other sources still sync.
 | `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
 | `openchamber.bot-purpose` | the current name and mission for a Bot session, resolved from its private owner record |
 
+Private main preparation can pass `KnowledgeSyncOptions.botPurpose` as a typed
+per-call value. It takes precedence over `readBotPurpose(sessionId, directory)`;
+an explicit null removes the entry. Ordinary sync still uses the private reader.
+The separated Agent composes that reader with its verified exact-directory ready
+receipt projection, keeping purpose across ordinary sends and reconstruction.
+Neither the public sync route nor native metadata can supply this override.
+
 `sync` writes all of them right before a message goes out: the UI awaits it
 before the prompt request, the queue, scheduled tasks and dispatched sessions
 call it in process. An empty text removes the entry. A key left out of

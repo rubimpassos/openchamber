@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 
 import { normalizePath } from '@/lib/pathNormalization';
+import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 
 import { listSpaceArchives, type SpaceArchive } from './spaces-api';
 
@@ -14,6 +15,7 @@ export type SpaceArchiveAddress = { readonly kind: 'space-archive'; readonly dir
 
 let generation = 0;
 let reading: Promise<void> | null = null;
+let subscribedToRuntime = false;
 
 export const useSpaceArchivesStore = create<SpaceArchivesState>()((set) => ({
   byDirectory: null,
@@ -25,11 +27,18 @@ export const useSpaceArchivesStore = create<SpaceArchivesState>()((set) => ({
 }));
 
 export const refreshSpaceArchives = (): Promise<void> => {
+  if (!subscribedToRuntime && typeof window !== 'undefined') {
+    subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
+      if (runtimeKey !== previousRuntimeKey) useSpaceArchivesStore.getState().resetForRuntimeSwitch();
+    });
+    subscribedToRuntime = true;
+  }
   if (reading) return reading;
   const started = generation;
+  const readOnThisRuntime = captureRuntimeInstance();
   const read = listSpaceArchives()
     .then((archives) => {
-      if (started !== generation) return;
+      if (started !== generation || !readOnThisRuntime()) return;
       const byDirectory = new Map<string, SpaceArchive>();
       for (const archive of archives) {
         const directory = normalizePath(archive.directory);

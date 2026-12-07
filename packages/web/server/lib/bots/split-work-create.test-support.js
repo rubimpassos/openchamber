@@ -143,7 +143,12 @@ export async function fixture({ nativeCheckout = false, placementFactory = creat
         if (state.fault === 'identity') data.id = 'ses_unrelated';
         result = { data };
       } else if (route === 'POST /api/config/snippets/expand') {
-        result = { text: expandSnippets(body.text, snippetDirectory) };
+        const header = input.headers['x-opencode-directory'];
+        const directory = input.headers['x-opencode-directory-encoding'] === 'uri'
+          ? decodeURIComponent(String(header)) : String(header);
+        if (directory !== space.directory) {
+          status = 400; result = { error: 'Directory not found' };
+        } else result = { text: expandSnippets(body.text, snippetDirectory) };
       } else if (route === 'POST /api/session-knowledge/sync') {
         state.knowledge = true;
         result = { synced: await knowledge.sync(body.sessionId, body.directory, body.responseStyleInstruction) };

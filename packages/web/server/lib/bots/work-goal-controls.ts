@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { BotServiceError } from './services/contracts.js';
 import { refuseWorkGoal, sameWorkGoal, workGoalClient } from './work-goal-owner.js';
-import type { BotWorkGoalOwner, BotWorkGoalScope } from './work-goal-owner.js';
+import type { BotWorkGoalOwner, BotWorkGoalScope, BotWorkGoalReadSource, BotWorkGoalReadAccess } from './work-goal-owner.js';
 import type { BotWorkQueueTarget } from './work-queue.js';
 import type { BotWorkGoal } from './work-goal-authority.js';
 import type { BotWorkGoalCommand, BotWorkGoalLifecycleRecord, BotWorkGoalLifecycleEntry } from './work-goal-lifecycle-state.js';
@@ -20,23 +21,32 @@ export type BotWorkGoalControl = {
 };
 
 const metadataSchema = z.record(z.string(), z.json());
-const projectMetadata = (owner: BotWorkGoalOwner, record: BotWorkGoalLifecycleRecord, raw: unknown) => {
+const projectMetadata = (goal: unknown, raw: unknown) => {
   try {
     const metadata = metadataSchema.parse(raw ?? {});
     const namespace = metadata.openchamber === undefined ? {} : metadataSchema.parse(metadata.openchamber);
-    const goal = z.json().parse(owner.currentGoal(record));
-    return { ...metadata, openchamber: { ...namespace, goal } };
+    return { ...metadata, openchamber: { ...namespace, goal: z.json().parse(goal) } };
   } catch (cause) {
     if (cause instanceof z.ZodError) throw new BotServiceError('BOT_WORK_GOAL_METADATA_INVALID', 'The captured session metadata is unavailable.', 'needs-you', 502);
     throw cause;
   }
 };
+export const projectBotWorkGoalChildMetadata = (owner: BotWorkGoalOwner, input: {
+  readonly source: BotWorkGoalReadSource;
+  readonly metadata: unknown;
+  readonly access: BotWorkGoalReadAccess;
+  readonly publish?: ((metadata: ReturnType<typeof projectMetadata>) => void | Promise<void>) | undefined;
+}) => owner.withProjection(input.source, input.access, async (record) => {
+  const metadata = projectMetadata(owner.currentGoal(record), input.metadata);
+  await input.publish?.(metadata);
+  return metadata;
+});
 const readProjected = async (owner: BotWorkGoalOwner, scope: BotWorkGoalScope, record: BotWorkGoalLifecycleRecord | null) => {
   if (!record) refuseWorkGoal();
   const sessionId = scope.target.sessionId;
   const session = await workGoalClient(scope).session.get({ sessionID: sessionId });
   if (session.id !== sessionId || session.location.directory !== scope.target.capture.directory) refuseWorkGoal();
-  return { ...session, metadata: projectMetadata(owner, record, session.metadata) };
+  return { ...session, metadata: projectMetadata(owner.currentGoal(record), session.metadata), openchamberGoalProjection: 'projected' as const };
 };
 
 export const projectBotWorkGoal = (
@@ -53,7 +63,7 @@ export const projectBotWorkGoal = (
 export const projectBotWorkGoalMetadata = (owner: BotWorkGoalOwner, target: BotWorkQueueTarget, metadata: unknown) =>
   owner.own(target.sessionId, async (scope, record) => {
     if (!record || !sameWorkGoal(scope.target, target)) refuseWorkGoal();
-    return projectMetadata(owner, record, metadata);
+    return projectMetadata(owner.currentGoal(record), metadata);
   });
 
 export const patchBotWorkGoalMetadata = (owner: BotWorkGoalOwner, input: {
@@ -66,7 +76,7 @@ export const patchBotWorkGoalMetadata = (owner: BotWorkGoalOwner, input: {
     if (expected !== undefined) {
       const session = await workGoalClient(scope).session.get({ sessionID: target.sessionId });
       if (session.id !== target.sessionId || session.location.directory !== target.capture.directory) refuseWorkGoal();
-      const metadata = projectMetadata(owner, record, session.metadata);
+      const metadata = projectMetadata(owner.currentGoal(record), session.metadata);
       if (!isDeepStrictEqual(metadata, expected)) return { metadata, conflict: true };
       rawExpected = metadataSchema.parse(session.metadata ?? {});
     }
@@ -77,7 +87,7 @@ export const patchBotWorkGoalMetadata = (owner: BotWorkGoalOwner, input: {
     });
     const body = z.object({ metadata: metadataSchema, conflict: z.boolean().optional() }).parse(await response.json());
     if (expected !== undefined && body.conflict === undefined) refuseWorkGoal('BOT_WORK_GOAL_METADATA_INVALID');
-    const result = { metadata: projectMetadata(owner, record, body.metadata) };
+    const result = { metadata: projectMetadata(owner.currentGoal(record), body.metadata) };
     return expected !== undefined ? { ...result, conflict: body.conflict } : result;
   });
 
@@ -86,6 +96,13 @@ export const controlBotWorkGoal = (
   input: BotWorkGoalControl,
   transition: (scope: BotWorkGoalScope, command: BotWorkGoalCommand) => Promise<Applied>,
 ) => owner.withAdmission(input.target.sessionId, async (scope) => {
+  const admittedAt = performance.now();
+  if (input.action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+    phase: 'owner-admission-entered', sessionId: input.target.sessionId, changeId: input.changeId,
+    signalAborted: input.signal.aborted,
+    sessionLockKeyDigest: digestMutationInput({ sessionId: input.target.sessionId }),
+    mainLockKeyDigest: digestMutationInput({ botId: input.target.capture.botId }),
+  }));
   input.signal.throwIfAborted();
   if (!input.isCurrent() || !sameWorkGoal(scope.target, input.target)) refuseWorkGoal();
   const selected = await owner.within(scope, async (_scope, record) => {
@@ -93,15 +110,16 @@ export const controlBotWorkGoal = (
     const entry = owner.latest(current);
     const goal = owner.currentGoal(current);
     if (entry?.phase !== 'applied' || !goal) refuseWorkGoal('BOT_WORK_GOAL_CONTROL_UNAVAILABLE');
-    return goal;
+    return { goal, session: input.action === 'stop' && !input.resume ? null : await readProjected(owner, scope, current) };
   });
   let registration = input.registration;
+  let goal = selected.goal;
   input.signal.throwIfAborted();
   let action: 'pause' | 'resume' | null;
   switch (input.action) {
     case 'pause': action = 'pause'; break;
     case 'resume': action = 'resume'; break;
-    case 'stop': action = !input.resume && selected.status === 'active' ? 'pause' : null; break;
+     case 'stop': action = !input.resume && selected.goal.status === 'active' ? 'pause' : null; break;
     default: return input.action satisfies never;
   }
   if (action) {
@@ -109,31 +127,56 @@ export const controlBotWorkGoal = (
       action,
       changeId: input.changeId, expected: input.registration,
     });
+    if (!applied.goal) refuseWorkGoal('BOT_WORK_GOAL_CONTROL_UNAVAILABLE');
     registration = applied.registration;
+    goal = applied.goal;
   }
-  return owner.within(scope, async (_scope, record) => {
-    await owner.assertCurrent(record, registration);
-    if (!input.isCurrent()) refuseWorkGoal();
-    let interrupted = false;
-    if (input.action === 'stop') {
-      if (input.resume) {
-        const session = await workGoalClient(scope).session.get({ sessionID: input.target.sessionId }, { signal: input.signal });
-        const models = (await workGoalClient(scope).model.list(undefined, { signal: input.signal })).data;
-        const selectedModel = session.model;
-        if (!selectedModel || selectedModel.providerID !== scope.target.capture.providerID || !models.some((model) =>
-          model.providerID === selectedModel.providerID && model.id === selectedModel.id && model.enabled !== false)) refuseWorkGoal('BOT_WORK_GOAL_MODEL_UNAVAILABLE');
-      }
-      const client = workGoalClient({ ...scope, fetchImpl: (request, init) => {
-        const options: BotSpaceFetchInit = { ...init, beforeDispatch: () => {
-          input.signal.throwIfAborted();
-          if (!input.isCurrent()) refuseWorkGoal();
-        } };
-        return scope.fetchImpl(request, options);
-      } });
-      interrupted = (await client.session.interrupt({ sessionID: input.target.sessionId, resume: input.resume }, { signal: input.signal })).interrupted;
+  input.signal.throwIfAborted();
+  if (!input.isCurrent()) refuseWorkGoal();
+  let interrupted = false;
+  if (input.action === 'stop') {
+    if (input.resume) {
+      const models = (await workGoalClient(scope).model.list(undefined, { signal: input.signal })).data;
+      const selectedModel = selected.session?.model;
+      if (!selectedModel || selectedModel.providerID !== scope.target.capture.providerID || !models.some((model) =>
+        model.providerID === selectedModel.providerID && model.id === selectedModel.id && model.enabled !== false)) refuseWorkGoal('BOT_WORK_GOAL_MODEL_UNAVAILABLE');
     }
-    const session = await readProjected(owner, scope, record);
-    input.signal.throwIfAborted();
-    return { session, registration, interrupted };
-  });
+    const interruptStartedAt = performance.now();
+    if (input.action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+      phase: 'interrupt-call-start', sessionId: input.target.sessionId, changeId: input.changeId,
+      elapsedMs: interruptStartedAt - admittedAt, signalAborted: input.signal.aborted,
+      reason: input.signal.reason instanceof Error ? input.signal.reason.name : undefined,
+      sessionLockKeyDigest: digestMutationInput({ sessionId: input.target.sessionId }),
+      mainLockKeyDigest: digestMutationInput({ botId: input.target.capture.botId }),
+    }));
+    const client = workGoalClient({ ...scope, fetchImpl: (request, init) => {
+      const route = request instanceof Request ? new URL(request.url).pathname
+        : new URL(String(request), 'http://space.invalid').pathname;
+      const options: BotSpaceFetchInit = { ...init, beforeDispatch: () => {
+        if (input.action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+          phase: 'interrupt-before-dispatch', sessionId: input.target.sessionId, changeId: input.changeId,
+          route, elapsedMs: performance.now() - interruptStartedAt, signalAborted: input.signal.aborted,
+          reason: input.signal.reason instanceof Error ? input.signal.reason.name : undefined,
+          sessionLockKeyDigest: digestMutationInput({ sessionId: input.target.sessionId }),
+          mainLockKeyDigest: digestMutationInput({ botId: input.target.capture.botId }),
+        }));
+        input.signal.throwIfAborted();
+        if (!input.isCurrent()) refuseWorkGoal();
+      } };
+      return scope.fetchImpl(request, options);
+    } });
+    interrupted = (await client.session.interrupt({ sessionID: input.target.sessionId, resume: input.resume }, { signal: input.signal })).interrupted;
+    if (input.action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+      phase: 'interrupt-call-end', sessionId: input.target.sessionId, changeId: input.changeId,
+      elapsedMs: performance.now() - interruptStartedAt, signalAborted: input.signal.aborted,
+      sessionLockKeyDigest: digestMutationInput({ sessionId: input.target.sessionId }),
+      mainLockKeyDigest: digestMutationInput({ botId: input.target.capture.botId }),
+    }));
+  }
+  input.signal.throwIfAborted();
+  if (!input.isCurrent()) refuseWorkGoal();
+  const session = selected.session ? {
+    ...selected.session, metadata: projectMetadata(goal, selected.session.metadata), openchamberGoalProjection: 'projected' as const,
+  } : null;
+  return { session, registration, interrupted };
 });

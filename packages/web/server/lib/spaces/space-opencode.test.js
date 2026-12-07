@@ -154,13 +154,64 @@ describe('protected MCP connections inside a space', () => {
 });
 
 describe('OpenCode\'s start configuration', () => {
-  it('carries the window and the placeholder key of each custom provider, and nothing of the host\'s definition', () => {
+  it('keeps the window-only configuration when no custom definition is supplied', () => {
     const text = buildStartConfig(['ollama-local', 'lighthouse']);
     expect(JSON.parse(text)).toEqual({ providers: {
       'ollama-local': { settings: { baseURL: 'http://gatekeeper:8080/model/ollama-local', apiKey: WINDOW_PLACEHOLDER_KEY } },
       lighthouse: { settings: { baseURL: 'http://gatekeeper:8080/model/lighthouse', apiKey: WINDOW_PLACEHOLDER_KEY } },
     } });
     expect(isStartConfig(text)).toBe(true);
+  });
+
+  it('makes a granted custom model available at base scope with its window-owned connection settings', () => {
+    const definition = { name: 'Fixture', package: 'aisdk:@ai-sdk/openai-compatible', models: {
+      'fixture-model': { modelID: 'wire-model', name: 'Fixture model', limit: { context: 8192, output: 1024 }, capabilities: { tools: false, input: ['text'], output: ['text'] } },
+    } };
+    const definitions = new Map([['fixture', definition], ['ungranted', definition]]);
+    const text = buildStartConfig(['fixture'], definitions);
+    expect(JSON.parse(text)).toEqual({ providers: { fixture: {
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      settings: { baseURL: 'http://gatekeeper:8080/model/fixture', apiKey: WINDOW_PLACEHOLDER_KEY },
+      models: definition.models,
+    } } });
+    expect(isStartConfig(text)).toBe(true);
+  });
+
+  it('projects safe model fields without copying host request configuration or changing project model data', () => {
+    const models = {
+      'fixture-model': {
+        modelID: 'wire-model', name: 'Fixture model', limit: { context: 8192, output: 1024, secret: 'sk-host' },
+        capabilities: { tools: true, input: ['text'], output: ['text'], temperature: false, headers: { authorization: 'Bearer sk-host' } },
+        settings: { baseURL: 'https://upstream.example/v1', apiKey: 'sk-host' }, headers: { 'x-team': 'host-team' },
+        body: { user: 'host-user' }, compatibility: { reasoning: 'host-specific' }, package: 'aisdk:untrusted-package',
+        cost: { input: 1, output: 2 }, variants: [{ id: 'fast', settings: { apiKey: 'sk-host' } }],
+      },
+      malformed: null,
+      reference: { modelID: '{env:HOST_KEY}' },
+      '{file:/host/key}': {},
+    };
+    const originalModels = structuredClone(models);
+    const definitions = new Map([['fixture', { name: 'Fixture', package: '@opencode/ai/providers/openai-compatible',
+      baseURL: 'https://upstream.example/v1', key: 'sk-host', headers: { 'x-team': 'host-team' }, models }]]);
+    const text = buildStartConfig(['fixture'], definitions);
+    expect(JSON.parse(text)).toEqual({ providers: { fixture: {
+      package: '@opencode/ai/providers/openai-compatible',
+      settings: { baseURL: 'http://gatekeeper:8080/model/fixture', apiKey: WINDOW_PLACEHOLDER_KEY },
+      models: { 'fixture-model': {
+        modelID: 'wire-model', name: 'Fixture model', limit: { context: 8192, output: 1024 },
+        capabilities: { tools: true, input: ['text'], output: ['text'], temperature: false },
+      } },
+    } } });
+    expect(isStartConfig(text)).toBe(true);
+    const project = buildProviderConfig([{ kind: 'custom', id: 'fixture', provider: 'fixture' }], definitions);
+    expect(project.providers.fixture.models).toEqual(originalModels);
+  });
+
+  it('never promotes an unsupported package into the environment', () => {
+    const definitions = new Map([['fixture', { name: 'Fixture', package: 'aisdk:untrusted-package', models: { model: { modelID: 'wire-model' } } }]]);
+    expect(JSON.parse(buildStartConfig(['fixture'], definitions))).toEqual({ providers: {
+      fixture: { settings: { baseURL: 'http://gatekeeper:8080/model/fixture', apiKey: WINDOW_PLACEHOLDER_KEY } },
+    } });
   });
 
   it('is none without a custom provider', () => {

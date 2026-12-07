@@ -22,6 +22,7 @@ import {
 } from "./model"
 import { projectInboxMessage, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
 import { runningShellFromWire, type RunningShell, type ShellEnd } from "./background-shell"
+import { readSessionGoalProjection, projectSessionGoalProjection } from "./session-goal-projection"
 
 
 export type SessionPatch = {
@@ -37,6 +38,7 @@ export type SessionPatch = {
   revert?: Session["revert"] | null
   outcome?: Session["outcome"]
   metadata?: Metadata
+  readonly openchamberGoalProjection?: Session["openchamberGoalProjection"]
   time?: Partial<Omit<Session["time"], "archived">> & { archived?: number | null }
 }
 
@@ -205,9 +207,10 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
         tokens: ZERO_TOKENS,
         time: { created: event.created, updated: event.created },
         metadata: event.data.metadata,
+        openchamberGoalProjection: readSessionGoalProjection(event.data),
         permissions: event.data.permissions,
       })
-      return [{ type: "session.created", properties: { info } }]
+      return [{ type: "session.created", properties: { info: projectSessionGoalProjection(info) } }]
     }
     case "session.deleted":
       return [{ type: "session.deleted", properties: { sessionID: event.data.sessionID } }]
@@ -216,7 +219,9 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "session.renamed":
       return [sessionEvent(event.data.sessionID, { title: event.data.title, time: { updated: event.created } })]
     case "session.metadata.updated":
-      return [sessionEvent(event.data.sessionID, { metadata: event.data.metadata })]
+      return [sessionEvent(event.data.sessionID, compact({
+        metadata: event.data.metadata, openchamberGoalProjection: readSessionGoalProjection(event.data),
+      }))]
     case "session.moved":
       return [
         sessionEvent(event.data.sessionID, {

@@ -60,6 +60,7 @@ export async function queueGoalFixture(create = createBotWorkGoalQueues) {
   const makeOwner = () => create({
     dataDir: f.dataDir, work: f.work, globalEventHub: events,
     timing: { idleQuietMs: 1, kickoffQuietMs: 1, recheckMs: 1_000 },
+    onGoalChanged: (sessionId) => state.onGoalChanged?.(sessionId),
     publishCapturedQueueUpdate: ({ event }) => updates.push(event),
   });
   const ordinary = createMessageQueueRuntime({

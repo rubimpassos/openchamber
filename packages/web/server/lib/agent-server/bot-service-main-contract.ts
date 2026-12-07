@@ -6,6 +6,7 @@ import { registeredTransferDirectorySchema } from './registered-transfer-project
 import { isAutoModel } from '../routing/defaults.js';
 import { isBotMainMigration } from '../host-install/bot-main-migration.js';
 import type { BotMainMigration } from '../host-install/bot-main-migration.js';
+import { botDefinitionSchema } from '../bots/config.js';
 
 const id = z.string().min(1).max(256);
 export { id as botMainProjectIdSchema };
@@ -19,6 +20,8 @@ const session = botConversationSchema.omit({ directory: true }).strict().extend(
 export const botMainRequestSchema = z.object({ projectId: id, capture: botMainAllocationSchema.extend({
   botId: id, session, selection: conversationSelectionSchema.strict(),
 }).strict() }).strict();
+export const botMainPurposeSchema = botDefinitionSchema.pick({ name: true, mission: true }).strict();
+const preparation = botMainRequestSchema.extend({ purpose: botMainPurposeSchema }).strict();
 const address = session.extend({ directory: registeredTransferDirectorySchema }).strict();
 export const botMainMigrationSchema = z.custom<BotMainMigration>(isBotMainMigration);
 export const botMainDispatchMessageSchema = z.object({
@@ -39,13 +42,13 @@ export const BOT_MAIN_OPERATIONS = {
     input: selectionChoices.extend({ projectId: id }).strict(),
     reply: z.object({ projectId: id, selection: botSessionSelectionSchema }).strict(),
   },
-  'main-ensure': { input: botMainRequestSchema, reply: address },
-  'main-adopt': { input: botMainRequestSchema.extend({
+  'main-ensure': { input: preparation, reply: address },
+  'main-adopt': { input: preparation.extend({
     directoryDigest: z.string().regex(/^[a-f0-9]{64}$/),
     migration: botMainMigrationSchema.optional(),
   }).strict(), reply: address },
   'main-read': { input: botMainRequestSchema, reply: z.object({ session: address, archived: z.boolean() }).strict() },
-  'main-sync': { input: botMainRequestSchema, reply: address },
+  'main-sync': { input: preparation, reply: address },
   'main-result-deliver': {
     input: botMainRequestSchema.extend({ message: botMainDispatchMessageSchema }).strict(),
     reply: z.object({ sessionId: botMainSessionIdSchema, messageId: dispatchMessageId }).strict(),

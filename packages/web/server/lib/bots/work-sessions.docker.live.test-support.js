@@ -75,7 +75,7 @@ http.createServer((req, res) => {
 }).listen(9000, '0.0.0.0', () => console.log('provider ready'));
 `;
 
-export async function createLiveWorkFixture(root, cleanups) {
+export async function createLiveWorkFixture(root, cleanups, archive = null) {
   const tarballs = await packLocalTools({ runCommand, outputDirectory: root });
   const toolsSource = createPackedToolsSource({ ...tarballs, openCodeVersion: readHostToolVersions().openCodeVersion });
   const live = createLiveDockerPlace({ toolsSource });
@@ -105,7 +105,7 @@ export async function createLiveWorkFixture(root, cleanups) {
   const definition = { name: 'Fixture', package: '@opencode/ai/providers/openai-compatible', env: ['BOT_FIXTURE_KEY'],
     settings: { baseURL: 'http://upstream:9000/v1' },
     models: { 'fixture-model': { modelID: 'fixture-model', name: 'Fixture model', limit: { context: 32000, output: 4096 } } } };
-  const spaces = createSpacesHost({
+  const spaces = createSpacesHost({ archive,
     dataDir: root, place: live.place, readHostSecret: async () => undefined,
     resolveNativeTransferSource: createNativeBotTransferSourceResolver({
       dataDir: root, readSettings: async () => ({ projects }),
@@ -239,7 +239,7 @@ export async function createLiveWorkFixture(root, cleanups) {
   await spaces.startEvents(hub);
   return {
     chats, botsHost, service, spaces, project, primary, deliveries, failures, capability, artifactTransfers, ownerRequests,
-    get spaceId() { return spaceId; },
+    get spaceId() { return spaceId; }, removeProvider: () => docker(['rm', '--force', upstreamName]),
     authorizationHash: createHash('sha256').update(`Bearer ${key}`).digest('hex'),
     inside: async (route) => {
       const response = await botSpaceFetch(spaces, spaceId)(`http://space.invalid${route}`);

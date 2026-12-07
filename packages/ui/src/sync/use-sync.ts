@@ -3,6 +3,7 @@ import type { Message, Part } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { Binary } from "./binary"
 import { upsertSessionRecord } from "./session-records"
+import { reconcileSessionGoalRead } from "@/lib/opencode/session-goal-projection"
 import { adoptSessionMove } from "./session-actions"
 import { resolveSessionReadDirectory, type SessionReadDirectorySources } from "./session-read-directory"
 import { withAdmittedLineage } from "./session-admission"
@@ -116,7 +117,9 @@ export function useSync() {
         historyCovered: messageLoader.coversHistory({ directory: targetDirectory, sessionID }),
       })
       const cachedReady = materialization.hasMessages && materialization.renderable
-      const hasSession = Binary.search(current.session, sessionID, (s) => s.id).found
+      const sessionIndex = Binary.search(current.session, sessionID, (s) => s.id)
+      const hasSession = sessionIndex.found
+      const sessionAtStart = hasSession ? current.session[sessionIndex.index] : undefined
       if (cachedReady && hasSession && !force) {
         if (!isStale()) markRecordedInterruptedTurn(targetStore, sessionID)
         messageLoader.revalidateIfStale({ directory: targetDirectory, sessionID })
@@ -131,8 +134,10 @@ export function useSync() {
                 try {
                   const session = await retry(() => opencodeClient.getSession(sessionID, targetDirectory))
                   if (!isStale()) {
-                    const nextSession = stripSessionDiffSnapshots(session)
                     const s = targetStore.getState()
+                    const nextSession = stripSessionDiffSnapshots(reconcileSessionGoalRead(
+                      session, sessionAtStart, s.session.find((record) => record.id === sessionID),
+                    ))
                     const sessions = upsertSessionRecord(s.session, nextSession)
                     if (sessions !== s.session && !isStale()) {
                       targetStore.setState({ session: sessions })

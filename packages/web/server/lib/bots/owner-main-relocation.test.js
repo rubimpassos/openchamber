@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { fixture } from './owner-main-relocation.test-support.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
+import { describeBotPurpose, KNOWLEDGE_ENTRY_KEYS } from '../session-knowledge/runtime.js';
 
 it.each([false, true])('relocates the exact installer-associated root and original transcript, legacy=%s', async (legacy) => {
   const f = await fixture({ legacy });
@@ -12,10 +13,18 @@ it.each([false, true])('relocates the exact installer-associated root and origin
   expect(f.moves).toEqual([{ sessionId: f.retained.sessionId, destination: main.directory, context: main.directory }]);
   expect(f.clientDirectories).not.toContain(f.retained.directory);
   expect(f.created.map(({ id }) => id)).toEqual([f.retained.sessionId]);
+  const migration = await fs.readFile(f.migrationFile, 'utf8');
+  f.bot.name = 'Catalog guide';
+  f.bot.mission = 'Explain the controlled catalog labels.';
   await f.restart();
   expect(await f.reopen().ensure(f.bot.id)).toEqual(main);
   expect(await f.reopen().botFor(main.sessionId)).toBe(f.bot.id);
   expect(f.moves).toHaveLength(1);
+  expect(f.instructions.get(KNOWLEDGE_ENTRY_KEYS.botPurpose)).toBe(describeBotPurpose(f.bot));
+  expect(await fs.readFile(f.migrationFile, 'utf8')).toBe(migration);
+  const receipt = JSON.parse(await fs.readFile(path.join(f.deps.dataDir, 'bots/agent-main-executions',
+    `${digestMutationInput({ sessionId: main.sessionId })}.json`), 'utf8'));
+  expect(receipt.migration).toEqual(f.migration);
   expect(await fs.readFile(path.join(main.directory, 'marker.txt'), 'utf8')).toBe('Exact retained directory');
   expect(await fs.readFile(path.join(f.hiddenHome, path.relative(f.humanHome, f.retained.directory), 'marker.txt'), 'utf8')).toBe('Exact retained directory');
 });

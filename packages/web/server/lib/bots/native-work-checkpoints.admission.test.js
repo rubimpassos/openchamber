@@ -112,9 +112,9 @@ it('rechecks current access after durable intent before starting the checkpoint 
 });
 
 it.each([
-  { name: 'explicit parent',
+  { name: 'explicit parent', module: './native-work-correction-backend.ts',
     from: '!== `${resultSha} ${parentSha}`', to: "=== 'removed parent protection'" },
-  { name: 'shared regression policy',
+  { name: 'shared regression policy', module: './native-work-correction-backend.ts',
     from: 'if (!(await readRegressionFiles(capture.sourceDirectory, { testSha: regressionSha, fixSha: resultSha, parentSha: startSha })).length)',
     to: 'if (false)' },
   { name: 'durable intent',
@@ -125,7 +125,10 @@ it.each([
     to: 'const exportPhase = async (parentSha: string) => {' },
 ])('the $name protection discriminates in a disposable owner copy', async (mutation) => {
   const changed = await checkpointFixture();
-  const { createNativeWorkCorrection: mutant } = await mutationModule(changed.host.root, mutation);
+  const module = await mutationModule(changed.host.root, mutation);
+  const mutant = module.createNativeWorkCorrection ?? (({ admission, checkouts, ...options }) => createNativeWorkCorrection({
+    ...options, backend: module.createLocalNativeWorkCorrectionBackend({ dataDir: options.dataDir, admission, checkouts }),
+  }));
   const probe = async (f, owner) => {
     switch (mutation.name) {
       case 'explicit parent': return assertWrongParent(f, owner);

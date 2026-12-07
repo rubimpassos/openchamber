@@ -83,6 +83,23 @@ unchanged. The authenticated agent transport bounds unfinished SSE events.
 - `createUpstreamSseReader(...)`: creates a start/stop reader for OpenCode SSE streams. The reader parses SSE blocks, tracks the latest `Last-Event-ID`, reconnects after closed or stalled upstream streams, and reports events through callbacks.
 - `reconnectDelayMs` takes a number or a function. A number is the base of the reader's exponential backoff, and the failure counter increments before the delay is computed, so the first failure waits the base delay. A function belongs to a caller that keeps its own backoff.
 
+`onEventAsync(event, signal)` opts a reader into coordinated delivery in place
+of `onEvent`. Each block, including the final unterminated block, completes
+before the next block is parsed or another chunk is read. Its cursor advances
+only after successful completion while the connection remains current. A
+resolved refusal counts as completed delivery; a throw or rejection keeps the
+previous cursor and enters the existing stream-error/reconnect path. Publication
+followed by rejection can therefore replay an already published event.
+
+### Why coordinated delivery suspends the upstream stall timer
+
+The consumer owns the wait during projection, so its delay is not an upstream
+stall. Only one delivery is pending, and the timer resumes when it completes.
+Stop or abort releases that wait without acknowledging it and aborts the
+callback's connection signal; the consumer must guard deferred side effects
+with that signal. Ordinary `onEvent` readers retain synchronous delivery and
+their existing cursor-before-callback timing.
+
 ## Runtime behavior
 - Browser clients connect to the WS endpoints above.
 - OpenChamber still fetches OpenCode upstream event streams over SSE, now from `/api/event`.

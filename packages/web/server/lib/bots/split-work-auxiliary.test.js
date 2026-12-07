@@ -58,6 +58,59 @@ it('creates one native ownWork auxiliary and delivers its result only to its cap
   expect(f.state.sessions.get(f.root.sessionId).permissions).not.toContainEqual({ action: 'edit', resource: '*', effect: 'allow' });
 });
 
+it('inherits the captured parent Space selection when the auxiliary omits its model', async () => {
+  const f = await open();
+  f.deps.readSettings = async () => ({ projects: [f.project], defaultModel: 'other/chosen', defaultAgent: 'build' });
+  const input = request(f);
+  delete input.parameters.model;
+  delete input.parameters.agent;
+  delete input.parameters.variant;
+  const { outcome } = await waitPending(f, input);
+
+  await f.host.pullWorkDelegation(f.space.id, f.root.sessionId, localFallback);
+  const { value: auxiliary, error } = await outcome;
+
+  expect(error).toBeUndefined();
+  expect(auxiliary).toMatchObject({ projectId: f.project.id, directory: f.space.directory,
+    promptDispatched: true, model: { providerID: 'catalog', modelID: 'chosen' },
+    agent: 'build', variant: 'high', resultDelivery: { status: 'pending' } });
+  expect(f.state.sessions.get(auxiliary.sessionId).model)
+    .toEqual({ id: 'chosen', providerID: 'catalog', variant: 'high' });
+  expect(await f.work.read(auxiliary.sessionId)).toMatchObject({
+    role: 'auxiliary', parentSessionId: f.root.sessionId, space: { spaceId: f.space.id },
+  });
+  expect(f.state.allocations).toHaveLength(1);
+  expect(f.state.requests.every(({ spaceId }) => spaceId === f.space.id)).toBe(true);
+});
+
+it('inherits the parent model and agent while treating the default variant sentinel as no named effort', async () => {
+  const f = await open();
+  f.deps.readSettings = async () => ({ projects: [f.project], defaultModel: 'other/chosen', defaultAgent: 'planner' });
+  // OpenCode stores the `default` variant sentinel on a real parent without a named effort.
+  f.state.sessions.get(f.root.sessionId).model.variant = 'default';
+  const input = request(f);
+  delete input.parameters.model;
+  delete input.parameters.agent;
+  delete input.parameters.variant;
+  const { outcome } = await waitPending(f, input);
+
+  await f.host.pullWorkDelegation(f.space.id, f.root.sessionId, localFallback);
+  const { value: auxiliary, error } = await outcome;
+
+  expect(error).toBeUndefined();
+  expect(auxiliary).toMatchObject({ projectId: f.project.id, directory: f.space.directory,
+    promptDispatched: true, model: { providerID: 'catalog', modelID: 'chosen' },
+    agent: 'build', resultDelivery: { status: 'pending' } });
+  expect(auxiliary.variant).toBeUndefined();
+  expect(f.state.sessions.get(auxiliary.sessionId).model)
+    .toEqual({ id: 'chosen', providerID: 'catalog' });
+  expect(await f.work.read(auxiliary.sessionId)).toMatchObject({
+    role: 'auxiliary', parentSessionId: f.root.sessionId, space: { spaceId: f.space.id },
+  });
+  expect(f.state.allocations).toHaveLength(1);
+  expect(f.state.requests.every(({ spaceId }) => spaceId === f.space.id)).toBe(true);
+});
+
 it('replays a retained auxiliary settlement after host restart without another native creation', async () => {
   const f = await open();
   const input = request(f);

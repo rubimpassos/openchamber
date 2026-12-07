@@ -2,6 +2,7 @@ import type { Message, Part, Session, SessionStatus } from "@/lib/opencode/model
 import { getLastConversationMessage, isIncompleteAssistantTurn } from "@/lib/opencode/model"
 import { getSessionMaterializationStatus } from "./materialization"
 import { isPendingSessionCreation } from "./pending-session-creation"
+import { hasSessionGoalProjection, reconcileSessionGoalProjection } from "@/lib/opencode/session-goal-projection"
 
 type ReconnectMaterializationState = {
   session: Session[]
@@ -31,7 +32,8 @@ const getParentId = (session: Session): string | undefined => session.parentID
 
 const isSameSession = (left: Session, right: Session): boolean => (
   left === right
-  || (left.time?.updated === right.time?.updated && JSON.stringify(left) === JSON.stringify(right))
+  || (left.time?.updated === right.time?.updated
+    && hasSessionGoalProjection(left) === hasSessionGoalProjection(right) && JSON.stringify(left) === JSON.stringify(right))
 )
 
 const includeAncestorSessions = (
@@ -102,7 +104,8 @@ export function mergeBootstrapSessions(
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((session) => {
       const existing = existingById.get(session.id)
-      return existing && isSameSession(existing, session) ? existing : session
+      const projected = reconcileSessionGoalProjection(session, existing)
+      return existing && isSameSession(existing, projected) ? existing : projected
     })
   const sessions = merged.length === existingSessions.length
     && merged.every((session, index) => session === existingSessions[index])

@@ -6,7 +6,7 @@ import { createBotMainSessions } from './main-sessions.js';
 import { createOwnerBotMainSessions } from './owner-main-sessions.js';
 import { fixture as executionFixture } from '../agent-server/bot-service-main.test-support.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
-import { KNOWLEDGE_ENTRY_KEYS } from '../session-knowledge/runtime.js';
+import { KNOWLEDGE_ENTRY_KEYS, describeBotPurpose } from '../session-knowledge/runtime.js';
 import { isString } from '../shared/guards.js';
 
 const fixture = async ({ chats = true } = {}) => {
@@ -70,9 +70,11 @@ it('retries an interrupted adoption acknowledgement with the same identity after
   await f.restart();
 
   expect(await f.reopen().ensure(f.bot.id)).toEqual(f.retained);
-  expect(f.requests[1]).toEqual(sent);
+  expect(f.requests[1]).toEqual({ ...sent, input: { ...sent.input, purpose: { name: f.bot.name, mission: f.bot.mission } } });
   expect(sent.operation).toBe('main-adopt');
-  expect(sent.input).toEqual({ ...f.request, directoryDigest: digestMutationInput(f.retained.directory) });
+  expect(sent.input).toEqual({ ...f.request, purpose: { name: 'Bot', mission: f.bot.mission },
+    directoryDigest: digestMutationInput(f.retained.directory) });
+  expect(f.instructions.get(KNOWLEDGE_ENTRY_KEYS.botPurpose)).toBe(describeBotPurpose(f.bot));
   expect(await f.readTranscript(f.retained.sessionId)).toMatchObject({ data: f.transcript });
   expect(f.created.map(({ id }) => id)).toEqual([f.retained.sessionId]);
 });

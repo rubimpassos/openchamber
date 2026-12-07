@@ -55,6 +55,7 @@ export type NativeCheckoutOwnerKey = Readonly<z.output<typeof nativeCheckoutOwne
 export type NativeCheckoutRecord = z.output<typeof nativeCheckoutRecordSchema>;
 export type NativeCheckoutBinding = Readonly<Omit<Extract<NativeCheckoutRecord, { state: 'ready' }>, 'owner'>>
   & { readonly owner: NativeCheckoutOwnerKey };
+export type NativeCheckpointEvidenceBinding = Pick<NativeCheckoutBinding, 'directory' | 'projectPath' | 'projectId' | 'owner'>;
 export type NativeCheckoutRequest = {
   readonly project: { readonly id: string; readonly path: string };
   readonly owner: NativeCheckoutOwnerKey;
@@ -96,6 +97,10 @@ export interface NativeCheckoutOwner {
   create(request: NativeCheckoutRequest): Promise<NativeCheckoutBinding>;
   resolve(request: NativeCheckoutRequest): Promise<NativeCheckoutBinding | null>;
   inspect(request: NativeCheckoutRequest, admission: NativeCheckoutInspectionAdmission): Promise<CheckoutSnapshot>;
+  withRead<Result>(request: NativeCheckoutRequest, admission: NativeCheckoutInspectionAdmission,
+    operation: (binding: NativeCheckoutBinding) => Promise<Result>): Promise<Result>;
+  withCheckpointEvidence<Result>(request: NativeCheckoutAdoptionRequest, admission: NativeCheckoutAdoptionAdmission,
+    operation: (binding: NativeCheckpointEvidenceBinding) => Promise<Result>): Promise<Result>;
   adoptIsolated(request: NativeCheckoutAdoptionRequest, admission: NativeCheckoutAdoptionAdmission): Promise<{ readonly headSha: string }>;
   bindPublication(request: NativeCheckoutRequest & { readonly branch: string }, admission: NativePublicationAdmission): Promise<{ readonly publicationBranch: string }>;
   readPublication(request: NativeCheckoutRequest, admission: Pick<NativePublicationAdmission, 'readSettings' | 'assertCurrent'>): Promise<NativePublicationView | null>;

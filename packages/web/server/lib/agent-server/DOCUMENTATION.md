@@ -14,6 +14,13 @@ an agent failure never enters an owner project handler. Static assets and auth
 remain local. The global session list uses the existing Spaces merge only when
 the request has neither a directory nor a cursor.
 
+The optional private `getProjectSessionListGoal` resolves the current host-owned
+read projector after the upstream list arrives, alongside the current Spaces
+host. Only that unscoped merge receives the callback. Agent records pass through
+their existing sanitizer and never become goal-owner inputs. The Spaces merge
+owns exact source scope, marker placement and unavailable/revoked results,
+including removal of unchecked child goals on projection failure.
+
 ## Invariants
 
 - Front-door configuration requires a token and an HTTP loopback origin with
@@ -155,6 +162,26 @@ the request has neither a directory nor a cursor.
   Agent identities and mirror replies never participate in deciding which
   connections the service subject permits.
 
+## Current-main archive actions
+
+The optional private `mainSessionArchive` port on `createFrontDoor` supplies the
+split owner's `mainFor` and `archiveMainSession`. It intercepts only the 2
+Agent-owned standard archive POST leaves, after owner authentication and before
+body streaming. JSON retains its 1 MiB limit; URL-encoded forms use the core
+entry point's extended array parsing and 50 MiB limit. Both pass through the
+shared `openchamber-sessions` ID and timestamp parser without timestamp coercion.
+An absent port preserves unread forwarding. Space-addressed requests leave
+through their existing Space middleware before this parser.
+
+Known current targets use exact owner mutations, each under its own canonical
+lock through the authenticated Agent archive response. A target that ceases to
+be current after classification fails; it is never redispatched as ordinary.
+Contiguous ordinary targets stay batched on the Agent. Original target order,
+duplicate occurrences and partial results survive merging. A failed owner read
+is a failed target, never evidence that it is an ordinary session.
+The parent mount and compatibility behavior live in
+[Bot host composition](../bots/host-composition.md).
+
 ## Captured work page answers
 
 `createFrontDoor` accepts the optional private `answerPlacedPage` callback.
@@ -257,6 +284,13 @@ system and global configuration only, and Ubuntu 22.04 ships git 2.34 with the
 ownership check.
 
 ## Decisions
+
+### Why merged goal reads resolve the owner after the upstream read
+
+Spaces can be disabled or replaced while an Agent read is pending. Resolving the
+host and optional projector immediately before the existing merge avoids retaining
+old authority. Per-row projection remains with Spaces and the Bot goal owner;
+the front door adds no projection cache or error fallback.
 
 ### Why unscoped page answers have a private owner callback
 
@@ -478,7 +512,10 @@ The endpoints under `/api/openchamber/space-transfer/<id>/` are POST/GET
 `snapshot`, GET `bundle`, POST `result`, GET `apply-state`, POST `apply-branch`,
 POST `apply-changes` and DELETE `refs`. All require `directory` in the query.
 GET `snapshot` also accepts the recorded `base` for legacy reconstruction. The
-result upload requires `start` and `result` object ids. Bodies carrying
+result upload requires `start` and `result` object ids. Native checkpoint uploads
+also carry the exact `parent`. `GET bundle` optionally accepts the paired
+`start`/`parent` IDs for a previously checked native checkpoint; its ref is derived
+internally and must be pinned in that Space's namespace. Bodies carrying
 bundles stream as `application/x-git-bundle`; JSON never contains bundle bytes.
 The shared authenticated `agent-upstream.request` supplies the cookie, refuses
 redirects and never replays a consumed mutation body.
@@ -489,6 +526,21 @@ a checked result bundle to the agent. The agent checks the result header, start
 prerequisite and object format, then reuses quarantine measurement and promotion.
 Neither side accepts additional advertised refs. Project access never becomes a
 front-door fallback, including after an unreachable agent or an invalid response.
+
+Native checkpoints reuse the same snapshot, bundle and result routes. Before
+snapshotting against an older parent, the front door imports the Agent's checked
+checkpoint bundle into its fresh mirror. On upload the Agent rechecks the current
+native source, start and parent pin, then runs the ordinary quarantine limits
+and the actual single-parent check. Promotion precedes the immutable checkpoint
+pin and native association receipt. Ordinary result refs never license parents.
+The current namespace cleanup removes pins with the other Space refs. No Bot
+ledger or production runtime is mounted by this transfer support.
+
+For native cleanup, a deleted-ref inventory beyond 100 refs or the configured
+metadata-byte cap becomes the bounded `{ removed: number }` receipt. Deletion
+still removes the full namespace and then the sidecar before answering. Smaller
+native and all ordinary results keep the ref-array contract, with `[]` for
+already completed cleanup. No pagination or retry path is introduced.
 
 The bundle, JSON, timeout, disk-cost and shallow-source limits are defined under
 "Front-door source" in [Spaces](../spaces/DOCUMENTATION.md). This transport stays

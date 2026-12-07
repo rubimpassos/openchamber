@@ -2,7 +2,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ensureGlobalSessionsLoaded, refreshGlobalSessions, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from './session-ui-store';
-import { isSessionAdmitted } from './session-admission';
+import { isSessionAdmitted, pendingSessionOpen } from './session-admission';
 import { clearLastActiveSession, readLastActiveSession } from './last-session-cache';
 
 export type LastSessionRestoreResult =
@@ -36,6 +36,11 @@ export const restoreLastActiveSession = async (options: {
         return 'none';
     }
 
+    // A link still resolving its session's folder was opened first: it wins when it selects its session, and a
+    // link to a session that is gone selects nothing and leaves the launch to this restore.
+    for (let open = pendingSessionOpen(); open; open = pendingSessionOpen()) await open;
+    if (getRuntimeKey() !== runtimeKey) return 'none';
+
     const latest = useSessionUIStore.getState();
     if (latest.currentSessionId || readLastActiveSession(runtimeKey)?.sessionId !== persisted.sessionId) {
         return 'none';
@@ -53,7 +58,7 @@ type ReopenedSession = { readonly runtimeKey: string; readonly sessionId: string
 
 const reopenLastActiveSession = (): ReopenedSession | null => {
     const ui = useSessionUIStore.getState();
-    if (ui.currentSessionId) return null;
+    if (ui.currentSessionId || pendingSessionOpen()) return null;
     const runtimeKey = getRuntimeKey();
     const persisted = readLastActiveSession(runtimeKey);
     if (!persisted) return null;

@@ -10,7 +10,6 @@ interface UpstreamHeaders extends Record<string, string> {
   Accept: string;
   'Cache-Control': string;
   Connection: string;
-  'Last-Event-ID'?: string;
 }
 export type UpstreamFetch = (url: string, options: { headers: Record<string, string>; signal: AbortSignal }) => Promise<UpstreamResponse>;
 export type UpstreamError =
@@ -33,6 +32,7 @@ export interface UpstreamReaderOptions {
   reconnectBackoffMultiplier?: number;
   setTimeoutImpl?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
   onEvent?: (event: UpstreamEvent) => void;
+  onEventAsync?: (event: UpstreamEvent, signal: AbortSignal) => void | Promise<void>;
   onConnect?: (connection: { response: UpstreamResponse; lastEventId: string }) => void;
   onDisconnect?: (status: UpstreamDisconnect) => void;
   onError?: (error: UpstreamError) => void;
@@ -109,6 +109,7 @@ export function createUpstreamSseReader({
   reconnectBackoffMultiplier = DEFAULT_UPSTREAM_RECONNECT_BACKOFF_MULTIPLIER,
   setTimeoutImpl = globalThis.setTimeout,
   onEvent,
+  onEventAsync,
   onConnect,
   onDisconnect,
   onError,
@@ -177,6 +178,37 @@ export function createUpstreamSseReader({
             controller.abort();
           }, currentStallTimeoutMs);
         };
+        const deliverBlock = (block: string) => {
+          const envelope = parseBlock(block);
+          if (!envelope?.payload) return;
+          const event: UpstreamEvent = { block, envelope, payload: envelope.payload, eventId: envelope.eventId, directory: envelope.directory };
+          const acknowledge = () => {
+            if (envelope.eventId && envelope.eventId.length > 0) lastEventId = envelope.eventId;
+          };
+          if (!onEventAsync) {
+            acknowledge();
+            onEvent?.(event);
+            return;
+          }
+          clearStallTimer();
+          const pending = onEventAsync(event, controller.signal);
+          if (!pending) {
+            if (!controller.signal.aborted) { acknowledge(); resetStallTimer(); }
+            return;
+          }
+          return (async () => {
+            const { promise: aborted, resolve } = Promise.withResolvers<void>();
+            const onAbort = () => resolve();
+            controller.signal.addEventListener('abort', onAbort, { once: true });
+            if (controller.signal.aborted) onAbort();
+            try {
+              await Promise.race([pending, aborted]);
+              if (!controller.signal.aborted) { acknowledge(); resetStallTimer(); }
+            } finally {
+              controller.signal.removeEventListener('abort', onAbort);
+            }
+          })();
+        };
 
         try {
           const url = buildUrl();
@@ -229,40 +261,19 @@ export function createUpstreamSseReader({
             while (separatorIndex !== -1 && !stopped && !signal?.aborted) {
               const block = buffer.slice(0, separatorIndex);
               buffer = buffer.slice(separatorIndex + 2);
-              const envelope = parseBlock(block);
-              if (envelope?.payload) {
-                if (envelope.eventId && envelope.eventId.length > 0) {
-                  lastEventId = envelope.eventId;
-                }
-                onEvent?.({
-                  block,
-                  envelope,
-                  payload: envelope.payload,
-                  eventId: envelope.eventId,
-                  directory: envelope.directory,
-                });
-              }
+              const pending = deliverBlock(block);
+              if (pending) await pending;
               separatorIndex = buffer.indexOf('\n\n');
             }
           }
 
           if (!stopped && !signal?.aborted && buffer.trim().length > 0) {
             const block = buffer.trim();
-            const envelope = parseBlock(block);
-            if (envelope?.payload) {
-              if (envelope.eventId && envelope.eventId.length > 0) {
-                lastEventId = envelope.eventId;
-              }
-              onEvent?.({
-                block,
-                envelope,
-                payload: envelope.payload,
-                eventId: envelope.eventId,
-                directory: envelope.directory,
-              });
-            }
+            const pending = deliverBlock(block);
+            if (pending) await pending;
           }
         } catch (error) {
+          if (onEventAsync) controller.abort();
           if (!stopped && !signal?.aborted && abortReason !== 'upstream_stalled') {
             consecutiveReconnectFailures += 1;
             onError?.({

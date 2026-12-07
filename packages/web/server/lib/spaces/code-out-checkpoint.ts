@@ -37,7 +37,7 @@ interface CheckpointContext extends CheckpointParent {
   readonly objectFormat: string;
 }
 const checkpointRef = (spaceId: string, commit: string) => `${spaceRefPrefix(spaceId)}checkpoints/${commit}`;
-const parentRef = (capture: CheckpointContext) => capture.parent === capture.start
+export const checkpointParentRef = (capture: CheckpointParent & { readonly spaceId: string }) => capture.parent === capture.start
   ? startRef(capture.spaceId) : checkpointRef(capture.spaceId, capture.parent);
 const invalidParent = () => new SpaceError('native_checkpoint_parent_invalid',
   'A checkpoint parent must be the captured start or a previously verified checkpoint of this Space.');
@@ -46,7 +46,7 @@ export async function requireCheckpointParent(g: HostGit, capture: CheckpointCon
   if (typeof capture.parent !== 'string' || capture.parent.length !== capture.start.length
     || !objectIdPattern(capture.objectFormat).test(capture.parent)) throw invalidParent();
   const start = await g.run(capture.top, ['rev-parse', '--verify', '--quiet', startRef(capture.spaceId)]);
-  const parent = await g.run(capture.top, ['rev-parse', '--verify', '--quiet', `${parentRef(capture)}^{commit}`]);
+  const parent = await g.run(capture.top, ['rev-parse', '--verify', '--quiet', `${checkpointParentRef(capture)}^{commit}`]);
   if (start.code !== 0 || line(start.stdout) !== capture.start
     || parent.code !== 0 || line(parent.stdout) !== capture.parent) throw invalidParent();
 }
@@ -65,7 +65,7 @@ export async function rememberCheckpoint(g: HostGit, capture: CheckpointContext 
   const ref = checkpointRef(capture.spaceId, capture.result);
   const existing = await g.run(capture.top, ['rev-parse', '--verify', '--quiet', ref]);
   const pin = existing.code === 0 ? `verify ${ref} ${capture.result}` : `create ${ref} ${capture.result}`;
-  const verifyParent = capture.parent === capture.start ? '' : `verify ${parentRef(capture)} ${capture.parent}\n`;
+  const verifyParent = capture.parent === capture.start ? '' : `verify ${checkpointParentRef(capture)} ${capture.parent}\n`;
   await g.output(capture.top, ['update-ref', '--stdin'], {
     stdin: `verify ${startRef(capture.spaceId)} ${capture.start}\n${verifyParent}${pin}\n`,
   });

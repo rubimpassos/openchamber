@@ -41,6 +41,8 @@ it('creates captured Space work through the real main consumer and delivers its 
   } }]);
   expect(f.state.requests.every((request) => request.spaceId === f.space.id
     && decodeURIComponent(request.headers['x-opencode-directory']) === f.space.directory)).toBe(true);
+  expect(f.state.requests.filter((request) => request.path === '/api/config/snippets/expand'))
+    .toMatchObject([{ headers: { 'x-opencode-directory-encoding': 'uri' } }]);
   expect(await f.results.pending()).toMatchObject([{ parentSessionId: f.main.sessionId, sessionId: result.sessionId, afterIdleId: null }]);
 
   const delivered = Promise.withResolvers();

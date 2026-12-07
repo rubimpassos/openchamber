@@ -34,6 +34,7 @@ import { computeSubtreeIds } from "./scoped-blocking-requests"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
 import { withSessionMetadata } from "@/lib/opencode/projection"
+import { reconcileSessionGoalRead } from "@/lib/opencode/session-goal-projection"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
@@ -1107,6 +1108,7 @@ export async function patchSessionMetadata(
   const creation = waitForSessionCreation(sessionId)
   const confirmed = creation ? await creation : undefined
   const targetDirectory = confirmed?.directory ?? directory ?? getSessionDirectory(sessionId)
+  const sessionAtStart = getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId) ?? undefined
   const current = await opencodeClient.getSession(sessionId, targetDirectory)
   if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
   let currentMetadata = getSessionMetadata(current)
@@ -1123,7 +1125,10 @@ export async function patchSessionMetadata(
     currentMetadata = result.metadata
   }
   if (result.outcome !== "updated") throw new Error(`session metadata update failed: ${result.reason}`)
-  const updated = withSessionMetadata(current, result.metadata)
+  const updated = reconcileSessionGoalRead(
+    withSessionMetadata(current, result.metadata, result.openchamberGoalProjection),
+    sessionAtStart, getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId) ?? undefined,
+  )
   if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
   useGlobalSessionsStore.getState().upsertSession(updated)
   const sessionDirectory = updated.directory || targetDirectory
@@ -1156,6 +1161,7 @@ async function updateLinkedIssues(
   linked: boolean,
 ): Promise<Session> {
   const targetDirectory = directory ?? getSessionDirectory(sessionId)
+  const sessionAtStart = getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId) ?? undefined
   const heldBeforeRequest = getGlobalSessionSnapshot(sessionId) !== null
     || findLiveSession(sessionId) !== null
   const fallbackRecord = heldBeforeRequest
@@ -1166,7 +1172,10 @@ async function updateLinkedIssues(
   const record = fallbackRecord
     ?? (getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId))
     ?? await opencodeClient.getSession(sessionId, targetDirectory)
-  const updated: Session = { ...record, metadata: result.metadata }
+  const updated = reconcileSessionGoalRead(
+    withSessionMetadata(record, result.metadata, result.openchamberGoalProjection),
+    sessionAtStart, getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId) ?? undefined,
+  )
   useGlobalSessionsStore.getState().upsertSession(updated)
   const sessionDirectory = updated.directory || targetDirectory
   if (sessionDirectory) registerSessionDirectory(updated.id, sessionDirectory)

@@ -1,8 +1,10 @@
 import type { AgentTransferOptions, BringRequest, CodeInOptions, CodeTransferPlace, HistoryRequest, HistoryResult, SnapshotResult, TransferOwner } from './code-in.js';
 import type { CodeOutOptions, CodeOutPlace, CodeOutRequest, CodeOutSummary } from './code-out-contracts.js';
 import type { BundleDirectory, SnapshotMetadata } from './transfer-bundle-contracts.js';
+import type { AgentUpstream } from '../agent-server/agent-upstream.js';
 
-export interface AgentBundleOptions extends AgentTransferOptions {
+export interface AgentBundleOptions extends Omit<AgentTransferOptions, 'upstream'> {
+  readonly upstream?: Pick<AgentUpstream, 'request'> | false | undefined;
   readonly place: CodeTransferPlace | CodeOutPlace | null;
   readonly temporaryDirectory?: string | undefined;
 }

@@ -15,6 +15,8 @@ import { clean, createNativeCheckoutAdoption } from './production-worktree-adopt
 import { createNativeCheckoutPublication } from './production-worktree-publication.js';
 import { readCheckoutSnapshot } from './production-worktree-snapshot.js';
 import { registeredTransferProject } from '../agent-server/registered-transfer-project.js';
+import { createNativeCheckoutRead } from './production-worktree-read.js';
+import { createNativeCheckpointEvidenceRead } from './production-worktree-checkpoint-read.js';
 export { clean } from './production-worktree-adoption.js';
 export { publicationOwner, reservedFor } from './production-worktree-contracts.js';
 
@@ -184,6 +186,8 @@ export function createNativeCheckoutOwner(dataDir: string): NativeCheckoutOwner 
     }
   };
   return Object.freeze({
+    withRead: createNativeCheckoutRead({ locked, read, verify }),
+    withCheckpointEvidence: createNativeCheckpointEvidenceRead({ locked, read, verifyCheckout }),
     adoptIsolated: createNativeCheckoutAdoption(dataDir, { locked, read, save, verifyCheckout }),
     ...createNativeCheckoutPublication({ locked, read, save, verify }, createCheckoutOwner(dataDir)),
     create: (request: NativeCheckoutRequest) => locked(request, async () => {

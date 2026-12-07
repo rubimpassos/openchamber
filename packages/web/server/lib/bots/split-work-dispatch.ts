@@ -7,6 +7,9 @@ import { readBotSpaceOptions } from './space-options.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import type { createBotWorkSessionPreparation } from './work-session-creation.js';
 import type { BotWorkSpaceDelegationRequest } from './work-space-inbox.js';
+import type { BotWorkQueueCapture, BotWorkQueueSpace, BotWorkQueueTarget } from './work-queue.js';
+import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js';
+import { sessionSelectionOf } from '../openchamber-sessions/selection.js';
 
 type Input = Pick<Parameters<SessionDispatchAdmission>[0], 'sessionId' | 'directory'>;
 type Options = {
@@ -21,6 +24,13 @@ type Options = {
   ) => Promise<boolean>;
   readonly admitMainSession: (sessionId: string) => Promise<BotMainSession | null>;
 };
+// The main owner holds its canonical lock and supplies its existing admission
+// body without reacquiring that lock. Never pass the locking public admit here.
+export type SplitWorkQueueMainAdmission = <Result>(sessionId: string,
+  operation: (admitMainSession: Options['admitMainSession']) => Promise<Result>) => Promise<Result>;
+type QueueScope = { readonly target: BotWorkQueueTarget; readonly fetchImpl: BotWorkQueueSpace['fetchInCapturedSpace'] };
+type QueueAdmission = <Result>(sessionId: string,
+  operation: (scope: QueueScope, assertCurrent: (kind: 'scope' | 'effect') => Promise<void>) => Promise<Result>) => Promise<Result>;
 const refuse = (): never => {
   throw new OpenChamberControlError('The direct follow-up needs its current captured Space work root.', 403,
     { code: 'BOT_WORK_SCOPE_MISMATCH' });
@@ -67,8 +77,99 @@ export async function admitSplitWorkDispatch(owners: Options, input: Input): Pro
   return true;
 }
 
+export function createSplitWorkQueueAdmission(owners: Omit<Options, 'admitMainSession'> & {
+  readonly own: <Result>(sessionId: string, operation: () => Promise<Result>) => Promise<Result>;
+  readonly captureQueue: (sessionId: string) => Promise<BotWorkQueueCapture>;
+  readonly readQueueSpace: (capture: BotWorkQueueCapture) => Promise<BotWorkQueueSpace>;
+}, withMainAdmission: SplitWorkQueueMainAdmission) {
+  const withCurrent = async <Result>(sessionId: string,
+    operation: (assertCurrent: (kind: 'scope' | 'effect') => Promise<void>) => Promise<Result>) => {
+    const binding = await owners.read(sessionId);
+    if (!binding?.space || binding.sessionId !== sessionId || binding.agent || !owners.options.separated) return refuse();
+    const space = binding.space;
+    return withMainAdmission(binding.mainSessionId, (admitMainSession) =>
+      owners.own(sessionId, async () => {
+        const rootInput = { sessionId: space.rootSessionId, directory: binding.directory };
+        const { binding: root, current } = await captureSplitWorkAdmission({ ...owners, admitMainSession }, rootInput);
+        if (binding.mainSessionId !== root.mainSessionId || binding.botId !== root.botId
+          || binding.projectId !== root.projectId || binding.directory !== root.directory
+          || digestMutationInput(binding.space) !== digestMutationInput(root.space)) return refuse();
+        switch (binding.role) {
+          case 'work':
+            if (sessionId !== root.sessionId) return refuse();
+            break;
+          case 'auxiliary':
+            if (binding.parentSessionId !== root.sessionId) return refuse();
+            break;
+          default: return binding.role satisfies never;
+        }
+        const assertCurrent = async (kind: 'scope' | 'effect') => {
+          if (digestMutationInput(await owners.read(sessionId)) !== digestMutationInput(binding)) return refuse();
+          if (kind === 'effect') {
+            if (!await owners.admitBoundNative(rootInput, current)) return refuse();
+            if (sessionId !== root.sessionId
+              && !await owners.admitBoundNative({ sessionId, directory: binding.directory }, current)) return refuse();
+          }
+          await current(binding.botId, binding.projectId);
+        };
+        // Scope entry checks current owner state; native permission refresh belongs to each captured effect.
+        await assertCurrent('scope');
+        return operation(assertCurrent);
+      }));
+  };
+  const withAdmission: QueueAdmission = (sessionId, operation) =>
+    withCurrent(sessionId, async (assertCurrent) => {
+      const target = { sessionId, capture: await owners.captureQueue(sessionId) };
+      const space = await owners.readQueueSpace(target.capture);
+      let held = true;
+      const fetchImpl: BotWorkQueueSpace['fetchInCapturedSpace'] = (input, init) => held
+        ? assertCurrent('effect').then(() => space.fetchInCapturedSpace(input, init))
+        : withCurrent(sessionId, async (assertCurrent) => {
+          if (digestMutationInput(await owners.captureQueue(sessionId)) !== digestMutationInput(target.capture)) return refuse();
+          const current = await owners.readQueueSpace(target.capture);
+          await assertCurrent('scope');
+          return current.fetchInCapturedSpace;
+        }).then((fetchInCapturedSpace) => fetchInCapturedSpace(input, init));
+      try { return await operation({ target, fetchImpl }, async (kind) => { await assertCurrent(kind); }); }
+      finally { held = false; }
+    });
+  const assertDispatch = (target: BotWorkQueueTarget) => withAdmission(target.sessionId, async (scope) => {
+    if (digestMutationInput(scope.target) !== digestMutationInput(target)) return refuse();
+  });
+  return {
+    withGoalAdmission: withAdmission, assertQueueDispatch: assertDispatch,
+    readQueueSpace: async (capture: BotWorkQueueCapture): Promise<BotWorkQueueSpace> => {
+      const space = await owners.readQueueSpace(capture);
+      const within = <Result>(sessionId: string, operation: (
+        scope: QueueScope, assertCurrent: (kind: 'scope' | 'effect') => Promise<void>,
+      ) => Promise<Result>) =>
+        withAdmission(sessionId, (scope, assertCurrent) => {
+          if (digestMutationInput(scope.target.capture) !== digestMutationInput(capture)) return refuse();
+          return operation(scope, assertCurrent);
+        });
+      return { ...space, dispatchAdmission: 'captured',
+          fetchInCapturedSpace: (input, init) => {
+            const url = new URL(input instanceof Request ? input.url : String(input));
+            const session = /^\/api\/(?:experimental\/)?session\/([^/]+)/.exec(url.pathname)?.[1];
+            const sessionId = session && session !== 'active' ? decodeURIComponent(session) : capture.rootSessionId;
+            return within(sessionId, (scope) => scope.fetchImpl(input, init));
+          },
+        syncKnowledgeInCapturedSpace: (target) => within(target.sessionId, async (_scope, assertCurrent) => {
+          if (digestMutationInput(target.capture) !== digestMutationInput(capture)) return refuse();
+          await assertCurrent('effect');
+          await space.syncKnowledgeInCapturedSpace(target);
+        }),
+      };
+    },
+  };
+}
+
 export async function prepareSplitWorkAuxiliary(owners: Options & {
   readonly prepareCreation: ReturnType<typeof createBotWorkSessionPreparation>;
+  readonly spaceClientOptions: (binding: BotWorkSessionBinding & { readonly space: NonNullable<BotWorkSessionBinding['space']> }) => Promise<{
+    readonly baseUrl: string; readonly directory: string;
+    readonly fetchImpl: NonNullable<Parameters<typeof createOpenCodeClient>[0]['fetchImpl']>;
+  }>;
 }, request: BotWorkSpaceDelegationRequest) {
   const root = { sessionId: request.sessionId };
   const { binding, current } = await captureSplitWorkAdmission(owners, root);
@@ -76,12 +177,26 @@ export async function prepareSplitWorkAuxiliary(owners: Options & {
     await admitSplitWorkDispatch(owners, root);
     return current(botId, projectId);
   };
+  // Without a requested model the defaults resolve outside the Space's grant; the
+  // verified parent's current native selection in its captured Space is the safe one.
+  // OpenCode stores the `default` variant sentinel on sessions without a named
+  // effort; inheriting it explicitly fails the catalog variant check.
+  const input = { ...request.parameters };
+  if (input.model === undefined) {
+    const client = createOpenCodeClient(await owners.spaceClientOptions(binding));
+    const parent = sessionSelectionOf(await client.session.get({ sessionID: binding.sessionId }));
+    if (parent.model) {
+      input.model = `${parent.model.providerID}/${parent.model.modelID}`;
+      if (parent.variant && parent.variant !== 'default') input.variant ??= parent.variant;
+    }
+    if (parent.agent) input.agent ??= parent.agent;
+  }
   const { creation } = await owners.prepareCreation({
-    action: 'session.create', input: request.parameters,
+    action: 'session.create', input,
     callerSessionId: request.sessionId, contextSessionId: request.sessionId,
   }, { botId: binding.botId, caller: binding, authorizeProject });
   return {
-    creation, projectId: binding.projectId, projectDirectory: binding.space.hostDirectory,
+    creation, parameters: input, projectId: binding.projectId, projectDirectory: binding.space.hostDirectory,
     assertCurrent: () => authorizeProject(binding.botId, binding.projectId),
     admitDispatch: async (input: Parameters<SessionDispatchAdmission>[0]) => {
       const auxiliary = await owners.read(input.sessionId);

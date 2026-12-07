@@ -112,6 +112,25 @@ it('retains the item when project access changes after the model write and befor
   expect((await owner.sessionSnapshot(ROOT)).items.map((item) => item.id)).toEqual([admission.itemId]);
 });
 
+it('delegates current dispatch admission to a captured transport', async () => {
+  const f = await fixture();
+  f.state.dispatchAdmission = 'captured';
+  const owner = await f.open({ start: false });
+  const admission = await owner.enqueue(ROOT, CAPTURE.directory, queued());
+  f.state.sessions.get(ROOT).busy = false;
+  f.state.revokeAfterModel = true;
+  const refused = f.next('admission-refused');
+
+  owner.start();
+  await refused;
+  await owner.drain();
+
+  expect(f.state.writes).toEqual(['model']);
+  expect(f.state.admissions).toBe(0);
+  expect(f.state.transportAdmissions).toBe(2);
+  expect((await owner.sessionSnapshot(ROOT)).items.map((item) => item.id)).toEqual([admission.itemId]);
+});
+
 it('manages captured root and auxiliary queues without transport or inference admission while unavailable', async () => {
   const f = await fixture();
   const owner = await f.open({ start: false });
@@ -211,4 +230,26 @@ it('preserves busy then idle event order while a private binding read is delayed
   await owner.drain();
 
   expect(f.state.sessions.get(ROOT).messages.map((message) => message.text)).toEqual(['Continue the task']);
+}, 15_000);
+
+it('delivers a queued goal after the captured Space idle event is normalized to global', async () => {
+  const f = await fixture();
+  const owner = await f.open();
+  const checked = f.next('activity-read');
+  const admitted = await owner.enqueue(ROOT, CAPTURE.directory, queued({
+    goal: { objective: 'Finish the task', tokenBudget: null },
+  }));
+  await checked;
+  await owner.drain();
+  const delivered = f.delivered();
+
+  await f.idle(ROOT, CAPTURE.spaceId, 'global');
+  await delivered;
+  await owner.drain();
+
+  const session = f.state.sessions.get(ROOT);
+  expect(session.goal).toMatchObject({
+    sessionID: ROOT, directory: CAPTURE.directory, operationId: `queue:${admitted.itemId}`,
+  });
+  expect(session.messages.map((message) => message.text)).toEqual(['Continue the task']);
 }, 15_000);

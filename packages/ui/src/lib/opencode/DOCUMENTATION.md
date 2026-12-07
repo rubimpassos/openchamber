@@ -181,6 +181,38 @@ generic rendering.
 
 ## Decisions
 
+### Why goal continuity requires projection proof
+
+`session-goal-projection.ts` owns host goal provenance across rows, detail reads,
+accepted native create/metadata events and custom host metadata events. Only a
+top-level `openchamberGoalProjection: 'projected'` from these boundaries confirms
+the goal, including explicit null. Child metadata cannot supply the marker.
+Projection attaches a symbol-keyed proof bound to the exact session, project,
+directory, goal value and runtime visit. Symbols survive immutable row copies
+but disappear from JSON, so a persisted or unmarked goal cannot establish proof.
+
+`unavailable` strips unchecked incoming goals and retains only proven prior
+display state at that exact scope. Repeated failures keep its proof without
+confirming the goal again. `revoked` clears proof and the goal; unmarked rows,
+metadata patches and unavailable responses cannot undo it. Once a row is marked,
+an unmarked replacement can update unrelated fields but cannot replace its host
+goal. Ordinary unmarked sessions keep their existing metadata semantics.
+
+Global lists, directory bootstrap, open-session reads, reconnect and metadata
+reply reconciliation share this rule. A direct read or metadata write reply
+started before a goal transition preserves the goal authority that arrived
+during it. JSON-equal records still replace an unproved seed when fresh proof
+arrives. Metadata events remain ordered barriers in the pipeline, so coalescing
+cannot transfer a projected marker to a later unchecked payload or erase revoke.
+Goal readers use this proof for display; mutations still read the server before
+computing writes, and server admission remains the final write gate.
+
+Web, Electron, VS Code, hosted mobile and Capacitor share the same projection
+without a client activation switch. The marker identifies provenance, not a
+shared server revision across independent native and custom event channels.
+Production stream mounting must preserve authority ordering; the UI does not
+invent a cross-channel revision from goal timestamps.
+
 ### Why unchanged catalog and form types use domain aliases
 
 Integration, form and permission contracts retain their complete SDK shapes

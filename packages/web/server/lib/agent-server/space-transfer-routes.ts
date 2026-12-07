@@ -19,8 +19,9 @@ import type { NativeBotCheckoutSource } from '../spaces/transfer-bundle.js';
 const snapshotSchema = z.object({ mode: z.enum(['clean', 'uncommitted']) }).strict();
 const branchSchema = z.object({ branch: z.string().min(1).max(256) }).strict();
 const failureCodeSchema = z.string().catch('agent_transfer_failed');
-const resultSchema = z.object({ start: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
-  result: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/) }).strict();
+const oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const checkpointSchema = z.object({ start: oid, parent: oid }).strict();
+const resultSchema = z.object({ start: oid, result: oid, parent: oid.optional() }).strict();
 type SpaceTransfer = ReturnType<typeof createAgentSpaceTransfer>;
 type TransferReply = Awaited<ReturnType<SpaceTransfer[keyof SpaceTransfer]>>;
 
@@ -41,7 +42,8 @@ export function registerSpaceTransferRoutes(app: Router, { agent = false, readSe
     try {
       const spaceId = requireSpaceId(req.params.spaceId);
       const url = new URL(req.originalUrl, 'http://agent');
-      const allowed = req.params.operation === 'result' ? ['directory', 'source', 'trustedMigrationPath', 'start', 'result']
+      const allowed = req.params.operation === 'result' ? ['directory', 'source', 'trustedMigrationPath', 'start', 'result', 'parent']
+        : req.method === 'GET' && req.params.operation === 'bundle' ? ['directory', 'source', 'trustedMigrationPath', 'start', 'parent']
         : req.method === 'GET' && req.params.operation === 'snapshot' ? ['directory', 'source', 'trustedMigrationPath', 'base'] : ['directory', 'source', 'trustedMigrationPath'];
       if ([...url.searchParams.keys()].some((key) => !allowed.includes(key) || url.searchParams.getAll(key).length !== 1)) throw bundleFailure('agent_transfer_invalid_request');
       const parent = await registeredTransferProject(url.searchParams.get('directory'), readSettings);
@@ -93,7 +95,7 @@ export function registerSpaceTransferRoutes(app: Router, { agent = false, readSe
         if (!parsed.success) throw bundleFailure('agent_transfer_invalid_request');
         return parsed.data;
       };
-      const answer = (value: TransferReply) => {
+      const answer = (value: TransferReply | Readonly<{ removed: number }>) => {
         const body = JSON.stringify(value);
         if (Buffer.byteLength(body) > caps.metadataBytes) throw bundleFailure('agent_metadata_too_large');
         res.type('json').send(body);
@@ -105,12 +107,17 @@ export function registerSpaceTransferRoutes(app: Router, { agent = false, readSe
         case 'GET bundle':
           return await withBundleDirectory({ caps }, async ({ directory: temporary }) => {
             const file = path.join(temporary, 'snapshot.bundle');
-            await transfer.exportSnapshot(directory, spaceId, file, source, trustedMigrationPath);
+            const captured = url.searchParams.has('start') || url.searchParams.has('parent')
+              ? checkpointSchema.safeParse({ start: url.searchParams.get('start'), parent: url.searchParams.get('parent') }) : null;
+            if (captured && !captured.success) throw bundleFailure('agent_transfer_invalid_request');
+            const checkpoint = captured?.data;
+            await transfer.exportSnapshot(directory, spaceId, file, source, trustedMigrationPath, checkpoint);
             res.type('application/x-git-bundle');
             await streamBundle(createReadStream(file), res, caps);
           });
         case 'POST result': {
-          const parsed = resultSchema.safeParse({ start: url.searchParams.get('start'), result: url.searchParams.get('result') });
+          const parsed = resultSchema.safeParse({ start: url.searchParams.get('start'), result: url.searchParams.get('result'),
+            ...(url.searchParams.has('parent') ? { parent: url.searchParams.get('parent') } : {}) });
           if (!parsed.success) throw bundleFailure('agent_transfer_invalid_request');
           return await withBundleDirectory({ caps }, async ({ directory: temporary }) => {
             const file = path.join(temporary, 'result.bundle');
@@ -121,7 +128,12 @@ export function registerSpaceTransferRoutes(app: Router, { agent = false, readSe
         case 'GET apply-state': return answer(await transfer.applyState(directory, spaceId, source, trustedMigrationPath));
         case 'POST apply-branch': return answer(await transfer.applyBranch(directory, spaceId, (await json(branchSchema)).branch, source, trustedMigrationPath));
         case 'POST apply-changes': await json(z.object({}).strict()); return answer(await transfer.applyChanges(directory, spaceId, source, trustedMigrationPath));
-        case 'DELETE refs': return answer(await transfer.removeRefs(directory, spaceId, source, trustedMigrationPath));
+        case 'DELETE refs': {
+          const refs = await transfer.removeRefs(directory, spaceId, source, trustedMigrationPath);
+          return answer(source.kind === 'native-bot-checkout'
+            && (refs.length > 100 || Buffer.byteLength(JSON.stringify(refs)) > caps.metadataBytes)
+            ? { removed: refs.length } : refs);
+        }
         default: return res.status(404).json({ code: 'agent_transfer_operation_invalid' });
       }
     } catch (error) {

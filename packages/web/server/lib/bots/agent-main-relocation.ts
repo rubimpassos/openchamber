@@ -11,7 +11,7 @@ export function createBotMainRelocation(owner: ReturnType<typeof createBotExecut
   access: ReturnType<typeof createBotMainExecutionAccess>) {
   const { deps } = owner;
   const { records, keyFor, lookup, authorize, refuse, execution, prepare } = access;
-  return async ({ directoryDigest, migration, ...request }: BotServiceInput<'main-adopt'>) => {
+  return async ({ directoryDigest, migration, purpose, ...request }: BotServiceInput<'main-adopt'>) => {
     if (!migration) return refuse();
     const destination = execution.locate(request.capture);
     const source = migration.record.capture.session.directory;
@@ -60,11 +60,12 @@ export function createBotMainRelocation(owner: ReturnType<typeof createBotExecut
           sessionID: request.capture.session.sessionId, directory: migration.destination,
         });
       }
-      const session = await prepare(destination);
+      if (previous?.state === 'ready') await records.write(keyFor(request), { ...previous, purpose });
+      const session = await prepare(destination, purpose);
       const verified = await inspect();
       if (verified.directory !== migration.destination || (await authorize(request)).path !== project.path) return refuse();
-      if (previous?.state !== 'ready') await records.write(keyFor(request), {
-        request, projectDirectory: project.path, directory: migration.destination, migration, state: 'ready',
+      await records.write(keyFor(request), {
+        request, projectDirectory: project.path, directory: migration.destination, migration, state: 'ready', purpose,
       });
       return session;
     });

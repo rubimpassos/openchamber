@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { Session } from '@/lib/opencode/model';
+import { hasSessionGoalProjection } from '@/lib/opencode/session-goal-projection';
 import { opencodeClient } from '@/lib/opencode/client';
 import { addUnlistedLiveSessions, filterManagedChatsForRuntime, listGlobalSessionPages, splitGlobalSessionsByArchived, type SessionPageLister } from '@/stores/globalSessions';
 import { getReviewTransferDirection, type ReviewTransferDirection } from '@/lib/reviewFlow';
@@ -163,6 +164,8 @@ const getSessionSignature = (session: Session): string => {
     session.time?.idle ?? 0,
     session.time?.viewed ?? 0,
     JSON.stringify(session.metadata ?? null),
+    session.openchamberGoalProjection ?? '',
+    hasSessionGoalProjection(session),
     resolveGlobalSessionDirectory(session) ?? '',
     sessionUsageSignature(session),
   ].join(':');
@@ -179,6 +182,8 @@ const getSessionStructuralSignature = (session: Session): string => {
     session.time?.idle ?? 0,
     session.time?.viewed ?? 0,
     JSON.stringify(session.metadata ?? null),
+    session.openchamberGoalProjection ?? '',
+    hasSessionGoalProjection(session),
     resolveGlobalSessionDirectory(session) ?? '',
     sessionSelectionSignature(session),
   ].join(':');

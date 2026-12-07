@@ -25,7 +25,7 @@ type RuntimeDependencies = Pick<HostDependencies,
   'dataDir' | 'projectsDir' | 'listProjects'
   | 'permissionAutoAcceptRuntime' | 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'
   | 'getSpaceArchive'
-  | 'messageQueueRuntime' | 'notificationCenter' | 'notify' | 'broadcast' | 'getFixLoopRuntime'
+  | 'messageQueueRuntime' | 'notificationCenter' | 'notify' | 'broadcast' | 'getFixLoopRuntime' | 'workQueueHub'
   > & {
   readonly chatsDir: string;
   readonly executionServices: NonNullable<HostDependencies['executionServices']> | null;
@@ -98,7 +98,7 @@ export function createBotRuntimeComposition(deps: RuntimeDependencies) {
       buildOpenCodeUrl: deps.buildOpenCodeUrl, getOpenCodeAuthHeaders: deps.getOpenCodeAuthHeaders,
       getSpacesHost: deps.getSpacesHost, getSpaceArchive: deps.getSpaceArchive,
       messageQueueRuntime: deps.messageQueueRuntime, notificationCenter: deps.notificationCenter, notify: deps.notify,
-      broadcast: deps.broadcast, getFixLoopRuntime: deps.getFixLoopRuntime,
+      broadcast: deps.broadcast, getFixLoopRuntime: deps.getFixLoopRuntime, workQueueHub: deps.workQueueHub,
       updateMetadata: deps.updateMetadata, readArtifactPage, disposeInstance: deps.disposeInstance,
     });
   }

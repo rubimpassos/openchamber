@@ -3,29 +3,38 @@ import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { removeTestHosts } from '../spaces/code-in-bait.js';
 import { botGit } from './production-git.js';
+import { createNativeWorkCorrection } from './native-work-correction.js';
+import { createLocalNativeWorkCorrectionBackend } from './native-work-correction-backend.js';
 import { cleanupNativeCorrections } from './native-work-correction.test-support.js';
 import { checkpointFixture, fixed, regression } from './native-work-checkpoints.test-support.js';
 
 afterEach(async () => { await cleanupNativeCorrections(); removeTestHosts(); });
 
-it('seals one ordered calculator round and adopts its exact fix without exporting again', async () => {
+it.each(['default', 'supplied'])('the %s backend seals one calculator round and adopts its exact fix without exporting again', async (mode) => {
   const f = await checkpointFixture();
+  const build = () => f.build(mode === 'supplied' ? ({ admission, checkouts, ...options }) => createNativeWorkCorrection({
+    ...options, backend: createLocalNativeWorkCorrectionBackend({ dataDir: options.dataDir, admission, checkouts }),
+  }) : undefined);
   const primary = f.primaryState();
   const insideHead = f.insideGit(['rev-parse', 'HEAD']);
   const insideIndex = fs.readFileSync(path.join(f.inside, '.git/index'));
   f.write('value.test.js', regression);
 
-  const first = await f.build().checkpoint(f.sessionId, 'regression');
+  const first = await build().checkpoint(f.sessionId, 'regression');
   f.write('value.js', fixed);
-  const fix = await f.build().checkpoint(f.sessionId, 'fix');
+  const fix = await build().checkpoint(f.sessionId, 'fix');
   f.write('value.js', 'export const value = 99;\n');
-  const replay = await f.build().checkpoint(f.sessionId, 'regression');
-  const corrected = await f.build()(f.sessionId);
+  const replay = await build().checkpoint(f.sessionId, 'regression');
+  const corrected = await build()(f.sessionId);
+  const ledger = fs.readFileSync(f.correctionFile());
+  const retained = await build().readSealedCandidate({ sessionId: f.sessionId, resultSha: fix.resultSha });
 
   expect(first).toMatchObject({ phase: 'regression', parentSha: f.baseSha });
   expect(fix).toMatchObject({ phase: 'fix', parentSha: first.resultSha });
   expect(replay).toEqual(first);
-  expect(await f.build().checkpoint(f.sessionId, 'fix')).toEqual(fix);
+  expect(await build().checkpoint(f.sessionId, 'fix')).toEqual(fix);
+  expect(retained).toEqual(corrected);
+  expect(fs.readFileSync(f.correctionFile())).toEqual(ledger);
   expect(Object.isFrozen(first)).toBe(true);
   expect(Object.isFrozen(first.association.source)).toBe(true);
   expect(await botGit(f.checkout.directory, ['rev-list', '--parents', '-n', '1', first.resultSha]))

@@ -11,9 +11,9 @@ Provider adapters retain their existing enterprise destination checks.
 The private, unwired native main-session increment and its parent composition
 contract are documented in [bot-service-main.md](bot-service-main.md).
 
-The independent unmounted native checkout allocation/resolve adapter, mandatory
+The independent unmounted native checkout allocation, evidence, inspection and isolated adoption adapter, mandatory
 current-owner admission and exact guard obligations are documented in
-[bot-service-native-checkout.md](bot-service-native-checkout.md). Its two private
+[bot-service-native-checkout.md](bot-service-native-checkout.md). Its private
 operations reuse this registry, authenticated route and association codec.
 
 The independent unmounted initial native host work operation, exact main/work

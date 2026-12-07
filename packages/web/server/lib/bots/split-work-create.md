@@ -72,7 +72,9 @@ permissions, native creation and initial dispatch remain agent-owned.
 - Non-Space allocation is retained in `work-session-agent-allocations` under the
   actual work-session owner lock before RPC. It records the exact request,
   registered project and owner-allocated root ID, without guessing an execution
-  directory. Only an acknowledged result writes `work-sessions`: `directory`
+  directory. The registered project is projected to its ID and path; registry
+  display fields do not enter the strict allocation receipt.
+  Only an acknowledged result writes `work-sessions`: `directory`
   is the agent's canonical result, while `agent.projectDirectory` retains the
   admitted registry path. Space and agent associations are mutually exclusive.
   The consumer already holds the main lock; this path never reacquires it.
@@ -97,8 +99,24 @@ permissions, native creation and initial dispatch remain agent-owned.
   root binding; placement reuse cannot allocate another Space. Native creation
   installs the real operator-child metadata, pre-prompt note and question/secret
   denials. Child metadata supplies no creation authority.
+- When an auxiliary omits its model, the owner reads the parent's current native
+  selection in the captured Space. It carries the parent's variant with the
+  inherited model and uses the parent's agent when the request omits it, with
+  OpenCode's `default` variant sentinel treated as no named effort. Explicit
+  selections still pass through the catalog and current Space provider checks.
 - Creation admission finishes before taking the newly allocated session's owner
   lock. No work lock spans current-main admission or checkout resolution.
+- The unmounted private `work.captureCurrent(sessionId)` returns the typed native
+  correction capture under the existing work owner lock. It requires the durable
+  root binding, ready native placement, exact current registration, current main
+  mapping, `pr` or `merge` access and the placement owner's live root verification.
+  It never permits the in-progress creation exception. Local correction/proof
+  admission and artifact read admission keep their separate contracts.
+  `work.captureProofCurrent(sessionId)` uses that same locked admission and returns
+  `{ capture, configuration, providerID }` for the private proof consumer.
+  Configuration is a detached copy of the proof configuration from the Bot
+  returned by the final permission recheck, or null. The provider comes from the
+  captured placement, independently of the requesting main's model selection.
 - Auxiliary creation shares the existing work-session-delegation receipt.
   A retained settlement replays after a lost response or restart. A receipt
   without a confirmed outcome refuses another create; uncertain native sessions
@@ -138,6 +156,23 @@ alone resolves registered IDs and accesses its checkout. Non-Space initial
 creation has a separate agent allocation and binding; it confers no checkout
 authority.
 
+### Why correction capture reads the current main mapping under work ownership
+
+Main creation already takes main ownership before work ownership. Capture uses
+the existing non-locking `mainFor` mapping through `assertSplitNativeCheckout`,
+which reads the durable placement and verifies the live root with
+`assertSplitNativeSession`. Taking current-main ownership here would invert that
+order. Capture performs no checkout resolution or adoption, so a retained
+adoption intent does not need to resolve ready before recovery can capture it.
+The placement capture read takes only its record lock, not its allocation owner
+lock. A refusal leaves all existing records and checkout state intact.
+`assertSplitNativeCheckout` returns the Bot it just admitted after live root
+verification. Proof capture uses that result because the earlier registry read
+may precede a configuration change during verification; a later unlocked lookup
+would separate configuration from the admission that authorized it. Correction
+capture projects only the original stable correction shape from this same
+admission. Capturing either shape performs no proof execution.
+
 ### Why allocation and the canonical work binding are separate
 
 The agent resolves symlink registrations before creating the session. The front
@@ -146,6 +181,18 @@ first preserves the original ID across uncertainty; writing the binding only
 from an acknowledged reply avoids recording the registration path as an
 execution address. Failed creation or binding persistence retains the allocation
 and the consumer's uncertain receipt, with no replay or inferred adoption.
+
+### Why omitted auxiliary model selection comes from the parent
+
+Agent project defaults can name a provider the captured Space cannot use. The
+parent's native selection already describes where that conversation runs.
+Current placement admission still checks the selected provider.
+
+OpenCode stores the `default` variant sentinel on sessions without a named
+effort, and the main-create receipt and UI treat that string as no named
+effort. Inheriting it as an explicit request would fail the catalog variant
+check, so only a named parent variant is inherited; the sentinel means the
+auxiliary runs on the parent's model and agent without a named effort.
 
 ### Why auxiliary follow uses private ownership
 

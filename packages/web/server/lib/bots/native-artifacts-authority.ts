@@ -3,6 +3,7 @@ import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js
 import { createBotAdapterState } from './adapter-state.js';
 import { artifactHash, artifactDigestSchema, artifactText, BOT_ARTIFACT_CATALOG_BYTES, BotArtifactError } from './artifacts-contract.js';
 import type { BotDefinition } from './config.js';
+import type { BotMainSession } from './main-sessions.js';
 import {
   nativeArtifactBindingSchema, nativeArtifactInput, nativeArtifactOriginSchema, nativeArtifactRenderSchema,
 } from './native-artifacts-contract.js';
@@ -18,9 +19,10 @@ import type { BotWorkSpaceBinding } from './work-space-placement.js';
 type Options = {
   readonly dataDir: string;
   readonly sessionId: string;
-  readonly work: Pick<ReturnType<typeof createBotWorkSessions>, 'withCorrectionAdmission' | 'withArtifactReadAdmission'>;
+  readonly work: Pick<ReturnType<typeof createBotWorkSessions>, 'withArtifactReadAdmission'>;
   readonly placement: Pick<ReturnType<typeof createBotWorkSpacePlacement>, 'reuse'>;
   readonly readBot: (botId: string) => Promise<BotDefinition>;
+  readonly admitMainSession?: (sessionId: string) => Promise<BotMainSession | null>;
 };
 const originRecordSchema = z.object({
   render: nativeArtifactRenderSchema,
@@ -62,10 +64,11 @@ export function createNativeArtifactOriginAuthority(options: Options) {
       throw new BotArtifactError('BOT_PROJECT_ACCESS_REQUIRED', 403);
     }
     const producingScope = artifactHash(JSON.stringify({
-      owner: 'native-work-correction', sessionId, botId: work.botId, projectId: work.projectId,
+      owner: placement.main ? 'split-native-work' : 'native-work-correction', sessionId, botId: work.botId, projectId: work.projectId,
       mainSessionId: work.mainSessionId, parentSessionId: work.parentSessionId,
       spaceRoot: work.space.rootSessionId, directory: work.directory, spaceId: work.space.spaceId,
       source: placement.source, sourceDirectory: placement.sourceDirectory, providerID: placement.providerID,
+      ...(placement.main ? { main: placement.main } : {}),
     }));
     const binding = nativeArtifactBindingSchema.parse({
       kind: 'native-work', projectId: work.projectId, botId: work.botId, sessionId,
@@ -77,12 +80,20 @@ export function createNativeArtifactOriginAuthority(options: Options) {
     }
     return operation({ binding, bot }, catalog);
   };
-  const withAuthority = <Result>(operation: Operation<Result>) =>
-    options.work.withCorrectionAdmission(sessionId, async ({ local, work, placement }) => {
-      if (!local) throw new BotArtifactError('BOT_NATIVE_ARTIFACT_SCOPE_UNAVAILABLE', 409);
+  const withAuthority = <Result>(operation: Operation<Result>, authoring = false) =>
+    options.work.withArtifactReadAdmission(sessionId, async ({ work, placement, assertOriginAuthor }) => {
       const bot = await options.readBot(work.botId);
       const access = bot.projects[work.projectId];
       if (access !== 'pr' && access !== 'merge') throw new BotArtifactError('BOT_PROJECT_ACCESS_REQUIRED', 403);
+      if (authoring) {
+        await assertOriginAuthor();
+        if (placement.main) {
+          const main = await options.admitMainSession?.(work.mainSessionId);
+          if (!main || main.sessionId !== work.mainSessionId || main.createdAt !== placement.main.capture.session.createdAt) {
+            throw new BotArtifactError('BOT_WORK_SCOPE_MISMATCH', 403);
+          }
+        }
+      }
       return withBinding({ work, placement, bot }, operation);
     });
   const readConfirmed = async (origin: NativeArtifactOrigin): Promise<NativeArtifactRender> => withAuthority(async (current, catalog) => {
@@ -140,7 +151,7 @@ export function createNativeArtifactOriginAuthority(options: Options) {
           const record = catalog?.origins.find(({ render }) => JSON.stringify(render.origin) === JSON.stringify(origin));
           if (record) assertNativeArtifactCurrent(record.render.binding, record.render.requirement, current);
           return record?.render;
-        });
+        }, true);
         if (existing) return nativeArtifactRenderSchema.parse(existing);
         const render = await reader(origin);
         return withAuthority(async (current, catalog) => {
@@ -151,7 +162,7 @@ export function createNativeArtifactOriginAuthority(options: Options) {
               sourceDigest: artifactHash(JSON.stringify(render)) }],
           });
           return nativeArtifactRenderSchema.parse(render);
-        });
+        }, true);
       });
     },
   };

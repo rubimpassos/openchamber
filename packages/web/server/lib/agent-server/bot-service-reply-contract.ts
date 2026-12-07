@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { BotServiceInput, BotServiceOperation, BotServiceReply, botPublicIdentitySchema } from './bot-service-contract.js';
 import { assertBotEffectInput, botBoundaryError } from './bot-service-contract.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
+import { sameTransferSource } from '../spaces/transfer-bundle.js';
 
 type ReplyArguments = { [Operation in BotServiceOperation]: readonly [Operation, BotServiceInput<Operation>, BotServiceReply<Operation>] }[BotServiceOperation];
 function refuse(): never { throw botBoundaryError('BOT_EXECUTION_UNRELATED_REPLY'); }
@@ -28,6 +29,23 @@ export function assertBotServiceReply(...[operation, input, result]: ReplyArgume
     case 'native-checkout-resolve':
       if (result && (result.source.projectId !== input.projectId || result.source.botId !== input.owner.botId
         || result.source.sessionId !== input.owner.sessionId)) refuse();
+      return;
+    case 'native-checkout-read-checkpoint':
+      if (result.source.projectId !== input.projectId || result.source.botId !== input.owner.botId
+        || result.source.sessionId !== input.owner.sessionId
+        || result.spaceId !== input.checkpoint.spaceId || result.startSha !== input.checkpoint.startSha
+        || result.regressionSha !== input.checkpoint.regressionSha || result.resultSha !== input.checkpoint.resultSha
+        || result.parentSha !== input.checkpoint.parentSha) refuse();
+      return;
+    case 'native-checkout-inspect':
+      if (result.association.spaceId !== input.association.spaceId
+        || !sameTransferSource(result.association.source, input.association.source)
+        || result.snapshot.remoteSha !== null || result.snapshot.fixSha && result.snapshot.fixSha !== result.snapshot.headSha) refuse();
+      return;
+    case 'native-checkout-adopt-isolated':
+      if (result.association.spaceId !== input.association.spaceId
+        || !sameTransferSource(result.association.source, input.association.source)
+        || result.headSha !== input.resultSha) refuse();
       return;
     case 'session-select':
       if (result.projectId !== input.projectId) refuse();

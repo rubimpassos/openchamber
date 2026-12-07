@@ -1,4 +1,4 @@
-import type { Session } from '@/lib/opencode/model';
+import { readSessionGoalMetadata, type GoalSession } from '@/lib/opencode/session-goal-projection';
 
 export type SessionGoalStatus = 'active' | 'paused' | 'blocked' | 'budgetLimited' | 'complete';
 
@@ -34,12 +34,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isGoalStatus = (value: unknown): value is SessionGoalStatus =>
   typeof value === 'string' && (SESSION_GOAL_STATUSES as string[]).includes(value);
 
-export function getSessionGoal(session: Pick<Session, 'metadata'> | null | undefined): SessionGoalPayload | null {
-  const metadata = session?.metadata;
-  if (!isRecord(metadata)) return null;
-  const namespace = metadata.openchamber;
-  if (!isRecord(namespace)) return null;
-  const goal = namespace.goal;
+export function getSessionGoal(session: GoalSession | null | undefined): SessionGoalPayload | null {
+  const goal = readSessionGoalMetadata(session);
   if (!isRecord(goal)) return null;
 
   const id = typeof goal.id === 'string' ? goal.id : '';

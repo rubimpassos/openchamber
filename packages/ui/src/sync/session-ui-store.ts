@@ -42,7 +42,7 @@ import { getWorktreeBootstrapState, waitForWorktreeBootstrap } from "@/lib/workt
 import { getWorktreeSetupWaitEnabled } from "@/lib/openchamberConfig"
 import { resolveCreatedWorktreeStartDirectory, resolveStartDirectory, resolveWorktreeStartDirectory } from "@/lib/worktrees/worktreeStartDirectory"
 import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
-import { admitSession, isSessionAdmitted, withAdmittedLineage } from "./session-admission"
+import { admitSession, isSessionAdmitted, readUnlistedSessionDirectory, trackSessionOpen, withAdmittedLineage } from "./session-admission"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import {
   getSyncSessions,
@@ -1281,13 +1281,13 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       if (!directory || !isSessionAdmitted(directory)) {
         const runtimeKey = getRuntimeKey()
         const stillSelected = () => navigationRevision === admissionNavigationRevision && runtimeKey === getRuntimeKey()
-        void (async () => {
-          const destination = directory ?? resolveGlobalSessionDirectory(await opencodeClient.getSession(id))
+        trackSessionOpen((async () => {
+          const destination = directory ?? await readUnlistedSessionDirectory(id)
           if (!destination || !stillSelected()) return
           const admitted = await admitSession(id, destination, true)
           if (!admitted || !stillSelected()) return
           get().setCurrentSession(id, admitted, options)
-        })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
+        })())
         return
       }
       directoryHint = directory

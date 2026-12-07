@@ -61,7 +61,10 @@ export function createHostLifecycle({ runtime, isolated, sessions, providers, di
       if (started && !stopping) return observe(splitMain?.wake(sessionId, context));
     },
     reconnectMain(context: BotSubscriptionContext) {
-      if (started && !stopping && context.origin === 'agent' && context.spaceId === null) return observe(splitMain?.recover());
+      if (started && !stopping && splitMain && context.origin === 'agent' && context.spaceId === null) return observe((async () => {
+        await splitMain.recover();
+        await recoverWorkGoals();
+      })());
     },
     processSplitPayload(...args: Parameters<ReturnType<typeof createSplitBotHost>['processPayload']>) {
       if (started && !stopping) return observe(splitMain?.processPayload(...args));

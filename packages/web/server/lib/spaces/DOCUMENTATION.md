@@ -22,7 +22,7 @@ An isolated space lets an agent work inside a container or a hardened Linux serv
 10. Closing OpenChamber does not stop a space. OpenChamber can restart a stuck OpenCode inside one.
 11. A space stops itself after several idle hours; the threshold is a setting and the behaviour can be turned off. Stopping keeps files.
 12. The user never needs a terminal to manage containers. OpenChamber shows and manages only what it created.
-13. Model access goes through the gatekeeper: API keys, coding plans that issue a key, and the host's browser logins. The short-lived OpenAI token and the long-lived Copilot token live only in the gatekeeper's memory; the space holds a login record that names the method and carries no token, and the host stays the only refresher.
+13. Model access goes through the gatekeeper: API keys, coding plans that issue a key, and the host's browser logins. The short-lived OpenAI token and the long-lived Copilot token live only in the gatekeeper's memory; the space holds a login record that names the method and carries no token, and the host stays the only refresher. A custom provider explicitly granted at creation also contributes safe model metadata to OpenCode's base configuration, as authorized by the user. Its connection address and placeholder key remain window-owned.
 14. A dev server that runs inside a space opens in the built-in browser.
 15. One default image. Project-defined images are a later stage.
 16. Surfaces: web, desktop, mobile. VS Code never gets this feature; the entry point is absent there on purpose, visibly in code.
@@ -62,7 +62,9 @@ Creating, finding, stopping, starting, and removing isolated spaces on a place, 
 - `login-keeper.js`: `createLoginKeeper({ readLogin, renewLogin, exchange, holders, say })` and `createLoginExchange({ fetch, userAgent })`. Keeps the host's browser login fresh for the running spaces that hold it, and says it to their gatekeepers again when it changed. See "Grants".
 - `host-catalog.js`: `createHostCatalog({ readCatalog, readStoredKey })`. The providers of the host's OpenCode catalog as a space can be given them by key: `read(providerId, directory)` one with the window it makes, `list(directory)` all of them for the dialogs, `readStoredKey(integration)` the key Settings keeps. See "Grants".
 - `host-providers.js`: `createHostProviders({ readLayers, readStoredKey, hostEnvironment })`. The providers the user defined in the host's OpenCode configuration, "custom" in Settings, as a space can be given them: `read(providerId, directory)` one with its key, `list(directory)` all of them without. Also `windowUpstreamOf`, which sends "this machine" in a base URL to the Docker host, and `headerOfPackage`. See "Grants".
-- `journey.js`: `createSpaceJourney({ manager, place, gatekeeper, codeIn, codeOut, records, serverInside, restartOpenCodeInside, listProjectDirectories, announce, onSpacesChanged })`. The journey of a space as the host drives it, written once on top of those: create in the background with progress, list with state and what is broken, start with the network said again, stop, the two restarts of the repair, remove with the refs and the record, stop all for the switch, the journal, the apply preview and the apply. See "The journey".
+- `provider-packages.ts`: the package allowlist shared by custom-provider validation and the space's base-config projection.
+- `space-start-config.ts`: the strict `OPENCODE_CONFIG_CONTENT` projection. It copies only safe model metadata for custom providers granted at creation; the provider URL and placeholder key remain bound to the gatekeeper window.
+- `journey.js`: `createSpaceJourney({ manager, place, gatekeeper, codeIn, codeOut, records, serverInside, restartOpenCodeInside, listProjectDirectories, announce, onSpacesChanged, retireSpace })`. The journey of a space as the host drives it, written once on top of those: create in the background with progress, list with state and what is broken, start with the network said again, stop, the two restarts of the repair, remove with the refs and the record, stop all for the switch, the journal, the apply preview and the apply. See "The journey".
 - `routes.js`: `registerSpaceRoutes(app, { getJourney, getPlaces, readSwitch, setSwitch })`, the HTTP of the journey under `/api/openchamber/spaces`, which translates and nothing else; and `createSwitchController({ getHost, setHost, buildHost, startHost, persist })`, the switch as `index.js` runs it, one change at a time.
 - `space-archive.js`: `createSpaceArchive({ dataDir, hostOpenCode })`. Since 5e-2, the chats of a deleted space: saved into the host's OpenCode before the space goes, listed for the Archive page, and kept read-only by `guard`. See "Chat archive" under "The journey".
 - `space-records.js`: `createSpaceRecords({ dataDir })`. What the host remembers about a space beside the labels: since 2026-10-11 the place it was made on, its name and its creation time, then the network choice, the repository, the space path, the base of the history and whether the history arrived. One file per space under `spaces/records/`, no secret in it. `list()` reads them all, for the spaces of a place that cannot be asked. A record from before there were two places names the local Docker place.
@@ -158,6 +160,12 @@ body for `experimental.session.import`. The SDK serializes those fields without
 parsing them; OpenCode's endpoint decides whether the import is valid. This
 keeps source and emitted clients on the same authenticated SDK path without
 changing archive admission or transforming retained messages.
+
+The command runner and host Git accept optional `stdoutEncoding: 'base64'` for
+exact binary object reads. The default remains UTF-8. Timeout and output limits
+count raw child bytes before encoding; stderr keeps its ordinary text contract.
+The private Bot repository reader uses this path for exact blobs and rejects
+non-UTF-8 tracked paths rather than changing their identity.
 
 Config layers contain checked objects with unchecked field values. Provider
 settings remain unchecked until the key schema or URL parser consumes them.
@@ -545,11 +553,54 @@ Environment:
 | `OPENCHAMBER_RELAY_HOST=off` | The server inside a space must never host the relay passively. It has a way out now, and paired devices must not land on a space. `server/index.js` reads this variable when it computes `allowPassiveHost`. |
 | `OPENCHAMBER_SPACE_IDLE_STOP_FILE=/home/space/.openchamber-space/idle-stop.json` | Since 5d-3: where the server inside reads the idle stop's setting. Only a space has it, so the idle timer runs nowhere else. See "Idle stop" under "The journey". |
 | `OPENCHAMBER_SPACE_PERMISSION_DEFAULT_FILE=/home/space/.openchamber-space/permission-default.json` | Where the server inside reads the permission mode a new chat starts in. See "Default permission mode" under "The journey". |
-| `OPENCODE_CONFIG_CONTENT`, only in a space made with a custom provider | OpenCode's start configuration: for each custom provider given at creation its window address and the placeholder key, nothing else, so it wins over a project's own `.opencode/opencode.json`; see the custom grant under "Grants". The checker reads it whole and refuses any other content, since OpenCode takes a key in it as a login. |
+| `OPENCODE_CONFIG_CONTENT`, only in a space made with a custom provider | Each creation-time custom grant's window address, placeholder key and safe model metadata, checked as described below. This layer wins over a project's own `.opencode/opencode.json`. |
 
 `npm_config_fetch_retries=0` is gone. Stage 1b set it because a space had no route at all, and OpenCode 1.18.31's background install of its plugin package, then `@opencode-ai/plugin`, held its tool registry for a long time: with no network, the first request for a project with `.opencode/tool/*.ts` took 131 seconds. Measured again in stage 2 with `npm view opencode-ai version` from a space-like container: with no route, 70 seconds; through a corridor that answers an immediate 403, 0.3 seconds with npm's own retry settings, because npm does not retry a 403. That measurement is about npm, not OpenCode. So the corridor's refusal does the work the variable did, and the agent's own `npm install` gets its retries back. OpenCode 2.0.15 has no such install for a local plugin at all: it imports the file and either finds the package or fails at once.
 
 The plugin must also resolve from project files. OpenCode 2 loads a project's plugins from `.opencode/plugin/` and `.opencode/plugins/`, `.ts` or `.js`, and imports each file directly. Measured with OpenCode 2.0.15 and no link: such a plugin reports `failed`, and its log says `Cannot find package '@opencode/plugin'`, with no download attempted. After the start, `create` makes `/spaces/<id>/node_modules/@opencode/plugin` a symlink to the package in the tools volume. Module resolution walks up from the project, so one link above every project is enough. Only the plugin is linked, so project code does not quietly resolve our other packages. With the link the plugin reports `active` and the plugin's own dependencies resolve from the link's real path. With OpenCode 1.18.31 a tool that used `tool.schema` was listed in 141 ms. The agent can delete the link. That hurts only itself and is not a boundary.
+
+### OPENCODE_CONFIG_CONTENT
+
+`space-start-config.ts` owns the create-time projection and its validator,
+re-exported by `space-opencode.ts`. Only definitions selected by that Space's
+custom grants contribute metadata. Ordinary model grants and MCP configuration
+keep their existing paths. Every provider entry requires exactly its own
+`http://gatekeeper:8080/model/<provider id>` and the `space-window` key in
+`settings`. The supported provider package comes from that same host definition
+and the window's existing package allowlist, only when there are models to resolve.
+The provider's display name is unnecessary and stays out.
+
+The model allowlist follows the pinned OpenCode 2.3.2 config contract in
+`@opencode/schema/config/provider`: `modelID`, `name`, integer token limits
+`context`, `input`, `output`, and capabilities `tools`, `input`, `output`,
+`temperature`. Modalities are `text`, `image`, `audio`, `video`, `pdf`. Unknown
+fields are stripped during host projection; malformed model entries are omitted.
+The serialized environment instead rejects unknown fields at every level.
+Metadata strings and model keys stay literal, with no configuration interpolation,
+control characters or upstream URLs. Provider/model headers, bodies, model
+settings, compatibility overrides, costs, model packages and variant overlays
+never enter this layer. The project configuration retains its original model data.
+
+The validator rejects duplicate JSON keys, including escaped spellings, and
+`__proto__` keys that record parsing would discard before checking their values.
+Duplicate environment variables, misplaced
+connection fields, real keys, malformed entries and metadata without its own
+provider window fail hardening verification before start. This configuration
+cooperates with OpenCode; the agent can replace its own environment and files.
+The separate gatekeeper still owns every upstream, credential and extra header
+and enforces the actual grant independently.
+
+#### Why custom models also exist at base scope
+
+The user authorized this projection because OpenCode 2.3.2 `generate/text`
+resolves models from base configuration, while interactive sessions also see the
+project definition. A window URL alone cannot declare a custom model there.
+Copying only resolution metadata makes that model available without handing
+over host request configuration. Variant arrays remain project-owned so this
+layer does not replace their request overlays. Start metadata is a creation-time
+snapshot retained across restarts and tools moves; grant restoration still
+rebuilds the gatekeeper's in-memory policy through the existing lifecycle.
+Existing Spaces need recreation to acquire this metadata.
 
 ### Token
 
@@ -844,11 +895,131 @@ The new paths joined the three allowlists by shape, as the guest surfaces did, i
 
 ### Sessions and events
 
+**Metadata projection at ingress.** `createSpaceEventSources` accepts the
+optional trusted `projectSessionMetadata({ source, metadata, publish })` port.
+The existing index accepts the original event first. Only native
+`session.created` and `session.metadata.updated` with a session id reach the
+port. `source` captures the connection's Space id, native session id and native
+session directory. `publish(metadata)` synchronously replaces only
+`data.metadata` on that accepted event. Its optional second argument supplies the
+host-owned `data.openchamberGoalProjection` marker described below. Both the
+event envelope and its `data` lose child-supplied projection markers before
+publication. Other fields and original hub routing stay intact. The callback can
+publish while its owner lock is held; the reader awaits it before admitting the
+next native event.
+
+#### Why ingress publication is a callback
+
+Returning projected metadata would release its owner's lock before the hub
+records replay. Publication instead happens at most once inside the callback,
+only while that callback and captured source remain current. Closing or
+replacing the source invalidates retained publication callbacks. A callback
+that publishes nothing suppresses the event, including a native create; it
+never forwards unchecked metadata on refusal. The trusted adapter explicitly
+publishes original metadata for an ordinary session. Without the port, existing
+events keep their synchronous path. Queue, permission and other Space streams
+remain independent. A synchronous throw or rejected projection publishes
+unavailable provenance with the unchecked goal removed, then admits the next
+event. It does not reconnect or discard unrelated metadata. Source cancellation
+still prevents this publication.
+
 The merged list and the rules for it live in `space-sessions.js`, pure; `host.js` reads the spaces and the proxy asks for the merge.
+
+**Opt-in goal projection for list replies.** `host.mergeSessionList(payload,
+projectSessionGoal)` accepts the trusted read-only callback below. The optional
+second argument leaves production unchanged until the runtime supplies it.
+
+```ts
+const projectSessionGoal = (input) =>
+  goals.projectChildMetadata({ ...input, access: { readBot, listProjects } });
+const mergeSpaceSessionList = (payload) =>
+  spacesHost.mergeSessionList(payload, projectSessionGoal);
+// The same owner port supplies publication under its existing goal lock.
+const projectSessionMetadata = (input) =>
+  projectSpaceSessionEventGoal(input, projectSessionGoal);
+// Pass projectSessionMetadata to spacesHost.startEvents when opting in.
+```
+
+The callback receives only records accepted by the existing Space index.
+`source.spaceId` comes from that index entry and `source.sessionId` and
+`source.directory` come from the parsed native row. Display metadata, lineage
+and the Space summary's project directory supply no authority. Rows are
+projected sequentially, once per accepted row on each opted-in read, including
+cached stopped, unreachable and archived rows. Spaces owns no private file
+index, permission refresh, SDK read or projected-goal cache.
+
+`spaceSessionGoalProjection` owns the shared list/event mapping:
+
+- `ordinary` retains the original metadata and has no projection marker. A copied
+  child marker is removed even when the projector is absent.
+- `projected` replaces only `metadata.openchamber.goal` and adds
+  `openchamberGoalProjection: 'projected'`. An explicit null goal is authoritative
+  success, including pending preparation.
+- `unavailable` removes the unchecked child's `metadata.openchamber.goal` and
+  adds `openchamberGoalProjection: 'unavailable'`.
+- The known owner refusal codes `BOT_PROJECT_ACCESS_REQUIRED`,
+  `BOT_DEFINITION_REQUIRED` and `BOT_WORK_GOAL_PROJECT_REGISTRATION_CHANGED`
+  instead produce `openchamberGoalProjection: 'revoked'`, with the goal removed.
+  They establish lost current access only after the exact stored association
+  passed admission. A wrong Bot identity, scope mismatch, unreadable record,
+  transient lookup failure or thrown callback remains unavailable.
+
+The field is beside `metadata` on a session row, including the direct private
+session GET's `data` record. On native `session.created` and
+`session.metadata.updated` it is beside `metadata` in `event.data`, never in
+`metadata` or at the event envelope root. Both OpenCode translators read these
+events from `data`; browser clients receive that raw payload through the hub.
+The server translator's derived vocabulary does not carry this marker.
+Other row/event fields, metadata siblings, positions, envelopes, cursors and
+Space summaries retain their existing meaning and coverage. Incoming list markers
+are also excluded by the session sanitizer before the callback runs.
+
+#### Why unavailable goals have a separate reply field
+
+An unavailable read cannot authorize the child's goal or replace prior good
+state with an empty success. The explicit marker lets the UI keep a transient
+prior value separately from effective display and discard the private projection
+on revocation. Only an earlier marked host projection can supply a transient prior
+value, and unavailable never makes that value fresh. The marker grants no read,
+write or inference permission. Runtime activation requires the coordinating UI
+change to parse it from lists, reads and events and reconcile under the existing
+mutation revision. Reply projection never changes the accepted index, publishes
+an event or infers deletion, so concurrent reads cannot overwrite each other's
+private goal results there. Runtime resolves the optional Bot host list port at
+both global merge call sites and its metadata ingress port at each Space host
+start. The production Bot composition still omits `workQueueHub`, leaving both
+ports absent until the coordinating integration supplies that trusted owner and
+the marker consumer above.
+
+#### Why host updates use the admitted projection callback
+
+`goals.project(target, publish)` returns a captured session with a host-owned
+`openchamberGoalProjection: 'projected'` and invokes `publish(session)` under the
+goal owner. It is the integration point for host goal-change publication.
+The parent can inject a native `session.metadata.updated` with
+`data: { sessionID, metadata: session.metadata, openchamberGoalProjection:
+session.openchamberGoalProjection }`. If it keeps the existing
+`openchamber:session-metadata` control event, the same field belongs beside
+`properties.metadata`, with its matching UI consumer. Copy it from the admitted
+projection, never a child record. Direct private session/metadata reads and
+metadata-write replies already stamp success under their existing admission;
+errors keep that route's refusal behavior. This adds no route or authority.
+
+The server contract applies to these surfaces:
+
+- Web: the selected server's merged list receives the optional projection.
+- Electron desktop: its server uses the same list path; the shell is unchanged.
+- VS Code: Spaces remain unsupported and no callback is wired.
+- Hosted mobile: the selected server owns the merged list and projection.
+- Capacitor mobile: the connected server owns the merged list and projection.
 
 **The merged session list.** `GET /api/session` on the host is the host's list, sanitized and overlaid as before, plus every space's sessions after it, on the first page of the global list only: a request with a `cursor` is a later page of the host's list, and a request with a `directory`, in the query or in the `x-opencode-directory` header, which is what the sidebar reads once per project, is that directory's list; neither carries a space. The host reads its list of spaces, cached for two seconds, and asks every space at the same time for `/api/session` over the dispatcher's own channel, in pages of a hundred, at most ten pages, with a ten-second limit per page; a space's accepted list is served again for two seconds without asking it, so a burst of list requests costs each space one read. The answer carries a mark per space in `spaces`: `complete`, `partial` when the space had more pages than were read, `stale` when the space did not answer and its last accepted list stands in, and `unknown` when it never answered, in which case it has no records. Each mark also names the space: its `name` from the label, the registered host project it was made for as `projectDirectory`, resolved from the label's hash of the project path against the projects `server/index.js` hands the host, and the project's path inside as `directory`, both `null` when the project is not registered here. The UI's sidebar lists the space as a work of that project. A missing answer never means deletion: a stopped or unreachable space keeps the sessions it last listed, and the client learns from the mark that they are old. The space's row says the list came back in part only when nothing more pressing stands, which leaves a running space; a space that is stopped, out of reach or not answering says that instead, and both at once would read like two faults. An empty answer is an answer, and empties the space's list. A host list when no space exists goes back as the very same object, untouched. The order is the place's list, so the merged list reads the same from one call to the next.
 
 **What a space may claim.** Every record of a space is untrusted. A record is dropped, and the drop logged as a code with the space id and never with the record, when it is not an object with an `id`, when its `location.directory` is missing or lies outside `/spaces/<id>`, another space's directory included, when its id is one of the host's, or when another space already listed that id; a duplicate within one list keeps the first. What is kept is passed through the proxy's own field allowlist, so a space cannot add a field the host's list would not carry. The host's ids are learned from every host list that passes through the proxy and from every `session.created` event of the host's, the last fifty thousand of them. The rule is one-way on purpose: the host's id always wins, and a space that lists a host id loses that record, whatever it says about it. Which of two spaces keeps an id they both list is whichever answered first; neither is the host, so nothing of the user's is at stake, and a real collision of two random ids does not happen. Once a space holds an id, listed or created, no other space speaks for it: any event of another space that names that session is dropped as `space_session_claimed`. One drop goes unlogged: the catalog events OpenCode inside sends for locations under its home, `/home/space`, its config folder among them, at boot and at the first prompt, about a dozen per start, which are outside the root like any other and were a dozen warnings per start in the host's log.
+
+#### Why a removed space's claims retire with the delete
+
+After the place removes a space, the journey calls `retireSpace` before returning from `DELETE /<id>`. It calls this outside the manager-removal catch, so a retirement failure does not become a failed place deletion. The host marks the space retired in the session index even when event sources have not started yet, since the runtime starts those asynchronously. Its routing claims are released before the response. A session-list read already under way cannot restore claims or a stale row, a straggler event cannot claim a session, and a follow using its pre-delete list cannot restart the streams. Awaiting the global list refresh would delay release on every place, including an unreachable one; the fifteen-second follow cycle left a window where the front door refused an archived chat as a live space session. Only an actually removed space retires: a failed delete keeps its claims, and the sync path's `forget` stays reversible so a space whose listing hiccuped keeps its sessions.
 
 **Events.** `space-events.js` opens one event connection per space, over the dispatcher's channel to `/api/event` inside, with the reusable upstream reader and a state of its own: its own `Last-Event-ID`, its own stall timer, and a backoff of its own that doubles from one second to a minute and resets when a connection is made. Every event passes the same rules as the list first: a directory on the event or on a created or moved session outside the space's root drops it, and so does a session id of the host's; an execution event carries no location and passes on its session id alone, as the design has it. What passes enters the host's global hub through `injectEvent`, marked with the space's id and with the space's directory as its directory: it is numbered, coalesced, replayed and fanned out with the host's events, so a client keeps one cursor for everything. Only subscribers that asked for space events see them, `subscribeEvent(fn, { spaces: true })`: the global WS bridge, so browsers get them; the OpenCode watcher, so live status, unread marks and notifications work for a space's sessions; and the SSE proxy for `/api/global/event`, which writes each one as a block of its own between the upstream's blocks, so a block of the host's is never cut; a stream scoped to one directory, by query or by header, stays the host's. Every other consumer of the hub, the session assist, the goal runtime, the message queue and the permission auto-accept among them, sees the host's events only, because each of them acts on the host's OpenCode by directory and must never act on a space's. When a connection is made the host asks the space for `/api/sessions/status` and enters each busy or idle session as a `session.status` event the same way, so a session that was busy while OpenChamber was closed shows busy from the first moment; and the connection itself is announced to the clients as `openchamber:space-stream` with `connected` or `disconnected`, so a client can re-read that one space after a gap. The host follows its list of spaces every fifteen seconds while the switch is on, so a new space gets its connection and a removed one loses it, with everything the host knew of it.
 
@@ -1233,6 +1404,12 @@ Web, Electron desktop, hosted mobile and Capacitor use this behavior when
 connected to a front-door server. VS Code has no Spaces entry point.
 
 Decisions 4, 5 and 13, and "Words" in the design above. Stage 5b takes two kinds, decided with the maintainer on 2026-09-26: a model API key for a provider, a "uses without seeing" grant, and an opened domain with no credential, for a private registry or a mirror that the corridor would refuse by address. Git over https and npm tokens wait for the stage that verifies npm through the window end to end.
+
+Creation-time custom grants also supply the safe base-scope model projection
+under `OPENCODE_CONFIG_CONTENT` above. The selected host definition is its only
+metadata source; a Space reply or an unselected host provider supplies none.
+Giving access later and rewriting project configuration keep their existing
+behavior and do not change the creation-time environment.
 
 - A model grant names the provider as the host's catalog does, `anthropic`, `openai` and so on, and its id is the provider id, so a second grant for the same provider replaces the first: that is how a key is changed, and a grant is never taken back. The upstream is the provider's API. The create dialog takes it from each provider's own SDK default, listed in the UI's `lib/spaces/model-access.ts` and matching what the bundled OpenCode uses, and never from the host's catalog: a catalog entry can be a browser login that points somewhere else. The header is decided here by provider, `x-api-key` for Anthropic, `x-goog-api-key` for Google, a bearer token for the rest. The key comes typed once, or as the name of an environment variable of the host's, read from the host's own environment now; OpenChamber remembers the name and never the value, and a variable that is not set is refused with `secret_source_missing`.
 - An opened domain gets a random id, `open-<12 hex>`, and its window URL, `http://gatekeeper:8080/model/<id>`, which the answer carries so a screen can show it. Nothing inside is configured for it in this stage.
@@ -1674,10 +1851,12 @@ The caller supplies its captured work Space and native source under its own
 current correction admission. The journey checks the same current record,
 registered project, source directory, purpose and execution path as native
 export, under the same exclusive non-disruptive `preview` slot. Remote-machine
-Spaces and separated bundle transport explicitly refuse with
-`native_checkpoint_unavailable`; neither uses another transport or placement.
-This is one local server operation for web, Electron and their hosted or
-Capacitor clients. VS Code still has no Spaces backend.
+Spaces still refuse with `native_checkpoint_unavailable`. Server separation on
+the same machine is distinct from remote placement. The private separated
+transfer adapter supports checkpoints through its existing authenticated Agent
+transport. Bot ledger integration and production mounting remain separate work.
+Web, Electron and their hosted or Capacitor clients share the server operation.
+VS Code still has no Spaces backend.
 
 The local host transfer adapter reuses the native source resolver and the
 bounded source/start sidecar reader. Its private `checkpointStart` dependency
@@ -1715,6 +1894,37 @@ The Space's result ref and host objects/result/checkpoint refs are the intended
 effects. Quarantines are removed on failure. A failure after promotion can leave
 the result imported without a returned checkpoint receipt; it grants no new
 parent pin unless that transaction committed.
+
+For split transfer, the front door freezes the native source and parent before
+awaiting the Agent and derives start from its freshly checked snapshot. It opens
+only an operation-private mirror. An older parent must arrive through `GET bundle`
+with exact start/parent IDs: the Agent rechecks the current source, start and
+content-addressed parent pin before exporting that fixed ref. The mirror checks
+the advertised ref and commit before contacting the Space. Neither an ordinary
+result ref nor a surviving object substitutes for this import.
+
+`POST result` carries the frozen start, parent and result. The Agent re-resolves
+the current native checkout and sidecar, imports into its existing bounded
+quarantine, and checks the actual single parent again before promotion. Only
+after promotion and the checkpoint pin transaction does it return the native
+source/Space association and checked parent. The front door checks that receipt
+against its capture. Ordinary bundles and standalone snapshots keep their
+existing contracts; no new execution, path, ref-selection or retry authority is
+introduced.
+
+Native split cleanup returns its existing ref array when it fits both the
+100-ref and metadata-byte bounds. Larger results return `{ removed: number }`
+after the same complete namespace deletion and sidecar removal. Callers do not
+need an inventory of checkpoint pins to clean up. Ordinary and standalone
+cleanup keep their existing ref-array results; empty replay still returns `[]`.
+
+### Why split checkpoints import the pinned parent
+
+Each front-door operation builds a new mirror containing only start history.
+A checked regression can be absent there even when the Space still has its
+objects. Importing the Agent's fixed checkpoint ref preserves provenance across
+adapter reconstruction and ordinary previews without trusting Space state or
+keeping a second ledger.
 
 ### Why checkpoint provenance uses private refs
 
@@ -1997,6 +2207,30 @@ The answer has `mediaType: application/vnd.oci.image.index.v1+json` and lists ma
 
 ## Tests
 
+`space-opencode.test.js` owns the start-config projection cases, including a
+granted custom model, an unselected neighboring provider, unsafe nested request
+fields, malformed metadata and unchanged project model data. `hardening.test.js`
+owns acceptance of the safe environment and refusals for nested unsafe fields,
+misplaced endpoints and keys, missing or mismatched windows, unsupported packages
+and duplicate JSON/environment entries. Prototype-named provider and model cases
+ensure parsing cannot hide unsafe entries. The creation case in `journey.test.js`
+checks delivery from the selected host definition. These are unit checks;
+base-scope `generate/text`, interactive inference and credential containment in a
+fresh real Space require separate live validation.
+
+`session-goal-projection.test.js` constructs the real Space host and private goal
+lifecycle with controlled native peers. It checks both list envelope shapes,
+accepted provenance, namespace preservation, ordinary neighbors, revoked versus
+unavailable reads, callback failures, archived/stopped rows and concurrent goal
+generations without mutating the child index. Its mixed-list cases count private
+reads and bound projection concurrency to one; the unavailable-place cases
+require zero native traffic. The existing sanitizer test rejects child-supplied
+projection markers. `space-event-projection.test.js` exercises the same real goal
+owner through the awaited event seam, including host markers in replay, ordinary
+neighbors, access loss, transient and thrown failures, independent streams,
+single-use publication and cancellation. Final UI reconciliation and runtime
+activation are separate integration checks.
+
 `native-checkpoint.test.js` uses the existing native correction fixture with real
 Git and a local Space exec peer. It records separate regression and fix trees,
 checks exact parents and file contents, and compares Space, native checkout and
@@ -2032,6 +2266,20 @@ history, source-associated result promotion, cleanup replay, retained primary
 index/content and ordinary source/placement/sidecar refusals. The native positive
 case fails at source parsing without the new variant. This is controlled local
 Git and transfer evidence, with no Docker, admission or publication claim.
+
+`../agent-server/space-transfer-checkpoint.test.js` runs a small calculator through
+start, regression and fix using real Git and authenticated local HTTP with fresh
+front-door adapters. It checks exact single parents, Agent checkpoint pins,
+native receipts and unchanged Space, native and primary HEAD/index/files,
+including an ordinary preview between checkpoints. It also covers source
+association refusals, immutable capture, ordinary-parent refusal and the Agent's
+independent imported-parent check. Disposable module copies remove the parent
+bundle import and ignore the uploaded checkpoint parent; those assertions must
+fail, then pass against the original owners. The local exec fixture establishes
+no Docker, remote-machine, separated-account or production mounting guarantee.
+Cleanup cases seed existing native pins and exercise removal above both the
+100-ref receipt limit and the metadata-byte cap, including a smaller configured
+cap and empty-namespace replay.
 
 `../agent-server/bot-space-transfer.test.js` drives real temporary Bot checkout
 owners through authenticated loopback routes and the existing local exec

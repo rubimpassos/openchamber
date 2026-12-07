@@ -75,6 +75,23 @@ The adapter repeats mapping and grant admission after that lookup before sending
 - Inputs contain only project ID and the captured Bot ID, session ID, lead time,
   selection and title. Strict, bounded schemas refuse arbitrary paths, metadata,
   permissions, item IDs and generic commands.
+- `main-ensure`, `main-adopt` and `main-sync` also require a separate current
+  `purpose: { name, mission }`, parsed with the existing Bot definition bounds.
+  The front door reads it after current capture, enabled Bot and registered
+  project-grant admission. Purpose never enters the immutable request, allocation,
+  receipt comparison or installer migration digest, and grants no authority.
+- The Agent writes purpose through the ordinary session knowledge writer with a
+  typed per-call override at the verified receipt's exact session and directory.
+  Its optional receipt `purpose` preserves older saved receipts. An ordinary
+  later knowledge sync projects it only from a ready receipt whose registry,
+  native root, archive state and exact directory still verify. A non-ready or
+  mismatched receipt fails that read and preserves existing instruction entries.
+  Native display metadata supplies no configured purpose.
+- Ready-purpose changes persist before joining the knowledge writer's per-session
+  queue, so an ordinary sync queued behind the override sees the current value.
+  Failed receipt writes preserve previous bytes and prevent synchronization;
+  failed knowledge writes retain the descriptive purpose for an identical retry.
+  Creation and adoption still acknowledge readiness only after knowledge succeeds.
 - The agent resolves the selected project against its registry and reuses its
   registered-project checker. It derives the private chat directory and fixed
   permissions through `MainSessions`, independently of project paths.
@@ -141,6 +158,13 @@ The adapter repeats mapping and grant admission after that lookup before sending
   failure remains the error's cause and the saved message ID remains retryable.
 
 ## Decisions
+
+### Why current purpose is separate from the captured request
+
+Name and mission can change while a Bot keeps its main session. Capturing them
+in allocation or migration identity would refuse that valid update. A typed
+writer override supplies initial creation and adoption; the verified Agent
+receipt projection keeps ordinary sync from clearing the assigned entry.
 
 ### Why session selection uses the application policy
 

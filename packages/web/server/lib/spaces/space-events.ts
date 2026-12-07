@@ -4,12 +4,15 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 
 import { UPSTREAM_STALL_TIMEOUT_CONCURRENT_MS, createUpstreamSseReader } from '../event-stream/upstream-reader.js';
+import { isJsonObject } from '../event-stream/guards.js';
 import { SPACE_TASK_TITLE_EVENT, SPACE_TASK_TITLE_ROUTE, sanitizeSpaceTaskTitle } from './task-title.js';
 import { spaceErrorProperty } from './errors.js';
+import { publishSpaceSessionMetadata, withoutChildGoalProjection } from './session-goal-projection.js';
+import type { SpaceSessionGoalProjectionMarker } from './session-goal-projection.js';
 import type { createSpaceDispatcher } from './dispatcher.js';
 import type { createSpaceSessionIndex } from './space-sessions.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import type { JsonValue, TimeoutMs } from '../event-stream/contracts.js';
+import type { JsonValue, TimeoutMs, UpstreamEvent } from '../event-stream/contracts.js';
 import type { UpstreamFetch } from '../event-stream/upstream-reader.js';
 import type { IncomingMessage } from 'node:http';
 
@@ -25,13 +28,20 @@ type GlobalUiEvent =
   | WithSpace<z.infer<typeof leftForUserSchema>>
   | WithSpace<z.infer<typeof modesUpdateSchema>> & { properties: { sessions: Record<string, boolean> } };
 
+export type SpaceSessionMetadataProjection = {
+  readonly source: { readonly spaceId: string; readonly sessionId: string; readonly directory: string };
+  readonly metadata: JsonValue | undefined;
+  readonly publish: (metadata: JsonValue | undefined, marker?: SpaceSessionGoalProjectionMarker) => void;
+};
+
 export interface SpaceEventSourcesOptions {
   requestInside: RequestInside;
-  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'forget'>;
+  index: Pick<ReturnType<typeof createSpaceSessionIndex>, 'acceptSpaceEvent' | 'spaceSessionDropCode' | 'forget' | 'retire' | 'isRetired'>;
   hub: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'injectEvent'>;
   broadcastUiEvent?: ((event: UiEvent) => void) | null;
   broadcastGlobalUiEvent?: ((event: GlobalUiEvent) => void) | null;
   onTaskTitle?: ((spaceId: string, title: string) => void) | null;
+  projectSessionMetadata?: ((input: SpaceSessionMetadataProjection) => void | Promise<void>) | undefined;
   logger?: { warn?: (message: string) => void };
   stallTimeoutMs?: TimeoutMs;
   stateStallTimeoutMs?: TimeoutMs;
@@ -128,7 +138,7 @@ const readBody = (response: IncomingMessage, cap: number) => new Promise<string>
   response.on('error', reject);
 });
 
-export function createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent = null, broadcastGlobalUiEvent = null, onTaskTitle = null, logger = console, stallTimeoutMs, stateStallTimeoutMs = SPACE_STATE_STALL_TIMEOUT_MS, now = Date.now }: SpaceEventSourcesOptions) {
+export function createSpaceEventSources({ requestInside, index, hub, broadcastUiEvent = null, broadcastGlobalUiEvent = null, onTaskTitle = null, projectSessionMetadata, logger = console, stallTimeoutMs, stateStallTimeoutMs = SPACE_STATE_STALL_TIMEOUT_MS, now = Date.now }: SpaceEventSourcesOptions) {
   const sources = new Map<string, SpaceSource>();
   const titleProposalSchema = z.object({ properties: z.object({ spaceId: z.string(), title: z.unknown() }) });
   const takeTaskTitle = <Title>(spaceId: string, title: Title) => {
@@ -178,6 +188,31 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
     if (sources.has(spaceId)) return;
     const controller = new AbortController();
     const source: SpaceSource = { failures: 0, everConnected: false, reader: null, controller, titleRevision: 0 };
+    const forwardEvent = ({ payload }: UpstreamEvent, signal = controller.signal) => {
+      const parsed = eventPayloadSchema.safeParse(payload);
+      if (!parsed.success || !index.acceptSpaceEvent(spaceId, payload)) return;
+      const directory = parsed.data.location?.directory ?? '';
+      if (projectSessionMetadata && isJsonObject(payload)) {
+        switch (payload.type) {
+          case 'session.created':
+          case 'session.metadata.updated': {
+            const data = payload.data;
+            if (!isJsonObject(data) || typeof data.sessionID !== 'string' || !data.sessionID) return;
+            const sessionId = data.sessionID;
+            const sessionDirectory = payload.type === 'session.created' && isJsonObject(data.location) && typeof data.location.directory === 'string'
+              ? data.location.directory : directory;
+            return publishSpaceSessionMetadata({
+              payload, data, source: { spaceId, sessionId, directory: sessionDirectory },
+              isCurrent: () => !signal.aborted && sources.get(spaceId) === source,
+              inject: (projected) => inject(spaceId, projected, directory),
+            }, projectSessionMetadata);
+          }
+        }
+      }
+      const clean = isJsonObject(payload) ? withoutChildGoalProjection(payload) : payload;
+      inject(spaceId, isJsonObject(clean) && isJsonObject(clean.data)
+        ? { ...clean, data: withoutChildGoalProjection(clean.data) } : clean, directory);
+    };
     source.reader = createUpstreamSseReader({
       signal: controller.signal,
       fetchImpl: fetchInside(spaceId, EVENT_PATH),
@@ -195,11 +230,7 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         source.failures += 1;
         if (source.everConnected && reason !== 'stopped') announce(spaceId, 'disconnected', true);
       },
-      onEvent({ payload }) {
-        const parsed = eventPayloadSchema.safeParse(payload);
-        if (!parsed.success || !index.acceptSpaceEvent(spaceId, payload)) return;
-        inject(spaceId, payload, parsed.data.location?.directory ?? '');
-      },
+      ...(projectSessionMetadata ? { onEventAsync: forwardEvent } : { onEvent: forwardEvent }),
       onError(error) {
         if (controller.signal.aborted) return;
         logger.warn?.(`[spaces] event stream of space ${spaceId}: ${error?.type ?? 'error'} ${'status' in error ? error.status : spaceErrorProperty(error.error, 'code') ?? ''}`.trim());
@@ -339,8 +370,12 @@ export function createSpaceEventSources({ requestInside, index, hub, broadcastUi
         }
       }
       for (const spaceId of wanted) {
-        if (!paused.has(spaceId)) start(spaceId);
+        if (!paused.has(spaceId) && !index.isRetired(spaceId)) start(spaceId);
       }
+    },
+    retire(spaceId: string) {
+      stop(spaceId);
+      index.retire(spaceId);
     },
     has: (spaceId: string) => sources.has(spaceId),
     close() {

@@ -10,6 +10,7 @@ export interface CommandOptions {
   stdin?: string | Buffer | undefined;
   timeoutMs?: number;
   maxOutputBytes?: number;
+  stdoutEncoding?: 'utf8' | 'base64';
   keepTail?: boolean;
   killTree?: boolean;
   keepAtExit?: boolean;

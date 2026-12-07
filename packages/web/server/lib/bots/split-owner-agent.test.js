@@ -6,6 +6,7 @@ import { botBoundaryError } from '../agent-server/bot-service-contract.js';
 
 it.each(['read', 'pr', 'merge'])('creates read-only agent work with %s project access and exact native ownership', async (access) => {
   const f = await fixture();
+  Object.assign(f.project, { label: 'Registered work project' });
   f.bot.projects.work = access;
   const { outcome } = await f.start();
   await f.owner.wake(f.main.sessionId);

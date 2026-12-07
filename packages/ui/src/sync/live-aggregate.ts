@@ -1,4 +1,5 @@
 import type { Session, SessionStatus } from '@/lib/opencode/model'
+import { hasSessionGoalProjection } from '@/lib/opencode/session-goal-projection'
 import type { State } from './types'
 import { countSyncPerformance } from './performance-diagnostics'
 
@@ -32,6 +33,8 @@ const areSessionsEquivalent = (left: Session, right: Session): boolean => {
     && left.tokens?.cache?.read === right.tokens?.cache?.read
     && left.tokens?.cache?.write === right.tokens?.cache?.write
     && left.metadata === right.metadata
+    && left.openchamberGoalProjection === right.openchamberGoalProjection
+    && hasSessionGoalProjection(left) === hasSessionGoalProjection(right)
 }
 
 const getStatusPriority = (status: SessionStatus | undefined): number => {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { createBotsConfig } from './config.js';
 import { createBotStore } from './store.js';
 import { BotServiceError } from './services.js';
@@ -39,7 +40,7 @@ import { createHostPayloadProcessor } from './host-events.js';
 import { createBotSetupOwner } from './setup-owner.js';
 import { createBotSetupMembership } from './setup-membership.js';
 import { failureCode, discoveryPending } from './host-failures.js';
-import type { HostOptions, ReportHostAttention } from './host-contracts.js';
+import type { BotHostWorkGoalProjection, HostOptions, ReportHostAttention } from './host-contracts.js';
 import type { BotItem } from './schema.js';
 import type { RuntimeOptions } from './runtime/contracts.js';
 import type { BotAuthority, Loop } from '../pr-fix-loop/contracts.js';
@@ -47,7 +48,7 @@ import type { Suggestion } from '../suggested-tasks/store.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { createBotIdentityStore } from './identities.js';
 import { createBotWorkGoalQueues } from './work-queue-goals.js';
-import type { MessageQueueOptions } from '../message-queue/runtime.js';
+import { projectSpaceSessionEventGoal } from '../spaces/session-goal-projection.js';
 
 export { createBotChildServer } from './host-child.js';
 
@@ -56,9 +57,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, p
   permissionAutoAcceptRuntime, sessionKnowledgeRuntime: localKnowledge, readSessionDefaults: localDefaults,
   buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost, getSpaceArchive, messageQueueRuntime,
   notificationCenter, notify, broadcast, getFixLoopRuntime, disposeInstance,
-  reviewApps = [], logger = console, fetchImpl, policyOptions, executionServices = null, withWatchAdmission, updateMetadata, readArtifactPage, readSetupProposal, workQueueHub, splitMain }: HostOptions<NotifyResult> & {
-    readonly workQueueHub?: MessageQueueOptions['globalEventHub'];
-  }) {
+   reviewApps = [], logger = console, fetchImpl, policyOptions, executionServices = null, withWatchAdmission, updateMetadata, readArtifactPage, readSetupProposal, workQueueHub, splitMain }: HostOptions<NotifyResult>) {
   const config = createBotsConfig({ projectConfigRuntime, dataDir });
   const store = createBotStore({ projectsDirPath: projectsDir });
   executionServices?.bindOwner({ dataDir, resolveProject, listProjects, store, config });
@@ -83,14 +82,18 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, p
     select: (...args) => stages.select(...args), readLegacyWork: (botId) => runtime.botWork(botId),
     takeOverAvailable: !executionServices && Boolean(updateMetadata), splitMain });
   const { main: mainSessions, work: workSessions } = chats;
-  const workQueues = !executionServices && workQueueHub ? createBotWorkGoalQueues({
-    dataDir, work: workSessions, globalEventHub: workQueueHub,
+  const queueWork = chats.split ? { ...workSessions, ...workSessions.splitQueueAdmission(chats.split.withMainAdmission) } : workSessions;
+  const workQueues = workQueueHub && (!executionServices || chats.split) ? createBotWorkGoalQueues({
+    dataDir, work: queueWork, globalEventHub: workQueueHub,
     onGoalChanged: (sessionId) => {
       if (!lifecycle.started || lifecycle.stopping) return;
       lifecycle.observe((async () => {
         const target = await workQueues?.goals.ownedTarget(sessionId);
-        if (target) await workQueues?.goals.project(target, (session) => broadcast({
-          type: 'openchamber:session-metadata', properties: { sessionID: sessionId, metadata: session.metadata },
+        if (target) await workQueues?.goals.project(target, (session) => workQueueHub.injectEvent({
+          directory: target.capture.directory, spaceId: target.capture.spaceId,
+          payload: { id: `bot-goal-${randomUUID()}`, type: 'session.metadata.updated', created: Date.now(),
+            location: { directory: target.capture.directory },
+            data: { sessionID: sessionId, metadata: session.metadata, openchamberGoalProjection: session.openchamberGoalProjection } },
         }));
       })());
     },
@@ -215,7 +218,8 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, p
     return runtime.dispatchConversationNative(input, admissionId);
   });
   const conversationGuard = createBotConversationHttpGuard({ runtime, assertStarted, queue: messageQueueRuntime, getSpaceArchive,
-    admitMainSession: (sessionId) => chats.split?.admitMainSession(sessionId) ?? Promise.resolve(null),
+    admitMainSession: (sessionId, options) => chats.split?.admitMainSession(sessionId, options) ?? Promise.resolve(null),
+    renameMainSession: (sessionId, input) => chats.split?.renameMainSession(sessionId, input) ?? Promise.resolve(null),
     admitAgentWorkSession: (input) => {
       if (!chats.split) throw new BotServiceError('BOT_WORK_PLACEMENT_UNAVAILABLE', 'Agent work needs its current split owner.', 'refused', 503);
       return chats.split.admitAgentWorkSession(input);
@@ -278,6 +282,13 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, p
     if (!bot) throw new BotServiceError('BOT_DEFINITION_REQUIRED', 'The bot does not exist.');
     return bot;
   };
+  const workGoalProjection: BotHostWorkGoalProjection | null = (() => {
+    if (!workQueues) return null;
+    const projectSessionListGoal: BotHostWorkGoalProjection['projectSessionListGoal'] = (input) =>
+      workQueues.goals.projectChildMetadata({ ...input, access: { readBot: definitionFor, listProjects } });
+    return { projectSessionListGoal,
+      projectSessionMetadata: (input) => projectSpaceSessionEventGoal(input, projectSessionListGoal) };
+  })();
   const api = {
     ...hostApi,
     chats: chats.chats,
@@ -300,6 +311,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, chatsDir, p
   };
   return {
     setup,
+    workGoalProjection,
     splitMain: chats.split,
     correctNativeWork: chats.correctNativeWork,
     checkpointNativeWork: chats.checkpointNativeWork,

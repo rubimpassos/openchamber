@@ -30,8 +30,8 @@ readSealedCandidate(request: { sessionId: string; resultSha: string }):
   ReturnType<NativeWorkCorrectionOperation>;
 ```
 
-This private local server function composes the existing associated
-`journey.exportNativeResult`, native `adoptIsolated` and native
+This private server function defaults to a local repository backend and composes
+the existing associated `journey.exportNativeResult`, native `adoptIsolated` and native
 `inspect`. The argument selects one recorded work root. It cannot select a
 project, checkout path, Space, source, result SHA, command or publication action.
 The snapshot supplies a checked associated commit and diff. Its optional test
@@ -51,8 +51,9 @@ and `checkpointNativeWork(sessionId, phase): ReturnType<NativeWorkCheckpointOper
 methods. Both are absent from the public Bot runtime API and routes.
 The managed Bot tool can request ordered checkpoints through the existing
 private [work inbox](work-space-inbox.md), supplying only the phase from the
-exact local correction root in its recorded Space. Correction/adoption remains
-private. Separated mode refuses.
+exact correction root in its recorded Space. Correction/adoption remains
+private. Separated composition mounts the split backend only with its authenticated
+Agent upstream and captured Space owner, and authors checkpoint rounds only.
 Existing work and placement formats remain unchanged. Version-1 correction
 records retain their original single-export behavior and recovery.
 The same held admission also projects the current Bot proof configuration for
@@ -111,25 +112,27 @@ association with the freshly verified host snapshot.
 - The primary checkout's files and index are never materialized or modified.
   Space refs and imported objects still share the repository as Code Out defines.
   Web and Electron can inject this same local operation; hosted and Capacitor
-  clients would use their server. Separated mode refuses. VS Code has no Bots
+  clients would use their server. Separated execution uses independently admitted
+  checkpoint rounds. VS Code has no Bots
   backend.
 
 ### Ordered checkpoints
 
-The private local host supplies the optional
+The private host supplies the optional
 `exportCheckpoint: NativeWorkCheckpointExport` constructor port. Its
 `checkpointNativeWork` entrypoint checks capability before entering the ledger.
 An absent Spaces host or snapshot method refuses with
 `BOT_NATIVE_CHECKPOINT_UNAVAILABLE` before checkout reads or ledger creation;
-separated execution retains `BOT_NATIVE_CORRECTION_UNAVAILABLE`.
+separated execution without the split backend retains `BOT_NATIVE_CORRECTION_UNAVAILABLE`.
 Without the constructor port, the standalone owner also refuses before those
 effects. A private caller supplies only the exact root session ID and phase.
 It supplies no path, Space, source, commit, ref, round, command or publication
 destination.
 
 Before entering the ledger and immediately before snapshot dispatch, composition
-reads the actual work owner's correction admission, then calls the existing
-placement `reuse` outside that work lock. This preserves native checkout
+uses the actual work owner's admission. Local composition then calls the existing
+placement `reuse` outside that work lock; split composition uses the active
+`work.captureCurrent` admission. This preserves native checkout
 ownership and the placement owner's current captured project/directory/purpose,
 running state, granted access, provider grant, damage/failure and manager
 verification checks. No new readiness policy or placement fallback is introduced.
@@ -195,7 +198,65 @@ changed scope also refuse. The read writes no candidate, exports nothing,
 materializes no checkout and executes no repository test or reviewer. Version-1
 correction and proof behavior remains unchanged.
 
-### Composed local transport port
+### Repository backend
+
+The existing constructor accepts `{ dataDir, admission, checkouts, exportResult,
+exportCheckpoint? }`. It selects `createLocalNativeWorkCorrectionBackend` from
+`native-work-correction-backend.ts`, retaining local-only admission and all
+existing filesystem, registration, start and Git checks.
+
+The opt-in constructor accepts `{ dataDir, backend, exportResult?,
+exportCheckpoint? }`; its type excludes `admission` and `checkouts`. The backend
+is a trusted private dependency, never agent input. It owns distinct current
+admission for its execution placement. Supplying a backend does not change what
+`local: false` means to the existing local admission, proof or work owner.
+
+Omitting `exportResult` selects checkpoint-only correction. After current capture
+and scope comparison, a fresh correction refuses with
+`BOT_NATIVE_CORRECTION_UNAVAILABLE` before native resolution, export or an intent
+write. Existing version-1 records refuse with that same code and stay intact;
+checkpoint calls retain `BOT_NATIVE_CHECKPOINT_CONFLICT`. Incomplete and uncertain
+version-2 rounds retain their existing refusals. A sealed version-2 round can
+adopt its exact fix, including interrupted adoption, without ordinary resolution
+or another export. Explicitly supplied ordinary export retains version-1 behavior.
+
+`NativeWorkCorrectionBackend`, re-exported by `native-work-correction.ts`, has
+only these operations:
+
+- `captureCurrent(sessionId)` returns `NativeWorkCorrectionCapture`: registered
+  canonical `project: { id, path }`, native `owner`, exact `sourceDirectory`,
+  captured `spacePath` and `association: { spaceId, source }`. It rechecks the
+  enabled Bot's current `pr`/`merge` grant, exact work root and ready placement
+  under their existing admission locks. The ledger parses and freezes the capture.
+- `resolve(capture)` verifies the existing native owner and exact captured checkout;
+  it allocates nothing and returns no alternative path.
+- `readStart(capture)` returns the bound transfer sidecar's checked start.
+  The local implementation retains its existing `readSnapshot` operation.
+- `verifyCheckpoint({ capture, startSha, regressionSha, resultSha, parentSha },
+  assertCurrent)` reads source/start, current promotion, actual sole parent and
+  the existing regression-file policy, then invokes the callback. It writes
+  nothing, runs no repository code and returns no replacement candidate.
+- `inspect(capture, assertCurrent)` returns the existing `CheckoutSnapshot` and
+  invokes current admission around its checked read under the checkout lock.
+- `adoptIsolated(capture & { resultSha }, assertCurrent)` adopts only that exact
+  associated result with current admission under the existing adoption lock.
+  Interrupted adoption resumes its retained intent without ordinary resolution.
+
+The ledger owns the root lock, capture equality callback, schemas, phase
+transitions, export intents and retained candidate. The backend owns repository
+mechanics only. Every operation is selected once, with no local fallback after a
+supplied backend refuses. Retained reads use only capture, resolution, checkpoint
+evidence and inspection. An Agent backend must use bounded registered-project
+operations on the Agent, preserving their request/reply admission checks; this
+contract grants no host path reader, command, ref selection or shell capability.
+`chat-sessions.ts` supplies `createSplitNativeWorkCorrectionBackend` with the
+authenticated split upstream, `work.captureCurrent` and
+`createAgentSnapshotReader({ upstream, dataDir, place: null })`. It creates one
+ledger, omits split ordinary export and forwards the ledger's exact capture and
+parent to the existing journey checkpoint port. Missing snapshot capability
+refuses before ledger entry; current split admission repeats before dispatch.
+
+### Composed transport port
 
 ```ts
 type NativeWorkCheckpointExport = (request: NativeSpaceExportCapture & {
@@ -236,6 +297,20 @@ No public submission route, public runtime method or provider effect mounts it.
 Approval and release remain blocked on that final managed-runtime proof.
 
 ## Decisions
+
+### Why repository operations share one correction ledger
+
+The ledger already owns uncertain exports and exact adoption recovery. Moving
+repository mechanics behind an explicit backend lets another placement use that
+same authority without copying phase state or weakening local admission.
+
+### Why split composition omits ordinary export
+
+Separated correction implements the approved immutable regression/fix round.
+Making ordinary export optional only for an explicit backend keeps local
+version-1 compatibility while refusing fresh or retained version-1 work before
+that backend can resolve, export or adopt it. No fake export port or second
+ledger is needed to consume a sealed round.
 
 ### Why retained evidence reads cannot call correction
 
@@ -306,6 +381,9 @@ The correction capture reader intentionally avoids native checkout resolution
 under the work lock, because checkout admission takes that lock in the opposite
 order. Composition reads its capture under admission, releases that lock, then
 uses placement `reuse` for the established checkout and Space readiness checks.
+Split composition instead calls `work.captureCurrent`, whose existing split
+admission checks the current native root and Space readiness without ordinary
+checkout resolution. Both paths release work ownership before transfer.
 The ledger repeats current application admission before dispatch, and the
 transport adapter repeats readiness before calling the exclusive journey port.
 This keeps readiness with its existing owner without changing correction
@@ -377,6 +455,10 @@ uncertain writes/replies, current work admission and source revalidation,
 version-1 coexistence and interrupted native adoption. Disposable owner copies
 remove explicit-parent verification, shared regression policy and durable intent
 and dispatch admission separately; the corresponding ordinary assertions must fail.
+The ordered calculator case also supplies the local backend explicitly, rebuilds
+the owner between calls and reads the adopted sealed result without rewriting
+its ledger. The parent and regression-policy mutations target their extracted
+backend owner; the ledger mutations retain their original authority.
 
 The composed checkpoint host fixture uses the actual work/placement admission,
 journey, local Code In/Out, correction ledger, native adoption/inspection and
@@ -405,3 +487,14 @@ red/green evidence only. The coordinating parent owns combined type-check and
 Docker validation, including managed Space lifecycle/access/source refusals and
 interrupted outcomes. No live provider, account, external write, mounted
 approval flow, judgment or publication is exercised here.
+
+`native-work-checkpoints.split-host.test.js` uses the actual composed split
+host, authenticated Agent native/transfer owners, existing journey and controlled
+local Space exec fixture. It covers fresh correction refusal followed by a
+successful checkpoint round, exact sealed adoption after an interrupted native
+write, missing checkpoint capability, uncertain export and revoked/restored
+settled inbox replay without another evidence read or snapshot.
+`native-work-correction-split.test.js` also retains explicit version-1 export
+compatibility and checks that checkpoint-only reconstruction preserves both
+version-1 states. Disposable ledger mutations remove the fresh and retained-v1
+guards; the corresponding refusal assertions must fail.

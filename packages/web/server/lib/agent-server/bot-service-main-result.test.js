@@ -3,6 +3,7 @@ import { createAgentBotMainResultReceiver } from './bot-service-main.js';
 import { BOT_SERVICE_ROUTE } from './bot-service-contract.js';
 import { buildDispatchResultMessage } from '../dispatch-results/runtime.js';
 import { fixture } from './bot-service-main.test-support.js';
+import { describeBotPurpose } from '../session-knowledge/runtime.js';
 
 const sourceSessionId = 'ses_authorizedwork';
 const message = () => ({
@@ -30,6 +31,15 @@ it('delivers the bounded dispatch answer into the exact ready main receipt witho
   expect(f.clientDirectories.at(-1)).toBe(session.directory);
 });
 
+it('refreshes current purpose before a result wakes its captured main', async () => {
+  const f = await fixture(); const session = await f.main.ensure(f.bot.id);
+  f.bot.name = 'Catalog guide';
+  f.bot.mission = 'Explain the controlled catalog labels.';
+  await receiverFor(f).sendSynthetic(session.sessionId, message());
+
+  expect(f.syntheticPurposes).toEqual([describeBotPurpose(f.bot)]);
+  expect([...f.synthetic.values()]).toEqual([message()]);
+});
 it('acknowledges the same immutable ID after a lost native delivery response', async () => {
   const f = await fixture(); const session = await f.main.ensure(f.bot.id);
   const receiver = receiverFor(f); f.controls.dropSynthetic = true;
@@ -131,8 +141,9 @@ it('requires agent authentication for result delivery', async () => {
 
 it.each(['messageId', 'sessionId'])('rejects an unrelated %s in a correctly associated reply', async (field) => {
   const f = await fixture(); const session = await f.main.ensure(f.bot.id);
-  f.controls.reply = async () => ({ sessionId: session.sessionId, messageId: message().id, [field]: field === 'messageId'
-    ? 'msg_unrelated123' : 'ses_unrelated' });
+  f.controls.reply = async (operation, input) => operation === 'main-result-deliver'
+    ? { sessionId: session.sessionId, messageId: message().id, [field]: field === 'messageId' ? 'msg_unrelated123' : 'ses_unrelated' }
+    : f.execution.execute(operation, input);
   await expect(receiverFor(f).sendSynthetic(session.sessionId, message())).rejects.toMatchObject({
     status: 503, cause: { code: 'BOT_EXECUTION_UNRELATED_REPLY' },
   });

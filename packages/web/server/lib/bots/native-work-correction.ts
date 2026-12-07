@@ -1,19 +1,21 @@
 import { z } from 'zod';
-import { createAgentSpaceTransfer } from '../agent-server/space-transfer.js';
-import { registeredTransferDirectorySchema, registeredTransferProject } from '../agent-server/registered-transfer-project.js';
 import type { ReadTransferProjectSettings } from '../agent-server/registered-transfer-project.js';
 import type { NativeSpaceExport, NativeSpaceExportCapture } from '../spaces/journey.js';
-import { nativeBotCheckoutSourceSchema, sameTransferSource, transferCaps } from '../spaces/transfer-bundle.js';
+import { sameTransferSource } from '../spaces/transfer-bundle.js';
 import { createBotAdapterState } from './adapter-state.js';
 import type { BotDefinition } from './config.js';
-import { nativeAssociationSchema, nativeCheckoutOwnerKeySchema } from './production-worktree-contracts.js';
-import type { CheckoutSnapshot, NativeCheckoutOwner } from './production-worktree-contracts.js';
-import { botGit } from './production-git.js';
-import { readRegressionFiles } from './production-worktree-snapshot.js';
-import { BotServiceError, sha, text } from './services/contracts.js';
+import { createLocalNativeWorkCorrectionBackend, nativeWorkCorrectionCaptureSchema as captureSchema,
+  refuseNativeCorrection as refuse } from './native-work-correction-backend.js';
+import type { NativeWorkCorrectionBackend, NativeWorkCorrectionCapture as Capture,
+  NativeWorkCorrectionLocalOptions } from './native-work-correction-backend.js';
+import { nativeAssociationSchema } from './production-worktree-contracts.js';
+import type { CheckoutSnapshot } from './production-worktree-contracts.js';
+import { sha, text } from './services/contracts.js';
 import type { BotWorkSessionBinding } from './work-sessions.js';
 import type { BotWorkSpaceBinding } from './work-space-placement.js';
 
+export type { NativeWorkCorrectionBackend, NativeWorkCorrectionCapture,
+  NativeWorkCorrectionCheckpoint } from './native-work-correction-backend.js';
 export type NativeWorkCorrectionCurrent = {
   readonly local: boolean;
   readonly bot: Pick<BotDefinition, 'id' | 'enabled' | 'projects'>;
@@ -41,19 +43,13 @@ export type NativeWorkCheckpointOperation = (sessionId: string, phase: Phase) =>
 }>;
 type Options = {
   readonly dataDir: string;
-  readonly admission: NativeWorkCorrectionAdmission;
-  readonly checkouts: Pick<NativeCheckoutOwner, 'resolve' | 'adoptIsolated' | 'inspect'>;
-  readonly exportResult: NativeSpaceExport;
   readonly exportCheckpoint?: NativeWorkCheckpointExport | null;
-};
-const captureSchema = z.object({
-  project: z.object({ id: text, path: registeredTransferDirectorySchema }).strict().readonly(),
-  owner: nativeCheckoutOwnerKeySchema.readonly(),
-  sourceDirectory: registeredTransferDirectorySchema,
-  spacePath: text,
-  association: nativeAssociationSchema.extend({ source: nativeBotCheckoutSourceSchema.readonly() }).readonly(),
-}).strict().readonly();
-type Capture = z.output<typeof captureSchema>;
+} & (NativeWorkCorrectionLocalOptions & { readonly backend?: never; readonly exportResult: NativeSpaceExport } | {
+  readonly backend: NativeWorkCorrectionBackend;
+  readonly exportResult?: NativeSpaceExport;
+  readonly admission?: never;
+  readonly checkouts?: never;
+});
 const exportingSchema = z.object({ version: z.literal(1), capture: captureSchema, state: z.literal('exporting') }).strict();
 const candidateSchema = exportingSchema.extend({ state: z.literal('candidate'), resultSha: sha });
 const checkpointFields = { version: z.literal(2), capture: captureSchema, startSha: sha };
@@ -66,69 +62,27 @@ const checkpointSchema = z.discriminatedUnion('state', [
 const recordSchema = z.union([z.discriminatedUnion('state', [exportingSchema, candidateSchema]), checkpointSchema]).readonly();
 const receiptSchema = z.object({ result: sha, association: nativeAssociationSchema });
 
-function refuse(code: string): never {
-  throw new BotServiceError(code, 'Native work correction is unavailable. Retained candidates and checkout files require explicit resolution.');
-}
-
 export function createNativeWorkCorrection(options: Options): NativeWorkCorrectionOperation & {
   readonly checkpoint: NativeWorkCheckpointOperation;
   readonly readSealedCandidate: (request: { readonly sessionId: string; readonly resultSha: string }) => ReturnType<NativeWorkCorrectionOperation>;
 } {
   const records = createBotAdapterState({ dataDir: options.dataDir, name: 'native-work-correction', schema: recordSchema });
-  const captureCurrent = (sessionId: string) => options.admission.withCurrent(sessionId, async ({ local, bot, work, placement }) => {
-    if (!local) refuse('BOT_NATIVE_CORRECTION_UNAVAILABLE');
-    const access = bot.projects[work.projectId];
-    if (!bot.enabled || !Object.hasOwn(bot.projects, work.projectId) || access !== 'pr' && access !== 'merge') {
-      refuse('BOT_PROJECT_ACCESS_REQUIRED');
-    }
-    if (work.role !== 'work' || work.sessionId !== sessionId || !work.space || work.space.rootSessionId !== sessionId
-      || bot.id !== work.botId || placement.state !== 'ready' || placement.source.kind !== 'native-bot-checkout'
-      || placement.rootSessionId !== sessionId || placement.botId !== work.botId || placement.projectId !== work.projectId
-      || placement.hostDirectory !== work.space.hostDirectory || placement.capture.spaceId !== work.space.spaceId
-      || placement.capture.directory !== work.directory || !placement.sourceDirectory
-      || placement.sourceDirectory === placement.hostDirectory) refuse('BOT_WORK_SCOPE_MISMATCH');
-    const project = await registeredTransferProject(work.space.hostDirectory, options.admission.readSettings);
-    if (project.id !== work.projectId || project.directory !== work.space.hostDirectory
-      || !sameTransferSource(placement.source, { kind: 'native-bot-checkout', projectDirectory: project.directory,
-        projectId: work.projectId, botId: work.botId, sessionId })) refuse('BOT_WORK_SCOPE_MISMATCH');
-    return captureSchema.parse({
-      project: { id: work.projectId, path: project.directory },
-      owner: { kind: 'native-session', botId: work.botId, sessionId },
-      sourceDirectory: placement.sourceDirectory, spacePath: placement.capture.directory,
-      association: { spaceId: placement.capture.spaceId, source: placement.source },
-    });
-  });
+  const backend = options.backend ?? createLocalNativeWorkCorrectionBackend(options);
+  const captureCurrent = async (sessionId: string) => captureSchema.parse(await backend.captureCurrent(sessionId));
   const assertCurrent = async (capture: Capture) => {
     if (JSON.stringify(await captureCurrent(capture.owner.sessionId)) !== JSON.stringify(capture)) refuse('BOT_WORK_SCOPE_MISMATCH');
   };
-  const readStart = async (capture: Capture) => {
-    const transfer = createAgentSpaceTransfer({ dataDir: options.dataDir, caps: transferCaps() });
-    const metadata = await transfer.readSnapshot(capture.sourceDirectory, capture.association.spaceId, undefined, capture.association.source);
-    return sha.parse(metadata.start);
-  };
   const inspectCurrent = async (capture: Capture) => {
-    const checkout = await options.checkouts.resolve(capture);
-    if (!checkout || checkout.directory !== capture.sourceDirectory) refuse('BOT_WORK_SCOPE_MISMATCH');
-    return options.checkouts.inspect(capture, { readSettings: options.admission.readSettings, assertCurrent: () => assertCurrent(capture) });
+    await backend.resolve(capture);
+    return backend.inspect(capture, () => assertCurrent(capture));
   };
   const verifyCheckpoint = async (record: z.output<typeof checkpointSchema>, expected: {
     readonly resultSha: string; readonly parentSha: string;
-  }) => {
-    const { capture, startSha } = record;
-    const { resultSha, parentSha } = expected;
-    if (await readStart(capture) !== startSha
-      || (await botGit(capture.sourceDirectory, ['rev-parse', `refs/openchamber/spaces/${capture.association.spaceId}/result`])).trim() !== resultSha) {
-      refuse('BOT_ISOLATED_RESULT_NOT_PROMOTED');
-    }
-    const regressionSha = 'regressionSha' in record ? record.regressionSha : resultSha;
-    if ((await botGit(capture.sourceDirectory, ['rev-list', '--parents', '-n', '1', resultSha])).trim() !== `${resultSha} ${parentSha}`) {
-      refuse('BOT_NATIVE_CHECKPOINT_ORDER');
-    }
-    if (!(await readRegressionFiles(capture.sourceDirectory, { testSha: regressionSha, fixSha: resultSha, parentSha: startSha })).length) {
-      refuse('BOT_NATIVE_CHECKPOINT_REGRESSION_INVALID');
-    }
-    await assertCurrent(capture);
-  };
+  }) => backend.verifyCheckpoint({
+    capture: record.capture, startSha: record.startSha,
+    regressionSha: 'regressionSha' in record ? record.regressionSha : expected.resultSha,
+    ...expected,
+  }, () => assertCurrent(record.capture));
   const checkpoint: NativeWorkCheckpointOperation = async (input, requestedPhase) => {
     const sessionId = text.parse(input);
     const phase = phaseSchema.parse(requestedPhase);
@@ -153,7 +107,7 @@ export function createNativeWorkCorrection(options: Options): NativeWorkCorrecti
       if (!record) {
         if (phase !== 'regression') refuse('BOT_NATIVE_CHECKPOINT_ORDER');
         const snapshot = await inspectCurrent(capture);
-        const startSha = await readStart(capture);
+        const startSha = await backend.readStart(capture);
         if (snapshot.headSha !== startSha) refuse('BOT_GIT_HEAD_CHANGED');
         await assertCurrent(capture);
         record = await records.write(key, { version: 2, capture, startSha, state: 'regression-exporting' });
@@ -198,14 +152,16 @@ export function createNativeWorkCorrection(options: Options): NativeWorkCorrecti
       let record = await records.read(key);
       if (record && JSON.stringify(record.capture) !== JSON.stringify(capture)) refuse('BOT_WORK_SCOPE_MISMATCH');
       if (!record) {
-        const checkout = await options.checkouts.resolve(capture);
-        if (!checkout || checkout.directory !== capture.sourceDirectory) refuse('BOT_WORK_SCOPE_MISMATCH');
+        const exportResult = options.exportResult;
+        if (!exportResult) return refuse('BOT_NATIVE_CORRECTION_UNAVAILABLE');
+        await backend.resolve(capture);
         await assertCurrent(capture);
         await records.write(key, { version: 1, capture, state: 'exporting' });
-        const exported = await options.exportResult({ sourceDirectory: capture.sourceDirectory,
+        const exported = await exportResult({ sourceDirectory: capture.sourceDirectory,
           spaceId: capture.association.spaceId, spacePath: capture.spacePath, source: capture.association.source });
         record = await records.write(key, { version: 1, capture, state: 'candidate', resultSha: exported.result });
       }
+      if (record.version === 1 && !options.exportResult) refuse('BOT_NATIVE_CORRECTION_UNAVAILABLE');
       switch (record.state) {
         case 'exporting': return refuse('BOT_NATIVE_CORRECTION_EXPORT_UNSETTLED');
         case 'regression-exporting':
@@ -218,10 +174,10 @@ export function createNativeWorkCorrection(options: Options): NativeWorkCorrecti
           record satisfies never;
           return refuse('BOT_NATIVE_CORRECTION_UNAVAILABLE');
       }
-      const admission = { readSettings: options.admission.readSettings, assertCurrent: () => assertCurrent(capture) };
-      const adopted = await options.checkouts.adoptIsolated({ ...capture, resultSha: record.resultSha }, admission);
+      const admission = () => assertCurrent(capture);
+      const adopted = await backend.adoptIsolated({ ...capture, resultSha: record.resultSha }, admission);
       if (adopted.headSha !== record.resultSha) refuse('BOT_GIT_HEAD_CHANGED');
-      const snapshot = await options.checkouts.inspect(capture, admission);
+      const snapshot = await backend.inspect(capture, admission);
       if (snapshot.headSha !== record.resultSha) refuse('BOT_GIT_HEAD_CHANGED');
       return { resultSha: record.resultSha, association: capture.association, snapshot };
     });

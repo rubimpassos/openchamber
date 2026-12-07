@@ -26,11 +26,13 @@ import type { NativeArtifactAdmissionReceipt, NativeArtifactOrigin } from './nat
 import { assertSplitNativeCheckout, splitWorkProjectAdmission } from './split-work-create.js';
 import { createSplitAgentWorkCreate } from './split-agent-work-create.js';
 import type { BotNativeWorkAdmission } from '../agent-server/bot-service-native-work.js';
-import { admitSplitWorkDispatch, prepareSplitWorkAuxiliary } from './split-work-dispatch.js';
+import { admitSplitWorkDispatch, prepareSplitWorkAuxiliary, createSplitWorkQueueAdmission,
+  type SplitWorkQueueMainAdmission } from './split-work-dispatch.js';
 import { BotSpaceHttpError } from './isolated-transport.js';
 import { botWorkPermissions as permissions, createBotWorkSessionPreparation } from './work-session-creation.js';
 import { createBotWorkSessionBackends } from './work-session-backends.js';
 import { createBotWorkAdmission } from './work-session-admission.js';
+import { createBotWorkCheckpointAdmission } from './work-checkpoint-permissions.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { BotMainCreateResult } from '../agent-server/bot-service-main-inbox-contract.js';
 
@@ -81,6 +83,7 @@ type Options = {
   readonly assertStarted: () => void;
   readonly spacePlacement?: ReturnType<typeof createBotWorkSpacePlacement> | undefined;
   readonly checkpoint?: NativeWorkCheckpointOperation;
+  readonly checkpointAvailable?: () => boolean;
   readonly admitArtifactOrigin?: ((origin: NativeArtifactOrigin) => Promise<NativeArtifactAdmissionReceipt>) | undefined;
 };
 const spaceOrigin = 'http://space.invalid';
@@ -94,6 +97,7 @@ export function createBotWorkSessions(options: Options) {
   const createAgentWork = createSplitAgentWorkCreate({ dataDir: options.dataDir, bindings: records });
   const delegated = createBotAdapterState({ dataDir: options.dataDir, name: 'work-session-delegation', schema: delegatedReceiptSchema });
   const read = (sessionId: string) => records.read({ sessionId });
+  const canCheckpoint = createBotWorkCheckpointAdmission({ options, read, isCreating: (id) => creatingSplitRoots.has(id) });
   const projectFor = async (botId: string, projectId: string) => {
     options.assertStarted();
     const bot = await options.readBot(botId);
@@ -104,7 +108,7 @@ export function createBotWorkSessions(options: Options) {
     if (project.id !== projectId) refuse('BOT_WORK_SCOPE_MISMATCH');
     return { project, bot };
   };
-  const { withCorrectionAdmission, withArtifactReadAdmission } = createBotWorkAdmission(options, records, projectFor);
+  const { withCorrectionAdmission, withArtifactReadAdmission, captureCurrent, captureProofCurrent } = createBotWorkAdmission(options, records, projectFor);
   const spaceClientOptions = async (binding: Binding & { readonly space: NonNullable<Binding['space']> }, resultOnly = false) => {
     const scope = { ...binding.space, botId: binding.botId, projectId: binding.projectId };
     const placement = resultOnly ? await options.spacePlacement?.results(scope) : await options.spacePlacement?.reuse(scope);
@@ -126,7 +130,7 @@ export function createBotWorkSessions(options: Options) {
     if (info.time?.archived && !allowArchived) refuse('BOT_WORK_ARCHIVED');
     return bot;
   };
-  const prepareCreation = createBotWorkSessionPreparation({ options, records, onSessionCreated: async (binding, bot) => {
+  const prepareCreation = createBotWorkSessionPreparation({ options, records, canCheckpoint, onSessionCreated: async (binding, bot) => {
     creatingSplitRoots.delete(binding.sessionId);
     if (!binding.space) return;
     const backend = await spaceClientOptions({ ...binding, space: binding.space });
@@ -286,7 +290,8 @@ export function createBotWorkSessions(options: Options) {
     const access = bot.projects[binding.projectId];
     const canEditInSpace = Boolean(binding.space) && (access === 'pr' || access === 'merge');
     await (await clientFor(binding)).session.update({ sessionID: sessionId,
-      permissions: permissions(binding.role === 'auxiliary', canEditInSpace, canEditInSpace && !options.separated) });
+      permissions: permissions(binding.role === 'auxiliary', canEditInSpace,
+        options.separated ? await canCheckpoint(binding) ? 'checkpoint' : undefined : canEditInSpace ? 'general' : undefined) });
     return true;
   };
   const admitNative = (input: Parameters<typeof admitBoundNative>[0]) => admitBoundNative(input, projectFor);
@@ -364,7 +369,8 @@ export function createBotWorkSessions(options: Options) {
         if (previous && previous.inputDigest !== inputDigest) refuse('BOT_WORK_SPACE_INBOX_CHANGED');
         if (previous?.settled) {
           if (entry.request.parameters.action === 'work.checkpoint') {
-            await withCorrectionAdmission(sessionId, async () => {});
+            if (options.separated) await captureCurrent(sessionId);
+            else await withCorrectionAdmission(sessionId, async () => {});
           }
           if (entry.request.parameters.action === 'work.artifact-origin') {
             await admitArtifactOrigin({ sessionId, messageId: entry.request.parameters.messageId, callId: entry.request.callId });
@@ -395,6 +401,7 @@ export function createBotWorkSessions(options: Options) {
           }
           reply = { ok: true, result: z.json().parse(result) };
         } catch (error) {
+          if (!(error instanceof Error)) throw error;
           const failure = z.object({ code: z.string().regex(/^BOT_[A-Z0-9_]+$/).optional(), statusCode: z.number().int().min(400).max(599).optional() }).safeParse(error).data;
           reply = { ok: false, error: { code: failure?.code ?? 'BOT_WORK_DELEGATION_REFUSED',
             status: failure?.statusCode ?? 409, state: 'needs-you' } };
@@ -426,6 +433,7 @@ export function createBotWorkSessions(options: Options) {
     const backend = await spaceClientOptions({ ...binding, space: binding.space });
     if (backend.providerID !== capture.providerID) refuse('BOT_WORK_SCOPE_MISMATCH');
     return {
+      dispatchAdmission: 'queue',
       fetchInCapturedSpace: backend.fetchImpl,
       syncKnowledgeInCapturedSpace: async ({ sessionId }) => {
         const response = await backend.fetchImpl(`${spaceOrigin}/api/session-knowledge/sync`, {
@@ -457,16 +465,20 @@ export function createBotWorkSessions(options: Options) {
     await assertQueueDispatch(target);
     return operation({ target, fetchImpl: (await readQueueSpace(target.capture)).fetchInCapturedSpace });
   });
+  const splitQueueAdmission = (withMainAdmission: SplitWorkQueueMainAdmission) => createSplitWorkQueueAdmission({
+    options, read, admitBoundNative, captureQueue, readQueueSpace,
+    own: (sessionId, operation) => records.own({ sessionId }, operation),
+  }, withMainAdmission);
   return { admit, admitDispatch, admitNative, prepareSplitMainCreation,
     prepareSplitAuxiliaryCreation: (request: BotWorkSpaceDelegationRequest,
       admitMainSession: Parameters<typeof admitSplitWorkDispatch>[0]['admitMainSession']) =>
-      prepareSplitWorkAuxiliary({ options, read, admitBoundNative, admitMainSession, prepareCreation }, request),
+      prepareSplitWorkAuxiliary({ options, read, admitBoundNative, admitMainSession, prepareCreation, spaceClientOptions }, request),
     admitDirectNative: (input: Parameters<typeof admitNative>[0],
       admitMainSession: Parameters<typeof admitSplitWorkDispatch>[0]['admitMainSession']) => options.separated
       ? admitSplitWorkDispatch({ options, read, admitBoundNative, admitMainSession }, input) : admitNative(input),
     assertSplitNativeCheckout: (request: NativeCheckoutRequest, main: BotMainRequest) =>
       assertSplitNativeCheckout({ options, read, isCreating: () => creatingSplitRoots.has(request.owner.sessionId) }, request, main),
-    read, list: records.list, withCorrectionAdmission, withArtifactReadAdmission, withGoalAdmission, captureQueue, readQueueSpace, assertQueueDispatch,
+    read, list: records.list, withCorrectionAdmission, withArtifactReadAdmission, captureCurrent, captureProofCurrent, withGoalAdmission, captureQueue, readQueueSpace, assertQueueDispatch, splitQueueAdmission,
     ...backends, answerPlacedPage, pullDelegation, recoverDelegations, assertInference: async (sessionId: string) => {
     await admitNative({ sessionId });
   } };

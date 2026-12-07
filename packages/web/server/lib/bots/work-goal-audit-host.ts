@@ -41,7 +41,7 @@ export async function createBotWorkGoalAuditHost({ goals, sessionId, registratio
   let stopped = false;
   const unsubscribe = events.subscribeEvent((event) => {
     if (stopped || event.origin !== 'space' || event.spaceId !== target.capture.spaceId
-      || event.directory !== target.capture.directory) return;
+      || event.directory !== target.capture.directory && event.directory !== 'global') return;
     for (const payload of event.translated()) {
       if (!relevant.has(payload.type)) continue;
       const parsed = routingSchema.safeParse(payload.properties);

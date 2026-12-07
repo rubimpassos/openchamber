@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it } from 'vitest';
 import { removeTestHosts } from '../spaces/code-in-bait.js';
 import { cleanupNativeCorrections, mutationModule, nativeCorrectionFixture, SPACE_ID } from './native-work-correction.test-support.js';
@@ -108,15 +109,27 @@ async function assertReceiptRefused(f) {
 
 it.each([
   { name: 'exclusive slot', from: 'if (busy.has(spaceId))', to: 'if (false)' },
-  { name: 'preview generation', from: "    }, 'preview');\n  };\n\n  const applySpace",
-    to: "    }, 'mutation');\n  };\n\n  const applySpace" },
-  { name: 'captured repository', from: 'repository !== capture.sourceDirectory ||', to: 'false ||' },
-  { name: 'receipt association',
+  { name: 'preview generation', module: '../spaces/journey-code-out.ts',
+    from: "      return { ...brought, association };\n    }, 'preview');",
+    to: "      return { ...brought, association };\n    }, 'mutation');" },
+  { name: 'captured repository', module: '../spaces/journey-code-out.ts',
+    from: 'repository !== capture.sourceDirectory ||', to: 'false ||' },
+  { name: 'receipt association', module: '../spaces/journey-code-out.ts',
     from: 'if (association.spaceId !== capture.spaceId || !sameTransferSource(association.source, capture.source)) {',
     to: 'if (false) {' },
 ])('the ordinary $name assertion fails in a disposable journey and passes with its protection', async (mutation) => {
   const original = await nativeCorrectionFixture();
-  const { createSpaceJourney: mutant } = await mutationModule(original.host.root, { ...mutation, module: '../spaces/journey.ts' });
+  const changedOwner = await mutationModule(original.host.root, { ...mutation, module: mutation.module ?? '../spaces/journey.ts' });
+  let mutant = changedOwner.createSpaceJourney;
+  if (mutation.module) {
+    const directory = path.join(original.host.root, 'journey-mutant');
+    fs.mkdirSync(directory);
+    const dependency = pathToFileURL(path.join(original.host.root, 'correction-mutant.mjs')).href;
+    ({ createSpaceJourney: mutant } = await mutationModule(directory, {
+      name: mutation.name, module: '../spaces/journey.ts',
+      from: "from './journey-code-out.js';", to: `from '${dependency}';`,
+    }));
+  }
   const changed = await nativeCorrectionFixture('pr', mutant);
   const probe = (f) => {
     switch (mutation.name) {

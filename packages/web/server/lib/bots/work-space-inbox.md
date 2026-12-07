@@ -42,6 +42,17 @@ owner. The catalog explains sealing tests-only regression before implementation,
 then fix with those tests unchanged. These private snapshots grant no shell,
 test execution, adoption, publication or merge.
 
+Separated work reaches this request through the direct managed
+`openchamber_checkpoint` tool. Its only model input is `phase`; the generated
+callback supplies session and call identity. `work-checkpoint-permissions.ts`
+owns the tool-profile admission shared by initial allocation and resumed
+dispatch. It requires the trusted composition's current checkpoint availability,
+the exact native work root, current isolated Bot correction access, current main
+and a verified ready captured Space. Initial allocation updates the same
+permissions array already captured by native session creation before that
+session is created. Missing support grants nothing. General Bot tool permissions
+remain unchanged locally and stay denied for separated work.
+
 Trusted composition mounts `registerBotWorkSpaceInboxRoutes(app, { inbox,
 isInsideSpace })` after the child API auth gate, before the generic proxy.
 The routes are `GET /api/openchamber/bots/work-space-inbox?sessionId=...` and
@@ -119,6 +130,14 @@ the existing checkpoint owner retains all snapshot and correction admission.
 A public submission route or a legacy item call would introduce another
 authority path.
 
+### Why separated work gets a checkpoint-only tool
+
+The general Bot tool contains publication and messaging actions and has no
+per-action permission gate. Its child fallback also accepts those actions into
+the legacy inbox. A separate strict phase tool grants the approved checkpoint
+request without exposing that catalog; the existing host checkpoint owner still
+checks every request and retained replay.
+
 ### Why trusted captured transport instead of request-selected scope
 
 The private owner binding identifies the Space and project. A caller-provided
@@ -152,6 +171,17 @@ and real composed checkpoint owner against disposable calculator files and the
 existing local Space exec peer. It covers both phases, retained replies,
 ordinary authorization refusals and host shutdown during settlement. The parent
 owns the combined compiler and managed Docker proof.
+
+`native-work-checkpoints.managed.test.js` loads the generated plugin, runs its
+agent and tool registration callbacks, and delivers both phases through the
+authenticated HTTP callback, child inbox and split ledger for `pr` and `merge`.
+`native-work-checkpoints.permissions.test.js` covers withheld initial and resumed
+profiles, lost current admission and auxiliary refusal.
+`native-work-checkpoints.managed.mutation.test.js` removes availability checks
+and strict input preservation separately in disposable owners. The ordinary
+refusal assertions must fail there and pass with the production owners.
+Permission visibility uses a controlled peer for the documented rule precedence;
+these runs establish no real OpenCode generation or container-isolation claim.
 
 `native-artifacts-authority.inbox.test.ts` drives one managed artifact-origin
 call through the real child server, real loopback work inbox transport, real

@@ -42,7 +42,7 @@ export function createSplitAgentWorkCreate(options: { readonly dataDir: string; 
       const allocation = botNativeWorkAllocationSchema.parse({
         request, owner: { kind: 'native-session', botId: request.main.capture.botId, sessionId },
       });
-      await allocations.write(key, { allocation, project });
+      await allocations.write(key, { allocation, project: { id: project.id, path: project.path } });
       const association = {
         sessionId, botId: allocation.owner.botId, projectId: project.id,
         mainSessionId: request.sessionId, parentSessionId: request.sessionId, role: 'work' as const,

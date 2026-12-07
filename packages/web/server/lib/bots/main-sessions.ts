@@ -11,6 +11,7 @@ import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { botNoticeIds } from '../message-queue/bot-notice.js';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import type { createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
+import type { BotPurpose } from '../session-knowledge/contracts.js';
 
 const text = z.string().min(1).max(100_000);
 const captureSchema = z.object({ botId: text, session: botConversationSchema, selection: conversationSelectionSchema, title: text }).strict();
@@ -74,9 +75,11 @@ export function createBotMainSessionExecution({ dataDir, chatsDir, clientFor, kn
         agent: selection.agent, model, permissions: [...permissions],
         metadata: { openchamber: { lead: { at: session.createdAt }, automation: { source: 'bot', role: 'main', botId, notify: 'attention' } } } });
     },
-    sync: async (capture: z.output<typeof captureSchema>) => {
+    sync: async (capture: z.output<typeof captureSchema>, purpose?: Omit<BotPurpose, 'role'>) => {
       await clientFor(capture.session.directory).session.update({ sessionID: capture.session.sessionId, permissions: [...permissions] });
-      if (await knowledge.sync(capture.session.sessionId, capture.session.directory, { includeMemorySaveRule: false }) !== true) {
+      if (await knowledge.sync(capture.session.sessionId, capture.session.directory, {
+        includeMemorySaveRule: false, ...(purpose ? { botPurpose: { ...purpose, role: 'main' } } : {}),
+      }) !== true) {
         throw new BotServiceError('BOT_MAIN_KNOWLEDGE_UNAVAILABLE', 'The bot main chat knowledge could not be synchronized.', 'needs-you', 503);
       }
     },

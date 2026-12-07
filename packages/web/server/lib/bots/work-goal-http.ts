@@ -4,6 +4,7 @@ import { BotServiceError } from './services/contracts.js';
 import { setSessionMetadata, parseConditionalMetadataTarget } from '../openchamber-sessions/session-metadata-route.js';
 import { requestedDirectories, spaceRouteOf } from '../spaces/dispatcher.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { withoutChildGoalProjection } from '../spaces/session-goal-projection.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { createBotWorkGoalQueues } from './work-queue-goals.js';
 import type { createBotWorkSessions } from './work-sessions.js';
@@ -74,12 +75,12 @@ export function createBotWorkGoalHttp(options: Options): RequestHandler {
         const data = [];
         for (const row of body.data) {
           const target = await owner.goals.ownedTarget(row.id);
-          if (!target) { data.push(row); continue; }
+          if (!target) { data.push(withoutChildGoalProjection(row)); continue; }
           await checkTarget(target);
           if (row.location.directory !== target.capture.directory) refuse('BOT_WORK_SCOPE_MISMATCH');
-          data.push({ ...row, metadata: await owner.goals.projectMetadata(target, row.metadata) });
+          data.push({ ...row, metadata: await owner.goals.projectMetadata(target, row.metadata), openchamberGoalProjection: 'projected' });
         }
-        return res.json({ ...body, data });
+        return res.json({ ...withoutChildGoalProjection(body), data });
       }
       const encodedId = objective?.[1] ?? metadata?.[1] ?? session?.[1];
       if (!encodedId) return options.next(req, res, next);
@@ -100,7 +101,10 @@ export function createBotWorkGoalHttp(options: Options): RequestHandler {
         return content === null ? res.status(404).json({ error: 'objective not found' }) : res.json({ content });
       }
       if (session && !session[2] && req.method === 'GET') return res.json({ data: await owner.goals.project(target) });
-      if (metadata && req.method === 'GET') return res.json({ metadata: (await owner.goals.project(target)).metadata });
+      if (metadata && req.method === 'GET') {
+        const projected = await owner.goals.project(target);
+        return res.json({ metadata: projected.metadata, openchamberGoalProjection: projected.openchamberGoalProjection });
+      }
       if (req.method !== 'POST') refuse();
       if (session?.[2]) {
         const values = url.searchParams.getAll('resume');
@@ -117,9 +121,9 @@ export function createBotWorkGoalHttp(options: Options): RequestHandler {
         if (binding.role === 'auxiliary') refuse('BOT_WORKER_CONTROL_OWNED', 403);
         const namespace = patch.openchamber === undefined ? undefined : childPatch.parse(patch.openchamber);
         if (namespace && Object.hasOwn(namespace, 'goal')) refuse();
-        return res.json(await owner.goals.patchMetadata({ target, patch, expected: parsed.expected }));
+        return res.json({ ...await owner.goals.patchMetadata({ target, patch, expected: parsed.expected }), openchamberGoalProjection: 'projected' });
       }
-      return res.json(await setSessionMetadata(id, metadataBody.parse(req.body ?? {}), async (_id, patch, directory) => {
+      const result = await setSessionMetadata(id, metadataBody.parse(req.body ?? {}), async (_id, patch, directory) => {
         if (directory && directory !== target.capture.directory) refuse('BOT_WORK_SCOPE_MISMATCH', 403);
         const parsed = childPatch.parse(patch);
         const namespace = parsed.openchamber === undefined ? undefined : childPatch.parse(parsed.openchamber);
@@ -132,11 +136,17 @@ export function createBotWorkGoalHttp(options: Options): RequestHandler {
             case undefined: action = control.statusReason === 'resumed' ? 'resume' : null; break;
             default: return control.status satisfies never;
           }
-          return action ? (await owner.control(target, action)).session.metadata : (await owner.goals.project(target)).metadata;
+          if (action) {
+            const result = await owner.control(target, action);
+            if (!result.session) refuse();
+            return result.session.metadata;
+          }
+          return (await owner.goals.project(target)).metadata;
         }
         if (binding.role === 'auxiliary') refuse('BOT_WORKER_CONTROL_OWNED', 403);
         return (await owner.goals.patchMetadata({ target, patch: parsed })).metadata;
-      }));
+      });
+      return res.json({ ...result, openchamberGoalProjection: 'projected' });
     } catch (cause) {
       const parsed = failure.safeParse(cause);
       if (parsed.success) return res.status(parsed.data.status ?? parsed.data.statusCode ?? 409).json({ code: parsed.data.code });

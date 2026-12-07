@@ -11,6 +11,7 @@ import {
 } from "@/lib/opencode/model"
 import { Binary } from "./binary"
 import { withSessionMetadata } from "@/lib/opencode/projection"
+import { hasSessionGoalProjection, reconcileSessionGoalProjection, reconcileCreatedSessionGoal } from "@/lib/opencode/session-goal-projection"
 import { withoutUnshownResult } from "@/lib/opencode/toolContentShells"
 import type { State } from "./types"
 import { dropSessionCaches } from "./session-cache"
@@ -167,7 +168,7 @@ export function reduceGlobalEvent(event: SyncEvent): GlobalEventResult {
 
 
 function applySessionPatch(session: Session, patch: SessionPatch): Session {
-  const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)
+  const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata, patch.openchamberGoalProjection)
   if (patch.title !== undefined) next.title = patch.title
   if (patch.directory !== undefined) next.directory = patch.directory
   if (patch.projectID !== undefined) next.projectID = patch.projectID
@@ -191,7 +192,7 @@ function applySessionPatch(session: Session, patch: SessionPatch): Session {
     const { archived, ...rest } = patch.time
     next.time = compact({ ...session.time, ...rest, archived: archived === null ? undefined : (archived ?? session.time.archived) })
   }
-  return next
+  return reconcileSessionGoalProjection(next, session)
 }
 
 function applyMessagePatch(message: Message, patch: MessagePatch): Message {
@@ -328,7 +329,7 @@ export function applyDirectoryEvent(
         return false
       }
       if (result.found) {
-        sessions[result.index] = { ...info, ...sessions[result.index] }
+        sessions[result.index] = reconcileCreatedSessionGoal(info, sessions[result.index])
       } else {
         sessions.splice(result.index, 0, info)
         trimSessions(draft)
@@ -355,7 +356,8 @@ export function applyDirectoryEvent(
         return true
       }
 
-      if (areJsonEquivalent(sessions[result.index], next)) return false
+      if (hasSessionGoalProjection(sessions[result.index]) === hasSessionGoalProjection(next)
+        && areJsonEquivalent(sessions[result.index], next)) return false
       sessions[result.index] = next
       markSessionEvent(sessionID, false)
       return true

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { createBotWorkQueues } from './work-queue.js';
 import type { BotWorkQueueOptions, BotWorkQueueCapture, BotWorkQueuedGoalPreparation } from './work-queue.js';
 import { createBotWorkGoalLifecycle } from './work-goal-lifecycle.js';
@@ -15,6 +16,7 @@ type Options = Pick<BotWorkQueueOptions, 'dataDir' | 'globalEventHub' | 'publish
   readonly onGoalChanged?: ((sessionId: string) => void) | undefined;
 };
 type Activation = { readonly ok: true } | { readonly ok: false; readonly cause: unknown };
+type RetiredDrain = { readonly ok: true } | { readonly ok: false; readonly cause: unknown };
 
 export function createBotWorkGoalQueues(options: Options) {
   const { work, dataDir, globalEventHub } = options;
@@ -22,6 +24,7 @@ export function createBotWorkGoalQueues(options: Options) {
   const mounts = new Map<string, { readonly registration: BotWorkGoal; readonly host: AuditHost }>();
   const operations = new Map<string, Promise<unknown>>();
   const activations = new Map<string, Promise<Activation>>();
+  const retired = new Set<Promise<RetiredDrain>>();
   let stopped = false;
   const lifetime = new AbortController();
   const assertOpen = () => { if (stopped) refuseWorkGoal('BOT_WORK_QUEUE_STOPPED'); };
@@ -37,12 +40,29 @@ export function createBotWorkGoalQueues(options: Options) {
     });
     return pending;
   };
+  const detach = (sessionId: string, expected: BotWorkGoal) => {
+    const previous = mounts.get(sessionId);
+    if (!previous || !sameWorkGoal(previous.registration, expected)) return;
+    previous.host.stop();
+    if (mounts.get(sessionId) === previous) mounts.delete(sessionId);
+    const drain = previous.host.drain().then(
+      (): RetiredDrain => ({ ok: true }),
+      (cause: unknown): RetiredDrain => ({ ok: false, cause }),
+    );
+    retired.add(drain);
+    void drain.then((result) => { if (result.ok) retired.delete(drain); });
+  };
   const retire = async (sessionId: string, expected?: BotWorkGoal) => {
     const previous = mounts.get(sessionId);
     if (!previous || expected && !sameWorkGoal(previous.registration, expected)) return;
     previous.host.stop();
     await previous.host.drain();
     if (mounts.get(sessionId) === previous) mounts.delete(sessionId);
+  };
+  const drainRetired = async () => {
+    const results = await Promise.all([...retired]);
+    const failures = results.flatMap((result) => result.ok ? [] : [result.cause]);
+    if (failures.length) throw new AggregateError(failures, 'Bot retired goal hosts could not drain');
   };
   const activate = async (sessionId: string) => {
     assertOpen();
@@ -135,34 +155,56 @@ export function createBotWorkGoalQueues(options: Options) {
         await activate(sessionId);
         return applied;
       }),
-      apply: (sessionId: string, command: BotWorkGoalCommand) => own(sessionId, async () => {
-        try {
-          const applied = await lifecycle.apply(sessionId, command);
+      apply: (sessionId: string, command: BotWorkGoalCommand) => own(sessionId, () =>
+        lifecycle.apply(sessionId, command).then(async (applied) => {
           await activate(sessionId);
           return applied;
-        } catch (cause) {
-          return reconcileRefusal(sessionId, cause);
-        }
-      }),
+        }).catch((cause: unknown) => reconcileRefusal(sessionId, cause))),
     },
     control: async (target: Parameters<typeof lifecycle.project>[0], action: 'pause' | 'resume' | 'stop', resume = false) => {
       assertOpen();
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
       const selected = await lifecycle.read(target.sessionId);
       if (!sameWorkGoal(selected.target, target) || selected.change?.phase !== 'applied' || !selected.goal) {
         refuseWorkGoal('BOT_WORK_GOAL_CONTROL_UNAVAILABLE');
       }
       const registration = selected.change.registration;
       return own(target.sessionId, async () => {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+        const changeId = randomUUID();
+        const startedAt = performance.now();
+        if (action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+          phase: 'serialized-start', sessionId: target.sessionId, changeId, startedAt,
+          sessionLockKeyDigest: digestMutationInput({ sessionId: target.sessionId }),
+          mainLockKeyDigest: digestMutationInput({ botId: target.capture.botId }),
+        }));
         signal.throwIfAborted();
-        await retire(target.sessionId, registration);
+        detach(target.sessionId, registration);
         try {
+          if (action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+            phase: 'lifecycle-control-start', sessionId: target.sessionId, changeId,
+            elapsedMs: performance.now() - startedAt, signalAborted: signal.aborted,
+            sessionLockKeyDigest: digestMutationInput({ sessionId: target.sessionId }),
+            mainLockKeyDigest: digestMutationInput({ botId: target.capture.botId }),
+          }));
           const result = await lifecycle.control({
-            target, registration, action, resume, changeId: randomUUID(), signal, isCurrent: () => !stopped && !signal.aborted,
+            target, registration, action, resume, changeId, signal, isCurrent: () => !stopped && !signal.aborted,
           });
+          if (action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+            phase: 'lifecycle-control-end', sessionId: target.sessionId, changeId,
+            elapsedMs: performance.now() - startedAt, signalAborted: signal.aborted,
+            sessionLockKeyDigest: digestMutationInput({ sessionId: target.sessionId }),
+            mainLockKeyDigest: digestMutationInput({ botId: target.capture.botId }),
+          }));
           if (action === 'resume' || resume) await activate(target.sessionId);
           return result;
         } catch (cause) {
+          if (action === 'stop') console.log('[qa-goal-control-trace]', JSON.stringify({
+            phase: 'lifecycle-control-error', sessionId: target.sessionId, changeId,
+            elapsedMs: performance.now() - startedAt, signalAborted: signal.aborted,
+            reason: signal.reason instanceof Error ? signal.reason.name : undefined,
+            sessionLockKeyDigest: digestMutationInput({ sessionId: target.sessionId }),
+            mainLockKeyDigest: digestMutationInput({ botId: target.capture.botId }),
+          }));
           if (!stopped) {
             const current = await lifecycle.read(target.sessionId);
             if (current.change?.phase === 'applied' && sameWorkGoal(current.change.registration, registration)) await activate(target.sessionId);
@@ -179,6 +221,7 @@ export function createBotWorkGoalQueues(options: Options) {
       const failed = results.filter((result) => !result.ok);
       if (failed.length) throw new AggregateError(failed.map((result) => result.cause), 'Bot queued goal activation failed');
       await Promise.all([...mounts.values()].map(({ host }) => host.drain()));
+      await drainRetired();
     },
     async stop() {
       stopped = true;
@@ -186,6 +229,7 @@ export function createBotWorkGoalQueues(options: Options) {
       for (const { host } of mounts.values()) host.stop();
       const results = await Promise.allSettled([queues.stop(), Promise.allSettled([...operations.values()])]);
       await Promise.all([...mounts.keys()].map((sessionId) => retire(sessionId)));
+      await drainRetired();
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length) throw new AggregateError(failed.map((result) => result.reason), 'Bot goal queues could not drain');
     },

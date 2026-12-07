@@ -133,7 +133,7 @@ it('the host seeds on control connect and accepts only sanitized agent proposals
       streamFor.set(route, stream);
       return stream;
     },
-    index: { acceptSpaceEvent: () => false, forget: () => {} },
+    index: { acceptSpaceEvent: () => false, forget: () => {}, isRetired: () => false },
     hub: { injectEvent: () => {} },
     broadcastUiEvent: () => {},
     onTaskTitle: (id, title) => { changed.push(records.setTaskTitle(id, { title, by: 'agent' })); },

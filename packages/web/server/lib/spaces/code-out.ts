@@ -563,7 +563,7 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
 
   const bringCodeOut = (request: CodeOutRequest) => bringOut(request, null);
   const snapshotNativeCheckpoint = async (input: NativeCheckpointRequest): Promise<NativeCheckpointSummary> => {
-    if (!checkpointStart || resultSource) throw new SpaceError('native_checkpoint_unavailable', 'Native checkpoints require the local associated host transfer owner.');
+    if (!checkpointStart) throw new SpaceError('native_checkpoint_unavailable', 'Native checkpoints require the associated transfer owner.');
     const request = Object.freeze({ ...input });
     const start = await checkpointStart(request);
     const result = await bringOut(request, { start, parent: request.parent });
@@ -1223,11 +1223,6 @@ function createLocalCodeOut({ git, place, temporaryDirectory = os.tmpdir(), remo
 }
 
 export function createCodeOut(options: CodeOutOptions) {
-  if (options.upstream) return {
-    ...createAgentCodeOut({ ...options, localCodeOut: createLocalCodeOut }),
-    snapshotNativeCheckpoint: async (_request: NativeCheckpointRequest): Promise<NativeCheckpointSummary> => {
-      throw new SpaceError('native_checkpoint_unavailable', 'Native checkpoints are unavailable through the separated transfer transport.');
-    },
-  };
+  if (options.upstream) return createAgentCodeOut({ ...options, localCodeOut: createLocalCodeOut });
   return createLocalCodeOut(options);
 }

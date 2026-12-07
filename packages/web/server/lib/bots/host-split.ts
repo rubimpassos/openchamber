@@ -26,7 +26,8 @@ export function createSplitBotHost(options: Omit<OwnerOptions, 'results'> & Spli
     create: async (request: Parameters<typeof options.work.prepareSplitAuxiliaryCreation>[0]) => {
       const admitted = await options.work.prepareSplitAuxiliaryCreation(request, owner.admitMainSession);
       return createSplitPlacedWork({ upstream: options.upstream, results, admitted },
-        { ...request, projectId: admitted.projectId, projectDirectory: admitted.projectDirectory }, {});
+        { ...request, parameters: admitted.parameters, projectId: admitted.projectId,
+          projectDirectory: admitted.projectDirectory }, {});
     },
   };
   let stopping: Promise<void> | null = null;

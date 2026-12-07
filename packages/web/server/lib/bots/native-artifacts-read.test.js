@@ -182,7 +182,7 @@ it('rejects malformed selectors and queries and explicitly refuses unsupported p
   expect((await unsupported.reader.get(f.url).expect(501)).body).toEqual({ code: 'BOT_NATIVE_ARTIFACT_READ_UNAVAILABLE' });
   const splitWork = createBotWorkSessions({ ...f.fixture.workOptions, separated: true });
   const split = await f.mount((app) => registerNativeArtifactReadRoutes(app, f.restored(createNativeArtifactHost, splitWork)));
-  expect((await split.reader.get(f.url).expect(403)).body).toEqual({ code: 'BOT_NATIVE_CORRECTION_UNAVAILABLE' });
+  expect((await split.reader.get(f.url).expect(403)).body).toEqual({ code: 'BOT_WORK_SCOPE_MISMATCH' });
 });
 
 it('holds the existing work owner lock through the retained read callback', async () => {

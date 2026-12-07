@@ -87,6 +87,15 @@ project or canonical project path cannot rebind that session. Legacy item record
 migration authorities and publication reservations retain their existing contracts.
 Native records cannot be supplied as item records.
 
+The host-only `withRead(request, admission, operation)` port takes the same native
+checkout lock, rechecks `admission.assertCurrent`, current registered project and
+ready checkout filesystem/repository identity before and after the callback, and
+refuses a changed binding. It performs no clean, index refresh or materialization.
+Its callback receives the verified binding and must not re-enter that lock.
+The private [immutable review reader](native-work-review.md#private-immutable-repository-content)
+uses this scope for bounded object reads. The caller still owns the exact current
+read grant; a ready descriptor alone grants no content access.
+
 Creation uses the existing local base resolver and bounded Git wrapper to allocate
 a detached checkout without files. After capturing filesystem identities, it uses
 `createBotCheckoutGit` and guarded native checkout for population, then creates

@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { isRecord, readSectionEntry, toProviderEntity } from '../opencode/config-v2.js';
 import { readConfigLayers } from '../opencode/config-files.js';
 import { HOST_NAME } from './hardening.js';
+import { headerOfPackage } from './provider-packages.js';
+export { headerOfPackage } from './provider-packages.js';
 import type { ProviderEntity } from '../opencode/config-v2.js';
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from '../opencode/config-files.js';
 
@@ -26,22 +28,6 @@ export interface HostProviders {
   read(providerId: string, directory: string | null): Promise<HostProviderDefinition | null>;
   list: LocalHostProviders['list'];
 }
-const HEADER_BY_PACKAGE: ReadonlyMap<unknown, string> = new Map([
-  ['aisdk:@ai-sdk/openai-compatible', 'authorization'],
-  ['aisdk:@ai-sdk/openai', 'authorization'],
-  ['aisdk:@ai-sdk/anthropic', 'x-api-key'],
-  ['@opencode/ai/providers/openai-compatible', 'authorization'],
-  ['@opencode/ai/providers/openai-compatible/responses', 'authorization'],
-  ['@opencode/ai/providers/openai-compatible-responses', 'authorization'],
-  ['@opencode/ai/providers/openai', 'authorization'],
-  ['@opencode/ai/providers/openai/chat', 'authorization'],
-  ['@opencode/ai/providers/openai/responses', 'authorization'],
-  ['@opencode/ai/providers/anthropic', 'x-api-key'],
-  ['@opencode/ai/providers/anthropic-compatible', 'x-api-key'],
-]);
-
-export const headerOfPackage = <Package>(packageName: Package) => HEADER_BY_PACKAGE.get(packageName) ?? null;
-
 const hasPackageView = <Value>(value: Value): value is Value & { readonly package?: unknown } => value !== null && value !== undefined;
 
 export const headerOfProvider = ({ package: packageName, models }: ProviderPackages) => {

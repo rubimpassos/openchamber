@@ -10,7 +10,7 @@ import type { BotWorkGoal } from './work-goal-authority.js';
 import { BotServiceError } from './services/contracts.js';
 import { BotSpaceHttpError } from './isolated-transport.js';
 import { dispatchBotWorkQueuedGoal, isBotWorkQueuedGoalDelivered } from './work-goal-queued-dispatch.js';
-import { controlBotWorkGoal, projectBotWorkGoal, projectBotWorkGoalMetadata, patchBotWorkGoalMetadata } from './work-goal-controls.js';
+import { controlBotWorkGoal, projectBotWorkGoal, projectBotWorkGoalMetadata, projectBotWorkGoalChildMetadata, patchBotWorkGoalMetadata } from './work-goal-controls.js';
 import type { BotWorkGoalScope } from './work-goal-owner.js';
 type Preparing = Extract<BotWorkGoalLifecycleEntry, { phase: 'preparing' }>;
 type Applied = Extract<BotWorkGoalLifecycleEntry, { phase: 'applied' }>;
@@ -214,6 +214,7 @@ export function createBotWorkGoalLifecycle({ dataDir, work, onChanged }: Options
     dispatchQueued: (input: Parameters<typeof dispatchBotWorkQueuedGoal>[1]) => dispatchBotWorkQueuedGoal(owner, input),
     isQueuedGoalDelivered: (sessionId: string) => isBotWorkQueuedGoalDelivered(owner, sessionId),
     ownedTarget: (sessionId: string) => records.read({ sessionId }).then((record) => record?.target ?? null),
+    projectChildMetadata: (input: Parameters<typeof projectBotWorkGoalChildMetadata>[1]) => projectBotWorkGoalChildMetadata(owner, input),
     project: (target: BotWorkGoalScope['target'], publish?: Parameters<typeof projectBotWorkGoal>[2]) => projectBotWorkGoal(owner, target, publish),
     projectMetadata: (target: BotWorkGoalScope['target'], metadata: unknown) => projectBotWorkGoalMetadata(owner, target, metadata),
     patchMetadata: (input: Parameters<typeof patchBotWorkGoalMetadata>[1]) => patchBotWorkGoalMetadata(owner, input),

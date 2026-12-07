@@ -167,6 +167,17 @@ describe('findHardeningViolations', () => {
       expect(checksFor({ container: withStartConfig(JSON.stringify({ providers: { 'ollama-local': entry('ollama-local'), lighthouse: entry('lighthouse') } })) })).toEqual([]);
     });
 
+    const metadata = {
+      ...entry('fixture'),
+      package: 'aisdk:@ai-sdk/openai-compatible',
+      models: { 'fixture-model': { modelID: 'wire-model', name: 'Fixture model', limit: { context: 8192, input: 4096, output: 1024 }, capabilities: { tools: false, input: ['text'], output: ['text'], temperature: true } } },
+    };
+    const withMetadata = (change) => JSON.stringify({ providers: { fixture: { ...metadata, ...change } } });
+
+    it('accepts safe model metadata only beside the provider\'s window and placeholder key', () => {
+      expect(checksFor({ container: withStartConfig(withMetadata({})) })).toEqual([]);
+    });
+
     it.each([
       ['a real key', JSON.stringify({ providers: { 'ollama-local': entry('ollama-local', { apiKey: 'sk-live' }) } })],
       ['another provider\'s window', JSON.stringify({ providers: { 'ollama-local': entry('lighthouse') } })],
@@ -176,6 +187,34 @@ describe('findHardeningViolations', () => {
       ['an SDK', JSON.stringify({ providers: { 'ollama-local': { ...entry('ollama-local'), package: 'aisdk:@ai-sdk/anthropic' } } })],
       ['a catalog provider\'s options', JSON.stringify({ provider: { groq: { options: { apiKey: 'x' } } }, providers: {} })],
       ['an agent', JSON.stringify({ providers: {}, agent: { build: { prompt: 'x' } } })],
+      ['a provider header', withMetadata({ headers: { authorization: 'Bearer sk-host' } })],
+      ['a provider body', withMetadata({ body: { user: 'host' } })],
+      ['a provider credential', withMetadata({ apiKey: 'sk-host' })],
+      ['a misplaced endpoint', withMetadata({ baseURL: window('fixture') })],
+      ['a provider environment', withMetadata({ env: ['HOST_KEY'] })],
+      ['a provider compatibility override', withMetadata({ compatibility: {} })],
+      ['an arbitrary package', withMetadata({ package: 'aisdk:untrusted-package' })],
+      ['model metadata without a window', withMetadata({ settings: undefined })],
+      ['model metadata at a different window', withMetadata({ settings: entry('other').settings })],
+      ['a malformed provider', '{"providers":{"fixture":null}}'],
+      ['a malformed model collection', withMetadata({ models: [] })],
+      ['a malformed model', withMetadata({ models: { model: null } })],
+      ...['settings', 'headers', 'body', 'compatibility', 'cost', 'package', 'variants', 'apiKey', 'baseURL'].map((field) => [
+        `a model's ${field}`, withMetadata({ models: { model: { [field]: field === 'package' ? 'aisdk:@ai-sdk/openai' : { secret: 'sk-host' } } } }),
+      ]),
+      ['an unsafe limit field', withMetadata({ models: { model: { limit: { output: 1024, apiKey: 'sk-host' } } } })],
+      ['an unsafe capability field', withMetadata({ models: { model: { capabilities: { tools: true, settings: { apiKey: 'sk-host' } } } } })],
+      ['a malformed model limit', withMetadata({ models: { model: { limit: { output: '1024' } } } })],
+      ['a malformed capability', withMetadata({ models: { model: { capabilities: { tools: 'yes' } } } })],
+      ['an environment reference', withMetadata({ models: { model: { name: '{env:HOST_KEY}' } } })],
+      ['a file reference', withMetadata({ models: { model: { modelID: '{file:/host/key}' } } })],
+      ['an upstream in a model id', withMetadata({ models: { model: { modelID: 'https://upstream.example/v1' } } })],
+      ['duplicate provider entries', `{"providers":{"fixture":${JSON.stringify(metadata)},"fixture":${JSON.stringify(metadata)}}}`],
+      ['an escaped duplicate provider', `{"providers":{"fixture":${JSON.stringify(metadata)},"fixt\\u0075re":${JSON.stringify(metadata)}}}`],
+      ['a duplicate provider collection', `{"providers":{"outside":{"models":{}}},"providers":{"fixture":${JSON.stringify(metadata)}}}`],
+      ['a hidden duplicate credential', `{"providers":{"fixture":{"settings":{"apiKey":"sk-host","apiKey":"space-window","baseURL":"${window('fixture')}"}}}}`],
+      ['a prototype-named provider hiding a key', `{"providers":{"__proto__":{"settings":{"baseURL":"${window('__proto__')}","apiKey":"sk-host"}}}}`],
+      ['a prototype-named model hiding settings', withMetadata({ models: JSON.parse('{"__proto__":{"settings":{"apiKey":"sk-host"}},"model":{}}') })],
       ['text that is not JSON', '{providers'],
     ])('refuses %s', (_name, text) => {
       expect(checksFor({ container: withStartConfig(text) })).toEqual(['environment']);

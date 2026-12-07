@@ -52,8 +52,8 @@ export const createGoalBackend = (options: GoalBackendOptions) => {
     if (body) acceptHeaders['Content-Type'] = 'application/json';
     const init: RequestInit = {
       method, headers: { ...acceptHeaders, ...transport.getOpenCodeAuthHeaders() },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     };
+    if (!scoped) init.signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     if (body) init.body = JSON.stringify(body);
     const response = await transport.fetchImpl(search ? `${base}?${search}` : base, init);
     if (method === 'POST' && fetchPath.endsWith('/prompt')) {

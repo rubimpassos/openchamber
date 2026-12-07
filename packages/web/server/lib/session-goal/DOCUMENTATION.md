@@ -428,6 +428,12 @@ unarchived root sessions for recovery. The real activity probe and the existing
 goal state machine, turn reservation, tail confirmation, pause and rollback remain
 shared.
 
+The ordinary session/message request deadline is 10 seconds. Scoped session and
+message requests leave that deadline to the captured transport, because its fetch
+performs owner admission and Space placement checks before dispatch. The isolated
+Space transport starts its own 30-second deadline at dispatch. Activity probes
+retain their shared 10-second operation deadline.
+
 `readSessionMetadata` and `persistSessionGoal` stay the existing required wiring
 for a working loop. Scoped callers must capture those callbacks to the same
 private goal owner, including the conditional and transactional update forms.
@@ -458,6 +464,11 @@ One captured transport keeps session, activity, objective and recovery reads
 within the supplied execution scope without duplicating the loop. Checker
 selection and inference require their own private owner and attempt authority;
 a transport binding cannot supply that authority.
+
+The captured session/message adapter owns its request deadline because it must
+finish owner admission and placement checks before starting isolated HTTP. The
+ordinary backend keeps its direct 10-second timeout, and activity probes retain
+one deadline across their full read operation.
 
 ## Audit admission
 

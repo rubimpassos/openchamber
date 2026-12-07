@@ -30,6 +30,7 @@ Bootstrap disposal, stream reconnect and the watchdog share recovery state for t
 - A repeated session-create event preserves title and usage learned since creation. An inbox delivery alone may move a synthetic message's creation time.
 - Session-list trimming preserves sessions with pending requests and excludes them from the limit, because the composer follows their parent links to find subagent requests. Eviction uses creation time; ID-sorted array position can identify the newest session as the oldest.
 - List records retain only the revert marker and omit revert file diffs, snapshots and session permission rules. These detail-only fields add storage and memory without contributing to list rendering.
+- Host goal provenance belongs to `lib/opencode/session-goal-projection.ts`. Metadata patches replace their own marker rather than inheriting the previous row's proof. Direct reads and metadata replies preserve goal transitions committed while they were in flight; ordinary archive and usage patches retain their existing behavior.
 - A fetched part snapshot cannot erase progress metadata received live after that snapshot was taken. OpenCode publishes some progress fields only when they change, so losing them can hide a subagent link until the call settles.
 - A fork patch received while its initial record is being fetched requires another read. The global router cannot apply the patch before it knows the fork, so the first response alone can miss its metadata.
 - Selection cleanup never reuses a revision captured before that session was removed. A recreated session cannot let an old send settle its new pick.
@@ -596,7 +597,22 @@ its folder without the user choosing it.
 
 `setCurrentSession` gates unknown destinations before fetching messages,
 publishing selection or changing directories. Unknown links resolve session
-detail without starting an OpenCode location. A newer navigation or runtime
+detail without starting an OpenCode location (`readUnlistedSessionDirectory`).
+That read names no directory: the host's OpenCode finds a host chat by id, and
+the server refuses a read of Bot work that names any folder but the chat's own,
+so a read addressed to the selected project answered 403 for the chat of a
+deleted space and its bookmark opened nothing. A window whose folder is a
+space asks that space first, because a space's chats exist in its own OpenCode
+alone. That folder is only the last one this browser had open, so the space may
+be deleted by now or may not hold the chat, and the host is asked next. A
+refusal (403) is final and is never asked again under another address, so the
+archived chat of one space does not open from a window left in another live
+space until that window selects a host folder.
+Admission then reads the archive list again before it takes a folder the list
+does not name for an outside one: an archive is admitted by that list and is
+never trust-checked or registered as a project, and the window may not have
+read the list yet, or may have read it while the space still existed. A failed
+read of the list admits nothing. A newer navigation or runtime
 switch invalidates the continuation. When the viewed session's folder stops
 being admitted (a move, a removed project), `subscribeSessionAdmission` clears
 the selection and keeps the session aside; it reopens the session only once
@@ -713,6 +729,14 @@ The local (VS Code) message queue is keyed by directory as well, and
 `relocateSession` moves the session's queued messages and their in-flight
 marks to the destination key (`followSessionMove`). The server-owned queue is
 rekeyed by the server and arrives as a broadcast.
+
+### Why the restore waits for a pending open and not for the route
+
+The session list often answers before a cold link has read its session's
+folder. A restore that only checked the selection then reopened the last
+session, and the link's continuation, overtaken by that navigation, opened
+nothing. Skipping the restore whenever the URL names a session was rejected: a
+bookmark of a deleted chat would then leave the launch on the empty draft.
 
 ### Why admission reacts to moves and not to the session list
 
@@ -1354,7 +1378,7 @@ Rules:
 
 1. Request identity is runtime key + normalized directory + session ID. Session IDs alone are not globally unique across runtimes or directories.
 2. One in-flight request is shared by all callers. Foreground demand may promote the visible load kind of an existing prefetch without starting another request. A promoted prefetch reads the session's inbox once it settles; prefetch alone does not.
-3. Load state is explicit per session: `idle`, `loading`, `ready`, or `error`. Fetch failure preserves prior materialized records and exposes retry; it never becomes authoritative empty success. An initial load that started before the page's first OpenCode connection (`openCodeStartupSignal`) reads at once, since OpenCode may already answer; if that read fails, the load stays `loading` and reads once more when OpenCode connects, so a session opened at launch never ends on an error or an empty transcript just because OpenCode was still starting. Callers share that one held load. It becomes `error` only when the second read fails or OpenCode does not connect within the startup wait. Prefetch does not wait. A cold open and a tail refresh also read `GET /api/session/:id/inbox` and repaint the session's pending `user` and `synthetic` items; the read is best effort, never changes the load state, and is skipped by a prefetch. The chat leaves a pending `synthetic` item out while a page or a secret card waits (`packages/web/server/lib/openchamber-control/DOCUMENTATION.md`, *Why a background message waits behind a page*).
+3. Load state is explicit per session: `idle`, `loading`, `ready`, or `error`. Fetch failure preserves prior materialized records and exposes retry; it never becomes authoritative empty success. An initial load that started before the page's first OpenCode connection (`openCodeStartupSignal`) reads at once, since OpenCode may already answer; if that read fails, the load stays `loading` and reads once more when OpenCode connects, so a session opened at launch never ends on an error or an empty transcript just because OpenCode was still starting. Callers share that one held load. It becomes `error` only when the second read fails or OpenCode does not connect within the startup wait. Prefetch does not wait. A cold open and a tail refresh also read `GET /api/session/:id/inbox` and repaint the session's pending `user` and `synthetic` items; the read is best effort, never changes the load state, and is skipped by a prefetch and for a session in a deleted Space's archive (`readPendingInbox` in `session-pending-inbox.ts`; *Why an archive's inbox is not read*). The chat leaves a pending `synthetic` item out while a page or a secret card waits (`packages/web/server/lib/openchamber-control/DOCUMENTATION.md`, *Why a background message waits behind a page*).
 4. Async commits are generation-checked. Runtime switches, forced refreshes, eviction, and disposal must reject stale completion.
 5. Prefetch coverage and persisted directory data are runtime-scoped. Legacy persisted directory entries may seed startup continuity, but they are not live truth.
    Navigation and rendering require the loader's history coverage as well as complete message parts. A successful history read or confirmed local empty-session creation establishes coverage; failure preserves partial records and leaves the load retryable. Structural materialization checks that omit `historyCovered` inspect parts only.
@@ -1417,6 +1441,24 @@ Initial loads use smaller requests on constrained VS Code/mobile surfaces and pu
 ### Why live records cannot establish history coverage
 
 A fork's notice can arrive before its copied prompt and answer have been read. Treating complete parts on that notice as a complete transcript skips the history request and leaves the fork empty. Navigation and rendering therefore use the loader's coverage authority, which survives live steps until eviction, rather than inferring history from the records currently present.
+
+### Why an archive's inbox is not read
+
+A deleted Space's chats are a read-only archive: nothing can be sent to them, so
+nothing waits in their inbox. The server answers an archived Bot chat's record
+and transcript and refuses its other session routes, the inbox among them, so each
+open of such a chat logged a 403 that the loader then dropped. The loader skips
+the read instead of the server allowing it: an allowed read would add a route to
+the archive's exception to answer a list that is always empty. The skip applies
+only to a folder the archive list names (`isSpaceArchiveDirectory`, a lookup in
+the list already in memory, with no request of its own). The list belongs to
+the runtime it was read from and is dropped when the window moves to another
+host (`lib/spaces/DOCUMENTATION.md`, *Why the archive list drops itself on a
+runtime switch*), so another host's live folder at the same path is read. A
+folder that list does not name, and every folder while the list is unread or
+its read failed, is read as before, so a live or draft Space, a project and an ordinary archived session
+keep their pending items. A skipped read marks nothing as seeded and removes no
+pending item already shown.
 
 ### Why Mini Chat asks for its transcript before the provider mounts
 
@@ -2105,7 +2147,14 @@ reselected there. When the directory is unknown, or a route names a session,
 nothing is selected up front and the restore waits for the list as before
 (`restoreLastActiveSession`). The Capacitor shell keeps its own overlay and
 calls `restoreLastActiveSession` after it connects. A route, link, or click
-that selected a session first wins. The sidebar's project session selection
+that selected a session first wins. An open that is still reading its session's
+folder or waiting for admission has selected nothing yet, so the restore waits
+for it (`pendingSessionOpen` in `session-admission.ts`) before it looks at the
+selection, and the immediate reopen stands aside for it. An open that ends
+without a session, a bookmark of a chat that is gone or a declined folder,
+leaves the launch to the restore. A pending open belongs to the runtime it
+started on: after a switch to another server it selects nothing and the new
+server's restore does not wait for it. The sidebar's project session selection
 (`useProjectSessionSelection`) ignores the project active when the list
 mounts and reacts only to later project switches; it used to pick that
 project's remembered or first session on launch. For the same reason the

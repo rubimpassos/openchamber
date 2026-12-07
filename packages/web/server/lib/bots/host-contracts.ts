@@ -31,7 +31,14 @@ import type { RenderedPageOrigin, RenderedPageProjection } from '../openchamber-
 import type { NativeSpaceCheckpoint, NativeSpaceExport } from '../spaces/journey.js';
 import type { SplitBotHostPorts } from './host-split.js';
 import type { BotSetupProposal } from './setup-contract.js';
+import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import type { ProjectSpaceSessionListGoal } from '../spaces/session-goal-projection.js';
+import type { SpaceEventSourcesOptions } from '../spaces/space-events.js';
 
+export type BotHostWorkGoalProjection = {
+  readonly projectSessionListGoal: ProjectSpaceSessionListGoal;
+  readonly projectSessionMetadata: NonNullable<SpaceEventSourcesOptions['projectSessionMetadata']>;
+};
 export type HostSessions = ReturnType<typeof createBotHostSessions>;
 export type HostEntry = NonNullable<ReturnType<HostSessions['get']>>;
 export type HostStages = BotStageAdapter;
@@ -76,6 +83,7 @@ export type HostExecution = {
   readonly createGateway: NonNullable<Parameters<typeof createBotProviderRuntime>[0]['createGateway']>;
 };
 export type HostOptions<NotifyResult = void> = {
+  readonly workQueueHub?: Pick<GlobalMessageStreamHub, 'subscribeEvent' | 'subscribeStatus' | 'injectEvent'> | undefined;
   readonly readSetupProposal?: ((id: string) => Promise<BotSetupProposal>) | undefined;
   readonly updateMetadata?: ((sessionId: string, patch: SessionMetadata) => Promise<void>) | undefined;
   readonly readArtifactPage?: ((origin: RenderedPageOrigin) => Promise<RenderedPageProjection | null>) | undefined;

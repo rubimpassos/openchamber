@@ -10,8 +10,8 @@ it('loses successful native creation when durable preallocation is removed in a 
   cleanups.push(() => fs.rm(directory, { recursive: true, force: true }));
   const mutated = await checkoutMutation(directory, {
     module: '../bots/work-space-placement.ts',
-    from: 'let binding = await records.write(key, {',
-    to: 'let binding = bindingSchema.parse({',
+    from: 'let binding = await records.write(key, pending);',
+    to: 'let binding = bindingSchema.parse(pending);',
   });
   const f = await fixture({ nativeCheckout: true, placementFactory: mutated.createBotWorkSpacePlacement });
   f.bot.projects[f.project.id] = 'pr';

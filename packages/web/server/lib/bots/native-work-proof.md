@@ -6,8 +6,17 @@
 `NativeWorkProofOperation(sessionId)`. Its only invocation argument is a recorded
 work root. Trusted constructor dependencies supply the existing correction
 operation, native checkout owner, current application admission and Spaces host.
-`chat-sessions.ts` composes it beside correction using the same native checkout
-owner and admission object. `createBotsHost` exposes
+An alternative trusted split constructor supplies `captureCurrent` and
+`backend: Pick<NativeWorkCorrectionBackend, 'inspect'>` instead of local
+`admission` and `checkouts`. Its `NativeWorkProofCapture` contains the exact
+`NativeWorkCorrectionCapture`, current `configuration` or null, and captured
+`providerID`. These constructor forms are mutually exclusive.
+`chat-sessions.ts` composes local proof beside correction using the same native
+checkout owner and admission object. Its split branch supplies
+`work.captureProofCurrent` and the same `splitCorrectionBackend` used by the
+checkpoint-only correction ledger. The work owner reads the current proof
+configuration and captured provider with its exact current correction capture;
+composition performs no separate definition read. `createBotsHost` exposes
 `proveNativeWork(sessionId): ReturnType<NativeWorkProofOperation>` only on its
 private in-process object, outside the public `runtime` API, routes and tools.
 The operation runs an explicitly configured ordinary repository regression test
@@ -53,6 +62,9 @@ type NativeWorkProofResult = {
 - Current admission requires local mode, an enabled Bot with `pr` or `merge`
   access, the exact work root and its ready native checkout capture. Auxiliary
   sessions, project-backed captures and changed associations refuse.
+  Those local constructor checks remain in place. The split port instead obtains
+  its exact correction capture and current configured proof from trusted parent
+  admission. It cannot supply an executor. Both forms use the same proof owner.
 - Correction owns export and adoption. Native resolution checks the captured
   source directory, and native inspection rechecks registered project membership,
   checkout attribution, clean state and current admission under its own lock.
@@ -78,15 +90,25 @@ type NativeWorkProofResult = {
   The shared program owns temporary proof checkout cleanup. A later invocation
   uses correction's existing candidate recovery and fresh admission; this module
   keeps no cache, effects ledger or persisted proof format.
-- Web and Electron can compose this same private server operation. Hosted and
-  Capacitor clients would use their server. Separated execution remains refused,
-  and VS Code has no Bots backend.
+- Web and Electron compose this same private server operation. Hosted and
+  Capacitor clients use their server. Separated execution uses the captured
+  split backend and Space executor; VS Code has no Bots backend.
 - Construction performs no proof. Only an explicit in-process invocation runs
   one proof through the existing operation and shared executor. The composition
-  creates no native checkout owner in separated mode and returns
-  `BOT_NATIVE_PROOF_UNAVAILABLE` there.
+  creates no native checkout owner in separated mode. Without the split upstream
+  or Space placement capability it returns `BOT_NATIVE_PROOF_UNAVAILABLE`.
 
 ## Decisions
+
+### Why the split port supplies capture and inspection
+
+The split correction backend already owns exact checkout inspection. Reusing its
+`inspect(capture, assertCurrent)` contract avoids a second adapter or a second
+proof authority. Every capture is cloned before asynchronous work and compared
+in full on re-admission, including configuration and provider. Local captures
+also retain the original work and placement records for unchanged equality
+checks. The shared owner alone chooses the captured Space and runs the existing
+fixed executor. Neither constructor holds the correction ledger lock during proof.
 
 ### Why proof configuration travels through correction admission
 
@@ -116,6 +138,8 @@ Run from `packages/web`:
 ```sh
 GIT_MASTER=1 bun run test -- server/lib/bots/native-work-proof.test.js --maxWorkers=1
 GIT_MASTER=1 bun run test -- server/lib/bots/native-work-proof.host.test.js --maxWorkers=1
+GIT_MASTER=1 bun run test -- server/lib/bots/native-work-proof.split.test.js --maxWorkers=1
+GIT_MASTER=1 bun run test -- server/lib/bots/native-work-checkpoints.split-host.test.js --maxWorkers=1
 ```
 
 The fixture composes real correction, native adoption and inspection, local Git
@@ -138,6 +162,29 @@ its result. The ordinary positive case observes the exact calculator commits and
 one proof execution, retains primary files/index and verifies the method is
 absent from the public runtime API. Missing work and read-only access refuse
 before export or proof.
+
+The split-port suite reuses the same calculator and real inspection backend
+with a retained correction receipt. It exercises capture, configuration and
+provider changes during execution, full snapshot mismatch before and after,
+unavailable or unverified Spaces, stopped state, lost grants, changed correction
+association, absent proof, unavailable executables and failed proof. It runs no
+external provider and makes no container-isolation claim.
+
+`native-work-checkpoints.split-host.test.js` invokes the mounted private host
+method after authoring both checkpoints and recovering an interrupted exact
+adoption. It updates the current configured arguments after sealing, then changes
+the mutable Space tree. The shared fixed proof program still observes the
+retained regression's wrong sum and exit 1, followed by the retained fix's sum 5
+and exit 0. Its controlled `manager.exec` peer admits only the captured Space
+and directory, and translates the image executable/directory to the existing
+disposable local fixture. There is no second proof runtime or production host
+runner. Space files/index and the primary repository remain unchanged; exactly
+2 checkpoint exports and 1 proof execution occur.
+
+The mounted suite also covers an unmounted split capability, withdrawn project
+access and an unavailable captured Space host before execution. Existing
+split-port and work-admission cases own the remaining capture/configuration/
+provider permutations.
 
 These tests establish private composition and local process/Git behavior.
 The exec peer runs locally and establishes no container-isolation guarantee.

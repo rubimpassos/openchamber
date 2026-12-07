@@ -4,6 +4,7 @@ import { sessionParentID } from "@/lib/opencode/projection"
 import type { Session } from "@/lib/opencode/model"
 import { compact } from "@/lib/opencode/model"
 import { withSessionMetadata } from "@/lib/opencode/projection"
+import { reconcileSessionGoalProjection } from "@/lib/opencode/session-goal-projection"
 import {
   isGlobalSessionDeferrableUpdate,
   mergeSessionDirectoryMetadata,
@@ -98,7 +99,7 @@ const scheduleGlobalSessionUpdate = (base: Session, session: Session): void => {
 subscribeRuntimeEndpointWillChange(clearPendingGlobalSessionUpdates)
 
 const applyPatch = (session: Session, patch: SessionPatch): Session => {
-  const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata)
+  const next: Session = patch.metadata === undefined ? { ...session } : withSessionMetadata(session, patch.metadata, patch.openchamberGoalProjection)
   if (patch.title !== undefined) next.title = patch.title
   if (patch.directory !== undefined) next.directory = patch.directory
   if (patch.projectID !== undefined) next.projectID = patch.projectID
@@ -121,7 +122,7 @@ const applyPatch = (session: Session, patch: SessionPatch): Session => {
     const { archived, ...rest } = patch.time
     next.time = compact({ ...session.time, ...rest, archived: archived ?? session.time.archived })
   }
-  return next
+  return reconcileSessionGoalProjection(next, session)
 }
 
 export const applySessionEventsToGlobalSessions = (payloads: readonly SyncEvent[]): void => {

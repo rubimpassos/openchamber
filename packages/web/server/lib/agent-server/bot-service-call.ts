@@ -19,7 +19,8 @@ export function createBotServiceCall(upstream: BotUpstream) {
     try {
       const response = await upstream.request({ path: `${BOT_SERVICE_ROUTE}/${operation}`, method: 'POST', body, signal,
         headers: { 'content-type': 'application/json', accept: 'application/json' },
-        timeoutMs: ['proof', 'native-checkout-create', 'native-checkout-resolve', 'worktree-create', 'worktree-inspect', 'worktree-adopt-isolated', 'worktree-accept-published',
+        timeoutMs: ['proof', 'native-checkout-create', 'native-checkout-resolve', 'native-checkout-inspect', 'native-checkout-adopt-isolated',
+          'worktree-create', 'worktree-inspect', 'worktree-adopt-isolated', 'worktree-accept-published',
           'worktree-remove', 'service-execute', 'pull-failed-checks'].includes(operation) ? 600_000 : BOT_SERVICE_TIMEOUT_MS });
       let raw: unknown;
       try { raw = JSON.parse(await readBoundedBody(response, BOT_SERVICE_BYTES)); }

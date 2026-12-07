@@ -4,7 +4,6 @@ import { z } from "zod"
 import { opencodeClient } from "@/lib/opencode/client"
 import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSessionID, type SyncEvent } from "@/lib/opencode/events"
 import { createTurnBoundaryOrder, wireEventSchema, type StaleWireEventCheck } from "@/lib/opencode/wire-admission"
-import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore, waitForAuthSession } from "@/lib/runtime-auth-expiry"
@@ -92,7 +91,11 @@ const openchamberArchivedSchema = z.object({
 
 const openchamberMetadataSchema = z.object({
   type: z.literal("openchamber:session-metadata"),
-  properties: z.object({ sessionID: z.string().min(1), metadata: z.record(z.string(), z.unknown()) }),
+  properties: z.object({
+    sessionID: z.string().min(1),
+    metadata: z.record(z.string(), z.json()),
+    openchamberGoalProjection: z.enum(["projected", "unavailable", "revoked"]).optional(),
+  }),
 })
 
 const openchamberNotificationSchema = z.object({
@@ -245,10 +248,8 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
     case "openchamber:session-metadata": {
       const parsed = openchamberMetadataSchema.safeParse(payload)
       if (!parsed.success) return null
-      const { sessionID } = parsed.data.properties
-      // SAFETY: the server serialises this object from JSON, so every value is a JsonValue.
-      const value = parsed.data.properties.metadata as Metadata
-      return { type: "session.patched", properties: { sessionID, patch: { metadata: value } } }
+      const { sessionID, ...patch } = parsed.data.properties
+      return { type: "session.patched", properties: { sessionID, patch } }
     }
     case "openchamber:notification": {
       const parsed = openchamberNotificationSchema.safeParse(payload)
@@ -609,6 +610,11 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     countSyncPerformance("pipelineRawEvents")
     const routedDirectory = routeDirectory?.(directory, event) || directory
     const d = getOrCreateDir(routedDirectory)
+
+    // Metadata authority transitions cannot be folded into a later unchecked snapshot.
+    if (event.type === "session.patched" && event.properties.patch.metadata !== undefined) {
+      d.coalesced.delete(`session.patched:${event.properties.sessionID}`)
+    }
 
     if (event.type === "message.part.updated") {
       const deltaPrefix = `message.part.delta:${event.properties.part.messageID}:${event.properties.part.id}:`

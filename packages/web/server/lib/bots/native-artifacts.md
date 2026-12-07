@@ -265,7 +265,8 @@ The child work marker in `host-child.ts` only enables live page routing; it
 cannot supply native capture authority. `native-artifacts-child.ts` sends exact
 session/message/call identity through the existing private `work.artifact-origin`
 inbox. `createNativeArtifactOriginAuthority` owns durable host admission for the
-actual local correction root's fixed round. The child checks its metadata-only
+captured native work root's fixed scope, including split main association.
+The child checks its metadata-only
 receipt against the live normalized body and current execution before writing
 bytes. It never treats the receipt as final current-grant or attachment authority.
 The parent still owns the host collection wake and recovery mounts, as detailed

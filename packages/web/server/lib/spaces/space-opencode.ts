@@ -7,7 +7,7 @@ import { SpaceError } from './errors.js';
 import { addressThroughWindow } from './host-catalog.js';
 import { tail } from './exec-http.js';
 import { IMAGE_NODE, IMAGE_ONLY_PATH, IMAGE_SH, SPACE_GLOBAL_OPENCODE_CONFIG_PATH, TOOLS_MOUNT_PATH, spaceOpenCodeConfigDirectory, spaceOpenCodeConfigPath, spaceWindowUrl } from './layout.js';
-import { providerIdSchema } from './space-records.js';
+import { WINDOW_PLACEHOLDER_KEY } from './space-start-config.js';
 import type { StoredLogin } from '../opencode/auth.js';
 import type { SpaceExec } from './command-contracts.js';
 import type { InsideRequest, InsideResponse } from './dispatcher.js';
@@ -61,7 +61,7 @@ export interface SpaceOpenCodeOptions {
   chatTimeoutMs?: number;
 }
 
-export const WINDOW_PLACEHOLDER_KEY = 'space-window';
+export { WINDOW_PLACEHOLDER_KEY, START_CONFIG_VARIABLE, buildStartConfig, isStartConfig } from './space-start-config.js';
 const SPACE_MCP_SOCKET = `${SUBJECT_BIND_PATH}/engine.sock`;
 const SPACE_MCP_RELAY_PATH = `${TOOLS_MOUNT_PATH}/node_modules/@openchamber/web/build/server/lib/protected-mcp/service/relay.js`;
 
@@ -113,31 +113,6 @@ const catalogEntryOf = (grant: Extract<SpaceGrant, { kind: 'model' }>, catalog: 
   }
   return Object.keys(models).length > 0 ? { settings, models } : { settings };
 };
-
-export const START_CONFIG_VARIABLE = 'OPENCODE_CONFIG_CONTENT';
-
-const startConfigSchema = z.object({
-  providers: z.record(providerIdSchema, z.object({
-    settings: z.object({ baseURL: z.string(), apiKey: z.literal(WINDOW_PLACEHOLDER_KEY) }).strict(),
-  }).strict()),
-}).strict();
-
-export function buildStartConfig(customProviderIds: string[]) {
-  if (customProviderIds.length === 0) return null;
-  const providers: { [id: string]: { settings: { baseURL: string; apiKey: string } } } = {};
-  for (const id of customProviderIds) providers[id] = { settings: { baseURL: spaceWindowUrl(id), apiKey: WINDOW_PLACEHOLDER_KEY } };
-  return JSON.stringify({ providers });
-}
-
-export function isStartConfig(text: string) {
-  let parsed;
-  try {
-    parsed = startConfigSchema.safeParse(JSON.parse(text));
-  } catch {
-    return false;
-  }
-  return parsed.success && Object.entries(parsed.data.providers).every(([id, entry]) => entry.settings.baseURL === spaceWindowUrl(id));
-}
 
 const CODEX_API = 'https://chatgpt.com/backend-api/codex';
 const COPILOT_API = 'https://api.githubcopilot.com';

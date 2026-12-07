@@ -3,8 +3,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { queueGoalFixture } from './work-queue-goals.test-support.js';
 import { failWrite, deferred } from './work-goal-lifecycle.test-support.js';
 import { mutationModule } from './native-work-correction.test-support.js';
+import { createBotWorkGoalQueues } from './work-queue-goals.js';
 
 const remaining = '{"all_done":false,"remaining":true,"needs_user":false}';
+const realSetTimeout = setTimeout;
 
 it('prepares a busy queued calculator goal through the real captured lifecycle, then audits its completed turn', async () => {
   const f = await queueGoalFixture();
@@ -173,27 +175,42 @@ it('recovers only the confirmed scoped goal after reconstruction and refuses rev
   expect(await f.composition.goals.readSessionMetadata(f.sessionId)).toEqual(after);
 });
 
-it('retires the old tick on Pause and mounts the same goal under the resumed generation', async () => {
-  const f = await queueGoalFixture();
+async function pausesWhileAuditIsHeld(create = createBotWorkGoalQueues) {
+  const f = await queueGoalFixture(create);
   await f.enqueue('Verify the calculator.');
   await f.idle();
-  const active = (await f.composition.goals.read(f.sessionId)).change;
+  const active = await f.composition.goals.read(f.sessionId);
+  const entered = deferred();
+  const release = deferred();
+  f.state.beforeGeneration = async () => { entered.resolve(); await release.promise; };
   f.completed();
   f.state.answer = remaining;
   f.emit();
-  const paused = await f.composition.goals.apply(f.sessionId, {
-    action: 'pause', changeId: 'pause', expected: active.registration,
-  });
-  await f.flush();
-  expect(f.state.prompts).toHaveLength(1);
-  const resumed = await f.composition.goals.apply(f.sessionId, {
-    action: 'resume', changeId: 'resume', expected: paused.registration,
-  });
-  await f.flush();
-  expect(resumed.goal.id).toBe(active.goal.id);
-  expect(resumed.registration.generation).toBe(3);
-  expect(f.state.prompts).toHaveLength(2);
-});
+  await vi.advanceTimersByTimeAsync(10);
+  await entered.promise;
+  const paused = f.composition.control(active.target, 'pause').then(
+    (value) => ({ kind: 'response', value }), (error) => ({ kind: 'error', error }));
+  const pauseDeadline = new Promise((resolve) => realSetTimeout(() => resolve({ kind: 'timeout' }), 2_000));
+  let shutdown;
+  let stopped = false;
+  try {
+    const pause = await Promise.race([paused, pauseDeadline]);
+    expect(pause.kind).toBe('response');
+    expect(pause.value.session.metadata.openchamber.goal)
+      .toMatchObject({ id: active.goal.id, status: 'paused' });
+
+    shutdown = f.composition.stop().then(() => { stopped = true; });
+    const shutdownDeadline = new Promise((resolve) => realSetTimeout(() => resolve(false), 1_000));
+    expect(await Promise.race([shutdown.then(() => true), shutdownDeadline])).toBe(false);
+  } finally {
+    release.resolve();
+    f.state.beforeGeneration = async () => {};
+    await paused;
+    await shutdown;
+  }
+  expect(stopped).toBe(true);
+}
+it('pauses while an audit is held and drains the retired host on shutdown', () => pausesWhileAuditIsHeld());
 
 async function drainsGoalEvents(create) {
   const f = await queueGoalFixture(create);
@@ -241,6 +258,8 @@ const copies = [];
 afterEach(async () => { await Promise.all(copies.splice(0).map((copy) => fs.rm(copy, { recursive: true, force: true }))); });
 it.each([
   { name: 'confirmed queued delivery', from: '|| !await lifecycle.isQueuedGoalDelivered(sessionId)', to: '', probe: keepsAppliedGoalDormant },
+  { name: 'Pause waits for its audit to drain', from: 'detach(target.sessionId, registration);',
+    to: 'await retire(target.sessionId, registration);', probe: pausesWhileAuditIsHeld },
   { name: 'event drain on stop', from: 'await previous.host.drain();', to: '', probe: drainsGoalEvents },
 ])('the $name probe rejects a disposable defective composition', async (mutation) => {
   const copy = await fs.mkdtemp('/tmp/opencode/bot-queue-goal-mutant-');

@@ -125,17 +125,43 @@ Space address refuses. These cover ordinary composer selection, context,
 prompt/command, Stop and viewed-state updates. Native schemas still own the
 bodies; the owner adds no parser or payload projection. Reads retain their path.
 
-Known-main queue mutations, PATCH/DELETE, move, metadata, fork, shell,
+Known-main queue mutations, general PATCH/DELETE, move, metadata, fork, shell,
 compaction, experimental and other per-session writes refuse before forwarding.
-Title-only PATCH cannot be separated from permission/metadata/archive PATCH
-without owning its body, so that update port is deliberately absent.
-Global archive/unarchive routes carry target IDs in their existing parser,
-outside this path-only guard. Their owner admission remains unmounted:
-`openchamber-sessions/routes.ts` must admit each parsed target before
-`service.archive` or `service.unarchive` executes. A bounded title-only update
-port is also missing. Per-session metadata/links updates remain refused.
-This increment preserves ordinary batch archive behavior and does not claim full
-archive, queue or control parity.
+The separate `renameMainSession` callback admits only `PATCH /api/session/:id`
+with exactly one string `title`. The guard parses only an authoritatively known
+main's body, rejects additional fields and binds the verified directory before
+calling the owner. The owner holds its canonical current-main lock through a
+fresh native read, enabled Bot and registered project-grant recheck and the
+direct authenticated Agent bridge write. It reconstructs only `{ title }` at
+the captured native ID and directory, preserving native status and response body.
+It does not refresh purpose, replace a main or interpret display metadata.
+The host supplies the callback beside `admitMainSession`. Ordinary session
+bodies remain unread by this guard.
+Global archive/unarchive routes carry target IDs outside this path-only guard.
+`runtime.ts` supplies the required split owner to `createFrontDoor` as
+`mainSessionArchive`. Front-door construction fails if that owner is absent.
+The split owner's `mainFor` returns null only after successfully checking the
+current mapping; an unavailable owner refuses.
+
+With the port, only Agent-owned POST `/api/openchamber/sessions/archive` and
+`/api/openchamber/sessions/unarchive` use the shared existing batch parser.
+Explicit or directory-addressed Space requests retain the Space dispatcher.
+Each known current target is mutated through `archiveMainSession` while its
+canonical owner lock remains held. Each supplied header, query or body directory
+must match that main. The owner calls the authenticated Agent's existing parsed
+archive leaf with that one exact ID and captured directory. It never forwards
+the original known-main batch or sends a raw native PATCH.
+Contiguous ordinary targets retain the Agent batch owner. Work is bounded to
+6 groups, and results retain request order, duplicates and individual failures.
+One refused main cannot block ordinary companions. Per-session metadata/links,
+queue and other control updates retain their existing refusals.
+
+Archival changes no owner mapping. While archived, inference and resuming
+results stay unavailable; existing non-resuming result recording is unchanged.
+Explicit restore before replacement makes the same current capture active again.
+An `ensure` that instead observes it archived may replace it as before. Both
+operations use the same owner lock. Restoring a replaced transcript never
+restores its mapping or Bot authority, and no history registry is inferred.
 
 The same guard admits direct native follow-ups for an existing split Space work
 root through `work.admitDirectNative`. It reads the immutable work and placement
@@ -217,7 +243,7 @@ The source, receiver and followed-turn contract is in [split-work-create.md](spl
 
 Auxiliary listing/send/archive admission and auxiliary
 direct POSTs remain outside the root-only split admission. Deferred answers,
-sharing, checkpoint tools and publication gain no capability. Stop and reads
+sharing and publication gain no capability. Stop and reads
 retain their native paths; this increment does not add queue, goal, title,
 metadata, move or batch archive admission.
 
@@ -254,11 +280,30 @@ checkpoint submission route exists. Checkpointing records private snapshots,
 without publication or merge. Work inbox pulls and reconnect recovery join the
 host lifecycle drain before transport shutdown.
 
+Split chat composition selects `createSplitNativeWorkCorrectionBackend` with the
+existing authenticated Agent upstream, `work.captureCurrent` and the bounded
+Agent snapshot reader. Its one correction ledger omits ordinary export, so fresh
+correction and retained version-1 records refuse without export or adoption;
+sealed version-2 rounds retain exact adoption recovery. Missing split or Space
+capabilities refuse without a local fallback.
+
+Before ledger entry and again before checkpoint transfer, split composition uses
+active captured-work admission. Local composition retains held local admission
+followed by placement reuse outside its work lock. A settled split checkpoint
+inbox reply repeats active capture admission, then delivers its retained receipt
+without calling correction, evidence or export again. Runtime subscription wakes
+and shutdown still use the existing work-inbox host pull/drain ports; this
+composition adds no event subscription or stop handler.
+
 The separate private `proveNativeWork(sessionId)` method reuses that correction
-operation, native checkout owner and exact work admission. That held admission
+operation, native checkout owner and exact local work admission. That held admission
 projects proof configuration from the same current private Bot definition read.
+Split composition instead supplies `work.captureProofCurrent` and the existing
+`splitCorrectionBackend`, sharing current captured work, configuration and
+provider authority with its owning work admission. Neither branch performs a
+second unlocked definition read.
 It runs one configured regression/fix proof through the captured Space executor,
-with no second unlocked definition read or host execution path. Its exact return
+with no host execution path. Its exact return
 contract is in [native work proof](native-work-proof.md). It is absent from
 `runtime`, routes and model tools; checkpoint authoring uses the separate bounded
 work-inbox action.
@@ -394,13 +439,18 @@ through the current isolated owner. Shutdown waits for tracked host transfers
 and settled queue writes before clearing the dedicated queues.
 
 Native composer queues use `createBotWorkGoalQueues`, described in
-[work-queue.md](work-queue.md), when local composition receives its existing
+[work-queue.md](work-queue.md), when local or trusted split composition receives its existing
 optional trusted `workQueueHub`. Its retained queue supplies the existing HTTP
 guard; the same owner supplies preparation, delivery receipts and generation-bound
-ticks. Startup and reconnect recover recorded local root and auxiliary sessions
+ticks. Split composition replaces only the work owner's queue admission with
+`work.splitQueueAdmission(split.withMainAdmission)`, preserving main-before-work
+locking and the captured provider/Space transport. A supplied hub without a
+trusted split owner cannot enable separated queues.
+Startup and reconnect recover recorded Space root and auxiliary sessions
 with current admission. Known per-session unavailability is logged without
 blocking healthy recovery or legacy startup. Shutdown stops and drains those
-queues and ticks before legacy session transports close.
+queues and ticks before legacy session transports close. Agent reconnect recovers
+the main owner before those goals; non-Space work remains excluded.
 
 The same opt-in wraps the conversation guard with `work-goal-http.ts` before
 Space forwarding. It projects individual native session and metadata reads,
@@ -412,15 +462,47 @@ ownership never falls through after refusal. Non-goal metadata keeps the child's
 merge and conditional writers. Host goal changes publish the complete projected
 metadata record so unrelated namespaces survive that event.
 
-Runtime deliberately supplies no such hub yet. Production enablement still needs
-projection on global merged session lists and child metadata events.
-`runtime.ts` supplies `spacesHost.mergeSessionList` to the proxy through
-`getMergeSpaceSessionList`; the conversation guard never sees its result.
-`space-events.ts` injects accepted native child events directly into the global
-hub, without an awaited metadata projection. Both paths can currently return the
-child's goal-free record after a host goal update. The parent owns those existing
-composition hooks, combined compiler and final local app proof. No internal
-preparation route or child goal authority is added by the opt-in.
+The opt-in exposes `workGoalProjection`, or null without the retained
+queues. Its `projectSessionListGoal` port supplies the existing second argument
+of `spacesHost.mergeSessionList`. Its `projectSessionMetadata` port supplies the
+existing option of `spacesHost.startEvents`. Both use those same queues' durable
+goal owner with fresh `definitionFor` and `listProjects` readers. Read projection
+does not require execution readiness or refresh native permissions. An exact
+retained association is checked before current Bot/project access. Confirmed
+disabled, deleted or revoked access produces the existing revoked marker;
+unreadable state and scope failures remain unavailable. Ordinary sessions and
+work without a private goal keep their original metadata.
+
+The trusted `workQueueHub` also supplies `injectEvent`. Host goal changes use
+`goals.project(target, publish)` to inject one native `session.metadata.updated`
+under the lifecycle lock, with the captured directory and Space ID. The complete
+metadata record retains its siblings and puts `openchamberGoalProjection` beside
+`data.metadata`. Accepted child metadata uses the same hub through the awaited
+ingress port, with no second event subscription or custom metadata broadcast.
+An execution-readiness failure leaves the durable goal valid and reports the
+existing publication failure; it does not authorize child metadata or establish
+revocation. Read-only ingress and later list repair can still project that goal.
+
+Runtime mounts the optional list port at both the standalone OpenCode global
+merge and the distinct front-door merge, resolving the current owner when the
+merge runs. Each Space host start takes the optional metadata ingress port from
+that owner. Runtime deliberately supplies no `workQueueHub` yet, so production
+keeps both ports absent. Activation still requires the coordinating UI marker
+reconciliation, trusted queue composition, combined compiler and final local app
+proof. There is no product switch, internal preparation route, child goal
+authority or default separated queue activation.
+
+### Why goal metadata enters the native hub instead of control SSE
+
+The shared control SSE consumer excludes `openchamber:session-metadata`, while
+WebSocket clients also receive independent UI broadcasts. Adding it to both
+channels would give goal updates two unordered paths. Native host updates and
+projected child updates instead enter the existing hub once. Its WebSocket
+bridge, replay suffix and global SSE proxy preserve the same order for these
+captured Space events. Other host traffic keeps its existing SSE upstream.
+SSE reconnect retains its existing authoritative list repair and subsequent
+native events; it gains no replay promise. A missing WebSocket replay cursor
+likewise keeps the existing reset and repair behavior.
 
 ### Why metadata wakes the child tool inbox
 
@@ -443,6 +525,19 @@ Retention moves the terminal item out of the active list while retaining its rep
 The archival journey may remove the space before the checkout owner refuses a dirty directory or loses its receipt. Repeating that owner's verified idempotent remove finishes the captured cleanup after repair; a read-only check would leave a valid remaining checkout permanently unresolved.
 
 ## Validation
+
+`host-work-goal-projection.test.js` uses the constructed opt-in host and real
+durable work/goal owners to check the named ports before execution readiness,
+current-access revocation versus transient reads, exact scope, independent
+auxiliary goals, ordinary metadata and default-off queue refusal.
+`host-work-goal-events.test.js` drives the real Space event reader, host Pause,
+global hub, WebSocket bridge and loopback HTTP SSE proxy. A held lifecycle read
+keeps a Pause behind accepted metadata; live WS frames, fallback SSE payloads
+and cursor replay retain the same active/paused order and captured provenance.
+An SSE reconnect receives unavailable then recovered projection without
+converting the earlier confirmed revocation into readiness failure.
+Only fixture-local records and synthetic loopback peers are written or used.
+These checks do not mount runtime hooks or prove an installed app or relay device.
 
 `split-main-http.test.js` mounts the actual authenticated conversation guard
 before `createFrontDoor`, using real private ownership/Bot services and controlled

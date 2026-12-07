@@ -93,6 +93,9 @@ export type SessionStatus = SessionStatusWire
 
 export type SessionOutcome = "succeeded" | "failed" | "interrupted"
 
+/** In-memory evidence only. JSON snapshots never establish live goal authority. */
+export const sessionGoalProjectionProof = Symbol("sessionGoalProjectionProof")
+
 export type Session = {
   id: string
   parentID?: string
@@ -113,6 +116,14 @@ export type Session = {
     archived?: number
   }
   metadata?: Metadata
+  readonly openchamberGoalProjection?: "projected" | "unavailable" | "revoked"
+  readonly [sessionGoalProjectionProof]?: {
+    readonly sessionID: string
+    readonly projectID: string
+    readonly directory: string
+    readonly goal: JsonValue | undefined
+    readonly isCurrent: () => boolean
+  }
   permissions?: PermissionRuleset
   revert?: SessionRevert
   fork?: {

@@ -105,6 +105,21 @@ describe('createSpaceEventSources', () => {
     expect(sources.has(ID)).toBe(true);
   });
 
+  it('retire stops the space\'s streams and hands its claims to the index for good', async () => {
+    start();
+    sources.sync([ID]);
+    expect(await until(() => streams[ID].length === 1)).toBe(true);
+    streams[ID][0].write(`data: ${JSON.stringify({ id: 'e1', type: 'session.created', data: { sessionID: 's1', location: { directory: `/spaces/${ID}/repo` } } })}\n\n`);
+    expect(await until(() => index.claimedBy('s1') === ID)).toBe(true);
+    sources.retire(ID);
+    expect(sources.has(ID)).toBe(false);
+    expect(index.claimedBy('s1')).toBeNull();
+    expect(index.snapshot()).toEqual([]);
+    // A follow that still holds the space from its pre-delete list cannot start it again.
+    sources.sync([ID]);
+    expect(sources.has(ID)).toBe(false);
+  });
+
   it('drops an event that claims a directory outside the space or a session of the host', async () => {
     start();
     index.observeHostRecords([{ id: 'host-1' }]);
@@ -118,6 +133,7 @@ describe('createSpaceEventSources', () => {
     write({ id: 'good', type: 'session.execution.started', data: { sessionID: 's1' } });
     expect(await until(() => received.some((event) => event.payload.id === 'good'))).toBe(true);
     expect(received.map((event) => event.payload.id).filter((id) => id?.startsWith('bad'))).toEqual([]);
+    expect(received.find((event) => event.payload.id === 'good')).toMatchObject({ spaceId: ID, directory: 'global' });
     expect(logs.filter((line) => line.includes('dropped an event'))).toHaveLength(3);
     expect(logs.join('\n')).not.toContain('/home/me/project');
   });

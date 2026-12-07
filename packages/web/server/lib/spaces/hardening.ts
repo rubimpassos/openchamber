@@ -25,7 +25,7 @@ import {
   TOOLS_MOUNT_PATH,
   spaceWorkPath,
 } from './layout.js';
-import { isStartConfig, START_CONFIG_VARIABLE } from './space-opencode.js';
+import { isStartConfig, START_CONFIG_VARIABLE } from './space-start-config.js';
 import { FILLER_PROGRAM } from './tools-filler.js';
 import { TOOLS_STAGING_PATH } from './tools.js';
 import type { DockerContainerSettings, DockerEndpoint, DockerMount, DockerNetwork, DockerVolume } from './places/docker-wire.js';
@@ -371,7 +371,7 @@ export function findHardeningViolations({ spaceId, owner, container, network, to
 
   const startConfigs = (container?.Config?.Env ?? []).filter((entry) => String(entry).startsWith(`${START_CONFIG_VARIABLE}=`));
   if (startConfigs.length > 1 || startConfigs.some((entry) => !isStartConfig(String(entry).slice(START_CONFIG_VARIABLE.length + 1)))) {
-    violate('environment', `${START_CONFIG_VARIABLE} holds more than the providers' window addresses`);
+    violate('environment', `${START_CONFIG_VARIABLE} holds unsafe provider window configuration or model metadata`);
   }
 
   const attached = Object.keys(container?.NetworkSettings?.Networks ?? {});

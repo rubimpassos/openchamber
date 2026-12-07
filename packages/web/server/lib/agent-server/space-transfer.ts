@@ -5,13 +5,15 @@ import { createCodeOut } from '../spaces/code-out.js';
 import { line, spaceRefPrefix, startRef, withTransferErrorDetails } from '../spaces/code-transfer.js';
 import type { HostGit } from '../spaces/code-transfer.js';
 import type { CodeOutOptions } from '../spaces/code-out-contracts.js';
+import { checkpointParentRef, requireCheckpointParent } from '../spaces/code-out-checkpoint.js';
+import type { CheckpointParent } from '../spaces/code-out-checkpoint.js';
 import { requiredFailureProperty } from '../spaces/failure.js';
 import { parseJson } from '../spaces/json.js';
 import type { TransferOwner } from '../spaces/code-in.js';
 import type { BundleDirectory, SnapshotMetadata, TransferCaps } from '../spaces/transfer-bundle-contracts.js';
 import { createHostGit } from '../spaces/host-git.js';
 import { runCommand } from '../spaces/run-command.js';
-import { bundleFailure, checkSnapshotChain, importBundle, parseSnapshotMetadata, sameBotMigrationPath, sameTransferSource, withBundleDirectory, writeBundle } from '../spaces/transfer-bundle.js';
+import { bundleFailure, checkSnapshotChain, importBundle, nativeBotCheckoutSourceSchema, parseSnapshotMetadata, sameBotMigrationPath, sameTransferSource, withBundleDirectory, writeBundle } from '../spaces/transfer-bundle.js';
 import { trustedFolders } from './git-trust.js';
 
 export interface AgentSpaceTransferOptions {
@@ -127,17 +129,25 @@ export function createAgentSpaceTransfer({ dataDir, caps, git: suppliedGit, reso
     }
   };
 
-  const exportSnapshot = async (directory: string, spaceId: string, file: string, source?: TransferSource, trustedMigrationPath?: MigrationPath) => {
+  const exportSnapshot = async (directory: string, spaceId: string, file: string, source?: TransferSource, trustedMigrationPath?: MigrationPath, checkpoint?: CheckpointParent) => {
     const metadata = await readSnapshot(directory, spaceId, undefined, source, trustedMigrationPath);
+    if (checkpoint && metadata.source?.kind !== 'native-bot-checkout') throw bundleFailure('agent_source_mismatch');
     await inProject(directory, async ({ git: safe }) => {
-      await writeBundle(safe, directory, file, { caps, revisions: [metadata.ref] });
+      if (checkpoint) {
+        if (checkpoint.start !== metadata.start) throw bundleFailure('agent_snapshot_changed');
+        await requireCheckpointParent(safe, { ...checkpoint, top: directory, spaceId, objectFormat: metadata.objectFormat });
+      }
+      const ref = checkpoint ? checkpointParentRef({ ...checkpoint, spaceId }) : metadata.ref;
+      await writeBundle(safe, directory, file, { caps, revisions: [ref] });
     });
     return metadata;
   };
 
-  const promote = async (directory: string, spaceId: string, file: string, expected: Readonly<{ start: string; result: string }>, source?: TransferSource, trustedMigrationPath?: MigrationPath) => {
+  const promote = async (directory: string, spaceId: string, file: string, expected: Readonly<{ start: string; result: string; parent?: string | undefined }>, source?: TransferSource, trustedMigrationPath?: MigrationPath) => {
     const metadata = await readSnapshot(directory, spaceId, undefined, source, trustedMigrationPath);
     if (metadata.start !== expected.start) throw bundleFailure('agent_snapshot_changed');
+    const checkpoint = expected.parent === undefined ? null : Object.freeze({ start: metadata.start, parent: expected.parent });
+    if (checkpoint && metadata.source?.kind !== 'native-bot-checkout') throw bundleFailure('agent_source_mismatch');
     const resultSource: NonNullable<CodeOutOptions['resultSource']> = async ({ g, directory: temporary, top, start, objectFormat }) => {
       const quarantine = path.join(temporary, 'bundle.git');
       await g.output(temporary, ['init', '--quiet', '--bare', '--template=', `--object-format=${objectFormat}`, quarantine]);
@@ -149,8 +159,15 @@ export function createAgentSpaceTransfer({ dataDir, caps, git: suppliedGit, reso
       await g.output(quarantine, ['update-ref', 'refs/openchamber/result', expected.result]);
       return { quarantine, result: expected.result, unmerged: { count: 0, paths: [] } };
     };
-    return createCodeOut({ git, place: null, resultSource }).bringCodeOut({ repository: directory, spaceId,
-      spacePath: `/spaces/${spaceId}/bundle`, timeoutMs: caps.timeoutMs, maxTransferBytes: caps.bundleBytes });
+    const receiver = createCodeOut({ git, place: null, resultSource, checkpointStart: async () => metadata.start });
+    const request = { repository: directory, spaceId,
+      spacePath: `/spaces/${spaceId}/bundle`, timeoutMs: caps.timeoutMs, maxTransferBytes: caps.bundleBytes };
+    if (checkpoint) {
+      const nativeSource = nativeBotCheckoutSourceSchema.parse(metadata.source);
+      const summary = await receiver.snapshotNativeCheckpoint({ ...request, source: nativeSource, parent: checkpoint.parent });
+      return { ...summary, association: { spaceId, source: nativeSource } };
+    }
+    return receiver.bringCodeOut(request);
   };
 
   return {

@@ -31,6 +31,26 @@ its own storage, admits Space source reads separately from mapped agent main
 receivers and drains through Bot shutdown before either transport closes.
 Ordinary front-door result collection remains disabled.
 
+The standalone global session-list merge and the front-door merged list resolve
+the current Bot host's optional `workGoalProjection.projectSessionListGoal` at
+merge time. Scoped lists and direct reads retain their existing guard. Each
+Space host start resolves `projectSessionMetadata` from the same optional owner,
+including starts after Spaces is enabled or replaced. With no projector, event
+startup keeps the original synchronous ingress path.
+
+These are server-side seams shared by web, Electron, hosted mobile and Capacitor
+clients. VS Code's own host has no mount here; a client connected to this server
+receives the same server projection. No client transport or control SSE projection
+is added.
+
+Production still supplies no `workQueueHub`, so the ports remain absent and the
+ordinary lists and events keep their existing behavior. Future activation must
+first supply the trusted hub, its durable local goal owner and the coordinating
+UI marker reconciliation, and prove queue
+admission, delivery, recovery and shutdown in the complete runtime. The split
+queue needs its own admission/owner integration; mounting these read ports does
+not activate it.
+
 ## Invariants
 
 - Installed server and CLI code runs from `build/server` and `build/bin`.

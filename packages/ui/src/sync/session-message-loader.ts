@@ -20,6 +20,7 @@ import { normalizePath } from "@/lib/pathNormalization"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
+import { readPendingInbox } from "./session-pending-inbox"
 import { SESSION_CACHE_LIMIT } from "./types"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
@@ -934,15 +935,8 @@ export class SessionMessageLoader {
     store: { getState: () => DirectoryStore; setState: DirectoryStoreSetter },
     isCurrent: () => boolean,
   ): Promise<void> {
-    const read = this.sdk.getSessionInbox?.bind(this.sdk)
-    if (!read) return
-    let items: readonly PendingInboxMessage[]
-    try {
-      items = await read(target.sessionID, target.directory)
-    } catch {
-      return
-    }
-    if (!isCurrent()) return
+    const items = await readPendingInbox(this.sdk, target)
+    if (!items || !isCurrent()) return
     entry.inboxSeeded = true
     entry.inboxSeededIDs = new Set(items.map((item) => item.info.id))
     if (items.length === 0) return

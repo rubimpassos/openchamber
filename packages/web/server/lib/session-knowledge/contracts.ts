@@ -96,7 +96,14 @@ export interface GuidanceOptions {
 
 export interface KnowledgeSyncOptions {
   readonly includeMemorySaveRule?: boolean;
+  readonly botPurpose?: BotPurpose | null;
 }
+
+export type BotPurpose = {
+  readonly role: 'main' | 'work' | 'auxiliary';
+  readonly name: string;
+  readonly mission: string;
+};
 
 export interface SessionKnowledgeDependencies {
   projectContextRuntime: {
@@ -128,11 +135,7 @@ export interface SessionKnowledgeDependencies {
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
-  readBotPurpose?: (sessionId: string) => Promise<{
-    readonly role: 'main' | 'work' | 'auxiliary';
-    readonly name: string;
-    readonly mission: string;
-  } | null>;
+  readBotPurpose?: (sessionId: string, directory: string) => Promise<BotPurpose | null>;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;
   persistSessionMetadata?: ((sessionId: string, directory: string, patch: {
     openchamber: { project_context_pins: SessionPins };

@@ -6,7 +6,7 @@ import { createAgentBotServices } from '../agent-server/bot-services.js';
 import { createSplitBotResults } from './split-results.js';
 import { createBotsConfig } from './config.js';
 
-export async function fixture({ nativeCheckout = false, withWorkInbox = false, splitMain = true } = {}) {
+export async function fixture({ nativeCheckout = false, withWorkInbox = false, splitMain = true, workQueueHub, onBroadcast, logger } = {}) {
   let getSpacesHost;
   const f = await placedFixture({ nativeCheckout, withWorkInbox, placementFactory: (options) => {
     getSpacesHost = options.getSpacesHost;
@@ -19,7 +19,7 @@ export async function fixture({ nativeCheckout = false, withWorkInbox = false, s
   let results;
   const hostOptions = {
     repositoryFixture: { root: f.root, dataDir: f.dataDir, project: f.project },
-    getSpacesHost, executionServices: createAgentBotServices(f.upstream),
+    getSpacesHost, executionServices: createAgentBotServices(f.upstream), workQueueHub, onBroadcast, logger,
   };
   if (splitMain) hostOptions.splitMain = { upstream: f.upstream, isSpaceSession: (id) => f.state.sessions.has(id),
     results: (owners) => { results = createSplitBotResults({ ...owners, dataDir: f.dataDir }); return results; } };

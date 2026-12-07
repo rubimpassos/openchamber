@@ -9,6 +9,7 @@ import { createOpenCodeClient } from '../openchamber-sessions/opencode-client.js
 import { isAutoModel } from '../routing/defaults.js';
 import type { BotMainRequest } from '../agent-server/bot-service-main-contract.js';
 import type { BotDefinition } from './config.js';
+import { BOT_CHECKPOINT_TOOL } from './tool.js';
 import type { createBotAdapterState } from './adapter-state.js';
 import type { BotWorkSessionBinding, createBotWorkSessions } from './work-sessions.js';
 
@@ -27,6 +28,7 @@ type Owners = {
   readonly options: Pick<Parameters<typeof createBotWorkSessions>[0], 'spacePlacement' | 'separated'>;
   readonly records: ReturnType<typeof createBotAdapterState<Binding>>;
   readonly onSessionCreated: (binding: Binding, bot: BotDefinition) => Promise<void>;
+  readonly canCheckpoint: (binding: Binding) => Promise<boolean>;
 };
 const text = z.string().trim().min(1);
 const createSchema = z.object({
@@ -38,17 +40,17 @@ const createSchema = z.object({
 function refuse(code: string, message = 'This Bot session cannot control that work.', status = 403): never {
   throw new OpenChamberControlError(message, status, { code });
 }
-export const botWorkPermissions = (auxiliary: boolean, canEditInSpace = false, canCheckpointInSpace = false) => [
+export const botWorkPermissions = (auxiliary: boolean, canEditInSpace = false, botTool?: 'general' | 'checkpoint') => [
   ...scanPermissions(false),
   { action: 'openchamber', resource: '*', effect: 'allow' as const },
   { action: 'openchamber_render', resource: '*', effect: 'allow' as const },
-  ...(!auxiliary && canCheckpointInSpace ? [{ action: 'openchamber_bot', resource: '*', effect: 'allow' as const }] : []),
+  ...(!auxiliary && botTool ? [{ action: { general: 'openchamber_bot', checkpoint: BOT_CHECKPOINT_TOOL }[botTool], resource: '*', effect: 'allow' as const }] : []),
   ...(canEditInSpace ? [{ action: 'edit', resource: '*', effect: 'allow' as const },
     { action: 'apply_patch', resource: '*', effect: 'allow' as const }] : []),
   ...(auxiliary ? OPERATOR_CHILD_DENIED_RULES : [{ action: 'question', resource: '*', effect: 'allow' as const }]),
 ];
 
-export function createBotWorkSessionPreparation({ options, records, onSessionCreated }: Owners) {
+export function createBotWorkSessionPreparation({ options, records, onSessionCreated, canCheckpoint }: Owners) {
   return async (request: BotControlRequest, scope: {
     readonly botId: string; readonly caller: Binding | null; readonly authorizeProject: BotWorkProjectAdmission;
     readonly main?: BotMainRequest;
@@ -71,6 +73,7 @@ export function createBotWorkSessionPreparation({ options, records, onSessionCre
     let space: Binding['space'];
     let executionDirectory = project.path;
     const canEditInSpace = placed && (bot.projects[projectId] === 'pr' || bot.projects[projectId] === 'merge');
+    const permissionRules = botWorkPermissions(auxiliary, canEditInSpace, canEditInSpace && !options.separated ? 'general' : undefined);
     const creation: Creation = {
         allocation: { sessionId, beforeCreate: async (directory: string) => {
           if (directory !== executionDirectory || placed !== Boolean(space)) refuse('BOT_WORK_SCOPE_MISMATCH');
@@ -84,9 +87,10 @@ export function createBotWorkSessionPreparation({ options, records, onSessionCre
             const previous = await records.read({ sessionId });
             if (previous && digestMutationInput(previous) !== digestMutationInput(binding)) refuse('BOT_WORK_SCOPE_MISMATCH');
             if (!previous) await records.write({ sessionId }, binding);
+            if (await canCheckpoint(binding)) permissionRules.push({ action: BOT_CHECKPOINT_TOOL, resource: '*', effect: 'allow' });
           });
         } },
-        permissions: botWorkPermissions(auxiliary, canEditInSpace, canEditInSpace && !options.separated),
+        permissions: permissionRules,
         onSessionCreated: async (created) => {
           if (created.sessionId !== sessionId || created.directory !== executionDirectory) refuse('BOT_WORK_SCOPE_MISMATCH');
           const current = await authorizeProject(botId, projectId);

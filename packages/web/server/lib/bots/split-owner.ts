@@ -12,6 +12,9 @@ import { isAgentPayloadAllowed } from '../agent-server/session-boundary.js';
 import { createSplitAgentResultSource } from './split-agent-result-source.js';
 import { createAgentBotNativeWorkAdmission } from '../agent-server/bot-service-native-work-admission.js';
 import type { BotNativeWorkFollowUpAdmission } from '../agent-server/bot-service-native-work-admission.js';
+import type { SplitWorkQueueMainAdmission } from './split-work-dispatch.js';
+import { createSplitMainAdmission } from './split-main-admission.js';
+import type { MainArchiveInput } from './split-main-admission.js';
 
 type Options = Omit<Parameters<typeof createOwnerBotMainSessions>[0], 'upstream'> & {
   readonly upstream: BotUpstream & Partial<Pick<AgentUpstream, 'origin' | 'fetch'>>;
@@ -87,6 +90,36 @@ export function createSplitBotOwner(options: Options) {
     return matches.length === 1 ? matches[0] ?? null : null;
   };
   const execution = createAgentBotMainSessions(upstream, { readCapture, resolveProject, readBot: options.readBot });
+  const withMainCapture = <Result>(sessionId: string,
+    operation: (capture: Parameters<typeof mains.withCurrent>[0]) => Promise<Result>) => admit(async () => {
+    const capture = (await mains.readyCaptures()).find((entry) => entry.capture.session.sessionId === sessionId);
+    return capture ? mains.withCurrent(capture, () => operation(capture)) : null;
+  });
+  const mainAdmission = createSplitMainAdmission({ mains, execution, resolveProject, readBot: options.readBot, upstream });
+  const admitCapturedMain = mainAdmission.read;
+  const withMainAdmission: SplitWorkQueueMainAdmission = async (sessionId, operation) => {
+    const admitted = await withMainCapture(sessionId, async (capture) => {
+      let held = true;
+      const assertHeld = (requestedId: string) => {
+        lifetime.signal.throwIfAborted();
+        if (!held || requestedId !== capture.capture.session.sessionId) {
+          throw new BotServiceError('BOT_MAIN_CAPTURE_MISMATCH', 'The main recheck needs its held owner scope.', 'refused', 403);
+        }
+      };
+      const recheck = (requestedId: string) => admit(async () => {
+        assertHeld(requestedId);
+        const current = await admitCapturedMain(capture, false);
+        assertHeld(requestedId);
+        return current;
+      });
+      try {
+        await recheck(sessionId);
+        return { value: await operation(recheck) };
+      } finally { held = false; }
+    });
+    if (!admitted) throw new BotServiceError('BOT_MAIN_CAPTURE_MISMATCH', 'The session is not a current private Bot main.');
+    return admitted.value;
+  };
   const withAgentWorkCurrent: BotNativeWorkFollowUpAdmission['withCurrent'] = (sessionId, operation) => admit(async () => {
     const binding = await options.work.read(sessionId);
     const capture = binding && await readCapture(binding.botId);
@@ -154,27 +187,24 @@ export function createSplitBotOwner(options: Options) {
       return main;
     }),
     read: (botId: string) => admit(() => mains.read(botId)),
-    admitMainSession: (sessionId: string) => admit(async () => {
-      const capture = (await mains.readyCaptures()).find((entry) => entry.capture.session.sessionId === sessionId);
-      if (!capture) return null;
-      return mains.withCurrent(capture, async () => {
-        const project = await resolveProject(capture.projectId);
-        const recorded = await mains.read(capture.capture.botId);
-        const current = await execution.read(capture.capture.botId);
-        const bot = await options.readBot(capture.capture.botId);
-        const registered = await resolveProject(capture.projectId);
-        if (!bot?.enabled || !Object.hasOwn(bot.projects, capture.projectId)
-          || !project || registered?.path !== project.path) {
-          throw new BotServiceError('BOT_PROJECT_ACCESS_REQUIRED', 'The current main needs its registered project grant.', 'refused', 403);
-        }
-        if (!recorded || current.session.sessionId !== recorded.sessionId
-          || current.session.createdAt !== recorded.createdAt || current.session.directory !== recorded.directory) {
-          throw new BotServiceError('BOT_MAIN_SESSION_MISMATCH', 'The current main address could not be verified.', 'refused', 403);
-        }
-        if (current.archived) throw new BotServiceError('BOT_MAIN_SESSION_ARCHIVED', 'The current Bot main is archived.', 'refused', 409);
-        return recorded;
-      });
-    }),
+    withMainAdmission,
+    admitMainSession: (sessionId: string, { refreshPurpose = true }: { readonly refreshPurpose?: boolean } = {}) =>
+      withMainCapture(sessionId, (capture) => admitCapturedMain(capture, refreshPurpose)),
+    archiveMainSession: (sessionId: string, input: MainArchiveInput) =>
+      withMainCapture(sessionId, (capture) => {
+        if (options.isSpaceSession(sessionId)) throw new BotServiceError('BOT_MAIN_SCOPE_MISMATCH', 'The main belongs to a Space.', 'refused', 403);
+        return mainAdmission.archive(capture, input);
+      }),
+    renameMainSession: (sessionId: string, input: { readonly directory: string; readonly title: string }) =>
+      withMainCapture(sessionId, async (capture) => {
+        const current = await admitCapturedMain(capture, false);
+        if (input.directory !== current.directory) throw new BotServiceError('BOT_MAIN_SCOPE_MISMATCH', 'The title update needs the verified main directory.', 'refused', 403);
+        if (!options.upstream.fetch || !options.upstream.origin) throw new BotServiceError('BOT_MAIN_CONTROL_UNAVAILABLE', 'The authenticated main update bridge is unavailable.', 'refused', 503);
+        return options.upstream.fetch(`${options.upstream.origin}/api/session/${encodeURIComponent(current.sessionId)}`, {
+          method: 'PATCH', signal: lifetime.signal, body: JSON.stringify({ title: input.title }),
+          headers: { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(current.directory) },
+        });
+      }),
     mainFor: (sessionId: string) => admit(async () => {
       const botId = await mains.botFor(sessionId);
       if (!botId) return null;

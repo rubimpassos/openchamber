@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 /** The constructed host owns admission, HTTP queues and goals; only Space wire replies are controlled. */
-export async function hostWorkQueueFixture({ withHub = true, start = true } = {}) {
+export async function hostWorkQueueFixture({ withHub = true, start = true, eventHub } = {}) {
   const f = await fixture();
   const peer = configureQueueGoalPeer(f);
   f.state.beforePrompt = async () => {
@@ -49,7 +49,7 @@ export async function hostWorkQueueFixture({ withHub = true, start = true } = {}
       write: async (id, metadata) => { f.state.sessions.get(id).metadata = metadata; },
     },
   });
-  const events = createGlobalMessageStreamHub({
+  const events = eventHub ?? createGlobalMessageStreamHub({
     buildOpenCodeUrl: () => { throw new Error('No upstream event connection'); },
     getOpenCodeAuthHeaders: () => ({}), deltaCoalesceWindowMs: 0,
   });
@@ -171,7 +171,7 @@ export async function hostWorkQueueFixture({ withHub = true, start = true } = {}
     return deferred.promise;
   };
   const result = {
-    ...f, ...peer, events, warnings, child, config, request, next, controls, interrupts, archived,
+    ...f, ...peer, events, warnings, child, config, request, next, controls, interrupts, archived, broadcasts: h.calls.events,
     get host() { return host; },
     input: (text, goal = { tokenBudget: null }) => {
       const input = { directory: f.directory, item: { content: text, text, context: [], attachments: [],

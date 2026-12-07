@@ -60,7 +60,7 @@ describe('filterSpaceSessionRecords', () => {
   it('keeps only the fields a session list may carry', () => {
     const result = filterSpaceSessionRecords({
       spaceId: ID,
-      records: [record('s1', `/spaces/${ID}/repo`, { permissions: { edit: 'allow' }, revert: { messageID: 'm', files: ['x'] } })],
+      records: [record('s1', `/spaces/${ID}/repo`, { openchamberGoalProjection: 'revoked', permissions: { edit: 'allow' }, revert: { messageID: 'm', files: ['x'] } })],
       isHostSessionId: never,
       claimedBy: nobody,
     });
@@ -170,5 +170,22 @@ describe('createSpaceSessionIndex', () => {
     index.forget(ID);
     expect(index.claimedBy('s1')).toBeNull();
     expect(index.snapshot().map((entry) => entry.spaceId)).toEqual([OTHER]);
+  });
+
+  it('releases a removed space\'s claims for good, and a session list that was still in flight cannot restore them', () => {
+    const index = createSpaceSessionIndex({ logger: quiet });
+    expect(index.acceptSpaceList(ID, [record('s1', `/spaces/${ID}/repo`)], { complete: true }).records.map((item) => item.id)).toEqual(['s1']);
+    expect(index.claimedBy('s1')).toBe(ID);
+    index.retire(ID);
+    expect(index.claimedBy('s1')).toBeNull();
+    expect(index.snapshot()).toEqual([]);
+    // The read of the removed space's list that was under way when the delete answered.
+    expect(index.acceptSpaceList(ID, [record('s1', `/spaces/${ID}/repo`)], { complete: true })).toEqual({ spaceId: ID, records: [], state: 'unknown' });
+    expect(index.claimedBy('s1')).toBeNull();
+    // A late event of the removed space cannot claim a session either.
+    expect(index.acceptSpaceEvent(ID, { type: 'session.created', data: { sessionID: 's2', location: { directory: `/spaces/${ID}/repo` } } })).toBe(false);
+    expect(index.claimedBy('s2')).toBeNull();
+    index.markUnreachable(ID);
+    expect(index.snapshot()).toEqual([]);
   });
 });

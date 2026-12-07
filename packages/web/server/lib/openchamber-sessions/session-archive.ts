@@ -6,7 +6,7 @@ const CONCURRENCY = 6;
 
 const isArchiveTimestamp = (value: unknown): value is number => typeof value === 'number';
 
-const mapLimited = async <Item, Result>(items: Item[], limit: number, work: (item: Item) => Promise<Result>) => {
+export const mapArchiveBatch = async <Item, Result>(items: readonly Item[], work: (item: Item) => Promise<Result>) => {
   const results = new Array<Result>(items.length);
   const values = items.values();
   let next = 0;
@@ -19,7 +19,7 @@ const mapLimited = async <Item, Result>(items: Item[], limit: number, work: (ite
       results[index] = await work(item.value);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, lane));
   return results;
 };
 
@@ -85,7 +85,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
   });
 
   const applyBatch = async (ids: string[], archivedAt: number | null) => {
-    const held = await mapLimited(ids, CONCURRENCY, (id) => apply(id, archivedAt));
+    const held = await mapArchiveBatch(ids, (id) => apply(id, archivedAt));
     return {
       applied: ids.filter((_, index) => held[index]),
       failedIds: ids.filter((_, index) => !held[index]),
@@ -123,7 +123,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
   const migrateLegacy = async () => {
     const pending = Object.keys(await store.getAll());
     if (pending.length === 0) return 0;
-    await mapLimited(pending, CONCURRENCY, migrateEntry);
+    await mapArchiveBatch(pending, migrateEntry);
     return Object.keys(await store.getAll()).length;
   };
 

@@ -52,7 +52,7 @@ it('persists allocation before the agent call and retries the same capture after
   f.bot.name = 'Renamed during retry'; f.request.capture.selection.modelID = 'changed';
   f.controls.reply = null;
   const recovered = await f.reopen().ensure(f.bot.id);
-  expect(f.requests[1].input).toEqual(first);
+  expect(f.requests[1].input).toEqual({ ...first, purpose: { name: f.bot.name, mission: f.bot.mission } });
   expect(recovered.sessionId).toBe(first.capture.session.sessionId);
   expect(f.created).toHaveLength(1);
 });

@@ -157,16 +157,16 @@ it('keeps the checkpoint exclusive without disrupting fresh access verification'
   expect(result.parent).toBe(f.baseSha);
 });
 
-it('explicitly refuses separated checkpoint transport without contacting its peer', async () => {
+it('fails closed when the separated checkpoint peer is unavailable', async () => {
   const f = await nativeCorrectionFixture();
   let contacted = false;
-  const codeOut = createCodeOut({ git: null, place: null, upstream: { request: async () => {
+  const codeOut = createCodeOut({ git: null, place: null, dataDir: f.dataDir, upstream: { request: async () => {
     contacted = true;
-    throw new Error('The separated peer must not be contacted');
+    throw Object.assign(new Error('The separated peer is unavailable'), { code: 'agent_unreachable' });
   } } });
 
   await expect(codeOut.snapshotNativeCheckpoint({ repository: f.checkout.directory, spaceId: SPACE_ID,
     spacePath: captureFor(f).spacePath, source: captureFor(f).source, parent: f.baseSha }))
-    .rejects.toMatchObject({ code: 'native_checkpoint_unavailable' });
-  expect(contacted).toBe(false);
+    .rejects.toMatchObject({ code: 'agent_unreachable' });
+  expect(contacted).toBe(true);
 });

@@ -7,7 +7,7 @@ import { createPageAnswers } from '../openchamber-control/render-page.js';
 import { registerRenderPageAnswerRoute } from '../openchamber-control/routes.js';
 
 /** The existing controlled Space peer, reached through real authenticated native forwarding. */
-export async function spaceRoutes(f) {
+export async function spaceRoutes(f, { capturedRequests = false, configureChild } = {}) {
   const raw = [];
   const pages = new Map();
   const peers = new Map();
@@ -24,6 +24,7 @@ export async function spaceRoutes(f) {
       const child = express();
       child.post('/auth/session', express.json(), auth.handleSessionCreate);
       child.use('/api', auth.requireAuth);
+      configureChild?.(child, spaceId);
       registerRenderPageAnswerRoute(child, async (input) => {
         pageRequests.push({ spaceId, input });
         return pagesFor(spaceId).answer(input);
@@ -48,7 +49,7 @@ export async function spaceRoutes(f) {
     readToken: async () => 'controlled-space-password',
     connect: async (spaceId) => net.connect({ host: '127.0.0.1', port: Number(new URL((await peerFor(spaceId)).origin).port) }),
   } });
-  f.getSpacesHost().dispatcher.requestInside = (spaceId, input) => input.path === '/api/openchamber/render/answer'
+  f.getSpacesHost().dispatcher.requestInside = (spaceId, input) => capturedRequests || input.path === '/api/openchamber/render/answer'
     ? dispatcher.requestInside(spaceId, input) : original(spaceId, input);
   cleanups.push(() => dispatcher.close());
   return { middleware: dispatcher.middleware, raw, pagesFor, pageRequests };

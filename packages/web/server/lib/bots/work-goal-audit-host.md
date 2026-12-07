@@ -44,10 +44,12 @@ bind the new registration when a lifecycle transition advances generation.
 
 ## Invariants
 
-- Only host-stamped Space events with the exact Space ID and execution directory
-  reach the runtime. Canonical session IDs and any nested directory must also
-  match. Filtering is synchronous and performs no reads for foreign events.
-  The existing hub owns durable stale-turn replay ordering.
+- Only host-stamped events from the captured Space and canonical session reach
+  the runtime. When an event supplies a directory, it and any nested directory
+  must match the captured execution directory. A directoryless native event is
+  only a wake signal; every activity, message and goal read still uses the
+  captured directory. Filtering is synchronous and performs no reads for
+  foreign events. The existing hub owns durable stale-turn replay ordering.
 - Events wake the tick; they grant no inference authority. Session, activity,
   message, shell and job reads use the captured Space and explicit directory.
   The runtime's general transport refuses writes. Continuation alone uses the
@@ -153,6 +155,15 @@ A fresh random ID on each idle or reconstruction would bypass an exact receipt.
 Passing the runtime's own completed message identity keeps one logical audit
 stable without another tail parser or inference loop.
 
+### Why a directoryless Space event can wake the audit
+
+OpenCode execution-boundary events do not carry a location. The Space event
+source stamps their trusted Space ID, while the shared hub normalizes their
+missing directory to `global`. Requiring that synthetic directory to equal the
+captured path drops the completion signal after a resumed busy turn. The audit
+host accepts it only for its exact Space and session; its tick still reads the
+captured directory, and any directory supplied by the event must match.
+
 ### Why existing asynchronous writes have a drain
 
 A known-unsent refund starts through the interruption owner after the tick sends
@@ -160,6 +171,14 @@ nothing. Status/update events also start metadata reads outside the tick.
 Joining only the tick can finish while a captured owner read or refund still
 holds storage locks. Tracking those already-running operations lets shutdown
 await them without another timer, retry or persistent cache.
+
+### Why controls do not wait for a stopped audit
+
+Pause and Resume can arrive while an audit is waiting on a captured read or
+model response. Stopping its host invalidates the tick, and every persisted
+runtime write checks the captured registration again. A control can commit the
+new generation and return without waiting for that old response; shutdown still
+drains the detached host before its transports close.
 
 ## Limits before production mount
 

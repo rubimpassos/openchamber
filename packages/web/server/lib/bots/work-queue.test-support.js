@@ -31,7 +31,8 @@ export async function createWorkQueueFixture() {
     space: { rootSessionId: ROOT, hostDirectory: CAPTURE.hostDirectory, spaceId: CAPTURE.spaceId },
   }]));
   const state = {
-    ready: true, granted: true, writes: [], admissions: 0, revokeAfterModel: false,
+    ready: true, granted: true, writes: [], admissions: 0, transportAdmissions: 0,
+    dispatchAdmission: 'queue', revokeAfterModel: false,
     bindingReadGate: Promise.resolve(), goalAvailable: true,
     sessions: new Map([ROOT, AUXILIARY].map((id) => [id, {
       busy: true, model: { providerID: 'fixture', id: 'current' }, agent: 'plan',
@@ -102,6 +103,13 @@ export async function createWorkQueueFixture() {
   const origin = `http://127.0.0.1:${address.port}`;
   const fetchInCapturedSpace = (input, init) => {
     const request = new Request(input, init);
+    if (state.dispatchAdmission === 'captured' && request.method !== 'GET' && request.method !== 'HEAD') {
+      state.transportAdmissions += 1;
+      if (!state.granted) {
+        events.emit('admission-refused');
+        throw new BotServiceError('BOT_PROJECT_ACCESS_REQUIRED', 'Project access was revoked');
+      }
+    }
     const url = new URL(request.url);
     return fetch(new Request(`${origin}${url.pathname}${url.search}`, request));
   };
@@ -132,6 +140,7 @@ export async function createWorkQueueFixture() {
         throw new BotServiceError('BOT_WORK_SPACE_UNAVAILABLE', 'Space is unavailable', 'needs-you', 503);
       }
       return {
+        dispatchAdmission: state.dispatchAdmission,
         fetchInCapturedSpace,
         syncKnowledgeInCapturedSpace: ({ sessionId }) => prepare('/fixture/knowledge', { sessionId }),
         prepareGoalInCapturedSpace: (input) => prepare('/fixture/goal', input),
@@ -150,11 +159,11 @@ export async function createWorkQueueFixture() {
     events.on(name, listener);
     return promise.finally(() => clearTimeout(timer));
   };
-  const status = async (sessionId, type, spaceId = CAPTURE.spaceId) => {
+  const status = async (sessionId, type, spaceId = CAPTURE.spaceId, directory = CAPTURE.directory) => {
     state.sessions.get(sessionId).busy = type !== 'idle';
     const payload = { type: 'session.status', properties: { sessionID: sessionId, status: { type } } };
     await Promise.all([...eventListeners].map((listener) => listener({
-      payload, directory: CAPTURE.directory, eventId: '', spaceId, origin: 'space',
+      payload, directory, eventId: '', spaceId, origin: 'space',
       serialize: () => JSON.stringify(payload), translated: () => [payload],
     })));
   };
@@ -169,7 +178,8 @@ export async function createWorkQueueFixture() {
     },
     delivered: (sessionId = ROOT) => next('queue-updated', ({ event }) =>
       event.properties.session.sessionId === sessionId && event.properties.session.items.length === 0),
-    idle: (sessionId = ROOT, spaceId = CAPTURE.spaceId) => status(sessionId, 'idle', spaceId),
+    idle: (sessionId = ROOT, spaceId = CAPTURE.spaceId, directory = CAPTURE.directory) =>
+      status(sessionId, 'idle', spaceId, directory),
     async reconnect() {
       await Promise.all([...statusListeners].map((listener) => listener({ type: 'connect', wasReady: true })));
     },

@@ -34,7 +34,8 @@ export const fixture = async ({ configureExecution = () => ({}) } = {}) => {
     title: bot.name, selection: { providerID: 'test', modelID: 'model', agent: 'build', variant: 'small' },
   }, 17) };
   const sessions = new Map(); const created = []; const instructions = new Map(); const requests = [];
-  const synthetic = new Map(); const syntheticAttempts = []; const clientDirectories = [];
+  const instructionTargets = new Map();
+  const synthetic = new Map(); const syntheticAttempts = []; const clientDirectories = []; const syntheticPurposes = [];
   /** @type {{
    * registered: boolean, knowledge: boolean, readStatus: number | null, capture: typeof request,
    * reply: ((operation: import('./bot-service-contract.js').BotServiceOperation, input: unknown) => unknown) | null,
@@ -65,6 +66,7 @@ export const fixture = async ({ configureExecution = () => ({}) } = {}) => {
     Object.assign(info, req.body); res.sendStatus(204);
   });
   native.post('/api/session/:id/synthetic', (req, res) => {
+    syntheticPurposes.push(instructions.get('openchamber.bot-purpose'));
     syntheticAttempts.push({ sessionId: req.params.id, message: req.body });
     if (controls.syntheticStatus) return res.sendStatus(controls.syntheticStatus);
     if (!sessions.has(req.params.id)) return res.sendStatus(404);
@@ -81,12 +83,17 @@ export const fixture = async ({ configureExecution = () => ({}) } = {}) => {
     agentMemoryRuntime: { readAll: async () => ({ global: [], project: [] }) },
     resolveProjectId: async () => null,
     readSessionMetadata: async (id) => sessions.get(id)?.metadata,
+    readBotPurpose: (id, directory) => execution.readMainPurpose(id, directory),
     instructionEntries: {
-      put: async (_id, _directory, key, text) => {
+      put: async (id, directory, key, text) => {
         if (!controls.knowledge) throw new Error('Controlled instruction-store outage');
         instructions.set(key, text);
+        instructionTargets.set(JSON.stringify([id, directory, key]), text);
       },
-      remove: async (_id, _directory, key) => { instructions.delete(key); },
+      remove: async (id, directory, key) => {
+        instructions.delete(key);
+        instructionTargets.delete(JSON.stringify([id, directory, key]));
+      },
     },
   });
   const deps = { agentServer: true, dataDir: path.join(root, 'agent'),
@@ -119,12 +126,14 @@ export const fixture = async ({ configureExecution = () => ({}) } = {}) => {
     readBot: async (id) => id === bot.id ? bot : null,
   });
   const send = async (operation, input = request, query = '') => {
+    const body = ['main-ensure', 'main-adopt', 'main-sync'].includes(operation)
+      ? { purpose: { name: bot.name, mission: bot.mission }, ...input } : input;
     const response = await upstream.request({ path: `${BOT_SERVICE_ROUTE}/${operation}${query}`, method: 'POST',
-      headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: response.statusCode, body: JSON.parse(await readBoundedBody(response, 1024 * 1024)) };
   };
   return { root, project, bot, request, sessions, created, instructions, requests, controls, main, send, server, upstream, deps,
-    synthetic, syntheticAttempts, clientDirectories,
+    synthetic, syntheticAttempts, clientDirectories, instructionTargets, syntheticPurposes,
     nativeOrigin: nativePeer.origin, nativeApp: native, agentApp: agent,
     get execution() { return execution; },
     restart: async () => { await execution.stop(); execution = createBotExecutionServices(deps); } };

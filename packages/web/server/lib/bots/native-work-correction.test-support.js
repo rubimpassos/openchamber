@@ -37,6 +37,7 @@ export async function nativeCorrectionFixture(access = 'pr', createJourney = cre
   git(['config', 'user.email', 'fixture@example.test']);
   git(['config', 'commit.gpgsign', 'false']);
   fs.writeFileSync(path.join(directory, 'value.js'), 'export const value = 1;\n');
+  fs.writeFileSync(path.join(directory, 'constant.js'), 'export const operand = 3;\n');
   git(['add', '.']);
   git(['commit', '-m', 'Base']);
   const baseSha = git(['rev-parse', 'HEAD']).trim();

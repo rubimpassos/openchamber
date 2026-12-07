@@ -26,6 +26,8 @@ import { createSpaceEventSources } from './space-events.js';
 import { createSpaceFetch } from './space-fetch.js';
 import { createSpaceOpenCode } from './space-opencode.js';
 import { createSpaceSessionIndex, mergeSessionLists } from './space-sessions.js';
+import { projectSpaceSessionListGoals } from './session-goal-projection.js';
+import type { ProjectSpaceSessionListGoal } from './session-goal-projection.js';
 import { createSpaceWebSocketForwarder } from './websocket.js';
 import { DOCKER_SSH_PLACE_ID, createDockerPlace } from './places/docker.js';
 import { createDockerSetup } from './places/docker-setup.js';
@@ -431,6 +433,12 @@ export function createSpacesHost({
     readPermissionDefault,
     announce: (spaceId, payload) => { hub?.injectEvent({ payload: wirePayload(payload), directory: 'global', spaceId }); },
     onSpacesChanged: () => { void refresh().catch(() => {}); },
+    retireSpace: (spaceId) => {
+      // The index can hold claims before startEvents ran (runtime starts it late), so a removal
+      // retires the index even when this host has no event sources yet.
+      if (events) events.retire(spaceId);
+      else index.retire(spaceId);
+    },
     logger,
   });
 
@@ -453,7 +461,7 @@ export function createSpacesHost({
     return { records, complete: false };
   };
 
-  const mergeSessionList = async <Payload>(hostPayload: Payload) => {
+  const mergeSessionList = async <Payload>(hostPayload: Payload, projectSessionGoal?: ProjectSpaceSessionListGoal) => {
     const hostRecords: unknown = Array.isArray(hostPayload) ? hostPayload : (isRecord(hostPayload) ? hostPayload.data : undefined);
     if (Array.isArray(hostRecords)) index.observeHostRecords(hostRecords);
     const spaces = await knownSpaces();
@@ -476,10 +484,11 @@ export function createSpacesHost({
       }
     }));
     const answers = new Map(index.snapshot().map((entry) => [entry.spaceId, entry]));
-    return mergeSessionLists(hostPayload, spaces.flatMap((space) => {
+    const lists = spaces.flatMap((space) => {
       const answer = answers.get(space.id);
       return answer === undefined ? [] : [{ ...answer, name: space.name, taskTitle: records.read(space.id).record?.taskTitle ?? null, projectDirectory: space.projectDirectory, directory: space.directory }];
-    }));
+    });
+    return mergeSessionLists(hostPayload, projectSessionGoal ? await projectSpaceSessionListGoals(lists, projectSessionGoal) : lists);
   };
 
   let sockets: SpaceSockets | null = null;
@@ -498,9 +507,9 @@ export function createSpacesHost({
       sockets = createSpaceWebSocketForwarder({ dispatcher, connect: connectReachable, uiAuthController, isRequestOriginAllowed, logger });
     },
     upgradeHandler: (...args: Parameters<SpaceSockets['upgradeHandler']>) => sockets?.upgradeHandler(...args),
-    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null, broadcastGlobalUiEvent = null }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent' | 'broadcastGlobalUiEvent'> = {}) => {
+    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null, broadcastGlobalUiEvent = null, projectSessionMetadata }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent' | 'broadcastGlobalUiEvent' | 'projectSessionMetadata'> = {}) => {
       hub = globalEventHub;
-      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, broadcastGlobalUiEvent, logger, now,
+      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, broadcastGlobalUiEvent, projectSessionMetadata, logger, now,
         onTaskTitle: (spaceId, title) => {
           try {
             const result = records.setTaskTitle(spaceId, { title, by: 'agent' });

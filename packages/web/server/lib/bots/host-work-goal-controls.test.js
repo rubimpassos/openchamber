@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { hostWorkGoalFixture as goalFixture } from './host-work-queue.test-support.js';
+import { nextHubEvent } from './host-work-goal-events.test-support.js';
 import { botInputDigest } from './effect-owner.js';
 import { writeObjective } from '../session-goal/objectives.js';
 
@@ -18,6 +19,7 @@ const recordFile = (f) => path.join(f.dataDir, 'bots/work-goal-lifecycle',
 it('projects authoritative goal and stored objective through the renderer session and objective reads', async () => {
   const f = await goalFixture();
   const child = f.state.sessions.get(f.sessionId);
+  child.openchamberGoalProjection = 'revoked';
   child.metadata.other = { pinned: 'keep' };
   const active = await f.owner.read(f.sessionId);
   await writeObjective(f.sessionId, 'The unrelated canonical objective.');
@@ -28,6 +30,9 @@ it('projects authoritative goal and stored objective through the renderer sessio
   const list = await f.api('/api/session?limit=100');
 
   expect(session.status).toBe(200);
+  expect(session.body.data.openchamberGoalProjection).toBe('projected');
+  expect(metadata.body.openchamberGoalProjection).toBe('projected');
+  expect(list.body.data[0].openchamberGoalProjection).toBe('projected');
   expect(session.body.data.metadata).toEqual({
     other: { pinned: 'keep' }, openchamber: { retained: 'unchanged', goal: active.goal },
   });
@@ -35,12 +40,12 @@ it('projects authoritative goal and stored objective through the renderer sessio
   expect(list.body.data[0].metadata).toEqual(session.body.data.metadata);
   expect(objective).toEqual({ status: 200, body: { content: 'Verify calculator addition with zero.' } });
   expect(child.metadata.openchamber.goal).toBeUndefined();
-  const published = f.next('broadcast', (event) => event.type === 'openchamber:session-metadata'
-    && event.properties.metadata.openchamber.goal.status === 'paused');
+  const published = nextHubEvent(f.events, ({ payload }) => payload.type === 'session.metadata.updated'
+    && payload.data.metadata.openchamber.goal.status === 'paused');
   await f.api(route(f), 'POST', patch('paused'));
-  expect((await published).properties.metadata).toMatchObject({
+  expect((await published).payload.data).toMatchObject({ openchamberGoalProjection: 'projected', metadata: {
     other: { pinned: 'keep' }, openchamber: { retained: 'unchanged', goal: { status: 'paused' } },
-  });
+  } });
 });
 
 it.each([200, 503])('direct Stop persists Pause before interrupt and retains it after child status %i', async (status) => {
@@ -190,7 +195,13 @@ it('unsupported goal edits refuse while ordinary session goals retain their meta
 it('uses the ordinary metadata parser for Pause/Resume and persists Pause before captured Stop', async () => {
   const f = await goalFixture();
   const before = await f.owner.read(f.sessionId);
+  f.state.beforeSessionRead = async () => {
+    const record = JSON.parse(await fs.readFile(recordFile(f), 'utf8'));
+    const current = record.changes.at(-1);
+    if (current.action === 'pause' && current.phase === 'applied') throw new Error('Post-Pause session read');
+  };
   const paused = await f.api(route(f), 'POST', patch('paused'));
+  f.state.beforeSessionRead = async () => {};
   expect(paused.status).toBe(200);
   expect(paused.body.metadata.openchamber.goal).toMatchObject({ id: before.goal.id, status: 'paused' });
   expect((await f.owner.read(f.sessionId)).change.registration.generation).toBe(2);

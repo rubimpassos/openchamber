@@ -5,6 +5,7 @@ import type { Message, Part, Session, UserMessage } from "@/lib/opencode/model"
 import { ChildStoreManager } from "./child-store"
 import { SessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
+import { useSpaceArchivesStore } from "@/lib/spaces/space-archives"
 import {
   createFirstVisibleSessionPerformanceTracker,
   startSessionLoadPerformanceEvent,
@@ -1518,6 +1519,39 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
     expect(inboxReads).toBe(0)
     loader.dispose()
     childStores.disposeAll()
+  })
+
+  test("reads no inbox for a deleted Space's archive and still reads it for every other folder", async () => {
+    const sessionID = "session-calculator"
+    const archive = { directory: "/data/spaces/archive/a1b2c3d4e5f6", sessionID }
+    const project = { directory: "/calculator", sessionID }
+    const inboxReads: string[] = []
+    const { childStores, loader } = createLoader(
+      async () => response([createRecord(sessionID, "msg_history", 1)]),
+      async (_sessionID, directory) => {
+        inboxReads.push(String(directory))
+        return [{ id: "inbox_pending", sessionID, time: { created: 2 }, type: "user", payload: { text: "2 + 3", files: [], agents: [] }, delivery: "steer" }]
+      },
+    )
+    const ids = (target: typeof archive) => childStores.getChild(target.directory)?.getState().message[sessionID]?.map((message) => message.id)
+    try {
+      // The archive list is unread, so nothing confirms the folder: its inbox is read like any other.
+      await loader.ensure({ directory: "/unconfirmed", sessionID }, { reason: "navigation" })
+      useSpaceArchivesStore.setState({ byDirectory: new Map([[archive.directory, { spaceId: "a1b2c3d4e5f6", name: "Calculator Space", directory: archive.directory }]]) })
+      await loader.ensure(archive, { reason: "navigation" })
+      await loader.ensure(archive, { reason: "reactive" })
+      await loader.refreshTail(archive, 20)
+      await loader.ensure(project, { reason: "navigation" })
+
+      expect(inboxReads).toEqual(["/unconfirmed", project.directory])
+      expect(loader.getSnapshot(archive).status).toBe("ready")
+      expect(ids(archive)).toEqual(["msg_history"])
+      expect(ids(project)).toEqual(["msg_history", "inbox_pending"])
+    } finally {
+      useSpaceArchivesStore.getState().resetForRuntimeSwitch()
+      loader.dispose()
+      childStores.disposeAll()
+    }
   })
 
   test("seeds the inbox on the first real open after a prefetch", async () => {

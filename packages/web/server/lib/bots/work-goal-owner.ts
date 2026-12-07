@@ -8,13 +8,24 @@ import { createBotWorkGoalInference } from './work-goal-inference.js';
 import { botWorkGoalLifecycleSchema } from './work-goal-lifecycle-state.js';
 import type { BotWorkGoalLifecycleEntry, BotWorkGoalLifecycleRecord, botWorkGoalPayloadSchema } from './work-goal-lifecycle-state.js';
 import type { BotWorkGoal, BotWorkGoalAttempt } from './work-goal-authority.js';
-import type { createBotWorkSessions } from './work-sessions.js';
+import type { BotWorkSessionBinding, createBotWorkSessions } from './work-sessions.js';
 import type { BotWorkQueueSpace, BotWorkQueueTarget } from './work-queue.js';
 
 export type BotWorkGoalScope = { readonly target: BotWorkQueueTarget; readonly fetchImpl: BotWorkQueueSpace['fetchInCapturedSpace'] };
+export type BotWorkGoalReadSource = {
+  readonly sessionId: string; readonly spaceId: string; readonly directory: string;
+};
+export type BotWorkGoalReadAccess = Pick<Parameters<typeof createBotWorkSessions>[0], 'readBot' | 'listProjects'>;
+export type BotWorkGoalProjectionFailureCode =
+  | 'BOT_PROJECT_ACCESS_REQUIRED' | 'BOT_DEFINITION_REQUIRED' | 'BOT_WORK_GOAL_PROJECT_REGISTRATION_CHANGED'
+  | 'BOT_WORK_GOAL_READ_SCOPE_MISMATCH' | 'BOT_WORK_GOAL_METADATA_INVALID' | 'BOT_WORK_GOAL_READ_UNAVAILABLE';
+export type BotWorkGoalProjection<Value> =
+  | { readonly kind: 'ordinary' }
+  | { readonly kind: 'unavailable'; readonly code: BotWorkGoalProjectionFailureCode }
+  | { readonly kind: 'projected'; readonly metadata: Value };
 type Options = {
   readonly dataDir: string;
-  readonly work: Pick<ReturnType<typeof createBotWorkSessions>, 'withGoalAdmission'>;
+  readonly work: Pick<ReturnType<typeof createBotWorkSessions>, 'withGoalAdmission' | 'read'>;
   readonly onChanged?: ((sessionId: string) => void) | undefined;
 };
 type GoalState = BotWorkQueueTarget | BotWorkGoal | BotWorkGoalLifecycleEntry['preparation']
@@ -50,6 +61,60 @@ export function createBotWorkGoalOwner({ dataDir, work, onChanged }: Options) {
     });
   const own = <Result>(sessionId: string, operation: Parameters<typeof within<Result>>[1]) =>
     work.withGoalAdmission(sessionId, (scope) => within(scope, operation));
+  const withProjection = async <Value>(source: BotWorkGoalReadSource, access: BotWorkGoalReadAccess,
+    operation: (record: BotWorkGoalLifecycleRecord) => Value | Promise<Value>): Promise<BotWorkGoalProjection<Value>> => {
+    try {
+      return await ownState(source.sessionId, async (record): Promise<BotWorkGoalProjection<Value>> => {
+        if (!record) return { kind: 'ordinary' };
+        const { target } = record;
+        const { capture } = target;
+        if (target.sessionId !== source.sessionId || capture.spaceId !== source.spaceId || capture.directory !== source.directory) {
+          refuseWorkGoal('BOT_WORK_GOAL_READ_SCOPE_MISMATCH');
+        }
+        const matchesBinding = (binding: BotWorkSessionBinding | null, sessionId: string) =>
+          binding?.sessionId === sessionId && !binding.agent && binding.botId === capture.botId
+          && binding.projectId === capture.projectId && binding.directory === capture.directory
+          && binding.space?.spaceId === capture.spaceId && binding.space.rootSessionId === capture.rootSessionId
+          && binding.space.hostDirectory === capture.hostDirectory;
+        const binding = await work.read(source.sessionId);
+        const root = source.sessionId === capture.rootSessionId ? binding : await work.read(capture.rootSessionId);
+        if (!binding || !root || !matchesBinding(binding, source.sessionId) || !matchesBinding(root, capture.rootSessionId)
+          || root.role !== 'work' || root.parentSessionId !== root.mainSessionId
+          || binding.mainSessionId !== root.mainSessionId) refuseWorkGoal('BOT_WORK_GOAL_READ_SCOPE_MISMATCH');
+        switch (binding.role) {
+          case 'work':
+            if (binding.sessionId !== root.sessionId) refuseWorkGoal('BOT_WORK_GOAL_READ_SCOPE_MISMATCH');
+            break;
+          case 'auxiliary':
+            if (binding.parentSessionId !== root.sessionId) refuseWorkGoal('BOT_WORK_GOAL_READ_SCOPE_MISMATCH');
+            break;
+          default: return binding.role satisfies never;
+        }
+        let bot;
+        try { bot = await access.readBot(capture.botId); }
+        catch (cause) {
+          if (cause instanceof BotServiceError && cause.code === 'BOT_DEFINITION_REQUIRED') {
+            return { kind: 'unavailable', code: 'BOT_DEFINITION_REQUIRED' };
+          }
+          throw cause;
+        }
+        if (bot.id !== capture.botId) refuseWorkGoal('BOT_WORK_GOAL_READ_SCOPE_MISMATCH');
+        if (!bot.enabled || !Object.hasOwn(bot.projects, capture.projectId)) {
+          return { kind: 'unavailable', code: 'BOT_PROJECT_ACCESS_REQUIRED' };
+        }
+        const projects = (await access.listProjects()).filter((project) => project.id === capture.projectId);
+        if (projects.length !== 1 || projects[0]?.path !== capture.hostDirectory) {
+          return { kind: 'unavailable', code: 'BOT_WORK_GOAL_PROJECT_REGISTRATION_CHANGED' };
+        }
+        return { kind: 'projected', metadata: await operation(record) };
+      });
+    } catch (cause) {
+      const code = cause instanceof BotServiceError
+        && (cause.code === 'BOT_WORK_GOAL_READ_SCOPE_MISMATCH' || cause.code === 'BOT_WORK_GOAL_METADATA_INVALID')
+        ? cause.code : 'BOT_WORK_GOAL_READ_UNAVAILABLE';
+      return { kind: 'unavailable', code };
+    }
+  };
   const latest = (record: BotWorkGoalLifecycleRecord | null) => record?.changes.at(-1) ?? null;
   const changed = (sessionId: string) => onChanged?.(sessionId);
   const save = async (record: BotWorkGoalLifecycleRecord, entry: BotWorkGoalLifecycleEntry) => {
@@ -124,7 +189,7 @@ export function createBotWorkGoalOwner({ dataDir, work, onChanged }: Options) {
     if (result.content !== entry.fitted) refuseWorkGoal('BOT_WORK_GOAL_OBJECTIVE_CHANGED');
     return result.content;
   });
-  return { records, own, ownState, within, withAdmission: work.withGoalAdmission, changed, latest, save, currentGoal,
+  return { records, own, ownState, within, withProjection, withAdmission: work.withGoalAdmission, changed, latest, save, currentGoal,
     authority, assertCurrent, assertAttempt, inference, readSessionMetadata, readObjective };
 }
 export type BotWorkGoalOwner = ReturnType<typeof createBotWorkGoalOwner>;

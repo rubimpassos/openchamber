@@ -85,6 +85,7 @@ export async function assertSplitNativeCheckout(owners: {
     throw new OpenChamberControlError('Native checkout access requires pr or merge.', 403, { code: 'BOT_PROJECT_ACCESS_REQUIRED' });
   }
   if (creating && !owners.isCreating()) refuseScope();
+  return bot;
 }
 
 export function createSplitBotWorkCreate(options: Options): Create {

@@ -75,4 +75,5 @@ export async function proveLiveCalculatorArtifact({ fixture, work, call, receipt
   await receipt('calculator-settled-inferences', await fixture.seen());
   await receipt('calculator-settled-status', await fixture.inside('/api/sessions/status'));
   expect(fixture.failures).toEqual([]);
+  return { artifactId, sourceMessageId: message.id, retained };
 }

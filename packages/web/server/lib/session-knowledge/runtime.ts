@@ -450,7 +450,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         extensions: await readExtensionInstructions(directory).catch(() => null) ?? undefined,
         lead: await readLeadContext(sessionId, session),
       }, options);
-      const purpose = readBotPurpose ? await readBotPurpose(sessionId) : null;
+      const purpose = options.botPurpose !== undefined ? options.botPurpose
+        : readBotPurpose ? await readBotPurpose(sessionId, directory) : null;
       const botGuidance = purpose
         ? purpose.role === 'main' ? BOT_MAIN_GUIDANCE : purpose.role === 'work' ? BOT_WORK_GUIDANCE : null
         : isBotMainMetadata(session?.metadata) ? BOT_MAIN_GUIDANCE
@@ -460,7 +461,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         entries[KNOWLEDGE_ENTRY_KEYS.lead] = botGuidance;
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = buildGuidance({ ...collected, linking: false, naming: false, secrets: false, workflows: false });
       }
-      if (readBotPurpose) {
+      if (readBotPurpose || options.botPurpose !== undefined) {
         entries[KNOWLEDGE_ENTRY_KEYS.botPurpose] = purpose ? describeBotPurpose(purpose) : '';
       }
       try {

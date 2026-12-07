@@ -2,7 +2,7 @@ import { isConflictError, isSessionNotFoundError } from '@opencode/client';
 import { z } from 'zod';
 import { createBotAdapterState } from './adapter-state.js';
 import { createBotMainSessionExecution } from './main-sessions.js';
-import { botMainMigrationSchema, botMainRequestSchema } from '../agent-server/bot-service-main-contract.js';
+import { botMainMigrationSchema, botMainRequestSchema, botMainPurposeSchema } from '../agent-server/bot-service-main-contract.js';
 import type { BotMainRequest } from '../agent-server/bot-service-main-contract.js';
 import type { createBotExecutionOwner } from './agent-execution-owner.js';
 import { botBoundaryError } from '../agent-server/bot-service-contract.js';
@@ -43,7 +43,8 @@ export function createBotMainExecutionAccess(owner: ReturnType<typeof createBotE
   const legacy = createBotMainSessionExecution(local);
   const execution = deps.chatsDir ? createBotMainSessionExecution({ ...local, chatsDir: deps.chatsDir }) : legacy;
   const receipt = z.object({ request: botMainRequestSchema, projectDirectory: registeredTransferDirectorySchema,
-    directory: registeredTransferDirectorySchema.optional(), migration: botMainMigrationSchema.optional() }).strict();
+    directory: registeredTransferDirectorySchema.optional(), migration: botMainMigrationSchema.optional(),
+    purpose: botMainPurposeSchema.optional() }).strict();
   const records = createBotAdapterState({ dataDir: deps.dataDir, name: 'agent-main-executions',
     schema: z.discriminatedUnion('state', [
       receipt.extend({ state: z.enum(['allocating', 'ready']) }).strict(),
@@ -75,9 +76,9 @@ export function createBotMainExecutionAccess(owner: ReturnType<typeof createBotE
     if (!record || JSON.stringify(record.request) !== JSON.stringify(input) || record.projectDirectory !== directory) return refuse();
     return record;
   };
-  const prepare = async (capture: ReturnType<typeof locate>) => {
+  const prepare = async (capture: ReturnType<typeof locate>, purpose: z.output<typeof botMainPurposeSchema>) => {
     if ((await execution.verify(capture)).archived) throw botBoundaryError('BOT_MAIN_SESSION_ARCHIVED', 409);
-    await execution.sync(capture);
+    await execution.sync(capture, purpose);
     return capture.session;
   };
   const read = async (input: BotMainRequest, { signal }: CallOptions = {}) => {
@@ -88,13 +89,26 @@ export function createBotMainExecutionAccess(owner: ReturnType<typeof createBotE
     const verified = await execution.verify(capture, signal);
     return { session: capture.session, archived: verified.archived || Boolean(await deps.isSessionArchived?.(capture.session.sessionId)) };
   };
-  const sync = async (input: BotMainRequest) => {
+  const sync = async ({ purpose, ...input }: BotServiceInput<'main-sync'>) => {
     const project = await authorize(input);
-    const record = await recorded(input, project.path);
-    if (record.state !== 'ready') refuse();
-    return prepare(locate(record));
+    return records.own(keyFor(input), async () => {
+      const record = await recorded(input, project.path);
+      if (record.state !== 'ready') refuse();
+      await records.write(keyFor(input), { ...record, purpose });
+      const session = await prepare(locate(record), purpose);
+      return session;
+    });
   };
-  const adopt = async ({ directoryDigest, migration: _migration, ...input }: BotServiceInput<'main-adopt'>) => {
+  const readPurpose = async (sessionId: string, directory: string) => {
+    const record = await lookup(sessionId);
+    if (!record) return null;
+    if (record.state !== 'ready') return refuse();
+    const capture = locate(record);
+    if (capture.session.directory !== directory) return refuse();
+    if ((await read(record.request)).archived) return null;
+    return record.purpose ? { ...record.purpose, role: 'main' as const } : null;
+  };
+  const adopt = async ({ directoryDigest, migration: _migration, purpose, ...input }: BotServiceInput<'main-adopt'>) => {
     const project = await authorize(input);
     return records.own(keyFor(input), async () => {
       const capture = [execution.locate(input.capture), legacy.locate(input.capture)]
@@ -106,9 +120,10 @@ export function createBotMainExecutionAccess(owner: ReturnType<typeof createBotE
       if (previous && previous.state !== 'ready') throw botBoundaryError('BOT_MAIN_RETAINED_NOT_READY', 409);
       if (await deps.isSessionArchived?.(capture.session.sessionId)) throw botBoundaryError('BOT_MAIN_SESSION_ARCHIVED', 409);
       try {
-        const session = await prepare(capture);
-        if (!previous) await records.write(keyFor(input), { request: input, projectDirectory: project.path,
-          directory: session.directory, state: 'ready' });
+        if (previous) await records.write(keyFor(input), { ...previous, purpose });
+        const session = await prepare(capture, purpose);
+        await records.write(keyFor(input), { ...previous, request: input, projectDirectory: project.path,
+          directory: session.directory, state: 'ready', purpose });
         return session;
       }
       catch (error) {
@@ -120,7 +135,7 @@ export function createBotMainExecutionAccess(owner: ReturnType<typeof createBotE
     });
   };
   return {
-    records, keyFor, refuse, authorize, execution, prepare, read, sync, adopt, lookup, locate,
+    records, keyFor, refuse, authorize, execution, prepare, read, sync, adopt, lookup, locate, readPurpose,
     caller: async (sessionId: string, options?: CallOptions) => {
       const record = await lookup(sessionId);
       if (!record) return refuse();
@@ -142,14 +157,15 @@ export function createBotMainExecutionHandlers(owner: ReturnType<typeof createBo
   const { records, keyFor, refuse, authorize, execution, prepare, read, sync, adopt, locate } = access;
   const relocate = createBotMainRelocation(owner, access);
   return {
-    'main-ensure': async (input: BotMainRequest) => {
+    'main-ensure': async ({ purpose, ...input }: BotServiceInput<'main-ensure'>) => {
       const project = await authorize(input);
       return records.own(keyFor(input), async () => {
         const previous = await records.read(keyFor(input));
         if (previous?.state === 'relocating') return refuse();
         if (previous && (JSON.stringify(previous.request) !== JSON.stringify(input) || previous.projectDirectory !== project.path)) refuse();
-        const record = previous ?? await records.write(keyFor(input), { request: input, projectDirectory: project.path,
-          directory: execution.locate(input.capture).session.directory, state: 'allocating' });
+        const record = await records.write(keyFor(input), previous ? { ...previous, purpose } : {
+          request: input, projectDirectory: project.path, directory: execution.locate(input.capture).session.directory,
+          state: 'allocating', purpose });
         const capture = locate(record);
         try { await execution.verify(capture); }
         catch (error) {
@@ -157,9 +173,9 @@ export function createBotMainExecutionHandlers(owner: ReturnType<typeof createBo
             || !Object.hasOwn(error, 'message') || !isString(error.message)) throw error;
           await execution.create(capture);
         }
-        const session = await prepare(capture);
-        if (previous?.state !== 'ready') await records.write(keyFor(input), { request: input, projectDirectory: project.path,
-          directory: capture.session.directory, state: 'ready' });
+        const session = await prepare(capture, purpose);
+        await records.write(keyFor(input), { ...record, request: input, projectDirectory: project.path,
+          directory: capture.session.directory, state: 'ready', purpose });
         return session;
       });
     },

@@ -1,3 +1,4 @@
+import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
 import { requestOpenCodeTrust } from '@/lib/opencodeTrust';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
@@ -8,6 +9,8 @@ import { subscribeGlobalSessionMoves } from './session-moves';
 import { isSessionDirectoryAdmitted, resolveAdmittedLineageDirectory } from './session-admission-rule';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { refreshSpaceArchives } from '@/lib/spaces/space-archives';
+import { isSpaceDirectory } from '@/lib/spaces/space-route';
 
 export const isSessionAdmitted = (directory: string | null | undefined): boolean => isSessionDirectoryAdmitted(
   directory, useProjectsStore.getState().projects, useSessionUIStore.getState().availableWorktreesByProject,
@@ -76,7 +79,9 @@ const tryAdmitSession = (sessionId: string, directory: string, deliberate = fals
     return null;
   };
   const request = (async () => {
-    if (!isVSCodeRuntime()) await ensureChatsRootDirectory();
+    // A deleted space's archive is admitted by the archive list alone and never registered as a project, so the
+    // list is read again before a folder it does not name is taken for an outside one. A failed read admits nothing.
+    if (!isVSCodeRuntime()) await Promise.all([ensureChatsRootDirectory(), refreshSpaceArchives()]);
     if (!currentSession()) return null;
     if (isSessionAdmitted(normalized)) return normalized;
     if (!await requestOpenCodeTrust(normalized, { deliberate, background: !deliberate, throwOnError: true })) return null;
@@ -101,6 +106,41 @@ export const admitSession = (sessionId: string, directory: string, deliberate = 
     return null;
   })
 );
+
+/**
+ * Reads where a session no list names yet lives. The host's OpenCode holds every host chat, a deleted space's
+ * archive included, and is asked without a directory: the server refuses a read of Bot work that names a folder
+ * the chat is not in. A window whose folder is a space asks that space first, since its chats exist in its own
+ * OpenCode alone. That folder is only the last one this browser had open, so the space may be gone or may not
+ * hold the chat, and the host is asked next. A refusal ends the open: it is never asked again under another address.
+ */
+export const readUnlistedSessionDirectory = async (sessionId: string): Promise<string | null> => {
+  const selected = opencodeClient.getDirectory();
+  const inSpace = isSpaceDirectory(selected)
+    ? await opencodeClient.getSession(sessionId, selected).catch((error) => {
+      if (error instanceof OpencodeApiError && error.status === 403) throw error;
+      return null;
+    })
+    : null;
+  return resolveGlobalSessionDirectory(inSpace ?? await opencodeClient.getSessionUnscoped(sessionId));
+};
+
+let pendingOpen: { readonly runtimeKey: string; readonly settled: Promise<void> } | null = null;
+
+/**
+ * The open still resolving its session's folder on this runtime, if any. It selects that session, or nothing,
+ * before it settles. An open left behind on another runtime selects nothing here and holds nothing back.
+ */
+export const pendingSessionOpen = (): Promise<void> | null => (
+  pendingOpen?.runtimeKey === getRuntimeKey() ? pendingOpen.settled : null
+);
+
+export const trackSessionOpen = (open: Promise<void>): void => {
+  const settled = open
+    .catch((error) => console.warn('[session-admission] Could not open the session:', error))
+    .finally(() => { if (pendingOpen?.settled === settled) pendingOpen = null; });
+  pendingOpen = { runtimeKey: getRuntimeKey(), settled };
+};
 
 const RETRY_DELAYS = [1000, 2000, 4000];
 type AdmissionAttempt = { sessionId: string; retries: number; timer: ReturnType<typeof setTimeout> | null };

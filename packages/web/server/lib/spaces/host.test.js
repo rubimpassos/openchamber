@@ -280,6 +280,20 @@ describe('createSpacesHost: sessions and events', () => {
     expect((await host.journey.listSpaces())[0].taskTitle).toEqual({ title: 'User owns this', by: 'user' });
   });
 
+  it('releases a removed space\'s claims even when its event sources were never started', async () => {
+    const space = await startSpaceServer({ sessions: [] });
+    const spaces = new Map([[ID, { port: space.port, running: true, project: hashProjectDirectory('/home/me/project') }]]);
+    const dataDir = temporary();
+    const records = createSpaceRecords({ dataDir });
+    records.write(ID, { placeId: 'fake', name: 'Space', network: { mode: 'open' }, spacePath: `/spaces/${ID}/project` });
+    const host = createSpacesHost({ dataDir, place: fakePlace(spaces), logger, setTimer: () => null, clearTimer: () => {}, listProjectDirectories: async () => ['/home/me/project'] });
+    hosts.push(host);
+    host.index.acceptSpaceEvent(ID, { type: 'session.created', data: { sessionID: 'a1', location: { directory: `/spaces/${ID}/repo` } } });
+    expect(host.index.claimedBy('a1')).toBe(ID);
+    await host.journey.removeSpace(ID);
+    expect(host.index.claimedBy('a1')).toBeNull();
+  });
+
   it('merges every reachable space\'s sessions after the host\'s, drops what a space may not claim, and keeps a stopped space\'s last list as stale', async () => {
     const first = await startSpaceServer({ sessions: [
       { id: 'a1', location: { directory: `/spaces/${ID}/repo` }, title: 'one', permissions: { x: 1 } },

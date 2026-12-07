@@ -11,6 +11,15 @@ The service supplies its selection resolver and metadata writer, and resolves
 the current admission hook at dispatch. Directory, creation, archive and
 worktree policy remain in the service.
 
+`archive-request.ts` owns the existing bounded ID and archive timestamp parser.
+`archive-routes.ts` binds its parsed operations to the standard archive/unarchive
+leaf routes, shared by ordinary registration and controlled split fixtures.
+`agent-archive.ts` calls those exact Agent leaves over the existing authenticated
+upstream and parses bounded replies. Every returned occurrence must belong to
+the submitted batch, with the requested timestamp or null, and every submitted
+occurrence must have an outcome. Unknown, missing or duplicate extra receipts
+are failures, never successful archive admission.
+
 `native-creation.ts` owns the admitted native create/callback/first-prompt
 sequence. Both ordinary and placed local creation call it after the service
 finishes directory, bootstrap and selection prerequisites and captures placement.
@@ -246,6 +255,16 @@ The unread duration remains visible after a page closes. The server's continuous
 ### Why batch archive requests and not send one per session
 
 Removing a busy worktree archives many sessions before removal. Bounded batches avoid the cumulative request latency of archiving each session separately while preserving individual failures.
+
+### Why split mains use the parsed Agent leaf under their owner lock
+
+The front door owns current Bot identity and grants, while the Agent owns native
+archive state and legacy archive-file cleanup. Holding the exact current-main
+lock through a singleton call to that existing leaf keeps those responsibilities
+intact and serializes restore against replacement. A separate raw PATCH would
+skip archive cleanup, and checking a batch before forwarding it would release
+authority before the write. Ordinary contiguous targets retain their existing
+batch operation; the shared 6-lane mapper bounds both forms.
 
 ### Why resolve fetch per call and not capture it when creating the client
 

@@ -65,9 +65,47 @@ placement, including sessions outside this Bot's records.
   A known main is held through the existing capture lock while authenticated
   `main-read` verifies its native root, saved ID/lead time/directory and archive
   state. Current Bot/project admission is checked again after the probe.
+  Before inference, existing `main-sync` refreshes the current name and mission at the exact
+  acknowledged address, followed by another address and grant check. This uses
+  the existing execution adapter inside the held lock and never reacquires it
+  through `ensure`. A resuming result receiver also refreshes through `main-sync`
+  after source association and before delivery; archived results remain non-resuming.
+  Its optional `{ refreshPurpose: false }` retains the same current owner,
+  grant, native receipt and archive checks while allowing controls such as Stop
+  to work during an instruction-store outage. The HTTP owner selects refresh
+  only for prompt, command and synthetic submissions.
   Failure refuses without creation, replacement or local execution. The host's
   HTTP guard consumes this address before forwarding allowed native actions
   with their original unread body.
+- `renameMainSession(sessionId, { directory, title })` returns null for an unknown
+  current mapping. It holds the same capture lock through fresh admission with
+  purpose refresh disabled and the exact native title write. The supplied
+  directory must match the captured verified address. The authenticated Agent
+  bridge receives only `{ title }`, with the captured native ID and directory.
+  No permission, metadata, archive, transcript or allocation write is admitted.
+- `archiveMainSession(sessionId, { archivedAt, directories })` returns null only
+  for an unknown current mapping. A timestamp archives; null restores.
+  It holds the canonical capture lock through a fresh exact native/root/address
+  probe, enabled Bot and registered-project grant recheck, and the authenticated
+  Agent archive leaf's response. Every supplied directory must match.
+  The archive operation alone allows a verified archived main; it never invokes
+  inference admission, purpose sync, ensure, replacement or a retained callback.
+  Failure preserves the mapping and returns no successful mutation receipt.
+  A lost response can leave the native archive state changed. Retrying the same
+  explicit action is safe and never creates or reconstructs a transcript.
+  `split-main-admission.ts` owns the common verifier used by existing admission
+  and this scoped operation; callers still own the canonical lock.
+- `withMainAdmission(sessionId, operation)` is the unmounted private queue/goal
+  facade implementing `SplitWorkQueueMainAdmission`. It takes the same acknowledged
+  main owner once, performs the same current native admission with purpose refresh
+  disabled, and awaits `operation(recheck)`. The bound `recheck(requestedId)`
+  repeats that admission without taking the owner lock again. It rejects another
+  requested ID and a scope whose callback has returned or thrown, including a
+  scope released during an in-flight native read. Unknown mains refuse before
+  invoking the callback; a callback may itself return null.
+  Both the callback and each recheck remain tracked by `admit`, so shutdown aborts
+  their native requests and drains their work. Queue inspection writes no purpose
+  knowledge and remains available during a knowledge-store failure.
 - `nativeCheckouts.create/resolve` wraps the existing authenticated ID-only agent
   port in the same lifetime admission as other private operations. Its mandatory
   callback reads the existing placement/work capture, compares the complete saved
@@ -88,6 +126,13 @@ placement, including sessions outside this Bot's records.
 
 ## Decisions
 
+### Why rename has an exact operation
+
+The existing UI title update shares native PATCH with permission, metadata and
+archive changes. Parsing a known main's title-only body and retaining its owner
+lock through the authenticated write preserves rename without allowing those
+other fields or forwarding a consumed request body through the generic proxy.
+
 ### Why recovery schedules individual pulls
 
 The consumer's aggregate recovery reports one reschedule boolean or a failure.
@@ -101,6 +146,15 @@ or establish event provenance. The collector's optional `resolveResultReceiver`
 accepts this port directly. Source reads and event provenance keep their
 independently admitted backend resolver. This lifecycle cannot supply a local
 host fallback.
+
+### Why the queue gets a bound main recheck
+
+Split creation already takes main then work ownership. Calling the public
+locking main admission while holding work ownership can invert that order or
+reacquire the held main lock. The private facade shares the existing native
+admission body, keeps main ownership around its awaited callback, and supplies
+a recheck valid only for that callback's captured main. Purpose refresh remains
+with prompt/result wake admission; queue inspection opts out.
 
 ### Why checkout admission does not retain a creation closure
 
@@ -122,7 +176,9 @@ type RuntimePorts = {
   ensure(botId: string): Promise<BotMainSession>;
   mainFor(sessionId: string): Promise<{ botId: string; directory: string } | null>;
   receiverFor(sessionId: string): Promise<BotMainResultReceiver>;
-  admitMainSession(sessionId: string): Promise<BotMainSession | null>;
+  admitMainSession(sessionId: string, options?: { refreshPurpose?: boolean }): Promise<BotMainSession | null>;
+  renameMainSession(sessionId: string, input: { directory: string; title: string }): Promise<Response | null>;
+  withMainAdmission: SplitWorkQueueMainAdmission;
   admitAgentWorkSession(input: { sessionId: string; directory: string }): Promise<{
     sessionId: string; projectId: string; directory: string;
   }>;
@@ -200,6 +256,15 @@ or production mounting. The private production host seam and its lifecycle
 checks are described in [host-composition.md](host-composition.md). The parent
 owns remaining native event mounting, direct-dispatch admission, combined compilation and full
 runtime parity proof, including the mission-purpose discriminator in host composition.
+
+`split-owner-admission.test.js` proves repeated bound admission under the actual
+main owner, wrong/unknown/archived/revoked identity refusal, purpose refresh
+opt-out and preservation, callback lifetime, shutdown drain and direct composition
+with the private captured work port. Its controlled peer uses the real authenticated
+main execution service and performs no Git, external provider or container action.
+`split-owner-admission.mutation.test.js` removes canonical main locking and the
+bound identity/lifetime check in disposable copies. The corresponding controls
+must fail on each copy before passing with the owner.
 
 `split-owner-native.test.js` exercises this composition with real authenticated
 agent checkout services and disposable Git repositories. It proves pending

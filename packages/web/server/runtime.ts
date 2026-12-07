@@ -1373,7 +1373,7 @@ const sessionLead: ReturnType<typeof createSessionLeadServer> | null = FRONT_DOO
 });
 
 const botKnowledge: Pick<Parameters<typeof createManagedSessionKnowledgeRuntime>[0], 'readBotPurpose'> = {};
-if (!isInsideBotSpace) botKnowledge.readBotPurpose = (sessionId) => botsHost?.readSessionPurpose(sessionId) ?? Promise.resolve(null);
+if (!isInsideBotSpace) botKnowledge.readBotPurpose = async (sessionId, directory) => await botsHost?.readSessionPurpose(sessionId) ?? await botExecutionServices?.readMainPurpose(sessionId, directory) ?? null;
 const sessionKnowledgeRuntime: ReturnType<typeof createManagedSessionKnowledgeRuntime> | null = projectContextRuntime && agentMemoryRuntime ? createManagedSessionKnowledgeRuntime({
   isToolHost: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
   readSettings: () => readSettingsFromDiskMigrated(),
@@ -2014,7 +2014,7 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   getStoredSessionMetadata: () => sessionMetadataStore.listUnmigrated(),
   getMergeSpaceSessionList: () => (spacesHost ? (payload) => {
     if (!spacesHost) throw new TypeError("Cannot read properties of null (reading 'mergeSessionList')");
-    return spacesHost.mergeSessionList(payload);
+    return spacesHost.mergeSessionList(payload, botsHost?.workGoalProjection?.projectSessionListGoal);
   } : null),
   getSpaceEventHub: () => (spacesHost ? globalMessageStreamHub : null),
   hiddenSessions,
@@ -3361,6 +3361,8 @@ async function main(options: WebUiServerOptions = {}) {
       const upstream = requireLocalRuntime(agentUpstream, 'Agent upstream');
       frontDoorRuntime = createFrontDoor({ upstream, getSpacesHost: () => spacesHost, hub: globalMessageStreamHub, uiAuthController: auth, isRequestOriginAllowed,
         answerPlacedPage: (answer) => requireLocalRuntime(botsHost, 'Bots coordinator').answerPlacedPage(answer),
+        mainSessionArchive: requireLocalRuntime(botsHost?.splitMain, 'Split Bot owner'),
+        getProjectSessionListGoal: () => botsHost?.workGoalProjection?.projectSessionListGoal,
       });
       app.use(frontDoorRuntime.middleware);
       app.get(['/api/global/event', '/api/event'], frontDoorRuntime.serveEvents);
@@ -3506,7 +3508,11 @@ async function main(options: WebUiServerOptions = {}) {
   });
   const startSpacesHost = (host: NonNullable<typeof spacesHost>) => {
     host.prepareUpgrades({ uiAuthController, isRequestOriginAllowed });
-    void host.startEvents(globalMessageStreamHub, { broadcastUiEvent: broadcastOpenChamberUiEvent, broadcastGlobalUiEvent: broadcastPermissionUiEvent }).catch((error) => {
+    const projectSessionMetadata = botsHost?.workGoalProjection?.projectSessionMetadata;
+    void host.startEvents(globalMessageStreamHub, {
+      broadcastUiEvent: broadcastOpenChamberUiEvent, broadcastGlobalUiEvent: broadcastPermissionUiEvent,
+      ...(projectSessionMetadata ? { projectSessionMetadata } : {}),
+    }).catch((error) => {
       console.warn(`[spaces] could not follow the spaces: ${error?.message ?? error}`);
     });
   };
