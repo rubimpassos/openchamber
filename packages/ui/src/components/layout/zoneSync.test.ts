@@ -64,4 +64,18 @@ describe('zone placement across windows', () => {
       stop();
     }
   });
+
+  test('a save from another window with the same placement writes nothing back, so two windows do not echo forever', () => {
+    useUIStore.setState({ contextSurfaceZones: { '*': 'bottom', terminal: 'right' } });
+    let updates = 0;
+    const unsubscribe = useUIStore.subscribe(() => { updates += 1; });
+    const stop = followZonePlacementOfOtherWindows();
+    try {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'ui-store', newValue: saved({ contextSurfaceZones: { terminal: 'right', '*': 'bottom' }, theme: 'dark' }) }));
+      expect(updates).toBe(0);
+    } finally {
+      stop();
+      unsubscribe();
+    }
+  });
 });

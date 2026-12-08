@@ -21,11 +21,17 @@ export const readPersistedZonePlacement = (raw: string | null): ContextZonePlace
   return parsed.success ? zonePlacementSchema.parse(parsed.data.state.contextSurfaceZones) : null;
 };
 
+const samePlacement = (a: ContextZonePlacement, b: ContextZonePlacement): boolean => {
+  const zonesOfB = new Map(Object.entries(b));
+  const entriesOfA = Object.entries(a);
+  return entriesOfA.length === zonesOfB.size && entriesOfA.every(([key, zone]) => zonesOfB.get(key) === zone);
+};
+
 export const followZonePlacementOfOtherWindows = (): (() => void) => {
   const onStorage = (event: StorageEvent) => {
     if (event.key !== UI_STORE_KEY) return;
     const incoming = readPersistedZonePlacement(event.newValue);
-    if (!incoming) return;
+    if (!incoming || samePlacement(incoming, useUIStore.getState().contextSurfaceZones)) return;
     useUIStore.getState().setContextRailDock(railDockOf(incoming));
     const current = useUIStore.getState().contextSurfaceZones;
     const modes = new Set([...Object.keys(current), ...Object.keys(incoming)].filter(isContextPanelMode));

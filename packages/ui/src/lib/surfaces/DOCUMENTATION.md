@@ -161,7 +161,11 @@ height). The chat is always the centre and cannot move.
   in between (`ZoneFitArbiter`). The zone takes the row as it will be once
   the sidebar has folded, so it grows in one move with it.
 - Another window's move is adopted through the `storage` event
-  (`zoneSync.ts`); each window keeps its own open zones.
+  (`zoneSync.ts`); each window keeps its own open zones. A save whose
+  placement equals this window's is ignored. Adopting it would rewrite this
+  window's `ui-store`, whose other keys differ between windows, so the other
+  window would get an event of its own and the two would echo until the
+  renderers ran out of memory.
 - A surface moves between zones whole; its tabs never split across zones.
   Showing a reference page beside a form by dragging one `pages` tab to
   another zone was weighed and rejected as not worth building.
