@@ -1,4 +1,5 @@
 import { LEAD_COMPACTION_HOOK } from '../session-lead/agent-tool-plugin.js';
+import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import {
   AGENT_TOOL_DYNAMIC_HELPERS,
   CODE_MODE_CATALOG_LINES,
@@ -19,7 +20,8 @@ const OPENCODE_TOOLS_REPLACED_BY_SCHEDULE = [
   'automation_delete',
 ];
 
-const OPENCODE_TOOL_REPLACED_BY_IMAGE = 'experimental_image_generate';
+// external: https://github.com/anomalyco/opencode/blob/v2.4.1/packages/core/src/tool/plugin/image-generate.ts The image tool is generate_image since 2.4.0, experimental_image_generate before.
+const OPENCODE_TOOLS_REPLACED_BY_IMAGE = ['experimental_image_generate', 'generate_image'];
 
 export const createDynamicAgentToolPluginFragment = () => {
   const namespaceLines = Object.entries(CODE_MODE_CATALOG_LINES).map(([name, description]) => {
@@ -40,6 +42,7 @@ export const createDynamicAgentToolPluginFragment = () => {
     includeSecret: true,
     includeUsage: true,
     includeTerminal: true,
+    includeActions: true,
     includeWorkflow: true,
   });
 
@@ -56,6 +59,7 @@ export const createDynamicAgentToolPluginFragment = () => {
     includeSecret: false,
     includeUsage: false,
     includeTerminal: false,
+    includeActions: false,
     includeWorkflow: false,
   }).render;
 
@@ -80,20 +84,27 @@ ${allEntries.schedule}      }`,
       }`,
     `      if (enabled.secret) {\n${allEntries.secret}      }`,
     `      if (enabled.image) {
-        tools.remove(${JSON.stringify(OPENCODE_TOOL_REPLACED_BY_IMAGE)})
+        for (const id of ${JSON.stringify(OPENCODE_TOOLS_REPLACED_BY_IMAGE)}) tools.remove(id)
 ${allEntries.image}      }`,
     `      if (enabled.usage) {\n${allEntries.usage}      }`,
     `      if (enabled.terminal) {\n${allEntries.terminal}      }`,
+    `      if (enabled.actions) {\n${allEntries.actions}      }`,
     `      if (enabled.workflow) {\n${allEntries.workflow}      }`,
   ];
 
-  const hooksSetup = `    await ctx.session.hook("context", async (draft) => {
-      if (!draft.tools || !Object.hasOwn(draft.tools, "openchamber_workflow_answer")) return
+  const hooksSetup = `    for (const name of ["context", "compaction", "generate"]) await ctx.session.hook(name, (draft) => {
+      if (resolveConnection()?.tools.knowledge) notePlanSaves(draft)
+    })
+    await ctx.session.hook("context", async (draft) => {
+      const gated = ${JSON.stringify([WORKFLOW_ANSWER_TOOL, REPORT_TOOL])}.filter((name) => draft.tools && Object.hasOwn(draft.tools, name))
+      if (gated.length === 0) return
       const session = await ctx.session.get({ sessionID: draft.sessionID }).catch(() => null)
       const permissions = session?.permissions ?? session?.data?.permissions
-      const allowed = Array.isArray(permissions)
-        && permissions.some((rule) => rule?.action === "openchamber_workflow_answer" && rule?.effect === "allow")
-      if (!allowed) delete draft.tools.openchamber_workflow_answer
+      const subagent = Boolean(session?.parentID ?? session?.data?.parentID)
+      for (const name of gated) {
+        const allowed = Array.isArray(permissions) && permissions.some((rule) => rule?.action === name && rule?.effect === "allow")
+        if (!allowed || (subagent && name === ${JSON.stringify(REPORT_TOOL)})) delete draft.tools[name]
+      }
     })
     await ctx.session.hook("prompt", (event) => {
       if (!resolveConnection()) return

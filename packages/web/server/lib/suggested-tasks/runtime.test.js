@@ -166,7 +166,7 @@ const setup = async ({ config = {}, git: gitOverrides = {}, beforePrompt = async
     projectContextRuntime,
     sessionService,
     sessionKnowledgeRuntime: { sync: vi.fn(async () => true) },
-    permissionAutoAcceptRuntime: { setSessionPolicy: vi.fn(async () => {}) },
+    permissionAutoAcceptRuntime: { setSessionMode: vi.fn(async () => {}) },
     readSessionDefaults: async () => ({ providerID: 'acme', modelID: 'fast', variant: null, agent: 'plan' }),
     globalEventHub,
     git,
@@ -222,7 +222,7 @@ describe('lens context and permission contracts', () => {
       beforePrompt: async () => { calls.push('prompt'); },
       dependencyOverrides: {
         readMcpServers: vi.fn(async () => [{ name: 'issue.server', status: { status: 'connected' } }]),
-        permissionAutoAcceptRuntime: { setSessionPolicy: vi.fn(async (...args) => { calls.push(['policy', ...args]); }) },
+        permissionAutoAcceptRuntime: { setSessionMode: vi.fn(async (...args) => { calls.push(['policy', ...args]); }) },
         sessionKnowledgeRuntime: { sync: vi.fn(async (...args) => { calls.push(['knowledge', ...args]); return true; }) },
       },
     });
@@ -254,7 +254,7 @@ describe('lens context and permission contracts', () => {
     const env = await setup({ config: { lenses: [lens('a')] }, dependencyOverrides: { sessionKnowledgeRuntime: { sync: async () => { throw new Error('knowledge unavailable'); } } } });
     await env.runtime.runScan('p1', 'manual');
     expect(env.sessions.get('ses_lens1').prompt).toBeTruthy();
-    const failed = await setup({ config: { lenses: [lens('a')] }, dependencyOverrides: { permissionAutoAcceptRuntime: { setSessionPolicy: async () => { throw new Error('policy unavailable'); } } } });
+    const failed = await setup({ config: { lenses: [lens('a')] }, dependencyOverrides: { permissionAutoAcceptRuntime: { setSessionMode: async () => { throw new Error('policy unavailable'); } } } });
     await failed.runtime.runScan('p1', 'manual');
     expect(failed.sessions.get('ses_lens1').prompt).toBeUndefined();
     expect((await failed.store.read('p1')).runs[0].lenses[0]).toMatchObject({ status: 'failed', sessionId: 'ses_lens1' });
@@ -264,7 +264,7 @@ describe('lens context and permission contracts', () => {
     const evidence = [{ source: 'Jira', summary: 'The ticket reproduces this defect.', url: 'https://example.com/BUG-1' }];
     const env = await setup({ config: { lenses: [lens('a', { action: 'worktree', permissionMode })] } });
     const order = [];
-    env.dependencies.permissionAutoAcceptRuntime.setSessionPolicy.mockImplementation(async (...args) => { order.push(['policy', ...args]); });
+    env.dependencies.permissionAutoAcceptRuntime.setSessionMode.mockImplementation(async (...args) => { order.push(['policy', ...args]); });
     // Minimal session-service driver exercises the internal pre-prompt contract.
     env.sessionService.create.mockImplementation(async (payload, options) => {
       order.push(['create', options.metadata]);
@@ -293,10 +293,10 @@ describe('lens context and permission contracts', () => {
     await env.runtime.runScan('p1', 'manual');
     env.finish('ses_lens1', answer([{ title: 'Fix stale response' }]));
     await waitFor(async () => (await env.store.read('p1')).suggestions.length === 1);
-    env.dependencies.permissionAutoAcceptRuntime.setSessionPolicy.mockClear();
+    env.dependencies.permissionAutoAcceptRuntime.setSessionMode.mockClear();
     await env.runtime.approve('p1', (await env.store.read('p1')).suggestions[0].id, { action: 'session' });
     expect(env.sessionService.create.mock.calls[0][1].metadata).toBeUndefined();
-    expect(env.dependencies.permissionAutoAcceptRuntime.setSessionPolicy).not.toHaveBeenCalled();
+    expect(env.dependencies.permissionAutoAcceptRuntime.setSessionMode).not.toHaveBeenCalled();
   });
 });
 

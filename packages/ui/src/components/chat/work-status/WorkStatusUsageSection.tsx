@@ -16,9 +16,53 @@ import { pickUsageHeadline, resolveQuotaProviderId } from './usageHeadline';
 import { useSessionAccountUsage } from './useSessionAccountUsage';
 import { WorkStatusRow, WorkStatusCollapsibleSection, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
+import { WorkStatusTouchContext } from './touchContext';
 import { usageValueTone } from './usageValueTone';
 
+const UsageProviderRows: React.FC<React.PropsWithChildren<{
+  group: UsageProviderGroup;
+  className?: string;
+  sessionAccount?: boolean;
+}>> = ({ group, className, sessionAccount = false, children }) => {
+  const bodyId = React.useId();
+  const touch = React.useContext(WorkStatusTouchContext);
+  const sectionId = `usage:provider:${group.providerId}`;
+  const expanded = useUIStore((state) => state.workStatusExpandedSections[sectionId]) ?? true;
+  const setExpanded = useUIStore((state) => state.setWorkStatusSectionExpanded);
+  const hasRows = group.rows.length > 0;
+  const status = hasRows ? null : group.status;
 
+  return (
+    <>
+      <WorkStatusRow
+        className={className}
+        leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
+        label={status ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
+            {sessionAccount && group.accountLabel ? (
+              <span className="min-w-0 truncate" title={group.accountLabel}>{group.accountLabel}</span>
+            ) : null}
+            <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{status}</span>
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
+            {group.accountLabel ? (
+              <span className="min-w-0 shrink-[9999] truncate">{group.accountLabel}</span>
+            ) : null}
+          </span>
+        )}
+        tooltip={status ?? (group.accountLabel || (isExtensionQuotaProviderId(group.providerId) ? group.providerName : undefined))}
+        onClick={hasRows ? () => setExpanded(sectionId, !expanded) : undefined}
+        expanded={hasRows ? expanded : undefined}
+        controlsId={hasRows ? bodyId : undefined}
+        value={hasRows ? <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn(touch ? 'size-3.5' : 'size-[13px]', 'text-muted-foreground rtl:-scale-x-100')} /> : undefined}
+      />
+      {hasRows ? <div id={bodyId} hidden={!expanded}>{children}</div> : null}
+    </>
+  );
+};
 
 export const WorkStatusUsageSection: React.FC<{ visible?: boolean; sessionId?: string | null }> = ({ visible = true, sessionId = null }) => {
   const { t } = useI18n();
@@ -67,6 +111,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; sessionId?: s
       headline.row.window,
       displayMode === 'remaining' ? headline.row.window.remainingPercent : headline.row.window.usedPercent,
       t,
+      displayMode,
     )
     : null;
 
@@ -76,16 +121,18 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; sessionId?: s
       title={t('chat.workStatus.section.usage')}
       icon="timer"
       summary={(
-        <span className="inline-flex items-center gap-1.5">
+        <span className="flex min-w-0 items-center justify-end gap-1.5">
           {headline && headlineMetric && headlineMetric !== '-' ? (
             <>
-              <span className="truncate">{headline.row.label}</span>
-              <WorkStatusValue tone={usageValueTone(headline.row.window) === 'muted' ? 'default' : usageValueTone(headline.row.window)}>{headlineMetric}</WorkStatusValue>
+              <span className="min-w-0 shrink-[9999] truncate">{headline.row.label}</span>
+              <span className="min-w-0 truncate">
+                <WorkStatusValue tone={usageValueTone(headline.row.window) === 'muted' ? 'default' : usageValueTone(headline.row.window)}>{compactQuotaValueLabel(headlineMetric)}</WorkStatusValue>
+              </span>
             </>
           ) : modeLabel}
         </span>
       )}
-      action={(
+      titleAction={(
         <Tooltip>
           <TooltipTrigger asChild>
             <span className="inline-flex shrink-0">
@@ -106,33 +153,12 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; sessionId?: s
       )}
     >
       {groups.map((group, groupIndex) => (
-        <React.Fragment key={group.providerId}>
-          <WorkStatusRow
-            className={groupIndex > 0 ? 'mt-2' : undefined}
-            leading={<QuotaProviderLogo providerId={group.providerId} className="size-[13px] shrink-0 text-muted-foreground" tint />}
-            label={group.status && group.rows.length === 0 ? (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="min-w-0 truncate text-foreground">{group.providerName}</span>
-                {group.providerId === sessionGroupId && group.accountLabel ? (
-                  <span className="min-w-0 truncate" title={group.accountLabel}>{group.accountLabel}</span>
-                ) : null}
-                <span dir="auto" className="ms-auto max-w-[calc(100%-2rem)] shrink-0 truncate">{group.status}</span>
-              </span>
-            ) : (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-foreground">{group.providerName}</span>
-                {group.accountLabel ? (
-                  <span className="min-w-0 truncate" title={group.accountLabel}>{group.accountLabel}</span>
-                ) : null}
-              </span>
-            )}
-            tooltip={group.status && group.rows.length === 0 ? group.status : undefined}
-          />
+        <UsageProviderRows key={group.providerId} group={group} className={groupIndex > 0 ? 'mt-2' : undefined} sessionAccount={group.providerId === sessionGroupId}>
           {group.rows.map((row) => {
             const displayPercent = displayMode === 'remaining'
               ? row.window.remainingPercent
               : row.window.usedPercent;
-            const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t);
+            const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
             const shownMetric = compactQuotaValueLabel(metricLabel);
             const resetFallback = row.window.resetAfterFormatted ?? row.window.resetAtFormatted;
             const { providerId } = group;
@@ -169,7 +195,7 @@ export const WorkStatusUsageSection: React.FC<{ visible?: boolean; sessionId?: s
               />
             );
           })}
-        </React.Fragment>
+        </UsageProviderRows>
       ))}
     </WorkStatusCollapsibleSection>
   );

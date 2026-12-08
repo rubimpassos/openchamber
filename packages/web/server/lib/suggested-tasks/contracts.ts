@@ -55,7 +55,7 @@ export type SuggestedTasksDependencies = {
   };
   readonly deliverSuggestionToBot?: (input: { readonly projectId: string; readonly botId: string; readonly suggestion: Suggestion }) => Promise<{ readonly itemId: string }>;
   readonly sessionKnowledgeRuntime: { readonly sync: (sessionId: string, directory: string, options: { readonly includeMemorySaveRule: boolean }) => Promise<unknown> };
-  readonly permissionAutoAcceptRuntime: Pick<ReturnType<typeof createPermissionAutoAcceptRuntime>, 'setSessionPolicy'>;
+  readonly permissionAutoAcceptRuntime: Pick<ReturnType<typeof createPermissionAutoAcceptRuntime>, 'setSessionMode'>;
   readonly readMcpServers?: (directory: string) => Promise<unknown>;
   readonly readSessionDefaults: (projectId: string) => SessionSelection | null | Promise<SessionSelection | null>;
   readonly globalEventHub: {

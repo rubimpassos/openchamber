@@ -11,7 +11,7 @@ import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { reviewDraftCount, useChangeRequestReview } from '@/components/review/useChangeRequestReview';
+import { rememberReviewWriteAccess, reviewDraftCount, useChangeRequestReview } from '@/components/review/useChangeRequestReview';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { usePendingComposerReferences, type ComposerReferenceHandoff } from '@/components/chat/composer/pendingComposerReferences';
@@ -25,9 +25,12 @@ import type { ChangeRequestMergeOptions, RepositoryChangeRequestReference, Repos
 import type { PullRequestSource } from '@/lib/diff/pullRequestDiff';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import type { IssueCloseReason } from '@/lib/source-control/mutation-writes';
 import type { ChangeRequestSubmitRequirement, DiscussionCloseReason, DraftChangeRequestInput, SetStateInput, SourceControlCapabilities } from '@/lib/source-control/types';
 import { useChangeRequestDiffServing, useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
+import { branchActionPayload, branchActionsFor } from './branchAction';
+import { claimChangeRequestWrite, releaseChangeRequestWrite, useChangeRequestWrite } from './changeRequestWrites';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
@@ -39,6 +42,7 @@ import { useSession } from '@/sync/sync-context';
 import { resolvePullLinkTarget } from './boardRepository';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
+import { useMergeQueueChoice } from './useMergeQueueChoice';
 import { PrFixLoopControl } from '@/components/session/PrFixLoopControl';
 import { supportsGitHubAutomation } from '@/lib/source-control/githubAutomation';
 
@@ -49,12 +53,6 @@ const MERGE_METHOD_LABELS = {
     merge: 'gitView.pr.mergeMethod.merge',
     rebase: 'gitView.pr.mergeMethod.rebase',
     submit: 'gitView.pr.mergeMethod.submit',
-} as const;
-
-const BYPASS_METHOD_LABELS = {
-    merge: 'sourceBoard.merge.bypass.merge',
-    squash: 'sourceBoard.merge.bypass.squash',
-    rebase: 'sourceBoard.merge.bypass.rebase',
 } as const;
 
 const MERGE_METHOD_KEYS = {
@@ -94,9 +92,10 @@ const ActionButton: React.FC<{
     tooltip: string;
     onClick: () => void;
     busy?: boolean;
-}> = ({ icon, label, tooltip, onClick, busy = false }) => (
+    disabled?: boolean;
+}> = ({ icon, label, tooltip, onClick, busy = false, disabled = false }) => (
     <ButtonTooltip label={tooltip}>
-        <Button size="sm" variant="outline" onClick={onClick} disabled={busy}>
+        <Button size="sm" variant="outline" onClick={onClick} disabled={busy || disabled}>
             <Icon name={busy ? 'loader-4' : icon} className={busy ? 'size-3.5 animate-spin' : 'size-3.5'} />
             {label}
         </Button>
@@ -108,7 +107,7 @@ export const SourceBoardActions: React.FC<{
     project: SourceBoardProject | null;
     context: SourceControlReadContext | null;
     onStartWorktree: (project: SourceBoardProject, selection: ReferencePickerSelection) => void;
-    onChanged: () => void;
+    onChanged: () => void | Promise<void>;
     startIn?: React.ReactNode;
     onLeave?: () => void;
     worktreeAvailable: boolean;
@@ -118,17 +117,19 @@ export const SourceBoardActions: React.FC<{
     submitRequirementsUnreadable?: boolean;
     mergeable?: boolean | null;
     mergeOptions?: ChangeRequestMergeOptions;
-}> = ({ item, project, context: readContext, onStartWorktree, onChanged, startIn, onLeave, worktreeAvailable, stack = null, onStartOnTop, submitRequirements, submitRequirementsUnreadable = false, mergeable = null, mergeOptions }) => {
+    branchWriteAccess?: boolean;
+}> = ({ item, project, context: readContext, onStartWorktree, onChanged, startIn, onLeave, worktreeAvailable, stack = null, onStartOnTop, submitRequirements, submitRequirementsUnreadable = false, mergeable = null, mergeOptions, branchWriteAccess }) => {
     const context = readContext?.linked ? null : readContext;
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
     const confirmation = useConfirmDialog();
     const { triggerFireworks } = useFireworksCelebration();
-    const [busy, setBusy] = React.useState<'merge' | null>(null);
 
     const pull: RepositoryChangeRequestReference | null = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
     const descriptor = useSourceControlProvider(pull?.provider);
     const openPull = pull && pull.state === 'open' ? pull : null;
+    const busy = useChangeRequestWrite(openPull);
+    const readBack = () => Promise.resolve(onChanged()).catch(() => undefined);
     const trackedPulls = React.useMemo<TrackedThread<'pull'>[]>(() => openPull && context ? [{
         provider: context.provider, instance: context.instance, accountId: context.accountId,
         kind: 'pull', owner: openPull.sourceRepo.owner, repo: openPull.sourceRepo.repo, number: openPull.number,
@@ -194,21 +195,9 @@ export const SourceBoardActions: React.FC<{
         rememberMergeMethod(method);
     };
     const submits = mergeMethod === 'submit';
-    // A base branch with a merge queue lands a PR through the queue, as on
-    // GitHub: "Merge when ready". Someone who may bypass the rules can pick
-    // a method and merge at once instead; that choice is never remembered.
-    const queue = capabilities?.mergeChangeRequests ? mergeOptions?.queue ?? null : null;
-    const pullKey = openPull ? `${openPull.sourceRepo.owner}/${openPull.sourceRepo.repo}#${openPull.number}` : null;
-    const [bypassChoice, setBypassChoice] = React.useState<{ pull: string; method: RememberedMergeMethod } | null>(null);
-    const bypassMethods = queue && mergeOptions?.canBypass
-        ? mergeMethods.filter((method): method is RememberedMergeMethod => method !== 'submit')
-        : [];
-    const bypassMethod = bypassChoice && bypassChoice.pull === pullKey && bypassMethods.includes(bypassChoice.method) ? bypassChoice.method : null;
-    const whenReady = queue !== null && bypassMethod === null;
-    const chooseMergeMode = (value: string) => {
-        const method = bypassMethods.find((candidate) => candidate === value);
-        setBypassChoice(method && pullKey ? { pull: pullKey, method } : null);
-    };
+    const { queue, bypassMethod, whenReady, chooseMergeMode, queueChoices } = useMergeQueueChoice({
+        pull: openPull, mergeOptions, mergesChangeRequests: Boolean(capabilities?.mergeChangeRequests), mergeMethods,
+    });
     const reference = pull ? formatChangeRequestReference(descriptor, pull.number) : '';
     const referenceOf = (number: number) => formatChangeRequestReference(descriptor, number);
     const landsBelow = openPull ? landsWithIt({ stack, number: openPull.number, method: mergeMethod }) : [];
@@ -221,97 +210,134 @@ export const SourceBoardActions: React.FC<{
 
     const mergeWhenReady = async () => {
         if (!openPull || !context || !queue) return;
-        const methodNote = queue.method ? t(MERGE_METHOD_KEYS[queue.method], { base: openPull.base }) : null;
-        const queueNote = t('sourceBoard.merge.queueNote', { base: openPull.base });
-        const approved = await confirmation.confirm({
-            title: t('sourceBoard.merge.queueConfirmTitle', { reference }),
-            message: methodNote ? `${queueNote}\n\n${methodNote}` : queueNote,
-            action: t('sourceBoard.merge.whenReady'),
-        });
-        if (!approved) return;
-        setBusy('merge');
+        if (!claimChangeRequestWrite(openPull, 'confirm')) return;
         try {
-            const receipt = await sourceControl.changeRequestMerge({
-                ...context,
-                idempotencyKey: newMutationKey(),
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
-                // The queue merges with its own method; the route still names one.
-                method: queue.method ?? 'merge',
-                action: 'queue',
+            const methodNote = queue.method ? t(MERGE_METHOD_KEYS[queue.method], { base: openPull.base }) : null;
+            const queueNote = t('sourceBoard.merge.queueNote', { base: openPull.base });
+            const approved = await confirmation.confirm({
+                title: t('sourceBoard.merge.queueConfirmTitle', { reference }),
+                message: methodNote ? `${queueNote}\n\n${methodNote}` : queueNote,
+                action: t('sourceBoard.merge.whenReady'),
             });
-            const { merged, outcome } = receipt.result;
-            if (merged) toast.success(t('sourceBoard.toast.merged', { reference }));
-            else if (outcome === 'queued') toast.message(t('sourceBoard.toast.mergeQueued', { reference }));
-            else toast.message(t('sourceBoard.toast.mergeWhenReady', { reference }));
-        } catch (error) {
-            toast.error(t('sourceBoard.toast.mergeFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
+            if (!approved) return;
+            claimChangeRequestWrite(openPull, 'merge', 'confirm');
+            try {
+                const receipt = await sourceControl.changeRequestMerge({
+                    ...context,
+                    idempotencyKey: newMutationKey(),
+                    target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                    // The queue merges with its own method; the route still names one.
+                    method: queue.method ?? 'merge',
+                    action: 'queue',
+                });
+                const { merged, outcome } = receipt.result;
+                if (merged) toast.success(t('sourceBoard.toast.merged', { reference }));
+                else if (outcome === 'queued') toast.message(t('sourceBoard.toast.mergeQueued', { reference }));
+                else toast.message(t('sourceBoard.toast.mergeWhenReady', { reference }));
+            } catch (error) {
+                toast.error(t('sourceBoard.toast.mergeFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
+            }
+            await readBack();
         } finally {
-            setBusy(null);
-            onChanged();
+            releaseChangeRequestWrite(openPull);
         }
     };
 
     const merge = async (origin?: HTMLElement) => {
         if (whenReady) return mergeWhenReady();
         if (!openPull || !context || !mergeMethod || submitBlocked) return;
-        const methodNote = bypassMethod
-            ? `${t('sourceBoard.merge.bypassNote')}\n\n${t(MERGE_METHOD_KEYS[bypassMethod], { base: openPull.base })}`
-            : t(MERGE_METHOD_KEYS[mergeMethod], { base: openPull.base });
-        const stackNote = submits
-            ? submitsBelow
-            : landsBelow.length === 0
-                ? null
-                : landsBelow.length === 1
-                    ? t('stacks.merge.alsoBelow.one', { reference: referenceOf(landsBelow[0].number) })
-                    : t('stacks.merge.alsoBelow.other', { count: landsBelow.length, references: landsBelow.map((layer) => referenceOf(layer.number)).join(', ') });
-        const approved = await confirmation.confirm({
-            title: submitsBelow
-                ? t(landsBelow.length === 1 ? 'sourceBoard.submit.confirmTitleWithChain.one' : 'sourceBoard.submit.confirmTitleWithChain.other', { reference, count: landsBelow.length })
-                : t(`sourceBoard.merge.confirmTitle.${descriptor.terminology.changeRequest}`, { reference }),
-            message: stackNote ? `${stackNote}\n\n${methodNote}` : methodNote,
-            action: t(submits ? 'gitView.pr.mergeMethod.submit' : 'sourceBoard.actions.merge'),
-        });
-        if (!approved) return;
-        setBusy('merge');
+        if (!claimChangeRequestWrite(openPull, 'confirm')) return;
         try {
-            const receipt = await sourceControl.changeRequestMerge({
-                ...context,
-                idempotencyKey: newMutationKey(),
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
-                ...(bypassMethod ? { method: bypassMethod, action: 'direct' as const } : { method: mergeMethod }),
-            });
-            const { merged, outcome, message } = receipt.result;
-            if (merged) forgetLabelWrite(openPull);
-            if (merged) triggerFireworks({ kind: 'merge', volleys: 2 + landsBelow.length, origin });
-            if (submits) {
-                if (merged) toast.success(t('sourceBoard.toast.submitted', { reference }));
-                else toast.message(t('sourceBoard.toast.notSubmitted', { reference }), { description: message });
-            } else if (merged) {
-                toast.success(landsBelow.length === 0
-                    ? t('sourceBoard.toast.merged', { reference })
+            const methodNote = bypassMethod
+                ? `${t('sourceBoard.merge.bypassNote')}\n\n${t(MERGE_METHOD_KEYS[bypassMethod], { base: openPull.base })}`
+                : t(MERGE_METHOD_KEYS[mergeMethod], { base: openPull.base });
+            const stackNote = submits
+                ? submitsBelow
+                : landsBelow.length === 0
+                    ? null
                     : landsBelow.length === 1
-                        ? t('stacks.toast.mergedWithBelow.one', { reference })
-                        : t('stacks.toast.mergedWithBelow.other', { reference, count: landsBelow.length }));
-            } else if (outcome === 'queued') {
-                toast.message(t('sourceBoard.toast.mergeQueued', { reference }));
-            } else if (outcome === 'auto-merge') {
-                toast.message(t('sourceBoard.toast.autoMerge', { reference }));
-            } else if (outcome === 'merging') {
-                toast.message(t('sourceBoard.toast.mergeRunning', { reference }), { description: t('sourceBoard.toast.mergeRunningDescription') });
-            } else {
-                toast.message(t('sourceBoard.toast.notMerged', { reference }), { description: message });
+                        ? t('stacks.merge.alsoBelow.one', { reference: referenceOf(landsBelow[0].number) })
+                        : t('stacks.merge.alsoBelow.other', { count: landsBelow.length, references: landsBelow.map((layer) => referenceOf(layer.number)).join(', ') });
+            const approved = await confirmation.confirm({
+                title: submitsBelow
+                    ? t(landsBelow.length === 1 ? 'sourceBoard.submit.confirmTitleWithChain.one' : 'sourceBoard.submit.confirmTitleWithChain.other', { reference, count: landsBelow.length })
+                    : t(`sourceBoard.merge.confirmTitle.${descriptor.terminology.changeRequest}`, { reference }),
+                message: stackNote ? `${stackNote}\n\n${methodNote}` : methodNote,
+                action: t(submits ? 'gitView.pr.mergeMethod.submit' : 'sourceBoard.actions.merge'),
+            });
+            if (!approved) return;
+            claimChangeRequestWrite(openPull, 'merge', 'confirm');
+            try {
+                const receipt = await sourceControl.changeRequestMerge({
+                    ...context,
+                    idempotencyKey: newMutationKey(),
+                    target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                    ...(bypassMethod ? { method: bypassMethod, action: 'direct' as const } : { method: mergeMethod }),
+                });
+                const { merged, outcome, message } = receipt.result;
+                if (merged) forgetLabelWrite(openPull);
+                if (merged) triggerFireworks({ kind: 'merge', volleys: 2 + landsBelow.length, origin });
+                if (submits) {
+                    if (merged) toast.success(t('sourceBoard.toast.submitted', { reference }));
+                    else toast.message(t('sourceBoard.toast.notSubmitted', { reference }), { description: message });
+                } else if (merged) {
+                    toast.success(landsBelow.length === 0
+                        ? t('sourceBoard.toast.merged', { reference })
+                        : landsBelow.length === 1
+                            ? t('stacks.toast.mergedWithBelow.one', { reference })
+                            : t('stacks.toast.mergedWithBelow.other', { reference, count: landsBelow.length }));
+                } else if (outcome === 'queued') {
+                    toast.message(t('sourceBoard.toast.mergeQueued', { reference }));
+                } else if (outcome === 'auto-merge') {
+                    toast.message(t('sourceBoard.toast.autoMerge', { reference }));
+                } else if (outcome === 'merging') {
+                    toast.message(t('sourceBoard.toast.mergeRunning', { reference }), { description: t('sourceBoard.toast.mergeRunningDescription') });
+                } else {
+                    toast.message(t('sourceBoard.toast.notMerged', { reference }), { description: message });
+                }
+            } catch (error) {
+                toast.error(t(submits ? 'sourceBoard.toast.submitFailed' : 'sourceBoard.toast.mergeFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
             }
-        } catch (error) {
-            toast.error(t(submits ? 'sourceBoard.toast.submitFailed' : 'sourceBoard.toast.mergeFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
+            await readBack();
         } finally {
-            setBusy(null);
-            onChanged();
+            releaseChangeRequestWrite(openPull);
+        }
+    };
+
+    const changeBranch = async (action: 'update' | 'rebase') => {
+        if (!openPull || !context) return;
+        const label = referenceNumberLabel(openPull, descriptor);
+        if (!claimChangeRequestWrite(openPull, action === 'rebase' ? 'confirm' : 'branch')) return;
+        try {
+            if (action === 'rebase') {
+                const approved = await confirmation.confirm({
+                    title: t('sourceBoard.rebase.confirmTitle', { reference: label, base: openPull.base }),
+                    message: t('sourceBoard.rebase.confirmMessage'),
+                    action: t('sourceBoard.actions.rebase'),
+                });
+                if (!approved) return;
+                claimChangeRequestWrite(openPull, 'branch', 'confirm');
+            }
+            try {
+                const payload = { ...context, idempotencyKey: newMutationKey(), ...branchActionPayload(openPull) };
+                if (action === 'update') await sourceControl.changeRequestUpdateBranch(payload);
+                else await sourceControl.changeRequestRebase(payload);
+                toast.success(t(action === 'update' ? 'sourceBoard.actions.branchUpdated' : 'sourceBoard.actions.rebased', { reference: label }));
+            } catch (error) {
+                toast.error(
+                    t(action === 'update' ? 'sourceBoard.actions.branchUpdateFailed' : 'sourceBoard.actions.rebaseFailed', { reference: label }),
+                    { description: error instanceof Error ? error.message : String(error) },
+                );
+            }
+            await readBack();
+        } finally {
+            releaseChangeRequestWrite(openPull);
         }
     };
 
     const cancelMerge = async () => {
         if (!openPull || !context) return;
-        setBusy('merge');
+        if (!claimChangeRequestWrite(openPull, 'merge')) return;
         try {
             const receipt = await sourceControl.changeRequestMerge({
                 ...context, idempotencyKey: newMutationKey(), method: chosenMethod, cancel: true,
@@ -320,26 +346,22 @@ export const SourceBoardActions: React.FC<{
             toast.success(t(receipt.result.merged ? 'sourceBoard.toast.merged' : 'sourceBoard.toast.mergeCancelled', { reference }));
         } catch (error) {
             toast.error(t('sourceBoard.toast.mergeCancelFailed', { reference }), { description: error instanceof Error ? error.message : String(error) });
-        } finally { setBusy(null); onChanged(); }
+        }
+        try { await readBack(); } finally { releaseChangeRequestWrite(openPull); }
     };
 
-    // What the merge control offers: the queue and, for someone who may
-    // bypass it, each method at once; otherwise the methods themselves.
-    const mergeChoices: { value: string; label: string }[] = queue
-        ? [
-            { value: 'queue', label: t('sourceBoard.merge.whenReady') },
-            ...bypassMethods.map((method) => ({ value: method, label: t(BYPASS_METHOD_LABELS[method]) })),
-        ]
-        : mergeMethods.map((method) => ({ value: method, label: t(MERGE_METHOD_LABELS[method]) }));
+    const mergeChoices = queueChoices ?? mergeMethods.map((method) => ({ value: method, label: t(MERGE_METHOD_LABELS[method]) }));
     const selectedValue = queue ? bypassMethod ?? 'queue' : mergeMethod;
     const selectedChoice = mergeChoices.find((choice) => choice.value === selectedValue) ?? null;
+
+    const branchActions = context ? branchActionsFor(openPull, descriptor.features, { waitingMerge: Boolean(waitingMerge), branchWriteAccess }) : [];
 
     const maintenance = (
         <>
             {waitingMerge ? (
                 <>
                     <span className="text-muted-foreground typography-small">{waitingLabel}</span>
-                    <ActionButton icon="close" label={t('sourceBoard.merge.cancel')} tooltip={t('contextTooltips.tracker.cancelMerge')} onClick={() => void cancelMerge()} busy={busy === 'merge'} />
+                    <ActionButton icon="close" label={t('sourceBoard.merge.cancel')} tooltip={t('contextTooltips.tracker.cancelMerge')} onClick={() => void cancelMerge()} busy={busy === 'merge'} disabled={busy !== null} />
                 </>
             ) : openPull && !openPull.draft && mergeChoices.length > 0 && selectedChoice ? (
                 <div className="flex shrink-0 items-center">
@@ -350,7 +372,7 @@ export const SourceBoardActions: React.FC<{
                             size="sm"
                             variant="outline"
                             className={cn(mergeChoices.length > 1 && 'rounded-e-none')}
-                            disabled={busy === 'merge' || submitBlocked}
+                            disabled={busy !== null || submitBlocked}
                             onClick={(event) => void merge(event.currentTarget)}
                         >
                             <Icon name={busy === 'merge' ? 'loader-4' : 'git-merge'} className={busy === 'merge' ? 'size-3.5 animate-spin' : 'size-3.5'} />
@@ -365,7 +387,7 @@ export const SourceBoardActions: React.FC<{
                                         size="sm"
                                         variant="outline"
                                         className="rounded-s-none border-s-0 px-1.5"
-                                        disabled={busy === 'merge'}
+                                        disabled={busy !== null}
                                         aria-label={t('sourceBoard.merge.methodAria')}
                                     >
                                         <Icon name="arrow-down-s" className="size-3.5" />
@@ -383,6 +405,20 @@ export const SourceBoardActions: React.FC<{
                     ) : null}
                 </div>
             ) : null}
+            {branchActions.map((branchAction) => {
+                const branchLabel = t(branchAction === 'update' ? 'sourceBoard.actions.updateBranch' : 'sourceBoard.actions.rebase');
+                return (
+                    <ActionButton
+                        key={branchAction}
+                        icon={branchAction === 'update' ? 'arrow-up-double' : 'git-merge'}
+                        label={branchLabel}
+                        tooltip={branchLabel}
+                        onClick={() => void changeBranch(branchAction)}
+                        busy={busy === 'branch'}
+                        disabled={busy !== null}
+                    />
+                );
+            })}
             {openPull && !openPull.draft && unmet.length > 0 ? (
                 <span
                     className="min-w-0 max-w-[16rem] truncate typography-meta text-muted-foreground"
@@ -481,11 +517,13 @@ type PullLinkProps = {
     currentDirectory: string | undefined;
     onLeave?: () => void;
     revision?: string | null;
+    writeAccess?: boolean;
 };
 
-const useOpenPull = ({ pull, project, repository, context, projectOwnsDirectory, currentDirectory, onLeave, revision = null }: PullLinkProps) => {
+const useOpenPull = ({ pull, project, repository, context, projectOwnsDirectory, currentDirectory, onLeave, revision = null, writeAccess }: PullLinkProps) => {
     const mobile = useMobileAppActions();
     return (surface: 'diff' | 'walkthrough') => {
+        rememberReviewWriteAccess(context, { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo }, pull.number, writeAccess);
         const source: PullRequestSource = {
             kind: 'pr', number: pull.number, sourceRepo: { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo },
             ...(revision ? { revision } : {}),
@@ -565,7 +603,8 @@ export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
         number: pull.number,
         headSha: pull.headSha,
         directory: context.directory ?? project.path,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state]);
+        writeAccess: props.writeAccess,
+    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;
@@ -641,19 +680,21 @@ const DiscussionStateMenuItems: React.FC<{
 export const SourceBoardStateMenuItems: React.FC<{
     item: ReferencePickerItem;
     context: SourceControlReadContext;
+    writeAccess?: boolean;
     onChanged: () => void;
-}> = ({ item, context, onChanged }) => {
+}> = ({ item, context, writeAccess, onChanged }) => {
     if (item.source === 'repository' && item.reference.kind === 'discussion') {
         return <DiscussionStateMenuItems discussion={item.reference} context={context} onChanged={onChanged} />;
     }
-    return <ItemStateMenuItems item={item} context={context} onChanged={onChanged} />;
+    return <ItemStateMenuItems item={item} context={context} writeAccess={writeAccess} onChanged={onChanged} />;
 };
 
 const ItemStateMenuItems: React.FC<{
     item: ReferencePickerItem;
     context: SourceControlReadContext;
+    writeAccess?: boolean;
     onChanged: () => void;
-}> = ({ item, context, onChanged }) => {
+}> = ({ item, context, writeAccess, onChanged }) => {
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
     const repositoryItem = item.source === 'repository' && item.reference.kind !== 'discussion' ? item.reference : null;
@@ -668,7 +709,7 @@ const ItemStateMenuItems: React.FC<{
         return t(nextState === 'closed' ? `sourceBoard.actions.closePull.${term}` : `sourceBoard.actions.reopenPull.${term}`);
     })();
 
-    const changeState = async () => {
+    const changeState = async (reason?: IssueCloseReason) => {
         if (!repositoryItem || !nextState) return;
         const label = referenceNumberLabel(repositoryItem, descriptor);
         try {
@@ -679,7 +720,7 @@ const ItemStateMenuItems: React.FC<{
                 state: nextState,
             };
             if (repositoryItem.kind === 'pull') await sourceControl.changeRequestSetState(payload);
-            else await sourceControl.issueSetState(payload);
+            else await sourceControl.issueSetState(reason === undefined ? payload : { ...payload, reason });
             forgetLabelWrite(repositoryItem);
             toast.success(t(nextState === 'closed' ? 'sourceBoard.toast.closed' : 'sourceBoard.toast.reopened', { reference: label }));
         } catch (error) {
@@ -711,6 +752,9 @@ const ItemStateMenuItems: React.FC<{
         }
     };
 
+    const asksCloseReason = writeAccess !== false && repositoryItem?.kind === 'issue' && nextState === 'closed'
+        && descriptor.features.issueCloseReason && descriptor.features.issueCloseReasonWrite;
+
     if (!repositoryItem) return null;
     return (
         <>
@@ -726,7 +770,19 @@ const ItemStateMenuItems: React.FC<{
                     {t('sourceBoard.actions.convertToDraft')}
                 </DropdownMenuItem>
             ) : null}
-            {nextState ? (
+            {asksCloseReason ? (
+                <>
+                    <DropdownMenuItem onSelect={() => void changeState('completed')}>
+                        <Icon name="checkbox-circle" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueCompleted')}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void changeState('not_planned')}>
+                        <Icon name="close-circle" className="size-4 shrink-0" />
+                        {t('sourceBoard.actions.closeIssueNotPlanned')}
+                    </DropdownMenuItem>
+                </>
+            ) : null}
+            {nextState && !asksCloseReason ? (
                 <DropdownMenuItem onSelect={() => void changeState()}>
                     <Icon name={nextState === 'open' ? 'arrow-go-back' : repositoryItem.kind === 'pull' ? 'git-close-pull-request' : 'checkbox-circle'} className="size-4 shrink-0" />
                     {stateLabel}

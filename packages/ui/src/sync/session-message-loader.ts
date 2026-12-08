@@ -4,7 +4,20 @@ import { findCompletedReplyIds } from "@/lib/messages/latestReply"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import type { ChildStoreManager, DirectoryStore } from "./child-store"
 import { retry } from "./retry"
-import type { OptimisticItem } from "./optimistic"
+import {
+  createOptimisticItem,
+  dropShadowsOutsidePage,
+  idsOutsideInbox,
+  inboxCandidateIDs,
+  isPendingInboxMessage,
+  isUndelivered,
+  mergePendingInboxRecords,
+  retireDeliveredShadows,
+  withoutEchoedOptimisticRecords,
+  withoutHistoryOutsideWindow,
+  withoutUndeliveredOutsidePage,
+  type OptimisticItem,
+} from "./optimistic"
 import { findMessageIndex, insertMessageInEventOrder } from "./message-ordering"
 import { getSessionMaterializationStatus, materializeFetchedSessionPage } from "./materialization"
 import {
@@ -21,19 +34,17 @@ import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
 import { SESSION_CACHE_LIMIT } from "./types"
+import { fitPageToCachedWindow } from "./transcript-cache"
+import { extendWindow, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, isUserMessage, MAX_MESSAGE_PAGE_SIZE, trimToColdWindow, type FetchedPage } from "./session-cold-window"
 
 const INITIAL_MESSAGE_PAGE_SIZE = 100
 const CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE = 50
 const HISTORY_MESSAGE_PAGE_SIZE = 100
 const HISTORY_TURN_ALIGNMENT_EXTRA_PAGES = 2
-const INITIAL_USER_TURNS = 10
 const CONSTRAINED_SESSION_CACHE_LIMIT = 6
 const INITIAL_WINDOW_MAX_RECORDS = 300
 const CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS = 200
-const MAX_MESSAGE_PAGE_SIZE = 200
-const EXTENSION_ESTIMATE_HEADROOM = 1.2
 const STALE_HISTORY_TAIL_LIMIT = 30
-
 export type SessionMessageTarget = {
   directory: string
   sessionID: string
@@ -69,14 +80,6 @@ type LoaderEntry = {
   verifiedEpoch: number
   gapAnchorID: string | null
   inboxSeeded: boolean
-  inboxSeededIDs: Set<string>
-}
-
-type FetchedPage = {
-  session: Message[]
-  partsByMessageID: Map<string, Part[]>
-  cursor: string | undefined
-  complete: boolean
 }
 
 type LoadPerformanceDetails = {
@@ -87,7 +90,7 @@ type LoadPerformanceDetails = {
 export type SessionMessagePageSource = {
   getSessionMessages(
     id: string,
-    options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean },
+    options?: { limit?: number; cursor?: string; order?: "asc" | "desc"; partShells?: boolean; coldWindow?: boolean },
     directory?: string | null,
   ): Promise<MessagePage>
   getSessionInbox?(id: string, directory?: string | null): Promise<readonly PendingInboxMessage[]>
@@ -109,77 +112,27 @@ const NO_OPENCODE_STARTUP: OpenCodeStartupSignal = {
 }
 
 const isConstrainedRuntime = () => isVSCodeRuntime() || isMobileSurfaceRuntime()
-const getInitialPageSize = () => isConstrainedRuntime()
+export const getInitialPageSize = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_MESSAGE_PAGE_SIZE
   : INITIAL_MESSAGE_PAGE_SIZE
 const getInitialWindowMaxRecords = () => isConstrainedRuntime()
   ? CONSTRAINED_INITIAL_WINDOW_MAX_RECORDS
   : INITIAL_WINDOW_MAX_RECORDS
 
-const isUserMessage = (message: Message): boolean => message.role === "user"
-
-const hasUserMessage = (messages: Message[]): boolean => messages.some(isUserMessage)
-
-const countUserMessages = (messages: Message[]): number => {
-  let turns = 0
-  for (const message of messages) if (isUserMessage(message)) turns += 1
-  return turns
-}
-
-const hasInitialTurns = (messages: Message[]): boolean => countUserMessages(messages) >= INITIAL_USER_TURNS
-
 const findHistoryTrimIndex = (messages: Message[]): number => {
   const maxRecords = getInitialWindowMaxRecords()
   let prompts = 0
   let cut = -1
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (!isUserMessage(messages[index])) continue
+    if (!isUserMessage(messages[index]) || isPendingInboxMessage(messages[index])) continue
     prompts += 1
     if (prompts >= INITIAL_USER_TURNS || messages.length - index >= maxRecords) {
       cut = index
       break
     }
   }
-  while (cut > 0 && messages[cut - 1].role === "synthetic") cut -= 1
+  while (cut > 0 && messages[cut - 1].role === "synthetic" && !isPendingInboxMessage(messages[cut - 1])) cut -= 1
   return cut > 0 ? cut : -1
-}
-
-const withoutHistoryOutsideWindow = (
-  state: DirectoryStore,
-  sessionID: string,
-  page: FetchedPage,
-  optimistic: ReadonlyMap<string, OptimisticItem>,
-  preserved: ReadonlySet<string>,
-  heldBeforeRead: ReadonlyMap<string, number>,
-): DirectoryStore => {
-  const messages = state.message[sessionID]
-  if (!messages) return state
-  const pageIDs = new Set(page.session.map((message) => message.id))
-  const dropped: string[] = []
-  const kept = messages.filter((message) => {
-    if (pageIDs.has(message.id) || optimistic.has(message.id) || preserved.has(message.id) || heldBeforeRead.get(message.id) !== message.time.created) return true
-    dropped.push(message.id)
-    return false
-  })
-  if (dropped.length === 0) return state
-  const part = { ...state.part }
-  for (const messageID of dropped) delete part[messageID]
-  return { ...state, message: { ...state.message, [sessionID]: kept }, part }
-}
-
-const withoutEchoedOptimisticRecords = (
-  state: DirectoryStore,
-  sessionID: string,
-  page: FetchedPage,
-  optimistic: ReadonlyMap<string, OptimisticItem>,
-): DirectoryStore => {
-  const messages = state.message[sessionID]
-  if (!messages || optimistic.size === 0) return state
-  const pageIDs = new Set(page.session.map((message) => message.id))
-  const kept = messages.filter((message) => (
-    !pageIDs.has(message.id) || optimistic.get(message.id)?.message !== message
-  ))
-  return kept.length === messages.length ? state : { ...state, message: { ...state.message, [sessionID]: kept } }
 }
 
 const toLoadError = (error: unknown): Error =>
@@ -327,12 +280,17 @@ export class SessionMessageLoader {
     if (!messages) return false
     if (current.session.find((session) => session.id === normalized.sessionID)?.revert) return false
     const cut = findHistoryTrimIndex(messages)
-    if (cut < 0 || entry.optimistic.has(messages[cut].id)) return false
+    if (cut < 0 || isUndelivered(messages[cut], entry.optimistic)) return false
+    const undelivered = messages.slice(0, cut).filter((message) => isUndelivered(message, entry.optimistic))
+    if (undelivered.length === cut) return false
+    retireDeliveredShadows(messages, entry.optimistic)
+    const kept = [...undelivered, ...messages.slice(cut)]
+    const keptIDs = new Set(undelivered.map((message) => message.id))
     const part = { ...current.part }
-    for (let index = 0; index < cut; index += 1) delete part[messages[index].id]
-    store.setState({ message: { ...current.message, [normalized.sessionID]: messages.slice(cut) }, part })
+    for (let index = 0; index < cut; index += 1) if (!keptIDs.has(messages[index].id)) delete part[messages[index].id]
+    store.setState({ message: { ...current.message, [normalized.sessionID]: kept }, part })
     this.patchEntry(entry, {
-      limit: messages.length - cut,
+      limit: kept.length,
       cursor: olderMessagesCursor(messages[cut].id),
       complete: false,
       updatedAt: Date.now(),
@@ -400,7 +358,7 @@ export class SessionMessageLoader {
 
   ensure(
     target: SessionMessageTarget,
-    options?: { force?: boolean; reason?: "navigation" | "reactive" | "prefetch" },
+    options?: { force?: boolean; reason?: "navigation" | "reactive" | "prefetch"; opening?: boolean },
   ): Promise<void> {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return Promise.resolve()
@@ -411,18 +369,9 @@ export class SessionMessageLoader {
     })
     if (options?.reason !== "prefetch") this.touchSessionCache(normalized)
     if (!options?.force && materialization.renderable) {
-      if (options?.reason !== "prefetch" && !entry.inboxSeeded) {
-        const generation = entry.snapshot.generation
-        const sdkEpoch = this.sdkEpoch
-        void this.seedPendingInbox(normalized, entry, store, () => (
-          !this.disposed
-          && this.sdkEpoch === sdkEpoch
-          && entry.snapshot.generation === generation
-          && this.childStores.getChild(normalized.directory) === store
-        ))
-      }
-      if (options?.reason !== "prefetch" && this.revalidateIfStale(normalized)) return Promise.resolve()
-      return entry.inflight ?? Promise.resolve()
+      const reconciling = options?.reason !== "prefetch" && !entry.inboxSeeded ? this.reconcilePrefetchedInbox(normalized, entry, store) : undefined
+      if (options?.reason !== "prefetch" && this.revalidateIfStale(normalized)) return reconciling ?? Promise.resolve()
+      return entry.inflight ?? reconciling ?? Promise.resolve()
     }
     if (entry.inflight) {
       const promoting = options?.reason !== "prefetch" && entry.snapshot.loadingKind === "prefetch"
@@ -434,24 +383,21 @@ export class SessionMessageLoader {
       return inflight.then(async () => {
         if (this.disposed || this.sdkEpoch !== sdkEpoch || entry.snapshot.generation !== generation) return
         if (this.childStores.getChild(normalized.directory) !== store || entry.inboxSeeded) return
-        await this.seedPendingInbox(normalized, entry, store, () => (
-          !this.disposed
-          && this.sdkEpoch === sdkEpoch
-          && entry.snapshot.generation === generation
-        ))
+        await this.reconcilePrefetchedInbox(normalized, entry, store)
       })
     }
     if (options?.force) this.bumpGeneration(entry)
     const kind: SessionMessageLoadKind = options?.reason === "prefetch" ? "prefetch" : "initial"
     const startedBeforeOpenCode = this.openCodeStartup.isStarting()
+    const opening = kind !== "prefetch" || options?.opening === true
     return this.startLoad(normalized, entry, store, kind, async (isCurrent, performance) => {
       try {
-        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch")
+        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch", opening)
       } catch (error) {
         if (!startedBeforeOpenCode || entry.snapshot.loadingKind === "prefetch" || !isCurrent()) throw error
         await this.openCodeStartup.waitForConnection()
         if (!isCurrent()) return
-        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch")
+        await this.loadInitial(normalized, entry, store, isCurrent, performance, kind !== "prefetch", opening)
       }
     })
   }
@@ -460,7 +406,7 @@ export class SessionMessageLoader {
     for (const entry of this.entries.values()) {
       if (!entry.snapshot.resolved || entry.verifiedEpoch < this.historyEpoch) continue
       const messages = this.childStores.getChild(entry.target.directory)?.getState().message[entry.target.sessionID] ?? []
-      const confirmed = messages.filter((message) => !entry.optimistic.has(message.id) && !(message.role === "synthetic" && message.pending))
+      const confirmed = messages.filter((message) => !isUndelivered(message, entry.optimistic))
       entry.gapAnchorID = confirmed.at(-1)?.id ?? null
     }
     this.historyEpoch += 1
@@ -475,12 +421,12 @@ export class SessionMessageLoader {
     return true
   }
 
-  prefetch(target: SessionMessageTarget): Promise<void> {
+  prefetch(target: SessionMessageTarget, options?: { opening?: boolean }): Promise<void> {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return Promise.resolve()
     this.childStores.ensureChild(normalized.directory, { bootstrap: false })
     if (this.retention && !this.retention.admitPrefetch(normalized)) return Promise.resolve()
-    return this.ensure(normalized, { reason: "prefetch" })
+    return this.ensure(normalized, { reason: "prefetch", opening: options?.opening })
   }
 
   loadOlder(target: SessionMessageTarget): Promise<void> {
@@ -499,6 +445,7 @@ export class SessionMessageLoader {
     const store = this.childStores.ensureChild(normalized.directory, { bootstrap: false })
     const cursor = entry.snapshot.cursor
     return this.startLoad(normalized, entry, store, "older", async (isCurrent, performance) => {
+      const settled = await this.readSettledIDs(normalized, inboxCandidateIDs([], entry.optimistic))
       let page = await this.fetchPage(normalized, HISTORY_MESSAGE_PAGE_SIZE, cursor, "older", performance)
       if (!isCurrent()) return
       const visited = new Set([cursor])
@@ -517,6 +464,7 @@ export class SessionMessageLoader {
           complete: older.complete,
         }
       }
+      dropShadowsOutsidePage(entry.optimistic, settled, page, store.getState().message[normalized.sessionID])
       const committed = this.commitPage(normalized, entry, store, page, "prepend", isCurrent)
       if (!committed || !isCurrent()) return
       this.patchEntry(entry, {
@@ -603,12 +551,13 @@ export class SessionMessageLoader {
       const previousCoverage = entry.snapshot.resolved
         ? { cursor: entry.snapshot.cursor, complete: entry.snapshot.complete }
         : null
-      const heldBeforeRead = new Map((store.getState().message[normalized.sessionID] ?? []).map((message) => [message.id, message.time.created] as const))
+      const held = store.getState().message[normalized.sessionID] ?? []
+      const heldBeforeRead = new Map(held.map((message) => [message.id, message.time.created] as const))
       const joinIDs = entry.verifiedEpoch < epoch
         ? new Set(entry.gapAnchorID ? [entry.gapAnchorID] : [])
-        : new Set((store.getState().message[normalized.sessionID] ?? [])
-          .filter((message) => !entry.optimistic.has(message.id) && !(message.role === "synthetic" && message.pending))
-          .map((message) => message.id))
+        : new Set(held.filter((message) => !isUndelivered(message, entry.optimistic)).map((message) => message.id))
+      retireDeliveredShadows(held, entry.optimistic)
+      const settled = await this.readSettledIDs(normalized, inboxCandidateIDs(held, entry.optimistic))
       let page = await this.fetchPage(normalized, Math.max(1, limit), undefined, "refresh", performance)
       if (!isCurrent()) return
       let replacesCache = false
@@ -622,7 +571,8 @@ export class SessionMessageLoader {
         page = window
         replacesCache = !page.complete && !joinsCache(page)
       }
-      const committed = this.commitPage(normalized, entry, store, page, replacesCache ? "replace" : "merge", isCurrent, heldBeforeRead)
+      dropShadowsOutsidePage(entry.optimistic, settled, page)
+      const committed = this.commitPage(normalized, entry, store, page, replacesCache ? "replace" : "merge", isCurrent, heldBeforeRead, settled)
       if (!committed || !isCurrent()) return
       entry.verifiedEpoch = Math.max(entry.verifiedEpoch, epoch)
       const coverage = replacesCache || page.complete || !previousCoverage ? page : previousCoverage
@@ -663,8 +613,7 @@ export class SessionMessageLoader {
   optimisticAdd(input: SessionMessageTarget & { message: Message; parts: Part[] }): void {
     const target = this.normalizeTarget(input)
     if (!target) return
-    const entry = this.getEntry(target)
-    entry.optimistic.set(input.message.id, { message: input.message, parts: filterIdentifiedParts(input.parts) })
+    this.getEntry(target).optimistic.set(input.message.id, createOptimisticItem(input.message, filterIdentifiedParts(input.parts)))
     const store = this.childStores.ensureChild(target.directory, { bootstrap: false })
     const current = store.getState()
     const messages = current.message[target.sessionID] ? [...current.message[target.sessionID]] : []
@@ -692,6 +641,12 @@ export class SessionMessageLoader {
       ...(messages ? { message: { ...current.message, [target.sessionID]: messages } } : {}),
       part,
     })
+  }
+
+  optimisticAdmit(input: SessionMessageTarget & { messageID: string }): void {
+    const target = this.normalizeTarget(input)
+    const item = target && this.getEntry(target).optimistic.get(input.messageID)
+    if (target && item) this.getEntry(target).optimistic.set(input.messageID, { ...item, admitted: true })
   }
 
   optimisticConfirm(input: SessionMessageTarget & { messageID: string }): void {
@@ -770,8 +725,6 @@ export class SessionMessageLoader {
       snapshot: prefetched
         ? {
             ...createDefaultState(),
-            status: "ready",
-            resolved: true,
             limit: prefetched.limit,
             cursor: prefetched.cursor,
             complete: prefetched.complete,
@@ -787,7 +740,6 @@ export class SessionMessageLoader {
       verifiedEpoch: 0,
       gapAnchorID: null,
       inboxSeeded: false,
-      inboxSeededIDs: new Set(),
     }
     this.entries.set(key, entry)
     return entry
@@ -863,20 +815,31 @@ export class SessionMessageLoader {
     store: { getState: () => DirectoryStore; setState: DirectoryStoreSetter },
     isCurrent: () => boolean,
     performance?: LoadPerformanceDetails,
-    seedInbox = true,
+    foreground = true,
+    opening = foreground,
   ): Promise<void> {
     const epoch = this.historyEpoch
-    const storeMessageCount = store.getState().message[target.sessionID]?.length ?? 0
+    const held = store.getState().message[target.sessionID] ?? []
+    const storeMessageCount = held.length
     const coldNavigation = (storeMessageCount === 0 || entry.evicted) && !this.historyReaders.get(this.keyFor(target))
-    const firstLimit = Math.max(entry.snapshot.limit, storeMessageCount, getInitialPageSize())
-    const firstPage = await this.fetchPage(target, firstLimit, undefined, "initial-page", performance)
+    const wholeWindow = coldNavigation && opening && !isConstrainedRuntime()
+    const firstLimit = wholeWindow
+      ? Math.max(entry.snapshot.limit, storeMessageCount, MAX_MESSAGE_PAGE_SIZE)
+      : Math.max(entry.snapshot.limit, storeMessageCount, getInitialPageSize())
+    retireDeliveredShadows(held, entry.optimistic)
+    const candidates = foreground ? inboxCandidateIDs(held, entry.optimistic) : []
+    const settled = candidates.length > 0 ? await this.readSettledIDs(target, candidates) : []
+    if (candidates.length > 0 && !isCurrent()) return
+    const firstPage = await this.fetchPage(target, firstLimit, undefined, "initial-page", performance, wholeWindow)
     if (!isCurrent()) return
-    const acceptedPage = await this.extendWindow(target, firstPage, coldNavigation
+    const extended = await this.extendWindow(target, firstPage, coldNavigation
       ? { isSatisfied: (window) => hasInitialTurns(window.session), targetTurns: INITIAL_USER_TURNS }
       : { isSatisfied: (window) => hasUserMessage(window.session), targetTurns: 1 }, isCurrent, performance)
-    if (!acceptedPage) return
-
-    const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent)
+    if (!extended) return
+    const window = wholeWindow ? trimToColdWindow(extended, getInitialPageSize()) : extended
+    const acceptedPage = fitPageToCachedWindow(store.getState(), target.sessionID, window)
+    dropShadowsOutsidePage(entry.optimistic, settled, acceptedPage)
+    const committed = this.commitPage(target, entry, store, acceptedPage, "initial", isCurrent, new Map(), settled)
     if (!committed || !isCurrent()) return
     entry.evicted = false
     entry.verifiedEpoch = Math.max(entry.verifiedEpoch, epoch)
@@ -891,41 +854,38 @@ export class SessionMessageLoader {
       updatedAt: Date.now(),
     })
     this.persistCoverage(target, entry.snapshot)
-    if (seedInbox) await this.seedPendingInbox(target, entry, store, isCurrent)
+    if (foreground) await this.seedPendingInbox(target, entry, store, isCurrent)
   }
 
-  private async extendWindow(
+  private extendWindow(target: SessionMessageTarget, firstPage: FetchedPage, goal: { isSatisfied: (window: FetchedPage) => boolean; targetTurns: number }, isCurrent: () => boolean, performance?: LoadPerformanceDetails): Promise<FetchedPage | null> {
+    return extendWindow(firstPage, goal, getInitialWindowMaxRecords(), (limit, cursor) => this.fetchPage(target, limit, cursor, "initial-page", performance), isCurrent)
+  }
+
+  private async readSettledIDs(target: SessionMessageTarget, candidates: readonly string[]): Promise<string[]> {
+    return candidates.length > 0 ? idsOutsideInbox(candidates, await this.readInbox(target)) : []
+  }
+
+  private async readInbox(target: SessionMessageTarget): Promise<readonly PendingInboxMessage[] | null> {
+    return this.sdk.getSessionInbox?.(target.sessionID, target.directory).catch(() => null) ?? null
+  }
+
+  private async reconcilePrefetchedInbox(
     target: SessionMessageTarget,
-    firstPage: FetchedPage,
-    goal: { isSatisfied: (window: FetchedPage) => boolean; targetTurns: number },
-    isCurrent: () => boolean,
-    performance?: LoadPerformanceDetails,
-  ): Promise<FetchedPage | null> {
-    let window = firstPage
-    const visited = new Set<string>()
-    while (!window.complete && !goal.isSatisfied(window)) {
-      const held = window.session.length
-      const turns = countUserMessages(window.session)
-      const remaining = getInitialWindowMaxRecords() - held
-      if (turns > 0 && remaining <= 0) break
-      const cursor = window.cursor
-      if (!cursor || visited.has(cursor)) break
-      visited.add(cursor)
-      const estimate = turns > 0
-        ? Math.ceil((held * goal.targetTurns * EXTENSION_ESTIMATE_HEADROOM) / turns) - held
-        : MAX_MESSAGE_PAGE_SIZE
-      const limit = turns > 0 ? Math.max(1, Math.min(estimate, remaining)) : estimate
-      const older = await this.fetchPage(target, limit, cursor, "initial-page", performance)
-      if (!isCurrent()) return null
-      if (older.session.length === 0 && !older.complete) break
-      window = {
-        session: [...older.session, ...window.session],
-        partsByMessageID: new Map([...window.partsByMessageID, ...older.partsByMessageID]),
-        cursor: older.cursor,
-        complete: older.complete,
-      }
-    }
-    return window
+    entry: LoaderEntry,
+    store: { getState: () => DirectoryStore; setState: DirectoryStoreSetter },
+  ): Promise<void> {
+    const generation = entry.snapshot.generation
+    const sdkEpoch = this.sdkEpoch
+    const isCurrent = () => (
+      !this.disposed
+      && this.sdkEpoch === sdkEpoch
+      && entry.snapshot.generation === generation
+      && this.childStores.getChild(target.directory) === store
+    )
+    const candidates = inboxCandidateIDs(store.getState().message[target.sessionID] ?? [], entry.optimistic)
+    const items = await this.readInbox(target)
+    if (items && isCurrent() && idsOutsideInbox(candidates, items).length > 0) return this.refreshTail(target, STALE_HISTORY_TAIL_LIMIT)
+    await this.seedPendingInbox(target, entry, store, isCurrent, items)
   }
 
   private async seedPendingInbox(
@@ -933,37 +893,15 @@ export class SessionMessageLoader {
     entry: LoaderEntry,
     store: { getState: () => DirectoryStore; setState: DirectoryStoreSetter },
     isCurrent: () => boolean,
+    read?: readonly PendingInboxMessage[] | null,
   ): Promise<void> {
-    const read = this.sdk.getSessionInbox?.bind(this.sdk)
-    if (!read) return
-    let items: readonly PendingInboxMessage[]
-    try {
-      items = await read(target.sessionID, target.directory)
-    } catch {
-      return
-    }
-    if (!isCurrent()) return
+    const items = read === undefined ? await this.readInbox(target) : read
+    if (!items || !isCurrent()) return
     entry.inboxSeeded = true
-    entry.inboxSeededIDs = new Set(items.map((item) => item.info.id))
     if (items.length === 0) return
     try {
-      const current = store.getState()
-      const messages = [...(current.message[target.sessionID] ?? [])]
-      const held = new Set(messages.map((message) => message.id))
-      const parts = { ...current.part }
-      let changed = false
-      for (const { info, parts: itemParts } of items) {
-        if (held.has(info.id)) continue
-        messages.push(info)
-        if (itemParts) parts[info.id] = itemParts
-        held.add(info.id)
-        changed = true
-      }
-      if (!changed) return
-      store.setState({
-        message: { ...current.message, [target.sessionID]: messages },
-        part: parts,
-      })
+      const patch = mergePendingInboxRecords(store.getState(), target.sessionID, items, entry.optimistic)
+      if (patch) store.setState(patch)
     } catch {
       // A malformed item must not turn an already loaded transcript into an
       // error; the read succeeded, so this open does not retry it.
@@ -975,7 +913,7 @@ export class SessionMessageLoader {
     requestedLimit: number,
     cursor?: string,
     caller: "initial-page" | "older" | "refresh" = "initial-page",
-    performance?: LoadPerformanceDetails,
+    performance?: LoadPerformanceDetails, coldWindow?: boolean,
   ): Promise<FetchedPage> {
     const limit = Math.min(Math.max(1, requestedLimit), MAX_MESSAGE_PAGE_SIZE)
     const finishPagePerformance = startSessionLoadPerformanceEvent({
@@ -989,7 +927,7 @@ export class SessionMessageLoader {
     try {
       const page = await retry(async () => {
         attempts += 1
-        return this.sdk.getSessionMessages(target.sessionID, { limit, cursor, partShells: true }, target.directory)
+        return this.sdk.getSessionMessages(target.sessionID, { limit, cursor, partShells: true, coldWindow }, target.directory)
       })
       const records = page.items.filter((record) => Boolean(record?.info?.id))
       recordCount = records.length
@@ -1018,14 +956,15 @@ export class SessionMessageLoader {
     mode: "merge" | "prepend" | "replace" | "initial",
     isCurrent: () => boolean,
     heldBeforeRead: ReadonlyMap<string, number> = new Map(),
+    settled: readonly string[] = [],
   ): { messages: Message[] } | null {
-    for (const message of page.session) entry.inboxSeededIDs.delete(message.id)
     if (!isCurrent()) return null
     const current = store.getState()
     const echoed = withoutEchoedOptimisticRecords(current, target.sessionID, page, entry.optimistic)
+    const waiting = withoutUndeliveredOutsidePage(echoed, target.sessionID, page, settled)
     const state = mode === "replace"
-      ? withoutHistoryOutsideWindow(echoed, target.sessionID, page, entry.optimistic, entry.inboxSeededIDs, heldBeforeRead)
-      : echoed
+      ? withoutHistoryOutsideWindow(waiting, target.sessionID, page, entry.optimistic, heldBeforeRead)
+      : waiting
     const materialized = materializeFetchedSessionPage(state, target.sessionID, page, entry.optimistic, mode)
     if (!isCurrent()) return null
     const messagesChanged = materialized.message !== current.message

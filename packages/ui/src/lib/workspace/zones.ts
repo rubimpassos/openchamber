@@ -3,13 +3,15 @@ import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes'
 import { clampSurfaceWidth, declaredSurfaceWidth } from '@/lib/surfaces/registry';
 
 export type ContextZone = 'left' | 'right' | 'bottom';
-type MovedContextZone = Exclude<ContextZone, 'right'>;
+export type RailDock = 'right' | 'bottom';
+
+const RAIL_DOCK_KEY = '*';
 
 export const CONTEXT_ZONES: readonly ContextZone[] = ['left', 'right', 'bottom'];
 
 export const CONTEXT_ZONE_DEFAULT_WIDTH = 640;
 
-export type ContextZonePlacement = Partial<Record<ContextPanelMode, MovedContextZone>>;
+export type ContextZonePlacement = Partial<Record<ContextPanelMode, ContextZone>> & { [RAIL_DOCK_KEY]?: 'bottom' };
 
 export type ContextZoneView = {
   isOpen: boolean;
@@ -28,8 +30,17 @@ export type ZonedPanel<T extends ZonedTab = ZonedTab> = ContextZoneView & {
   zones: MovedZoneViews;
 };
 
+export const railDockOf = (placement: ContextZonePlacement): RailDock => placement[RAIL_DOCK_KEY] ?? 'right';
+
 export const zoneOfMode = (placement: ContextZonePlacement, mode: ContextPanelMode): ContextZone =>
-  placement[mode] ?? 'right';
+  placement[mode] ?? railDockOf(placement);
+
+export const withRailDock = (placement: ContextZonePlacement, dock: RailDock): ContextZonePlacement => {
+  const next: ContextZonePlacement = { ...placement };
+  if (dock === 'bottom') next[RAIL_DOCK_KEY] = 'bottom';
+  else delete next[RAIL_DOCK_KEY];
+  return next;
+};
 
 export const getZoneView = (panel: ZonedPanel, zone: ContextZone): ContextZoneView => (
   zone === 'right'
@@ -163,14 +174,16 @@ export const carrySurfaceToZone = <P extends ZonedPanel>(
   return settleZones(next, placementAfter);
 };
 
-const movedZoneSchema = z.enum(['left', 'bottom']);
+const zoneSchema = z.enum(['left', 'right', 'bottom']);
 
-export const zonePlacementSchema = z.record(z.string(), z.unknown()).catch({}).transform((record) => (
-  Object.fromEntries(Object.entries(record).flatMap(([mode, zone]) => {
-    const parsed = movedZoneSchema.safeParse(zone);
-    return isContextPanelMode(mode) && parsed.success ? [[mode, parsed.data]] : [];
-  }))
-));
+export const zonePlacementSchema = z.record(z.string(), z.unknown()).catch({}).transform((record) => {
+  const placement: ContextZonePlacement = record[RAIL_DOCK_KEY] === 'bottom' ? { [RAIL_DOCK_KEY]: 'bottom' } : {};
+  for (const [mode, zone] of Object.entries(record)) {
+    const parsed = zoneSchema.safeParse(zone);
+    if (isContextPanelMode(mode) && parsed.success) placement[mode] = parsed.data;
+  }
+  return placement;
+});
 
 const zoneViewSchema = z.object({
   isOpen: z.boolean().catch(false),

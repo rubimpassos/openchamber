@@ -128,7 +128,8 @@ loading session, an expanded composer and a pinned chat show the dock as
 before.
 
 On a phone the dock's body is clamped to the room above the keyboard
-(`useMobileAutocompleteMaxHeight`). iOS Safari raises the keyboard after the
+(`useMobileAutocompleteMaxHeight`), up to the top of `<main>`; the lead
+digest bound is `/btw`'s alone. iOS Safari raises the keyboard after the
 answer box takes focus, so the clamp shrinks the body under a box Safari has
 already revealed, and Safari does not reveal it again until the first
 keystroke. The dock therefore scrolls the focused field back into view
@@ -499,9 +500,12 @@ glyph in the muted text. Which glyph it shows:
   (`--status-error`) on the quiet disc (`data-idle`): a bright disc for the
   whole length of a run pulled the eye; the bare Stop shown beside
   Send (below) takes the same red square;
-- a turn running, input with content: Send again, taking the same path as
-  plain Enter under the follow-up setting: with Queue it queues and is
+- a turn running, input with content: the action takes the same path as
+  plain Enter under the follow-up setting: with Queue it shows the same
+  clock (`time`) as the queue row, queues the message and is
   labelled "Queue message", with Steer it steers into the running turn.
+  Steer, shell input, BTW, a waiting page and local or extension commands keep
+  the send arrow because the action does not queue there.
   Ctrl/Cmd+Enter sends now instead of the setting's choice, as it does for
   Enter.
 
@@ -615,9 +619,9 @@ session works, the status row's height) through
 `--scroll-shadow-end-inset`, so a row that
 does reach the composer, as the newest lines of a live reply do while the
 follow glide is still catching up, dissolves above the box instead of being
-cut in half by its top edge. That inset applies only while a reply streams
+cut in half by its top edge. That inset applies only while a reply streams or the session retries,
 and the view follows it (`data-live-tail` on the chat column, set by
-`ChatContainer` from the timeline's `isFollowingProgrammatically`: no
+`ChatContainer` from the session status and the timeline's `isFollowingProgrammatically`: no
 scroll-to-bottom pill and no reader gesture); at rest and while the reader scrolls history the rows slide
 under the composer, which is what makes the composer read as
 floating. There the end fade is longer instead (`--scroll-shadow-end-size`):
@@ -666,7 +670,8 @@ render.
 
 ### Why a share waits for the draft to be the one on screen
 
-A share (the Android share intent) always opens a new-session draft of its own
+A share (Android's share intent, or the iOS share extension's inbox) always
+opens a new-session draft of its own
 (`openSharedFilesSession` in `apps/deepLinkNavigation.ts`) in the last-used
 project: the projects store's active project, which opening a session keeps
 current, or the first project when none is active. A project draft is listed in
@@ -737,6 +742,21 @@ first: the citation is inserted into the editor's document, which still holds
 the text from before the commit, and that document overwrites `composerText` on
 the next edit, so text set first is lost.
 
+### Why the Dictate quick action waits for its draft and starts through the mic event
+
+The app icon's Dictate action (a native shortcut request, never a link) opens
+a new-session draft and leaves `input-store.pendingDraftDictation`, addressed
+by that draft's id. `usePendingDraftDictation` starts recording from the
+unpinned composer only once it renders that draft: the request is set in the
+same turn the draft opens, so the composer can still be showing the session
+the user left, and recording there would make that session the dictation's
+origin. A request is taken once, and only by the composer showing its draft; a
+draft the user leaves before it renders never records. It sends the mic
+button's `openchamber:dictation-toggle` event marked `startOnly`, so it goes
+through the same capture owner, permission prompt and settings checks as a tap
+on the mic instead of a second way into `useDictation`, and it never confirms
+or sends a recording that is already running.
+
 ### Why the draft text lives outside React state
 
 As `ChatInput` state, every keystroke rendered the whole composer: about
@@ -753,6 +773,30 @@ and bumps `valueRevision` on `ComposerEditor`. The editor's `value` prop is
 current text; the revision makes the editor write a value equal to the one it
 last rendered with, which happens because typing no longer renders it (type
 after a render, then the app restores the text of that render).
+
+### Why a draft switch empties the undo history
+
+One CodeMirror view serves every session, so its undo history recorded the
+write that swapped one session's draft for another: Cmd+Z right after a switch
+put the previous session's text into this one, and walking undo and redo went
+through other sessions' drafts. `setMessage(text, { otherDraft: true })` bumps
+`historyRevision`, and the editor writes the text, then empties its history
+(`emptyUndoHistory`: CodeMirror keeps a history field through a reconfigure
+that still includes it, so the history compartment is reconfigured to nothing
+and back).
+The draft switch in `useComposerDraft` passes it, except when the draft on
+screen moves to a new identity (a new-session draft becoming its session, a
+`/btw` draft reaching its fork through `migrateDraft`), so undo of what was
+just typed survives. A parallel-composer variant passes it when it is added
+(the copy starts with the same text), switched to, or replaces the removed one
+on screen. The revision the history was last emptied for lives in the view
+store next to the retained view, so a remount (the mobile composer collapsing)
+still empties the history the view brought along. Every other app write (a
+completion, a chip, a restored send) stays in the history and undoes as an
+edit. Keeping one history per draft and swapping it on a switch was the
+alternative; CodeMirror can only restore a history by rebuilding the whole
+editor state, which a switch would then pay for, and undo of edits made before
+leaving a session is not something a user expects after coming back to it.
 
 A glass surface never carries its own shadow: the shadow sits on a wrapper
 (or the glass moves to an inner layer). Chromium grows a backdrop-filter
@@ -1158,7 +1202,12 @@ copy.
   authority**, not the pattern. An unknown `/token` or `$token` stays plain
   prose, so `$5` is just money. The skill sigil also matches the yen and
   full-width dollar signs a CJK IME types for the Shift+4 key, so `¥5` is
-  money for the same reason.
+  money for the same reason. A skill name, and only a skill name, may carry
+  one `:` and dot-joined parts after it, because a skill an MCP server serves
+  is named `<server>:<skill>` (`docs:team.pdf`). A `:` or `.` with no letter
+  or digit after it ends the name, and a scanned `<a>:<b>` that is not a known
+  skill falls back to a known `<a>` (`resolveKnownName`), so `$deploy:prod`,
+  `$deploy.sh` and `/plan:details` keep meaning what they meant before.
 - `triggers.ts` — which picker a caret position asks for. Exactly one can be
   active, with precedence `command > skill > snippet > mention > emoji`. Commands open
   only on a `/` in the first column; skills open on `$` or its IME spellings at
@@ -1253,7 +1302,13 @@ DOM-only tests cannot verify these.
 
 `editor/` wraps CodeMirror. The document is a plain string: `getValue()` is
 exactly what gets sent, so nothing downstream serializes a rich document model
-back into a prompt.
+back into a prompt. `.cm-content` reserves a physical 12px right gutter inside
+`.cm-scroller` (wider than `OverlayScrollbar`'s 10px vertical thumb hit area) so
+RTL lines and full LTR lines stay clickable clear of the scrollbar; callers that
+frame the composer (`renderComposerForm`, `MobileCommentComposer`) keep their
+right host padding at 0 so the scrollbar sits in that gutter instead of inset
+over the text. `hostMouseDown` ignores presses on `[data-overlay-scrollbar-thumb]`
+so dragging the scrollbar leaves the caret where it is.
 
 ### Why word gestures share a script-aware boundary
 
@@ -1415,13 +1470,27 @@ Do not dilute it again or substitute the primary action color. Both composer
 caret paths follow the elevated field foreground; the file editor/terminal cursor
 color may belong to a different background. The iOS system overlay owns its visible selection fill.
 
-The content element keeps the existing correction policy: on in the mobile UI,
-off elsewhere. CodeMirror also reads the attribute and reverts Apple and
+The content element keeps the existing correction policy: on in the mobile UI
+and on Windows, off elsewhere. CodeMirror also reads the attribute and reverts Apple and
 Android's insert-period-on-double-space only when its value is exactly `off`.
 `editor/autocorrect.ts` uses the HTML standard's
 [ASCII case-insensitive `autocorrect` keywords](https://html.spec.whatwg.org/multipage/interaction.html#attr-autocorrect)
-to keep desktop word correction off while avoiding that CodeMirror-only
+to keep word correction off on desktop other than Windows while avoiding that CodeMirror-only
 revert. Its platform checks deliberately match CodeMirror's own browser flags.
+
+### Why Windows keeps autocorrect on
+
+Windows text suggestions on a physical keyboard replace a half-typed word by
+selecting it and inserting the suggestion. In a field with `autocorrect="off"`,
+which CodeMirror sets by default, Chromium on Windows shows the suggestion but
+drops that replacement; only next-word suggestions land (#7837). A plain
+`contenteditable` with the same attribute fails the same way, and a plain one
+without it works, so the attribute is the cause and EditContext is not:
+CodeMirror enables EditContext on Android only, whatever `EDIT_CONTEXT` says.
+Windows therefore gets `on`, the value a plain textarea has, and accepting a
+suggestion replaces the word as in other apps. The same holds for fields that
+pass no `autoCorrect` of their own, such as comments and the reference text
+editor: `ComposerEditor` defaults to `on` on Windows and `off` elsewhere.
 
 `composerLanguage.ts` retokenizes the whole document on every change. The
 composer holds a prompt, not a source file: it is short enough that a full pass
@@ -1526,7 +1595,7 @@ command can leave the queue untouched and delivery can take only part of it.
   (as `QueuedContextPart`s on the queue item), the server or the VS Code
   auto-send delivers them through `queuedContextToParts`, and editing the
   queued message puts them back. A queued message is placed as captured — its
-  mention, file mentions, and skill instruction were resolved when it was
+  mention, file mentions, and skill names were resolved when it was
   queued, never at delivery — and its context follows it before the next
   queued message.
 - **Skills named with `$name` are attached to the prompt, not hinted at.**
@@ -1535,7 +1604,12 @@ command can leave the queue untouched and delivery can take only part of it.
   `SkillMentions`, and `opencodeClient.sendMessage` maps each name to its
   OpenCode skill id (`GET /api/skill`; the id is the skill's folder and can
   differ from its frontmatter name) and sends them in the prompt's `skills`
-  field. OpenCode then loads each skill's content into that user message. It
+  field. It reads `GET /api/model/default` first: OpenCode's skill list does
+  not wait for a location's plugins and answers `[]` while a fresh location
+  (a new worktree, the first send after a restart) is still booting, which
+  silently turned the skill into the instruction, while the default-model read
+  waits for activation (up to OpenCode's 5 s; past that the send goes on as
+  before). OpenCode then loads each skill's content into that user message. It
   rides the prompt's delivery, so a new-session draft (after the session is
   created), a steer while the agent works and a `/btw` fork all activate the
   skill with their own message, never mid-turn. The separate
@@ -1547,9 +1621,15 @@ command can leave the queue untouched and delivery can take only part of it.
   these skills…") is per skill and never blocks the send: a name OpenCode
   does not list, a failed skill list, or a prompt rejected with
   `Skill not found` (resent once with the same message id, since preparation
-  fails before admission). Queued messages keep the instruction captured at
-  queue time, because the server and the VS Code auto-send deliver them
-  without the composer's registry. A `$skill` in a message that routes to
+  fails before admission). A queued message carries the skill names captured
+  at queue time (`QueuedMessage.skills`), and every delivery attaches them the
+  same way: a manual send through `buildOutgoingMessage`, the VS Code
+  auto-send through `sendMessage`, and the server queue by its own lookup
+  (`packages/web/server/lib/message-queue/DOCUMENTATION.md`). An instruction
+  alone is not enough: OpenCode keeps a skill with `disable-model-invocation`
+  out of the model's skill list, so the model answers that the skill does not
+  exist. A message queued by an older build still delivers its captured
+  instruction. A `$skill` in a message that routes to
   `session.command` (a leading `/command`) keeps the instruction too: that
   route takes no skill attachments. A hand-typed leading `/name` that matches
   a skill and no command still attaches the skill (`session-ui-store`), so the
@@ -1639,6 +1719,28 @@ command can leave the queue untouched and delivery can take only part of it.
   just opened must render in the same commit
   (`useShownSessionSelection`, see `sync/DOCUMENTATION.md`, "Session switch
   commit"): a deferred draft recorded the session still on screen (#6927).
+  The transcript stays in the visible composer when its draft identity matches
+  the origin, or when the composer still shows the new-session draft (same
+  draft id, same runtime) where recording started. A new-session draft's
+  identity includes its directory, so its identity alone makes a project or
+  Chat/Project switch of the same draft look like another composer (#7529).
+  Existing sessions and BTW match by identity only. Identity also counts for
+  drafts on its own because two Chat drafts share one slot. While the dictation
+  is pending, `useComposerDraft` reports the move that carries the draft's text
+  and the origin follows it, so opening another session after a move keeps the
+  transcript with the moved draft.
+  **Insert** adds the text to that composer. **Insert and send** captures the
+  identity on screen at confirmation: a draft moved before confirming sends to
+  the new project, and a draft moved between confirmation and the transcript
+  keeps the text unsent, because the user never confirmed sending it there. A
+  draft moved away and back in that time counts as moved. Opening another
+  session and returning does not, since the draft itself stayed put. The check
+  compares the origin record: each carried move replaces it, so it is read
+  before the transcript clears the origin.
+  The hook closes over the rendered identity: `useDictation` and
+  `ComposerDictation` keep their handlers in refs written after commit, so a
+  render that suspends or is deferred cannot change the target. VS Code has no
+  dictation (see `components/dictation/DOCUMENTATION.md`).
   The dictation shortcut starts in the focused composer's form, falling back
   to the main chat when no form has focus. Mobile mic triggers explicitly
   address their own form. One mounted dictation engine owns capture and
@@ -1646,6 +1748,10 @@ command can leave the queue untouched and delivery can take only part of it.
   that recording even if focus moves to the other chat. Idle and unmount
   release ownership. A mic in another composer cannot start a second capture
   or confirm the owner's recording.
+  Opening a session that cannot be prompted keeps the composer mounted and
+  hidden until its recording ends (see `../column/DOCUMENTATION.md`), so the
+  same origin rules apply there: a transcript finished in the read-only chat
+  goes to the origin's draft with the same toast.
 - `state/useDraftTarget.ts` — the draft can target a directory that does not
   exist yet (a worktree being created). It must survive not appearing in the
   branch list, or the selector snaps back to the project root mid-creation. A
@@ -1850,6 +1956,18 @@ is read the way the picker reads a chosen item (`resolveReferenceLink` in
 `components/references/resolveComposerReferences.ts`), through the project the
 picker uses, and then draws as a chip where it stands: its number and title.
 
+What the picker lists and a link is read through is the board's default for
+the session's folder (`useReferenceScope` in
+`components/references/useAttachReferences.ts`, over `useBoardRepository`):
+the folder itself when it is a repository, or every repository under it when it
+is not. In such a folder the picker lists them all together, as the board's
+**All repositories** does, and attaches each item through the repository it was
+listed from; a pasted link is read through the repository whose remote names it
+(`useFolderOfRepository`, the rule the board's links use), else through one on
+the link's host, the way a single repository reads an item of another one
+(`linkReadContext`). A folder that is a repository is never scanned for others:
+its submodules' links already read through it.
+
 - The text decides what is sent, as with session links: each linked item once,
   as the same context part the picker sends, and the session records it as a
   linked issue. An item the picker chose keeps the picker's version, so its
@@ -2000,11 +2118,21 @@ the frame's gap. Flex layout leaves the list the space remaining after the heade
 and hint; it has no minimum height that can push the search field above the chat.
 
 In session scope the composer merges two sources, oldest first: the visible
-transcript's user prompts (`useUserMessageHistory` in `sync-context.tsx`), so
+transcript's user prompts (`useTranscriptHistory` in `sync-context.tsx`), so
 sessions that predate the persisted store still recall, and the persisted
 session bucket, which adds attachments and keeps prompts a revert hid from the
 timeline. A prompt present in both collapses to the persisted entry. Global
-scope reads the persisted runtime bucket only.
+scope reads the persisted runtime bucket only. Shell mode never browses that
+list: it recalls the transcript's shell commands alone (`role: 'shell'`
+messages, text from `command`, no attachments), so commands and prompts stay
+apart in both directions. Commands come from the current session's loaded
+transcript only, which includes shell rows a fork copied from its parent; the
+origin of a command is not checked. The navigator identity carries the input mode, so switching modes
+resets the recall cursor instead of pointing it into the other list.
+`useComposerHistoryValues` rebuilds the browsed values only when the active
+mode's list changes: recall compares attachments by reference, so rebuilding
+the prompt values when a shell command arrives would move the cursor and drop
+an edit to a recalled prompt.
 
 ## BTW composer
 
@@ -2302,6 +2430,20 @@ and the transcript stand on every frame of a keyboard open, and
 `profile:ios keyboard` times tap to keyboard. The simulator's timing is the
 Mac's, not the phone's.
 
+### Why the focused browser pin measures the composer slot
+
+On mobile draft pages and in Android browser chats, the focused normal-height
+form takes the horizontal overlap of its live `[data-composer-slot]` and the
+visual viewport. The slot still follows the column after the form becomes fixed,
+when measuring the form would read back its last pinned width. The viewport alone
+cannot account for the column's edges. Both measurements use physical horizontal
+coordinates in either direction.
+
+The form stays in normal flow until the overlap has usable width. Once pinned,
+a transient empty overlap keeps the last usable horizontal bounds, and vertical
+tracking continues. The pin applies both horizontal bounds before measuring
+height so the vertical position accounts for text rewrapping.
+
 ## Run in parallel
 
 The desktop model picker offers "Run on several models" right under Auto
@@ -2309,9 +2451,13 @@ The desktop model picker offers "Run on several models" right under Auto
 not a separate button: arrows and the pointer highlight it like Auto, and Enter
 runs it. On a new-session draft it turns the composer
 into parallel mode; elsewhere it opens a new draft in that mode with the typed
-text. The command palette and "Start new multi-run from this
-answer" reach the same mode through `useUIStore.requestParallelComposer`, which
-`useParallelComposer` consumes once. Mobile and BTW never enter it.
+text. The command palette, "Start new multi-run from this
+answer" and a saved plan's "Run on several models" reach the same mode through
+`useUIStore.requestParallelComposer`, which `useParallelComposer` consumes once.
+A request can ask for worktrees: the plan's run does, because the plan asks for
+one isolated attempt per model; a folder without git still drops them. The
+plan's request also names the plan, and a launch that created lanes links the
+first one to it. Mobile and BTW never enter it.
 
 The state lives in `parallel/useParallelComposer.ts`, local to `ChatInput`.
 The editor stays the one `ComposerEditor` and always shows the active variant's
@@ -2324,7 +2470,7 @@ lane) plus a summary button that opens the launch settings dialog: two fixed
 columns (where lanes work, base branch, setup | fusion, judge and its effort,
 prompt variants) where options that do not apply are disabled, not hidden, so
 the dialog keeps its size. Lanes share the project directory by default;
-worktrees are opt-in, and a tab row only
+worktrees are opt-in (on from the start for a plan's run), and a tab row only
 once there are two or more variants. Model pickers there render through a
 portal because the box clips its content; the footer drops the model button
 but keeps the agent picker (`ModelControls` with `agentOnly`), because every
@@ -2368,6 +2514,23 @@ comment uses the trimmed `selectionApprovalText` setting, falling back to
 `Sounds good`. Existing drafts, attachments and linked references stay in place;
 the user sends them together through the normal Send action. The shortcut
 focuses the composer on desktop and does not request keyboard focus on mobile.
+
+## What a context row opens
+
+A review comment row's head opens what the comment was written on, through
+`components/comments/useOpenCommentSource.ts`; on the phone, where a tap on
+the row edits the comment, the collapsed row's label is that opener. A comment
+on uncommitted changes opens the file at its line (the Files drawer on the
+phone). A comment on a commit, a branch comparison or a change request opens
+that diff at the line, because the file on disk is another version. A comment on
+an earlier agent turn opens that turn's diff the way a turn's changed-file chip
+does; one on "Last turn" names no turn and gets no opener. The quoted code keeps
+its own behaviour: only a chat quote's reveals its source.
+
+The opener is withheld where the place cannot be shown: a branch comment while
+another branch is checked out, a comparison comment in VS Code, and any comment
+in the mini chat window, which has no file or diff viewer. A plan comment keeps
+no opener: its label is the plan document, which may not be a file yet.
 
 ## Mobile comment mode
 

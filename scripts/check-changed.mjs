@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // The pre-commit gate for agent work: type-check, lint, dead code, a ratchet
-// over the files the change touches, and a size limit on them.
+// over the files the change touches, and a size limit on them. `--fast` skips
+// dead code, the slow and memory-heavy step, for commits whose full checks run
+// on CI before they land in main.
 //
 // The ratcheted rules (`oxlint.anti-slop.config.ts`) have a backlog older than
 // the rules, so a blanket oxlint run is never clean. The ratchet compares the changed files with their versions at the
@@ -18,7 +20,7 @@
 // explicitly accepted integration histories; duplicate file/rule debt uses
 // their maximum, after normalizing proven renames to the current path.
 //
-// Usage: bun run check:changed [--base <ref> ...] [--ratchet-only]
+// Usage: bun run check:changed [--base <ref> ...] [--fast | --ratchet-only]
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
@@ -29,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareHistory, listChangedFiles, readAtBase, readBases } from './check-changed-history.mjs';
 export { parseRenames } from './check-changed-history.mjs';
+import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OXLINT_CONFIG = path.join(REPO_ROOT, 'oxlint.anti-slop.config.ts');
@@ -132,16 +135,17 @@ export const parseOxlintReport = (stdout) => {
   return JSON.parse(stdout.slice(start)).diagnostics;
 };
 
-const runOxlint = (files, cwd) => {
+const runOxlint = (bun, files, cwd) => {
   if (files.length === 0) return [];
-  const result = spawnSync('bunx', ['oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
-    cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  const result = spawnSync(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
+    cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
   });
-  if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr}`);
+  if (result.error) throw result.error;
+  if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr?.trim() || result.signal || `exit code ${result.status}`}`);
   return parseOxlintReport(result.stdout);
 };
 
-const readBaseFindings = (history, files, root) => {
+const readBaseFindings = (bun, history, files, root) => {
   const { base, renames, deleted } = history;
   const currentPaths = new Map([...renames].map(([to, from]) => [from, to]));
   const baseDir = mkdtempSync(path.join(tmpdir(), 'oc-check-changed-'));
@@ -155,7 +159,7 @@ const readBaseFindings = (history, files, root) => {
       writeFileSync(target, content);
       baseFiles.push(target);
     }
-    return countFindings(runOxlint(baseFiles, baseDir), (file) => {
+    return countFindings(runOxlint(bun, baseFiles, baseDir), (file) => {
       const relative = path.relative(baseDir, path.resolve(baseDir, file));
       return currentPaths.get(relative) ?? relative;
     });
@@ -164,11 +168,11 @@ const readBaseFindings = (history, files, root) => {
   }
 };
 
-export const checkRatchet = (histories, files, root = REPO_ROOT) => {
-  const current = countFindings(runOxlint(files, root), (file) => path.relative(root, path.resolve(root, file)));
+export const checkRatchet = (histories, files, root = REPO_ROOT, bun = resolveBunExecutable()) => {
+  const current = countFindings(runOxlint(bun, files, root), (file) => path.relative(root, path.resolve(root, file)));
   const accepted = new Map();
   for (const history of histories) {
-    for (const [key, count] of readBaseFindings(history, files, root)) {
+    for (const [key, count] of readBaseFindings(bun, history, files, root)) {
       accepted.set(key, Math.max(accepted.get(key) ?? 0, count));
     }
   }
@@ -216,7 +220,8 @@ export const withKnipSnapshot = (root, analyze) => {
 
 const runStep = (label, command, args, cwd = REPO_ROOT) => {
   console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
+  if (result.error) console.error(result.error.message);
   return result.status === 0;
 };
 
@@ -224,27 +229,29 @@ const main = () => {
   const argv = process.argv.slice(2);
   const bases = readBases(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
+  const fast = argv.includes('--fast');
   const histories = bases.map((base) => compareHistory(base));
   const files = listChangedFiles(histories);
-  console.log(`Bases ${bases.join(', ')}; ${files.length} changed source file(s).`);
+  const bun = resolveBunExecutable();
+  console.log(`Bases ${bases.join(', ')}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
   const failed = [];
   if (!ratchetOnly) {
-    if (!runStep('type-check', 'bun', ['run', 'type-check'])) failed.push('type-check');
-    if (!runStep('lint', 'bun', ['run', 'lint'])) failed.push('lint');
-    if (!withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', 'bun', ['run', 'dead-code'], cwd))) failed.push('dead code');
+    if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
+    if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
+    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
   }
-  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', 'bun', ['run', '--cwd', 'packages/web', 'lint:server'])) {
+  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
     failed.push('server TypeScript lint and declaration pairs');
   }
 
   console.log('\n▶ ratchet');
-  const violations = checkRatchet(histories, files);
+  const violations = checkRatchet(histories, files, REPO_ROOT, bun);
   for (const { rule, base: before, current, files: grown } of violations) {
     console.log(`  ${rule}: ${before} → ${current} (grew in ${grown.join(', ')})`);
   }
   if (violations.length > 0) {
-    console.log(`  Run \`bunx oxlint -c oxlint.anti-slop.config.ts <file>\` for locations and what to do instead. Fix the new findings; the old ones may stay.`);
+    console.log(`  Run \`bun x oxlint -c oxlint.anti-slop.config.ts <file>\` for locations and what to do instead. Fix the new findings; the old ones may stay.`);
     failed.push('ratchet');
   } else {
     console.log('  No new findings.');

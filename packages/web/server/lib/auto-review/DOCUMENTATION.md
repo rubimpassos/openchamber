@@ -180,7 +180,8 @@ the manual review works as before.
 
 - Every piece of raw JSON the module reads (the store file, client bodies,
   OpenCode answers, hub events) is inspected through a zod schema in
-  `runtime.ts`; no other code trusts those shapes.
+  `runtime.ts`, or in `awaited-turn.ts` for message records; no other code
+  trusts those shapes.
 - A 2xx answer that is not OpenCode's JSON, such as an app shell served by a
   proxy, is a failed request even though the status says otherwise.
 - A failed read is unknown, never idle, and retries with backoff. A send that

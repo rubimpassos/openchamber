@@ -16,15 +16,20 @@ import { useQuotaStore } from '@/stores/useQuotaStore';
 import type { QuotaProviderId } from '@/types';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { openSession } from '@/lib/router/openSessionFromRoute';
+import { openSession, openSessionForNotice } from '@/lib/router/openSessionFromRoute';
 import { openBotsFromRoute } from '@/lib/router/openBotsFromRoute';
 import { isTransientRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
+import { isLinkIdentifier } from '@/lib/router/messageFocus';
+import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
+import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
 
 import { parseDeepLink, type DeepLinkIntent, type SessionsFilter, type ViewTarget } from './deepLinks';
 import type { SavedInstanceSwitchOutcome } from './mobileConnections';
 
 
 interface DeepLinkHandlers {
+  showChat?: () => void;
   openSessions?: (filter?: SessionsFilter) => void;
   openView?: (target: ViewTarget) => void;
   openChanges?: (options?: { path?: string; staged?: boolean }) => void;
@@ -33,7 +38,7 @@ interface DeepLinkHandlers {
   openBots?: () => void;
 }
 
-type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: string; text?: string };
+type ShortcutNewSessionIntent = { type: 'shortcut-new-session'; projectId?: string; text?: string; dictate?: boolean };
 
 type SharedFilesIntent = {
   type: 'shared-files';
@@ -50,12 +55,15 @@ type InstanceSwitcher = (serverId: string) => Promise<SavedInstanceSwitchOutcome
 let handlers: DeepLinkHandlers = {};
 let launchUrlConsumed = false;
 
-const openShortcutSession = (intent: ShortcutNewSessionIntent): void => {
+export const openShortcutSession = (intent: ShortcutNewSessionIntent): void => {
   const store = useSessionUIStore.getState();
   const project = intent.projectId
     ? useProjectsStore.getState().projects.find((entry) => entry.id === intent.projectId) ?? null
     : null;
   store.openNewSessionDraft(project ? { selectedProjectId: project.id } : undefined);
+  if (intent.dictate) {
+    useInputStore.getState().requestDraftDictation(useSessionUIStore.getState().newSessionDraft.draftId);
+  }
   const text = intent.text?.trim();
   if (!text) return;
   if (intent.projectId && !project) {
@@ -92,11 +100,31 @@ const execute = (intent: NavigationIntent): boolean => {
       return true;
 
     case 'shortcut-new-session':
+      if (!handlers.showChat) return false;
+      handlers.showChat();
       openShortcutSession(intent);
       return true;
 
-    case 'session':
-      void openSession(intent.sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+    case 'session': {
+      const { sessionId, workflowRunId } = intent;
+      if (!workflowRunId) {
+        void openSessionForNotice(sessionId, { directory: intent.directory ?? null, messageId: intent.messageId ?? null });
+        return true;
+      }
+      if (!handlers.showChat) return false;
+      handlers.showChat();
+      void openSession(sessionId, { directory: intent.directory ?? null }).then(() => openWorkflowRunFromLink(sessionId, workflowRunId));
+      return true;
+    }
+
+    case 'tracker-item':
+      requestTrackerItemOpen({ url: intent.url, directory: intent.directory ?? null });
+      return true;
+
+    case 'workflow-run':
+      if (!handlers.showChat) return false;
+      handlers.showChat();
+      openTriggeredRunFromLink(intent.directory, intent.runId);
       return true;
 
     case 'new-session': {
@@ -175,7 +203,7 @@ export const createDeepLinkQueue = <Intent extends { type: string; serverId?: st
     if (switching) return switching;
     if (!pending || waitingForSwitchedRuntime) return Promise.resolve();
     const intent = pending;
-    if (intent.type === 'session' && intent.serverId && switchToServer) {
+    if (intent.serverId && switchToServer) {
       switching = switchThenFlush(switchToServer, intent.serverId);
       return switching;
     }
@@ -228,8 +256,8 @@ export const applyDeepLinkUrl = (raw: string | null | undefined): void => {
 const notificationTapDataSchema = z.object({
   serverId: z.string().min(1).optional().catch(undefined),
   sessionId: z.string().min(1).optional().catch(undefined),
+  messageId: z.string().min(1).optional().catch(undefined),
   url: z.string().optional().catch(undefined),
-  deeplink: z.string().optional().catch(undefined),
 });
 
 export type NotificationTapData = z.input<typeof notificationTapDataSchema>;
@@ -237,10 +265,12 @@ export type NotificationTapData = z.input<typeof notificationTapDataSchema>;
 export const notificationTapIntent = (data: NotificationTapData | null | undefined): DeepLinkIntent | null => {
   const parsed = notificationTapDataSchema.safeParse(data ?? {});
   if (!parsed.success) return null;
-  const { serverId, sessionId, url, deeplink } = parsed.data;
-  const fromUrl = parseDeepLink(url ?? deeplink);
-  const intent: DeepLinkIntent | null = fromUrl ?? (sessionId ? { type: 'session', sessionId } : null);
-  if (intent?.type === 'session' && serverId) intent.serverId = serverId;
+  const { serverId, sessionId, messageId, url } = parsed.data;
+  const fromUrl = parseDeepLink(url);
+  const fromData: DeepLinkIntent | null = sessionId ? { type: 'session', sessionId } : null;
+  if (fromData && messageId && isLinkIdentifier(messageId)) fromData.messageId = messageId;
+  const intent: DeepLinkIntent | null = fromUrl ?? fromData;
+  if ((intent?.type === 'session' || intent?.type === 'tracker-item' || intent?.type === 'workflow-run') && serverId) intent.serverId = serverId;
   return intent;
 };
 
@@ -299,7 +329,7 @@ export const useDeepLinkSource = (options: {
       .catch(() => undefined);
 
     cleanup.push(subscribeToNativeShortcutRequests((request) => {
-      applyDeepLinkIntent({ type: 'shortcut-new-session', projectId: request.projectId, text: request.text });
+      applyDeepLinkIntent({ type: 'shortcut-new-session', projectId: request.projectId, text: request.text, dictate: request.dictate });
     }));
 
     cleanup.push(subscribeToNativeSharedFiles((payload, accept) => {

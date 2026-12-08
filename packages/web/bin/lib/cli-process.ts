@@ -3,6 +3,7 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import { getRunDir } from './cli-paths.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
+import type { LaunchEnv } from './cli-launch-env.js';
 
 export interface CliNotice {
   level?: string;
@@ -19,6 +20,7 @@ export type InstanceFileFields = {
   apiOnly?: JsonValue;
   startedAt?: JsonValue;
   runtime?: JsonValue;
+  launchEnv?: JsonValue;
 };
 
 export interface InstanceWriteFields {
@@ -29,6 +31,7 @@ export interface InstanceWriteFields {
   uiPasswordHashConfigured?: boolean;
   apiOnly?: unknown;
   startedAt?: unknown;
+  launchEnv?: LaunchEnv | undefined;
 }
 
 export interface ProcessStateOptions {
@@ -129,6 +132,7 @@ function writeInstanceOptions(instanceFilePath: string, options: InstanceWriteFi
       hasUiPassword: isProcessText(options.uiPassword) || options.uiPasswordHashConfigured === true,
       apiOnly: options.apiOnly === true,
       startedAt: Number.isFinite(options.startedAt) ? options.startedAt : Date.now(),
+      launchEnv: options.launchEnv,
     };
     fs.writeFileSync(instanceFilePath, JSON.stringify(toStore, null, 2), { mode: 0o600 });
   } catch (error) {

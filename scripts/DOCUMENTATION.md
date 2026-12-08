@@ -23,6 +23,10 @@ The accepted-history policy is in `openchamber-change-discipline`. Each history'
 
 Git's default rename limit can skip similarity matching on large integrations and classify converted implementations as new files. The comparison uses one full-tree `--break-rewrites --find-copies -l10000` pass per history, without basename guesses or repeated path-restricted searches. A copy inherits lineage only when its source is a scored rewrite and has exactly one copy destination, which covers a body moved behind a small entry without granting retained or multiply copied implementations the same size allowance.
 
+### Why lint scripts resolve Bun before spawning it
+
+An npm install can put only `bun.cmd` and `bunx.cmd` on the Windows `PATH`. Node cannot spawn these shims directly. The gate, its server lint step, and `deslop` use the shared resolver and run oxlint with `bun x`.
+
 ### Why Knip runs in a temporary source snapshot
 
 Knip 5.80.0 passes absolute package entry patterns to fast-glob with relative gitignore patterns. The repository's `*.local` rule then matches the `.local` ancestor of OpenCode worktrees and loses package source mappings. A root symlink also produces incorrect results because resolvers canonicalize paths back into the original checkout.

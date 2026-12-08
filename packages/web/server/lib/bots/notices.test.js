@@ -5,7 +5,8 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createNoticeDriver } from './notices.test-support.js';
 import { createBotNotices } from './notices.js';
-import { registerMessageQueueRoutes, parseQueuedItemInput } from '../message-queue/runtime.js';
+import { parseQueuedItemInput } from '../message-queue/runtime.js';
+import { registerMessageQueueRoutes } from '../message-queue/routes.js';
 
 describe('bot notice delivery', () => {
   let root;

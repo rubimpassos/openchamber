@@ -240,23 +240,40 @@ for (const scope of ['user', 'project', 'local'] as const) {
     expect(deletedScopes).toEqual([scope]);
   });
 
-  test(`plaintext storage warnings describe the ${scope} owner in environment and headers`, async () => {
-    // Given a server whose environment and headers both need a storage warning.
+  test(`plaintext storage warning describes the ${scope} owner in remote headers`, async () => {
+    // Given a remote server whose headers need a storage warning.
     const server = {
       name: 'storage-warning', type: 'remote' as const, scope, url: 'https://mcp.test',
-      environment: { TEST_VALUE: 'fixture' }, headers: { 'X-Test-Value': 'fixture' },
+      headers: { 'X-Test-Value': 'fixture' },
     };
     useMcpConfigStore.setState({ selectedMcpName: server.name, serversByDirectory: { __default__: [server] } });
     await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
     const advanced = container.querySelector<HTMLButtonElement>('[data-settings-item="mcp.advanced"] button');
     if (!advanced) throw new Error('Missing advanced options');
-    // When the header editor is shown alongside the environment editor.
+    // When the header editor is shown.
     await act(async () => { advanced.click(); });
-    // Then both editors identify the scope's actual storage location.
+    // Then it identifies the scope's actual storage location.
     const expected = dict[scope === 'local'
       ? 'settings.mcp.page.env.localPlainTextWarning'
       : 'settings.mcp.page.env.plainTextWarning'];
-    expect([...container.querySelectorAll('p')].filter((paragraph) => paragraph.textContent === expected)).toHaveLength(2);
+    expect([...container.querySelectorAll('p')].filter((paragraph) => paragraph.textContent === expected)).toHaveLength(1);
+    if (scope === 'local') expect(container.textContent).not.toContain('opencode.json');
+  });
+
+  test(`plaintext storage warning describes the ${scope} owner in local environment`, async () => {
+    // Given a local server whose environment needs a storage warning.
+    const server = {
+      name: 'storage-warning', type: 'local' as const, scope, command: ['mcp'],
+      environment: { TEST_VALUE: 'fixture' },
+    };
+    useMcpConfigStore.setState({ selectedMcpName: server.name, serversByDirectory: { __default__: [server] } });
+    // When the page renders the environment editor.
+    await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+    // Then it identifies the scope's actual storage location.
+    const expected = dict[scope === 'local'
+      ? 'settings.mcp.page.env.localPlainTextWarning'
+      : 'settings.mcp.page.env.plainTextWarning'];
+    expect([...container.querySelectorAll('p')].filter((paragraph) => paragraph.textContent === expected)).toHaveLength(1);
     if (scope === 'local') expect(container.textContent).not.toContain('opencode.json');
   });
 }

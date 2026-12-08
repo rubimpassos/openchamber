@@ -447,7 +447,7 @@ export const createSuggestedTasksRuntime = (deps: SuggestedTasksDependencies) =>
     try {
       // Fail closed if the policy cannot be installed. Settings must not
       // auto-answer a lens's explicit ask rules.
-      await permissionAutoAcceptRuntime.setSessionPolicy(session.id, 'ask', scanDirectory);
+      await permissionAutoAcceptRuntime.setSessionMode(session.id, 'ask', scanDirectory);
       try {
         await sessionKnowledgeRuntime.sync(session.id, scanDirectory, { includeMemorySaveRule: false });
       } catch (error) {
@@ -1232,7 +1232,7 @@ export const createSuggestedTasksRuntime = (deps: SuggestedTasksDependencies) =>
             sessionConversion.directory = createdSession.directory;
             await changeSuggestion(projectId, suggestionId, (current) => ({ ...current, conversion: sessionConversion }));
             if (auto && permissionMode !== 'default') {
-              await permissionAutoAcceptRuntime.setSessionPolicy(createdSession.sessionId, permissionMode, createdSession.directory);
+              await permissionAutoAcceptRuntime.setSessionMode(createdSession.sessionId, permissionMode, createdSession.directory);
             }
           },
         };

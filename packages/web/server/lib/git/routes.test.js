@@ -12,7 +12,7 @@ const gitLibraries = {
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
-  setWorktreeTaskTitle: vi.fn(),
+  setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
   validateWorktreeCreate: vi.fn(),
   getWorktrees: vi.fn(),
@@ -49,7 +49,7 @@ vi.mock('./index.js', () => ({
   getStatus: gitLibraries.getStatus,
   createWorktree: gitLibraries.createWorktree,
   seedBranchTaskTitle: gitLibraries.seedBranchTaskTitle,
-  setWorktreeTaskTitle: gitLibraries.setWorktreeTaskTitle,
+  setLinkedTaskTitle: gitLibraries.setLinkedTaskTitle,
   markGeneratedBranchName: gitLibraries.markGeneratedBranchName,
   validateWorktreeCreate: gitLibraries.validateWorktreeCreate,
   getWorktrees: gitLibraries.getWorktrees,
@@ -150,21 +150,21 @@ describe('worktree title ownership', () => {
   it.each([[undefined, 'user'], ['user', 'user'], ['agent', 'agent']])('accepts %s ownership as %s', async (by, expected) => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
-    gitLibraries.setWorktreeTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
+    gitLibraries.setLinkedTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
     const response = createMockResponse();
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by } }, response);
     expect(response.statusCode).toBe(200);
-    expect(gitLibraries.setWorktreeTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
+    expect(gitLibraries.setLinkedTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
   });
 
   it('refuses unknown ownership', async () => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app);
     const response = createMockResponse();
-    const calls = gitLibraries.setWorktreeTaskTitle.mock.calls.length;
+    const calls = gitLibraries.setLinkedTaskTitle.mock.calls.length;
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by: 'unknown' } }, response);
     expect(response.statusCode).toBe(400);
-    expect(gitLibraries.setWorktreeTaskTitle.mock.calls.length).toBe(calls);
+    expect(gitLibraries.setLinkedTaskTitle.mock.calls.length).toBe(calls);
   });
 });
 
@@ -1143,10 +1143,12 @@ describe('git routes status discovery', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({
       isGitRepository: false,
-      files: [],
-      branch: null,
+      current: '',
+      tracking: null,
       ahead: 0,
       behind: 0,
+      files: [],
+      isClean: true,
     });
     expect(gitLibraries.getStatus).not.toHaveBeenCalled();
   });
@@ -1581,7 +1583,7 @@ describe('batched project reads', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ projects: [
       { directory: '/repo-a', isGitRepository: true, status: { isGitRepository: true, branch: 'b-/repo-a', files: [], ahead: 0, behind: 0 }, root: '/repo-a/root' },
-      { directory: '/plain', isGitRepository: false, status: { isGitRepository: false, files: [], branch: null, ahead: 0, behind: 0 }, root: null },
+      { directory: '/plain', isGitRepository: false, status: { isGitRepository: false, current: '', tracking: null, ahead: 0, behind: 0, files: [], isClean: true }, root: null },
       { directory: '/repo-b', isGitRepository: true, status: { isGitRepository: true, branch: 'b-/repo-b', files: [], ahead: 0, behind: 0 }, root: '/repo-b/root' },
     ] });
     expect(gitLibraries.getStatus).toHaveBeenCalledWith('/repo-a');

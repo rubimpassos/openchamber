@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -7,6 +7,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { BUILTIN_BROWSER_PROVIDER } from '@/lib/guests/browser-providers';
 import { AGENT_BROWSER_PARTITION } from '@/lib/browser/contract';
 import { useUIStore } from '@/stores/useUIStore';
+import { BrowserFrame } from './BrowserFrame';
 import { BrowserPane, type BrowserPaneProps } from './BrowserPane';
 
 for (const [ownerSessionId, agentBrowserSharesLogins] of [
@@ -100,6 +101,7 @@ test('mobile iframe preview returns to dev-server discovery with toolbar and And
   const root = createRoot(host);
   const handlers = new Map<string, () => boolean>();
   const button = (label: string) => dom.document.querySelector(`[aria-label="${label}"]`);
+  const loadingShown = () => dom.document.querySelector('[role="progressbar"]') !== null;
   const clickButton = (label: string) => {
     const element = button(label);
     expect(element).not.toBeNull();
@@ -127,6 +129,16 @@ test('mobile iframe preview returns to dev-server discovery with toolbar and And
     ));
     expect(dom.document.querySelector('iframe')?.getAttribute('src')).toBe('https://example.com/');
     expect(button('Back')?.hasAttribute('disabled')).toBe(false);
+    expect(loadingShown()).toBe(true);
+    expect(dom.document.querySelector('[role="progressbar"]')?.getAttribute('data-state')).toBe('loading');
+    await act(async () => { dom.document.querySelector('iframe')?.dispatchEvent(new dom.Event('load')); });
+    expect(loadingShown()).toBe(false);
+
+    // Reload stays Reload and starts a fresh wait for the new frame.
+    await act(async () => clickButton('Reload'));
+    expect(loadingShown()).toBe(true);
+    await act(async () => { dom.document.querySelector('iframe')?.dispatchEvent(new dom.Event('load')); });
+    expect(loadingShown()).toBe(false);
 
     // The page navigated inside the frame: the WebView steps back there, the
     // app's guard stays on top, and the preview keeps the page.
@@ -145,8 +157,10 @@ test('mobile iframe preview returns to dev-server discovery with toolbar and And
     expect(dom.document.body.textContent).toContain('Web browser');
     expect(button('Back')?.hasAttribute('disabled')).toBe(true);
 
+    // The same address mounts a new frame, which loads again.
     await act(async () => clickButton('Forward'));
     expect(dom.document.querySelector('iframe')?.getAttribute('src')).toBe('https://example.com/');
+    expect(loadingShown()).toBe(true);
 
     await act(async () => { expect(handlers.get('preview')?.()).toBe(true); });
     expect(dom.document.querySelector('iframe')).toBeNull();
@@ -158,6 +172,98 @@ test('mobile iframe preview returns to dev-server discovery with toolbar and And
   } finally {
     await act(async () => root.unmount());
     useUIStore.setState({ browserProvider });
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('iframe loading strip settles when the frame never reports load, and a late load clears it', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  const globals = {
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const strip = () => dom.document.querySelector('[role="progressbar"]');
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <BrowserFrame src="https://example.com/" title="Page" waitMs={0} />
+      </I18nProvider>,
+    ));
+    // The wait is over but the outcome is unknown: the strip stays, quiet,
+    // and the frame keeps its page loading.
+    expect(strip()?.getAttribute('data-state')).toBe('waiting');
+    expect(dom.document.querySelector('iframe')?.getAttribute('src')).toBe('https://example.com/');
+
+    await act(async () => { dom.document.querySelector('iframe')?.dispatchEvent(new dom.Event('load')); });
+    expect(strip()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('iframe loading strip releases the shared clock once the wait runs out', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  const globals = {
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, globals);
+  jest.useFakeTimers();
+  const setIntervalSpy = spyOn(dom, 'setInterval');
+  const clearIntervalSpy = spyOn(dom, 'clearInterval');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const strip = () => dom.document.querySelector('[role="progressbar"]');
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <BrowserFrame src="https://example.com/" title="Page" waitMs={3000} />
+      </I18nProvider>,
+    ));
+    expect(strip()?.getAttribute('data-state')).toBe('loading');
+    expect(setIntervalSpy.mock.calls.length).toBe(1);
+
+    await act(async () => { jest.advanceTimersByTime(4000); });
+    expect(strip()?.getAttribute('data-state')).toBe('waiting');
+    // The only interval the clock started is stopped, and nothing restarts it.
+    expect(clearIntervalSpy.mock.calls.length).toBe(1);
+    expect(setIntervalSpy.mock.calls.length).toBe(1);
+
+    await act(async () => { dom.document.querySelector('iframe')?.dispatchEvent(new dom.Event('load')); });
+    expect(strip()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
+    jest.useRealTimers();
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       const descriptor = descriptors[key];

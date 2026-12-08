@@ -17,18 +17,19 @@ export function BotSpaceGrantFields({ value, onChange, logins, custom, machine }
   readonly machine: string | null;
 }) {
   const { t } = useI18n();
-  const providers = new Map<string, SpaceModelProviderOption>(SPACE_MODEL_PROVIDERS.map(({ id, upstream, envName }) => [id, { id, name: id, key: { upstream, envName }, storedKey: false, custom: null }]));
+  const providers = new Map<string, SpaceModelProviderOption>(SPACE_MODEL_PROVIDERS.map(({ id, upstream, envName }) => [id, { id, name: id, key: { upstream, envName }, storedKey: false, storedLogin: false, custom: null }]));
   for (const login of logins ?? []) {
     const name = SPACE_LOGIN_NAMES.get(login.provider);
-    if (name && !providers.has(login.provider)) providers.set(login.provider, { id: login.provider, name, key: null, storedKey: false, custom: null });
+    if (name && !providers.has(login.provider)) providers.set(login.provider, { id: login.provider, name, key: null, storedKey: false, storedLogin: false, custom: null });
   }
   for (const provider of custom ?? []) providers.set(provider.id, { id: provider.id, name: provider.name,
     key: providers.get(provider.id)?.key ?? null,
     storedKey: false,
+    storedLogin: false,
     custom: { hasKey: provider.hasKey, loopback: provider.loopback, blocked: provider.supported ? null : 'unsupported' },
   });
   // A missing inventory entry never discards an already saved reference.
-  for (const grant of value) if (!providers.has(grant.provider)) providers.set(grant.provider, { id: grant.provider, name: grant.provider, key: null, storedKey: false, custom: null });
+  for (const grant of value) if (!providers.has(grant.provider)) providers.set(grant.provider, { id: grant.provider, name: grant.provider, key: null, storedKey: false, storedLogin: false, custom: null });
   const replace = (provider: string, grant?: Grant) => onChange([...value.filter((entry) => entry.provider !== provider), ...(grant ? [grant] : [])]);
 
   return <SettingsControlGroup title={t('spaces.create.access.label')} info={t('bots.space.references')} contentClassName="space-y-4">

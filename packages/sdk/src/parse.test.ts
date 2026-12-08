@@ -342,6 +342,44 @@ describe('parseManifest', () => {
     expect(result).toMatchObject({ ok: false, code: 'invalid-engines' });
   });
 
+  test('checks the host floor before validating an unknown block field', () => {
+    const future = {
+      ...validBlock,
+      engines: { openchamber: ' >=9.9.9 ' },
+      contributes: {
+        ...validBlock.contributes,
+        blocks: [{ name: 'FutureBlock', description: 'A block', args: [], entry: 'block.html', future: true }],
+      },
+    };
+    for (const document of [future, { version: '1.0.0', openchamber: future }, { ...future, openchamber: [] }]) {
+      const json = JSON.stringify(document);
+      expect(parseManifestJson(json, { hostVersion: '2.7.3' })).toEqual({ ok: false, code: 'host-too-old', required: '9.9.9' });
+      expect(parseManifestJson(json, { hostVersion: '9.9.9' })).toMatchObject({ ok: false, code: 'invalid-blocks' });
+      expect(parseManifestJson(json)).toMatchObject({ ok: false, code: 'invalid-blocks' });
+    }
+  });
+
+  test('does not read the outer engines field of a package envelope', () => {
+    const root = { ...validBlock, engines: { openchamber: '9.9.9' }, version: '1.0.0' };
+    expect(parseManifestJson(JSON.stringify({ ...root, openchamber: validBlock }), { hostVersion: '2.7.3' })).toMatchObject({ ok: true });
+    expect(parseManifestJson(JSON.stringify({ ...root, openchamber: null }), { hostVersion: '2.7.3' }))
+      .toMatchObject({ ok: false, code: 'missing-openchamber' });
+  });
+
+  test('preserves manifest errors when JSON or the engine floor is malformed', () => {
+    expect(parseManifestJson('{"engines":{"openchamber":"9.9.9"}', { hostVersion: '2.7.3' })).toMatchObject({ ok: false, code: 'not-object' });
+    for (const openchamber of ['^9.9.9', 9]) {
+      const json = JSON.stringify({ ...validBlock, engines: { openchamber } });
+      expect(parseManifestJson(json, { hostVersion: '2.7.3' })).toMatchObject({ ok: false, code: 'invalid-engines' });
+    }
+  });
+
+  test('parses an engine declaration when used as an array callback', () => {
+    const engines = { openchamber: '>=9.9.9' };
+    const documents = [JSON.stringify({ ...validBlock, engines })];
+    expect(documents.map(parseManifestJson)).toMatchObject([{ ok: true, manifest: { engines } }]);
+  });
+
   test('keeps attach when it is true', () => {
     const result = parseManifest({
       ...validBlock,
@@ -1506,10 +1544,28 @@ describe('contributes.sourceControl', () => {
     expect(parsed?.capabilities).toEqual({
       projects: true, issues: true, changeRequests: true, draftChangeRequests: false, merge: { methods: ['merge'] },
       ci: false, comments: false, commentEdit: false, reviews: false, state: false, labels: false, reviewers: false,
+      reviewThreads: { reply: false, resolve: false },
       changeRequestPatch: false, liveSummaries: true,
     });
-    expect(parsed?.presentation.features).toEqual({ authorCanReview: false, issueCloseReason: false });
+    expect(parsed?.presentation.features).toEqual({ authorCanReview: false, issueCloseReason: false, issueAssignees: false, baseChange: false, updateBranch: false, rebase: false });
     expect(parsed && toPublicSourceControl(parsed)).toEqual({ label: 'Teahouse', defaultInstances: ['https://tea.example.com'], custom: true });
+  });
+
+  test('issueAssignees is off unless declared, and a non-boolean reads as off', () => {
+    const declared = withSourceControl({
+      presentation: { ...sourceControl.presentation, features: { issueAssignees: true } },
+    });
+    expect(declared.ok).toBe(true);
+    if (declared.ok) {
+      expect(declared.manifest.contributes.sourceControl?.presentation.features).toMatchObject({ issueAssignees: true });
+    }
+    const degraded = withSourceControl({
+      presentation: { ...sourceControl.presentation, features: { issueAssignees: 'yes' } },
+    });
+    expect(degraded.ok).toBe(true);
+    if (degraded.ok) {
+      expect(degraded.manifest.contributes.sourceControl?.presentation.features).toMatchObject({ issueAssignees: false });
+    }
   });
 
   test('the role and the contribution come together', () => {
@@ -1549,7 +1605,7 @@ describe('contributes.sourceControl', () => {
     expect(token({ header: 'authorization', scheme: 'none' })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withSourceControl({ capabilities: { ...sourceControl.capabilities, uploads: true } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withSourceControl({ trackedItems: { batchLimit: 51 } })).toMatchObject({ ok: false, code: 'invalid-service' });
-    // Review threads stay off for an extension's Git host, so the flag is not declarable.
+    // Threads are declared through `capabilities.reviewThreads`; this presentation flag is not declarable.
     expect(withSourceControl({ presentation: { ...sourceControl.presentation, features: { startThread: true } } }))
       .toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withSourceControl({ presentation: { ...sourceControl.presentation, iconPath: '"/><script>' } }))
@@ -1573,7 +1629,7 @@ describe('contributes.sourceControl', () => {
     expect(parsed?.terminology.changeRequest).toBe('change');
     expect(parsed?.capabilities).toMatchObject({ merge: { methods: ['submit'] }, reviewModel: 'votes', revisions: true });
     expect(parsed?.token).toMatchObject({ scheme: 'basic', username: true });
-    expect(parsed?.presentation.features).toEqual({ authorCanReview: false, issueCloseReason: false, submitRequirements: true });
+    expect(parsed?.presentation.features).toEqual({ authorCanReview: false, issueCloseReason: false, issueAssignees: false, baseChange: false, updateBranch: false, rebase: false, submitRequirements: true });
     expect(withSourceControl({ capabilities: { ...sourceControl.capabilities, reviewModel: 'stars' } })).toMatchObject({ ok: false, code: 'invalid-service' });
     expect(withSourceControl({ terminology: { changeRequest: 'patch', ci: 'checks' } })).toMatchObject({ ok: false, code: 'invalid-service' });
   });
@@ -1588,6 +1644,69 @@ describe('contributes.sourceControl', () => {
       .toMatchObject({ issueEdit: true, changeRequestEdit: true });
     expect(withSourceControl({ presentation: { ...sourceControl.presentation, features: { issueEdit: 'yes' } } }))
       .toMatchObject({ ok: false, code: 'invalid-service' });
+  });
+
+  test('a host declares baseChange and updateBranch, and a non-boolean reads as off', () => {
+    const declared = withSourceControl({
+      presentation: { ...sourceControl.presentation, features: { baseChange: true, updateBranch: true } },
+    });
+    expect(declared.ok).toBe(true);
+    if (declared.ok) {
+      expect(declared.manifest.contributes.sourceControl?.presentation.features)
+        .toMatchObject({ baseChange: true, updateBranch: true });
+    }
+    const degraded = withSourceControl({
+      presentation: { ...sourceControl.presentation, features: { baseChange: 'yes', updateBranch: 1 } },
+    });
+    expect(degraded.ok).toBe(true);
+    if (degraded.ok) {
+      expect(degraded.manifest.contributes.sourceControl?.presentation.features)
+        .toMatchObject({ baseChange: false, updateBranch: false });
+    }
+  });
+
+  test('declares replying to and resolving review threads, and degrades a bad value', () => {
+    const threads = withSourceControl({
+      capabilities: { ...sourceControl.capabilities, reviewThreads: { reply: true } },
+    });
+    expect(threads).toMatchObject({
+      ok: true,
+      manifest: { contributes: { sourceControl: { capabilities: { reviewThreads: { reply: true, resolve: false } } } } },
+    });
+    const degradedThread = withSourceControl({
+      capabilities: { ...sourceControl.capabilities, reviewThreads: { reply: 'yes', resolve: true } },
+    });
+    if (!degradedThread.ok) throw new Error(degradedThread.message);
+    expect(degradedThread.manifest.contributes.sourceControl?.capabilities.reviewThreads)
+      .toEqual({ reply: false, resolve: true });
+    // Starting a thread is not declarable.
+    expect(withSourceControl({
+      capabilities: { ...sourceControl.capabilities, reviewThreads: { start: true, reply: true } },
+    })).toMatchObject({ ok: false, code: 'invalid-service' });
+  });
+
+  test('declares review drafts and degrades a bad fileComments value', () => {
+    const drafts = withSourceControl({
+      capabilities: { ...sourceControl.capabilities, reviewDrafts: { fileComments: true } },
+    });
+    expect(drafts).toMatchObject({
+      ok: true,
+      manifest: { contributes: { sourceControl: { capabilities: { reviewDrafts: { fileComments: true } } } } },
+    });
+    const degradedFileComments = withSourceControl({
+      capabilities: { ...sourceControl.capabilities, reviewDrafts: { fileComments: 'yes' } },
+    });
+    if (!degradedFileComments.ok) throw new Error(degradedFileComments.message);
+    expect(degradedFileComments.manifest.contributes.sourceControl?.capabilities.reviewDrafts)
+      .toEqual({ fileComments: false });
+  });
+
+  test('declares review dismissal and degrades a bad value', () => {
+    expect(withSourceControl({ capabilities: { ...sourceControl.capabilities, reviewDismiss: 'others' } }))
+      .toMatchObject({ ok: true, manifest: { contributes: { sourceControl: { capabilities: { reviewDismiss: 'others' } } } } });
+    const degradedDismiss = withSourceControl({ capabilities: { ...sourceControl.capabilities, reviewDismiss: 'mine' } });
+    if (!degradedDismiss.ok) throw new Error(degradedDismiss.message);
+    expect(degradedDismiss.manifest.contributes.sourceControl?.capabilities.reviewDismiss).toBeUndefined();
   });
 
   test('submit is the only merge method when present', () => {
@@ -1807,7 +1926,7 @@ describe('contributes.tracker', () => {
     const parsed = result.manifest.contributes.tracker!;
     // Capabilities left out are off; filters default together.
     expect(parsed.capabilities).toEqual({
-      multipleAccounts: false, stateUpdate: true, children: false, labels: true, priority: true,
+      multipleAccounts: false, stateUpdate: true, children: false, labels: true, priority: true, fields: false,
       filters: { people: true, priority: false }, projectMapping: true, sessionComments: true,
     });
     expect(toPublicTracker(parsed)).toEqual({
@@ -1817,6 +1936,8 @@ describe('contributes.tracker', () => {
       token: { scheme: 'bearer', username: false, scopes: ['YouTrack'], createPath: '/users/me?tab=account-security' },
       oauth: { scopes: ['YouTrack'] },
     });
+    const withFields = parse({ panel: pageless, service: role, tracker: { ...tracker, capabilities: { ...tracker.capabilities, fields: true } } });
+    expect(withFields).toMatchObject({ ok: true, manifest: { contributes: { tracker: { capabilities: { fields: true } } } } });
     const fixed = parse({ panel: pageless, service: role, tracker: { ...tracker, instances: { kind: 'fixed', origin: 'https://tracker.example.com' }, auth: { token: tracker.auth.token } } });
     expect(fixed).toMatchObject({ ok: true });
     if (!fixed.ok) throw new Error(fixed.message);
@@ -1986,6 +2107,15 @@ describe('services that act on their own', () => {
     }
     expect(requestedGuestCapabilities({ service: { entry: 'service/main.js', runtime: 'host' } })).toEqual(['service']);
   });
+
+  test('provider accounts need a service and ask for one capability without a provider list', () => {
+    const panel = { ...pageless, entry: 'panel/index.html' };
+    const accepted = parse({ panel, service, providerAccounts: true });
+    if (!accepted.ok) throw new Error(accepted.message);
+    expect(requestedGuestCapabilities(accepted.manifest.contributes)).toEqual(['service', 'providerAccounts']);
+    expect(parse({ panel, providerAccounts: true })).toMatchObject({ ok: false, code: 'invalid-provider-accounts' });
+    expect(parse({ panel, service, providerAccounts: { providers: ['openai'] } })).toMatchObject({ ok: false, code: 'invalid-provider-accounts' });
+  });
 });
 
 describe('contributes.blocks', () => {
@@ -2041,7 +2171,14 @@ describe('contributes.links', () => {
   });
 
   test('refuses an origin that is not a public https origin', () => {
-    for (const origin of ['http://tasks.example.com', 'javascript:alert(1)', 'https://tasks.example.com/app', 'https://user@tasks.example.com', 'https://localhost', 'https://127.0.0.1', 'https://[::1]', 'https://*.example.com']) {
+    for (const origin of ['http://tasks.example.com', 'javascript:alert(1)', 'https://tasks.example.com/app', 'https://user@tasks.example.com', 'https://localhost', 'https://127.0.0.1', 'https://[::1]']) {
+      expect(parse({ action: 'open', urls: { ...urls, origin } }), origin).toMatchObject({ ok: false, code: 'invalid-links' });
+    }
+  });
+
+  test('a wildcard origin is the whole leftmost label of a domain with two labels or more, with no port', () => {
+    expect(parse({ action: 'open', urls: { ...urls, origin: 'https://*.example.com' } }).ok).toBe(true);
+    for (const origin of ['https://*.com', 'https://a.*.example.com', 'https://*example.com', 'http://*.example.com', 'https://*.example.com/x', 'https://*.example.com:8443', 'https://*.*.example.com', 'https://*.10.0.0.1']) {
       expect(parse({ action: 'open', urls: { ...urls, origin } }), origin).toMatchObject({ ok: false, code: 'invalid-links' });
     }
   });
@@ -2056,6 +2193,8 @@ describe('contributes.links', () => {
     expect(parse({ action: 'attach', identifier: { keys: ['DEMO'] } })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'attach', identifier: { keys: ['SC'] }, urls: { ...urls, identifier: 'number', item: ['/story/{id}'] } })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'open', identifier: { keys: ['SC'] }, urls: { ...urls, identifier: 'number', item: ['/story/{id}'] } }).ok).toBe(true);
+    expect(parse({ action: 'attach', identifier: { keys: ['DEMO'] }, urls: { ...urls, origin: 'https://*.example.com' } })).toMatchObject({ ok: false, code: 'invalid-links' });
+    expect(parse({ action: 'attach', urls: { ...urls, origin: 'https://*.example.com' } }).ok).toBe(true);
     expect(parse({ action: 'attach', urls: { ...urls, item: ['/{segment}/{id}'] } })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'open', urls }, { id: 'tasks', name: 'Tasks', icon: 'task' })).toMatchObject({ ok: false, code: 'invalid-links' });
     expect(parse({ action: 'attach', urls }, { id: 'tasks', name: 'Tasks', icon: 'task' }).ok).toBe(true);

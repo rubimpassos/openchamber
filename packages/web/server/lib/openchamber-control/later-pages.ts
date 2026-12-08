@@ -31,6 +31,7 @@ const pageFieldsSchema = z.object({
   callId: z.string().min(1),
   directory: z.string().min(1).nullable(),
   title: z.string(),
+  field: z.enum(['html', 'ui']).catch('ui'),
   question: z.string().catch(''),
   questionCaptured: z.enum(['static-text', 'truncated', 'none']).optional().catch(undefined),
   openedAt: z.number().finite().nonnegative(),
@@ -54,6 +55,7 @@ export interface LaterPageInput {
   sessionId: string;
   callId: string;
   title: string;
+  field: 'html' | 'ui';
   question?: string;
   questionCaptured?: z.infer<typeof pageSchema>['questionCaptured'];
   directory?: string | null | undefined;
@@ -107,11 +109,17 @@ const buildLaterAnswerMessage = (page: LaterPage) => {
     ]
     : answer.reason === 'declined'
       ? [`The user declined to answer ${subject}.`, shown, "Don't choose for them and don't ask the same question again."]
-      : [
-        `The chat could not draw ${subject}, so the user saw its source instead of fields. errors are the parser's.`,
-        { ...shown, errors: answer.errors ?? [] },
-        'Fix the program from the errors and show it again.',
-      ];
+      : page.field === 'html'
+        ? [
+          `The script of ${subject} threw before the page showed anything to answer with, so the user saw an empty page. errors are what it threw.`,
+          { ...shown, errors: answer.errors ?? [] },
+          'Fix the script from the errors and show the page again.',
+        ]
+        : [
+          `The chat could not draw ${subject}, so the user saw its source instead of fields. errors are the parser's.`,
+          { ...shown, errors: answer.errors ?? [] },
+          'Fix the program from the errors and show it again.',
+        ];
   const outcome = answer.answered ? 'answered' : answer.reason;
   const excerpt = shown.questionCaptured
     ? ` page may be only part of what the user saw (questionCaptured: static-text means text the page's scripts wrote is missing, truncated that it was cut, none that no text was found), so don't assume what it asked beyond it.`
@@ -266,12 +274,12 @@ export function createLaterPages({
     return () => { delete page.closed; };
   };
 
-  const open = async ({ sessionId, callId, title, question = '', questionCaptured, directory }: LaterPageInput) => {
+  const open = async ({ sessionId, callId, title, field, question = '', questionCaptured, directory }: LaterPageInput) => {
     const key = keyOf(sessionId, callId);
     try {
       await mutate(() => {
         if (pages.has(key)) throw new OpenChamberControlError('This call already shows a page', 409);
-        return insert({ sessionId, callId, directory: directory || null, title, question, ...(questionCaptured && { questionCaptured }), openedAt: now(), answer: null, answeredAt: null, messageID: null });
+        return insert({ sessionId, callId, directory: directory || null, title, field, question, ...(questionCaptured && { questionCaptured }), openedAt: now(), answer: null, answeredAt: null, messageID: null });
       }, [sessionId]);
     } catch (error) {
       if (error instanceof OpenChamberControlError) throw error;

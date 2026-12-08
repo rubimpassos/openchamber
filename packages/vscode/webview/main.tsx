@@ -1,22 +1,18 @@
 import { createVSCodeAPIs } from './api';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
-import { fetchLastAssistantMessageText } from './notificationMessage';
+import { findNotificationReply, observeTurnReply, prepareNotificationLastMessage, resolveReplyTarget, resolvesNotificationReply, terminalNotificationOf } from './notificationMessage';
 import { findMessagePageItem } from '@openchamber/ui/lib/opencode/messagePaging';
-import { BridgeRequestError, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
+import { BridgeRequestError, bridgeRequestErrorResponse, onCommand, onThemeChange, postBridgeNotification, proxyApiRequest, proxySessionMessageRequest, sendBridgeMessage, sendBridgeMessageWithOptions, startSseProxy, stopSseProxy } from './api/bridge';
 import { vscodeStreamPerfCount, vscodeStreamPerfMeasure, vscodeStreamPerfObserve } from './api/streamPerf';
 import { quotaGiftResetBridgePayload } from './quotaGiftResetRequest';
-import { sessionMetadataRequest } from './sessionMetadataRequest';
+import { sessionBridgeRoute } from './sessionBridgeRoute';
 import { extractBodyBase64, extractBodyText, extractJsonBody, hasInitBody } from './requestBodyTransport';
+import { emitVSCodeTheme, startVSCodeThemeBootstrap } from './vscodeThemeBootstrap';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import { opencodeClient } from '@openchamber/ui/lib/opencode/client';
 import { sanitizeHeadersForBrowser } from '@openchamber/ui/lib/runtime-fetch';
-import {
-  buildVSCodeThemeFromPalette,
-  readVSCodeThemePalette,
-  type VSCodeThemeKind,
-  type VSCodeThemePayload,
-} from '@openchamber/ui/lib/theme/vscode/adapter';
+import type { VSCodeThemeKind, VSCodeThemePayload } from '@openchamber/ui/lib/theme/vscode/adapter';
 import { formatMessage, getBootstrapMessages, readStoredLocaleForBootstrap, useI18nStore, type I18nKey } from '@openchamber/ui/lib/i18n';
 import type { VSCodeActiveEditorFile } from '@/sync/input-store';
 import { usePermissionStore } from '@openchamber/ui/stores/permissionStore';
@@ -25,10 +21,15 @@ import { processVSCodePermissionAutoAccept } from '@openchamber/ui/sync/vscode-p
 import type { AssistantMessage } from '@openchamber/ui/lib/opencode/model';
 import { syncEventSessionID, type SyncEvent } from '@openchamber/ui/lib/opencode/events';
 import { focusChatInput } from '@openchamber/ui/components/chat/composer/editor/dom';
-import { hostViewerStateSchema, reportHostViewerState } from '@openchamber/ui/lib/surfaceAttention';
 import { vscodeSettingsNavigationSchema } from '@openchamber/ui/lib/settings/vscodeNavigation';
 import { applyVSCodeSettingsNavigation } from '@openchamber/ui/apps/vscodeSettingsNavigation';
-import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@openchamber/ui/apps/vscodeSessionNavigation';
+import type { VSCodeSessionDraft } from '@openchamber/ui/lib/vscodeSessionEditorState';
+import { workDraftComposerKey } from '@openchamber/ui/lib/chatDraftPersistence';
+import { registerSessionNavigation } from './sessionNavigationBridge';
+import { BRIDGE_JSON_PUT_ROUTES } from './bridgeJsonPutRoutes';
+import { handleProviderBridgeRequest } from './providerBridgeRoutes';
+import { handleFsBridgeRequest } from './fsBridgeRoutes';
+import { jsonResponse } from './jsonResponse';
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
 
@@ -51,6 +52,8 @@ declare global {
       panelType?: 'chat' | 'settings';
       initialSessionId?: string | null;
       initialComposer?: 'parallel' | null;
+      initialDraft?: VSCodeSessionDraft;
+      editorDraftId?: string;
     };
     __OPENCHAMBER_VSCODE_THEME__?: VSCodeThemePayload['theme'];
     __OPENCHAMBER_VSCODE_SHIKI_THEMES__?: { light?: Record<string, unknown>; dark?: Record<string, unknown> } | null;
@@ -96,8 +99,9 @@ const handleConnectionMessage = (event: MessageEvent) => {
   if (msg?.type === 'connectionStatus') {
     const payload: ConnectionStatus = msg.status;
     const error: string | undefined = msg.error;
-    const prevCliAvailable = window.__OPENCHAMBER_CONNECTION__?.cliAvailable ?? true;
-    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: prevCliAvailable };
+    const previous = window.__OPENCHAMBER_CONNECTION__;
+    if (previous?.status === payload && previous.error === error) return;
+    window.__OPENCHAMBER_CONNECTION__ = { status: payload, error, cliAvailable: previous?.cliAvailable ?? true };
     window.dispatchEvent(new CustomEvent('openchamber:connection-status', { detail: { status: payload, error } }));
   }
 };
@@ -187,40 +191,9 @@ const maybeHideLoadingOverlay = () => {
   setLoadingStatusText('');
 };
 
-const applyInitialTheme = (theme: { metadata?: { variant?: string }; colors?: { surface?: { background?: string; foreground?: string } } }) => {
-  if (typeof document === 'undefined' || !theme) return;
-  const variant = theme.metadata?.variant === 'dark' ? 'dark' : 'light';
-  const root = document.documentElement;
-  root.classList.remove('light', 'dark');
-  root.classList.add(variant);
+let themeKind = window.__VSCODE_CONFIG__?.theme as VSCodeThemeKind | undefined;
 
-  const background = theme.colors?.surface?.background;
-  if (background) {
-    document.body.style.backgroundColor = background;
-    let meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
-    if (!meta) {
-      meta = document.createElement('meta');
-      meta.setAttribute('name', 'theme-color');
-      document.head.appendChild(meta);
-    }
-    meta.setAttribute('content', background);
-  }
-};
-
-const emitVSCodeTheme = (preferredKind?: VSCodeThemeKind) => {
-  const palette = readVSCodeThemePalette(preferredKind);
-  if (!palette) {
-    return;
-  }
-  const theme = buildVSCodeThemeFromPalette(palette);
-  window.__OPENCHAMBER_VSCODE_THEME__ = theme;
-   applyInitialTheme(theme);
-  window.dispatchEvent(new CustomEvent<VSCodeThemePayload>('openchamber:vscode-theme', {
-    detail: { theme, palette },
-  }));
-};
-
-emitVSCodeTheme(window.__VSCODE_CONFIG__?.theme as VSCodeThemeKind | undefined);
+startVSCodeThemeBootstrap(() => themeKind);
 
 const scheduleThemeRecompute = (kind?: VSCodeThemeKind) => {
   requestAnimationFrame(() => {
@@ -235,6 +208,10 @@ onThemeChange((payload) => {
     : typeof payload === 'object' && payload
       ? payload.kind
       : undefined) as VSCodeThemeKind | undefined;
+
+  if (kind === 'light' || kind === 'dark' || kind === 'high-contrast') {
+    themeKind = kind;
+  }
 
   if (typeof payload === 'object' && payload?.shikiThemes !== undefined) {
     window.__OPENCHAMBER_VSCODE_SHIKI_THEMES__ = payload.shikiThemes;
@@ -324,10 +301,6 @@ const decodeBase64 = (value: string): ArrayBuffer => {
     bytes[i] = binary.charCodeAt(i);
   }
   return buffer;
-};
-
-const jsonResponse = (body: unknown, status = 200): Response => {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 };
 
 const unsupportedWebRouteResponse = (feature: string): Response => {
@@ -424,19 +397,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     return unsupportedWebRouteResponse('Remote tunnel settings');
   }
 
-  if (normalizedPathname === '/api/openchamber/sessions/archive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/archive', await extractJsonBody(input, init, method));
-  }
-  if (normalizedPathname === '/api/openchamber/sessions/unarchive' && method === 'POST') {
-    return bridgeJsonRoute('api:sessions/unarchive', await extractJsonBody(input, init, method));
-  }
-  const sessionMetadataMatch = normalizedPathname.match(/^\/api\/openchamber\/sessions\/([^/]+)\/metadata(\/compare-and-set)?$/);
-  if (sessionMetadataMatch && (method === 'GET' || method === 'POST')) {
-    const sessionId = decodeURIComponent(sessionMetadataMatch[1]);
-    if (method === 'GET') return bridgeJsonRoute('api:sessions/metadata:get', { sessionId });
-    const request = sessionMetadataRequest(sessionId, await extractJsonBody(input, init, method), !!sessionMetadataMatch[2]);
-    return request ? bridgeJsonRoute(request.type, request.payload) : Response.json({ error: 'expected must be an object' }, { status: 400 });
-  }
+  const sessionRoute = await sessionBridgeRoute(normalizedPathname, method, () => extractJsonBody(input, init, method));
+  if (sessionRoute) return 'error' in sessionRoute ? Response.json({ error: sessionRoute.error }, { status: 400 }) : bridgeJsonRoute(sessionRoute.type, sessionRoute.payload);
 
   if (/^\/api\/projects\/[^/]+\/scheduled-tasks(?:\/[^/]+)?$/.test(normalizedPathname)) {
     return unsupportedWebRouteResponse('Scheduled tasks');
@@ -578,11 +540,10 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   if (normalizedPathname === '/api/small-model' && method === 'GET') {
     const directory = getRequestDirectoryHint(url, input, init);
     try {
-      const data = await sendBridgeMessage('api:small-model:get', { directory });
-      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return jsonResponse(await sendBridgeMessage('api:small-model:get', { directory }), 200);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+      if (error instanceof BridgeRequestError && error.status !== undefined) return bridgeRequestErrorResponse(error);
+      return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
     }
   }
 
@@ -635,23 +596,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     });
   }
 
-  if (pathname.startsWith('/api/fs/list')) {
-    const targetPath = url.searchParams.get('path') || '';
-    const respectGitignore = url.searchParams.get('respectGitignore') === 'true';
-    const data = await sendBridgeMessage('api:fs:list', { path: targetPath, respectGitignore });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/mkdir')) {
-    const body = await extractJsonBody(input, init, method);
-    const data = await sendBridgeMessage('api:fs:mkdir', { path: body.path });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
-
-  if (pathname.startsWith('/api/fs/home')) {
-    const data = await sendBridgeMessage('api:fs/home');
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  }
+  const fsRoute = await handleFsBridgeRequest(input, url, init, method, sendBridgeMessage);
+  if (fsRoute) return fsRoute;
 
   if (pathname.startsWith('/api/vscode/pick-files')) {
     const data = await sendBridgeMessage('api:files/pick');
@@ -771,13 +717,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  if (pathname === '/api/config/warming' && method === 'PUT') {
-    return bridgeJsonRoute('api:config/warming', await extractJsonBody(input, init, method));
-  }
-
-  if (pathname === '/api/config/compaction' && method === 'PUT') {
-    return bridgeJsonRoute('api:config/compaction', await extractJsonBody(input, init, method));
-  }
+  const bridgePutRoute = method === 'PUT' ? BRIDGE_JSON_PUT_ROUTES.get(pathname) : undefined;
+  if (bridgePutRoute) return bridgeJsonRoute(bridgePutRoute, await extractJsonBody(input, init, method));
 
   if (pathname === '/api/config/skill-switch' && method === 'PUT') {
     const body = await extractJsonBody(input, init, method);
@@ -1016,8 +957,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname.startsWith('/api/config/reload')) {
-    await sendBridgeMessage('api:config/reload');
-    return new Response(JSON.stringify({ restarted: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const result = await sendBridgeMessage<{ restarted: boolean }>('api:config/reload');
+    return jsonResponse(result, result.restarted ? 200 : 503);
   }
 
   if (pathname === '/api/config/plugins' && method === 'GET') {
@@ -1173,11 +1114,8 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/health' && method === 'GET') {
-    const connectionStatus = window.__OPENCHAMBER_CONNECTION__?.status;
-    return new Response(JSON.stringify({ healthy: connectionStatus === 'connected' }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/health', undefined, { signal: signal ?? undefined }));
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {
@@ -1310,56 +1248,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  const providerSourceMatch = pathname.match(/^\/api\/provider\/([^/]+)\/source$/);
-  if (providerSourceMatch && method === 'GET') {
-    const providerId = decodeURIComponent(providerSourceMatch[1]);
-    const queryDirectory = url.searchParams.get('directory') || undefined;
-    try {
-      const data = await sendBridgeMessage('api:provider/source:get', { providerId, directory: queryDirectory });
-      return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
-  if (pathname === '/api/provider' && method === 'PUT') {
-    try {
-      const body = await extractJsonBody(input, init, method);
-      const queryDirectory = url.searchParams.get('directory') || undefined;
-      const data = await sendBridgeMessage('api:provider:upsert', {
-        ...(body && typeof body === 'object' ? body : {}),
-        directory: queryDirectory
-          ?? (body && typeof body === 'object' && typeof body.directory === 'string' ? body.directory : undefined),
-      });
-      if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
-        const message = (data as { error?: string }).error || 'Failed to save provider config';
-        return new Response(JSON.stringify({ error: message }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-      }
-      return new Response(JSON.stringify((data as { data?: unknown })?.data ?? data), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return new Response(JSON.stringify({ error: message }), { status: 500, headers: { 'Content-Type': 'application/json' } });
-    }
-  }
-
-  if (pathname === '/api/provider/discover-models' && method === 'POST') {
-    try {
-      const body = await extractJsonBody(input, init, method);
-      const data = await sendBridgeMessage('api:provider:discover-models', body);
-      if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
-        return jsonResponse({ error: (data as { error?: string }).error || 'Failed to discover provider models' }, 400);
-      }
-      return jsonResponse((data as { data?: unknown })?.data ?? data);
-    } catch (error) {
-      return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
-    }
-  }
-
-  return null;
+  return handleProviderBridgeRequest(input, url, init, method, sendBridgeMessage);
 };
 
 const originalFetch = window.fetch.bind(window);
@@ -1562,17 +1451,19 @@ onCommand('addLineComment', (payload) => {
       const sessionState = useSessionUIStore.getState();
       const currentSessionId = sessionState.currentSessionId ?? null;
       const draft = sessionState.newSessionDraft;
+      const editorDraftId = window.__VSCODE_CONFIG__?.editorDraftId;
       return {
         currentSessionId,
         sessionDirectory: currentSessionId ? sessionState.getDirectoryForSession(currentSessionId) ?? null : null,
         draftOpen: Boolean(draft?.open),
         draftDirectory: draft?.open ? draft.bootstrapPendingDirectory ?? draft.directoryOverride ?? null : null,
+        draftSessionKey: editorDraftId && draft?.workDraftId === editorDraftId ? workDraftComposerKey(editorDraftId) : undefined,
         currentDirectory: useDirectoryStore.getState().currentDirectory ?? null,
       };
     };
     const resolveTarget = () => resolveCommentTarget(targetSnapshot(), targetSessionId);
 
-    if (needsComposerDraft(targetSnapshot(), record.openInComposer === true, targetSessionId)) {
+    if (!window.__VSCODE_CONFIG__?.editorDraftId && needsComposerDraft(targetSnapshot(), record.openInComposer === true, targetSessionId)) {
       useSessionUIStore.getState().openNewSessionDraft();
       window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
     }
@@ -1804,48 +1695,16 @@ onCommand('reloadOpenCode', () => {
   });
 });
 
-const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }) => {
-  void sendBridgeMessage('api:notifications:show', payload).catch(() => undefined);
+const showOpenChamberNotification = (payload: { title: string; body: string; sessionId: string; requireHidden: boolean }, messageId?: string) => {
+  void sendBridgeMessage('api:notifications:show', { ...payload, messageId }).catch(() => undefined);
 };
 
-onCommand('openSession', (payload) => {
-  const navigation = vscodeSessionNavigationSchema.safeParse(payload);
-  if (navigation.success) applyVSCodeSessionNavigation(navigation.data);
-});
-
-onCommand('viewerStateChanged', (payload) => {
-  const parsed = hostViewerStateSchema.safeParse(payload);
-  if (!parsed.success) return;
-  reportHostViewerState(parsed.data);
-});
+registerSessionNavigation();
 
 const readyNotificationCooldowns = new Map<string, number>();
 const errorNotificationCooldowns = new Map<string, number>();
 const READY_NOTIFICATION_COOLDOWN_MS = 5000;
-const DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH = 250;
 let notificationSettingsSyncPromise: Promise<void> | null = null;
-
-const normalizeNotificationPlainText = (text: string): string => text
-  .replace(/```[\s\S]*?```/g, ' ')
-  .replace(/`([^`]*)`/g, '$1')
-  .replace(/^[\t ]*[-*+]\s+/gm, '')
-  .replace(/^#{1,6}\s+/gm, '')
-  .replace(/\*\*(.*?)\*\*/g, '$1')
-  .replace(/__(.*?)__/g, '$1')
-  .replace(/\*(.*?)\*/g, '$1')
-  .replace(/_(.*?)_/g, '$1')
-  .replace(/\[(.*?)\]\((.*?)\)/g, '$1')
-  .replace(/\s*\n\s*/g, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-
-const truncateNotificationText = (text: string, maxLength: number): string => (
-  text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`
-);
-
-const resolvePositiveNotificationNumber = (value: unknown, fallback: number): number => (
-  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
-);
 
 const ensureNotificationSettingsSynced = async () => {
   if (!notificationSettingsSyncPromise) {
@@ -1857,14 +1716,6 @@ const ensureNotificationSettingsSynced = async () => {
       });
   }
   await notificationSettingsSyncPromise;
-};
-
-const prepareNotificationLastMessage = (
-  message: string,
-  settings: { maxLastMessageLength: number },
-): string => {
-  const maxLength = resolvePositiveNotificationNumber(settings.maxLastMessageLength, DEFAULT_NOTIFICATION_MESSAGE_MAX_LENGTH);
-  return truncateNotificationText(normalizeNotificationPlainText(message), maxLength);
 };
 
 const resolveTemplate = (template: string, variables: Record<string, string>): string => (
@@ -1966,6 +1817,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     return;
   }
   const directory = detail?.directory && detail.directory !== 'global' ? detail.directory : null;
+  const turnReplyId = observeTurnReply(syncEvent);
 
   void (async () => {
     const { useUIStore } = await import('@/stores/useUIStore');
@@ -1976,17 +1828,15 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
     }
     const requireHidden = settings.notificationMode !== 'always';
     const assistant = notificationAssistantMessage(syncEvent);
-    const finish = assistant?.finish;
-    const isCompletion = syncEvent.type === 'session.idle' || finish === 'stop';
-    const isError = syncEvent.type === 'session.error' || finish === 'error';
+    const { isCompletion, isError } = terminalNotificationOf(syncEvent);
     const showsLastMessage = isCompletion || isError;
     if (!showsLastMessage && syncEvent.type !== 'form.created' && syncEvent.type !== 'permission.asked') return;
     const errorMessage = syncEvent.type === 'session.error'
       ? syncEvent.properties.error.message
       : assistant?.error?.message ?? '';
-    const rawLastMessage = showsLastMessage
-      ? errorMessage || await fetchLastAssistantMessageText(findMessagePageItem, sessionId, assistant?.id)
-      : '';
+    const assistantId = assistant?.id ?? turnReplyId;
+    const reply = resolvesNotificationReply({ isCompletion, isError, assistantId }) ? await findNotificationReply(findMessagePageItem, sessionId, assistantId) : null;
+    const rawLastMessage = showsLastMessage ? errorMessage || reply?.text || '' : '';
     const lastMessage = prepareNotificationLastMessage(rawLastMessage, settings);
     const variables = buildNotificationVariables(syncEvent, directory, sessionId, lastMessage);
 
@@ -2009,7 +1859,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : resolveTemplate(defaults.message, variables),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, async () => session));
       return;
     }
 
@@ -2028,7 +1878,7 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
         body: shouldApplyTemplateMessage(template.message, body, variables) ? body : notificationText('notifications.error.bodyFallback'),
         sessionId,
         requireHidden,
-      });
+      }, await resolveReplyTarget(assistantId, () => opencodeClient.getSession(sessionId, directory)));
       return;
     }
 

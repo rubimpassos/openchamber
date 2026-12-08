@@ -37,13 +37,14 @@ interface HtmlRenderDocumentProps {
   onSubmit?: (submission: HtmlRenderSubmission) => Promise<void>;
   onDecline?: () => void;
   onDeclinePlaced?: (placed: boolean) => void;
+  onScriptError?: (errors: string[]) => void;
   onContentHeight?: (height: number) => void;
   frameRef?: React.RefObject<HTMLIFrameElement | null>;
 }
 
 export function HtmlRenderDocument({
   partId, html, title, className, style, contained = false, answerState = NO_ANSWER,
-  onSubmit, onDecline, onDeclinePlaced, onContentHeight, frameRef: outerFrameRef,
+  onSubmit, onDecline, onDeclinePlaced, onScriptError, onContentHeight, frameRef: outerFrameRef,
 }: HtmlRenderDocumentProps) {
   const { t } = useI18n();
   const theme = useHtmlRenderTheme();
@@ -67,10 +68,10 @@ export function HtmlRenderDocument({
     frameRef.current?.contentWindow?.postMessage(htmlRenderAnswerStateMessage(answerState), '*');
   }, [answerState, theme]);
   React.useEffect(postState, [postState]);
-  const submitRef = React.useRef({ answerState, onSubmit, onDecline, onDeclinePlaced });
+  const submitRef = React.useRef({ answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError });
   React.useLayoutEffect(() => {
-    submitRef.current = { answerState, onSubmit, onDecline, onDeclinePlaced };
-  }, [answerState, onSubmit, onDecline, onDeclinePlaced]);
+    submitRef.current = { answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError };
+  }, [answerState, onSubmit, onDecline, onDeclinePlaced, onScriptError]);
   const postMarks = React.useCallback(() => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderMarksMessage(getPageMarks(partId)), '*');
   }, [partId]);
@@ -143,6 +144,7 @@ export function HtmlRenderDocument({
         } else decline();
       }
       if (message?.kind === 'decline-placed') submitRef.current.onDeclinePlaced?.(message.placed);
+      if (message?.kind === 'script-error') submitRef.current.onScriptError?.(message.errors);
       if (message?.kind === 'selection') {
         const handle = handleRef.current;
         if (message.text || message.dismiss) {

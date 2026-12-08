@@ -5,10 +5,11 @@ import path from 'path';
 import { assertPromptResponse } from '../opencode/prompt-response.js';
 import { GOAL_OBJECTIVE_CHAR_LIMIT, readObjective } from './objectives.js';
 import { buildContinuationPrompt } from './continuation.js';
+import { extractAbortedAssistant, extractArchivedSession, extractSessionStatus, extractSessionUpdate, isArchivedSession } from './events.js';
 import { createGoalInterruptions, type GoalTick, type PersistSessionGoal } from './interruption.js';
 import {
   buildJevAuditRequest,
-  buildSmallModelAuditPrompt,
+  smallModelAuditRequest,
   decideProgress,
   readJevAnswers,
   readSmallModelAnswers,
@@ -89,7 +90,7 @@ type SessionMetadataInput = SessionMetadata | null | undefined;
 export interface SessionGoalRuntime {
   processPayload: (payload: JsonValue | undefined, directoryHint?: string) => void;
   notifyGoalChanged: (sessionId: string, directory: string, metadata: SessionMetadataInput) => Promise<void>;
-  recoverActiveGoals: () => Promise<void>;
+  recoverActiveGoals: () => Promise<void>; hasLiveWork: () => boolean;
   stop: () => void;
 }
 
@@ -158,41 +159,6 @@ const AUDIT_FAIL_LIMIT = 2;
 
 const GOAL_STATUSES = ['active', 'paused', 'blocked', 'budgetLimited', 'complete'] as const;
 const isGoalStatus = (value: unknown): value is GoalStatus => GOAL_STATUSES.some((status) => status === value);
-
-const extractSessionStatus = (payload: JsonObject | undefined) => {
-  if (!payload || payload.type !== 'session.status') return null;
-  const properties = jsonFields(payload.properties) ?? {};
-  const status = jsonFields(properties.status) ?? {};
-  const info = jsonFields(properties.info) ?? {};
-  const sessionId = isString(properties.sessionID) ? properties.sessionID.trim() : '';
-  const type = isString(status.type)
-    ? status.type.trim()
-    : (isString(info.type) ? info.type.trim() : '');
-  if (!sessionId || !type) return null;
-  const directory = isString(properties.directory) && properties.directory
-    ? properties.directory
-    : (isString(info.directory) ? info.directory : '');
-  return { sessionId, type, directory };
-};
-
-const extractAbortedAssistant = (payload: JsonObject | undefined) => {
-  if (!payload || payload.type !== 'session.idle') return null;
-  const properties = jsonFields(payload.properties);
-  if (!properties || properties.aborted !== true) return null;
-  if (!isString(properties.sessionID) || !properties.sessionID) return null;
-  return { sessionId: properties.sessionID };
-};
-
-const extractSessionUpdate = (payload: JsonObject | undefined) => {
-  if (!payload || payload.type !== 'session.updated') return null;
-  const info = jsonFields(jsonFields(payload.properties)?.info);
-  if (!info || !isString(info.id) || !info.id) return null;
-  return {
-    sessionId: info.id,
-    directory: isString(info.directory) ? info.directory : '',
-    parentID: isString(info.parentID) ? info.parentID : '',
-  };
-};
 
 const parseGoalMetadata = (session: { metadata?: unknown } | undefined) => {
   const metadata = session?.metadata;
@@ -414,6 +380,12 @@ export const createSessionGoalRuntime = ({
     }
   };
 
+  const pauseGoal = (sessionId: string, directory: string, reason: 'abort' | 'archive') => {
+    readAttempts.delete(sessionId);
+    clearTimer(sessionId);
+    interruptions.pause(sessionId, directory, reason);
+  };
+
   const openCodeFetch = async (fetchPath: string, { directory, method = 'GET', body, query }: GoalFetchOptions = {}) => {
     const base = buildOpenCodeUrl(fetchPath, '');
     const params = new URLSearchParams(query || {});
@@ -540,7 +512,7 @@ export const createSessionGoalRuntime = ({
     }
     try {
       const generated = await service.generateSmallModelText({
-        prompt: buildSmallModelAuditPrompt({ objective, answer }),
+        ...smallModelAuditRequest({ objective, answer }),
         directory,
         sessionID: isString(lastAssistantInfo.sessionID) ? lastAssistantInfo.sessionID : undefined,
         preferredProviderID: isString(lastAssistantInfo.providerID) ? lastAssistantInfo.providerID : undefined,
@@ -622,9 +594,12 @@ export const createSessionGoalRuntime = ({
     }
     attempt.failures = 0;
     if (sessionParentId(session) && !isOperatorChildSession(session)) return;
-
     const goal = await readGoal(sessionId);
     if (!isCurrent() || !goal || goal.status !== 'active') return;
+    if (isArchivedSession(session) && goal.statusReason !== 'resumed') {
+      pauseGoal(sessionId, directory, 'archive');
+      return;
+    }
     attempt.goalId = goal.id;
 
     // An enabled extension owns its driven goal; the loop takes over when it is gone.
@@ -1026,9 +1001,13 @@ export const createSessionGoalRuntime = ({
     const payload = jsonFields(rawPayload);
     const aborted = extractAbortedAssistant(payload);
     if (aborted && !interruptions.isSupersededStop(aborted.sessionId)) {
-      readAttempts.delete(aborted.sessionId);
-      clearTimer(aborted.sessionId);
-      interruptions.pause(aborted.sessionId, directoryHint);
+      pauseGoal(aborted.sessionId, directoryHint, 'abort');
+      return;
+    }
+
+    const archivedId = extractArchivedSession(payload);
+    if (archivedId) {
+      pauseGoal(archivedId, directoryHint, 'archive');
       return;
     }
 
@@ -1079,5 +1058,5 @@ export const createSessionGoalRuntime = ({
     interruptions.stop();
   };
 
-  return { processPayload, notifyGoalChanged, recoverActiveGoals, stop };
+  return { processPayload, notifyGoalChanged, recoverActiveGoals, hasLiveWork: () => inflight.size > 0 || timers.size > 0, stop };
 };

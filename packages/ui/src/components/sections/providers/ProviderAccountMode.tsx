@@ -9,7 +9,9 @@ export const ProviderAccountModeField: React.FC<{
   accountCount: number;
   /** The account a new preferred mode starts on: the active one. */
   activeId: string | null;
-}> = ({ state, accountCount, activeId }) => {
+  /** Requests borrow the next account when the active one hits its limit. */
+  borrows: boolean;
+}> = ({ state, accountCount, activeId, borrows }) => {
   const { t } = useI18n();
   if (state.mode === null) return null;
   const canSwitch = accountCount > 1;
@@ -21,7 +23,9 @@ export const ProviderAccountModeField: React.FC<{
     <SettingsFieldRow
       label={t('settings.providers.accounts.mode.label')}
       info={t('settings.providers.accounts.mode.info')}
-      description={canSwitch ? undefined : t('settings.providers.accounts.switchOnLimitNeedsAccounts')}
+      description={canSwitch
+        ? (borrows ? t('settings.providers.accounts.borrowOnLimitInfo') : undefined)
+        : t('settings.providers.accounts.switchOnLimitNeedsAccounts')}
     >
       <SettingsChipGroup<ProviderAccountMode>
         value={canSwitch ? state.mode : 'fixed'}

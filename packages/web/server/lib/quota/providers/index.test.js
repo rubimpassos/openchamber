@@ -2,17 +2,22 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { readOpenCodeCredentials } = vi.hoisted(() => ({ readOpenCodeCredentials: vi.fn(async () => ({})) }));
+const CLAUDE_AGENT = { 'claude-agent': { type: 'oauth' } };
+const { readOpenCodeCredentials } = vi.hoisted(() => ({ readOpenCodeCredentials: vi.fn() }));
 vi.mock('../../opencode/auth.js', () => ({ readOpenCodeCredentials }));
 
-import * as google from './google/index.js';
 import { resetClaudeQuotaCache } from './claude/index.js';
 import { configureClaudeCredentialEnvironment } from './claude/auth.js';
 import { fetchQuotaForProvider, listConfiguredQuotaProviders } from './index.js';
 
 describe('quota provider registry', () => {
+  beforeEach(() => {
+    readOpenCodeCredentials.mockReset();
+    readOpenCodeCredentials.mockResolvedValue(CLAUDE_AGENT);
+  });
+
   afterEach(() => {
     resetClaudeQuotaCache();
     configureClaudeCredentialEnvironment(() => process.env);
@@ -42,6 +47,27 @@ describe('quota provider registry', () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+  it('shows Claude usage from a Claude Code sign-in only once a Claude provider is connected', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'claude-quota-signed-in-'));
+    writeFileSync(join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-claude-code' } }));
+    configureClaudeCredentialEnvironment(() => ({ CLAUDE_CONFIG_DIR: home }));
+    const network = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers(), json: async () => ({ limits: [{ kind: 'session', percent: 12 }] }) });
+    vi.stubGlobal('fetch', network);
+    try {
+      readOpenCodeCredentials.mockResolvedValue({ 'github-copilot': { type: 'oauth', access: 'fixture-copilot' } });
+      expect(await listConfiguredQuotaProviders()).not.toContain('claude');
+      expect(await fetchQuotaForProvider('claude')).toMatchObject({ ok: false, configured: false, usage: null });
+      expect(network).not.toHaveBeenCalled();
+
+      readOpenCodeCredentials.mockResolvedValue({ ...CLAUDE_AGENT, 'github-copilot': { type: 'oauth', access: 'fixture-copilot' } });
+      expect(await listConfiguredQuotaProviders()).toContain('claude');
+      expect(await fetchQuotaForProvider('claude')).toMatchObject({ ok: true, configured: true });
+      expect(network).toHaveBeenCalledTimes(1);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('answers a Claude read whose OpenCode credential lookup rejects with the failure envelope', async () => {
     const home = mkdtempSync(join(tmpdir(), 'claude-quota-no-local-'));
     const platform = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -61,11 +87,19 @@ describe('quota provider registry', () => {
     }
   });
 
-  it('exposes google provider configuration helpers through the provider module', () => {
-    expect(google.providerId).toBe('google');
-    expect(google.providerName).toBe('Google');
-    expect(typeof google.isConfigured).toBe('function');
-    expect(typeof google.resolveGoogleAuthSources).toBe('function');
+  it('never lists or requests quota from Google, whatever the sign-in', async () => {
+    readOpenCodeCredentials.mockResolvedValueOnce({
+      google: { type: 'oauth', methodID: 'gemini-cli', access: 'test-token', refresh: 'test-refresh', expires: Date.now() + 3_600_000 },
+    });
+    const network = vi.fn(async () => { throw new Error('Unexpected request'); });
+    vi.stubGlobal('fetch', network);
+    const configured = await listConfiguredQuotaProviders();
+    expect(configured).not.toContain('google');
+    expect(configured).not.toContain('antigravity');
+    for (const providerId of ['google', 'antigravity']) {
+      await expect(fetchQuotaForProvider(providerId)).resolves.toMatchObject({ ok: false, configured: false, error: 'Unsupported provider' });
+    }
+    expect(network).not.toHaveBeenCalledWith(expect.stringContaining('googleapis.com'), expect.anything());
   });
 
   it('lists ZenMux from its managed credential, whatever the OpenCode auth holds', async () => {

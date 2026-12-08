@@ -1,3 +1,4 @@
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const STIFFNESS = 250;
 const OMEGA = Math.sqrt(STIFFNESS);
@@ -6,6 +7,10 @@ const SETTLE_VELOCITY_PX_S = 20;
 const MAX_STEP_S = 0.05;
 const FOREIGN_WRITE_PX = 1;
 const NATIVE_START_GRACE_MS = 50;
+const PACE_MIN_GAP_MS = 150;
+const PACE_MAX_GAP_MS = 700;
+const PACE_HORIZON_S = 0.3;
+const PACE_EASE_PER_S = 10;
 
 interface GlideScrollNode {
     scrollTop: number;
@@ -20,14 +25,14 @@ interface FollowGlideOptions {
     onSettle: () => void;
     onYield?: () => void;
     native?: boolean;
-    requestFrame?: (callback: FrameRequestCallback) => number;
-    cancelFrame?: (handle: number) => void;
+    nextFrame?: (callback: (time: number) => void) => () => void;
     now?: () => number;
 }
 
-export interface FollowGlide {
+interface FollowGlide {
     aim: (target: number, stateEnd: number, instant: boolean) => void;
     isHeadingTo: (stateEnd: number, stateScroll: number) => boolean;
+    isAimedAt: (stateEnd: number) => boolean;
     stop: () => void;
     dispose: () => void;
 }
@@ -35,14 +40,16 @@ export interface FollowGlide {
 const createNativeFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     const { node, onSettle } = options;
     const now = options.now ?? (() => performance.now());
-    let glide: { lastTop: number; issuedAt: number; stateEnd: number } | null = null;
+    let glide: { lastTop: number; issuedAt: number; stateEnd: number; landed: boolean } | null = null;
     const landed = () => {
-        if (glide) onSettle();
+        if (!glide) return;
+        glide.landed = true;
+        onSettle();
     };
     node.addEventListener('scrollend', landed);
     return {
         aim: (target, stateEnd, instant) => {
-            glide = { lastTop: node.scrollTop, issuedAt: now(), stateEnd };
+            glide = { lastTop: node.scrollTop, issuedAt: now(), stateEnd, landed: false };
             node.scrollTo({ top: target, behavior: instant ? 'auto' : 'smooth' });
         },
         isHeadingTo: (stateEnd, stateScroll) => {
@@ -51,6 +58,7 @@ const createNativeFollowGlide = (options: FollowGlideOptions): FollowGlide => {
             glide.lastTop = stateScroll;
             return moving && Math.abs(glide.stateEnd - stateEnd) <= 1;
         },
+        isAimedAt: (stateEnd) => glide !== null && !glide.landed && Math.abs(glide.stateEnd - stateEnd) <= 1,
         stop: () => { glide = null; },
         dispose: () => {
             glide = null;
@@ -62,22 +70,33 @@ const createNativeFollowGlide = (options: FollowGlideOptions): FollowGlide => {
 export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
     if (options.native) return createNativeFollowGlide(options);
     const { node, shouldContinue, onSettle, onYield } = options;
-    const requestFrame = options.requestFrame ?? ((callback) => window.requestAnimationFrame(callback));
-    const cancelFrame = options.cancelFrame ?? ((handle) => window.cancelAnimationFrame(handle));
+    const nextFrame = options.nextFrame ?? onNextFrame;
     const now = options.now ?? (() => performance.now());
 
-    let frame: number | null = null;
+    let frame: (() => void) | null = null;
     let position = 0;
     let velocity = 0;
     let target = 0;
     let written = 0;
     let lastTime = 0;
     let aimedStateEnd = 0;
+    let paced = false;
+    let pacedAt: number | null = null;
+    let pacedTarget = 0;
 
     const stop = () => {
-        if (frame !== null) cancelFrame(frame);
+        frame?.();
         frame = null;
         velocity = 0;
+    };
+
+    const measurePace = (nextTarget: number) => {
+        const at = now();
+        const gap = pacedAt === null ? null : at - pacedAt;
+        if (gap !== null && gap < PACE_MIN_GAP_MS) return;
+        paced = gap !== null && gap <= PACE_MAX_GAP_MS && nextTarget > pacedTarget;
+        pacedAt = at;
+        pacedTarget = nextTarget;
     };
 
     const write = (top: number) => {
@@ -103,6 +122,19 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         }
         const dt = Math.min(MAX_STEP_S, Math.max(0, (time - lastTime) / 1000));
         lastTime = time;
+        if (paced && now() - (pacedAt ?? 0) > PACE_MAX_GAP_MS) paced = false;
+        if (paced && target > position) {
+            velocity += ((target - position) / PACE_HORIZON_S - velocity) * (1 - Math.exp(-PACE_EASE_PER_S * dt));
+            position = Math.min(target, position + velocity * dt);
+            const arrived = position >= target - SETTLE_DISTANCE_PX;
+            write(arrived ? target : position);
+            if (arrived || written < position - FOREIGN_WRITE_PX) {
+                settle();
+                return;
+            }
+            frame = nextFrame(step);
+            return;
+        }
         const offset = position - target;
         const c = velocity + OMEGA * offset;
         const decay = Math.exp(-OMEGA * dt);
@@ -119,10 +151,11 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
             settle();
             return;
         }
-        frame = requestFrame(step);
+        frame = nextFrame(step);
     };
 
     const aim = (nextTarget: number, stateEnd: number, instant: boolean) => {
+        measurePace(nextTarget);
         target = nextTarget;
         aimedStateEnd = stateEnd;
         const actual = node.scrollTop;
@@ -136,7 +169,7 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         if (frame === null) {
             velocity = 0;
             lastTime = now();
-            frame = requestFrame(step);
+            frame = nextFrame(step);
         }
     };
 
@@ -144,5 +177,5 @@ export const createFollowGlide = (options: FollowGlideOptions): FollowGlide => {
         frame !== null && Math.abs(aimedStateEnd - stateEnd) <= 1
     );
 
-    return { aim, isHeadingTo, stop, dispose: stop };
+    return { aim, isHeadingTo, isAimedAt: isHeadingTo, stop, dispose: stop };
 };

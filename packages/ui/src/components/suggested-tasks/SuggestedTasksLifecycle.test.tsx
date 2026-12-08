@@ -32,7 +32,8 @@ beforeEach(async () => {
   writes.length = 0;
   server = await serveSuggestedTasks((request) => {
     if (request.method === 'GET') return Response.json(payload);
-    writes.push(new URL(request.url).pathname.split('/').pop() ?? '');
+    const path = new URL(request.url).pathname;
+    if (path.includes('/suggested-tasks')) writes.push(path.split('/').pop() ?? '');
     return Response.json({ suggestion: suggestion({ status: 'open', conversionPending: false }) });
   });
 });

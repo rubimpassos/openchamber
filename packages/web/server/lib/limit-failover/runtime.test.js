@@ -62,10 +62,27 @@ describe('limit failure classification', () => {
     expect(classifyLimitFailure(quotaReport(), NOW)).toEqual({ resetAt: NOW + DEFAULT_EXHAUSTION_MS, scope: { kind: 'account' }, named: false });
   });
 
-  it('counts OpenCode free-tier exhaustion and Console spend limits as quota errors', () => {
-    for (const type of ['provider.free-limit', 'provider.budget-limit', 'provider.model-budget-limit', 'provider.go-limit', 'provider.chatgpt-limit']) {
+  it('counts OpenCode free-tier exhaustion, Console spend limits and the Go limit as quota errors', () => {
+    for (const type of ['provider.free-limit', 'provider.budget-limit', 'provider.model-budget-limit', 'provider.go-limit']) {
       const report = quotaReport({ providerID: 'opencode', error: { type, message: '', body: null } });
       expect(classifyLimitFailure(report, NOW)).toEqual({ resetAt: NOW + DEFAULT_EXHAUSTION_MS, scope: { kind: 'account' }, named: false });
+    }
+  });
+
+  it('counts the ChatGPT plan limits OpenCode types apart since 2.2.2, even when they arrive as a rate limit', () => {
+    const limit = (code) => ({ code, message: 'Limit', resets_in_seconds: 5 * 3600 });
+    for (const [type, body] of [
+      ['provider.chatgpt-limit', { error: limit('subscription_sharing_usage_limit_exceeded') }],
+      ['provider.chatgpt-workspace-limit', { error: limit('subscription_sharing_workplace_individual_usage_limit_exceeded') }],
+      // A streamed failure: OpenCode passes the whole `response.failed` frame as the body.
+      ['provider.chatgpt-limit', { type: 'response.failed', response: { status: 'failed', error: limit('subscription_sharing_usage_limit_exceeded') } }],
+    ]) {
+      const report = quotaReport({
+        providerID: 'openai',
+        error: { type, message: '', body: JSON.stringify(body) },
+        proposed: { retry: true, delay: 2_000 },
+      });
+      expect(classifyLimitFailure(report, NOW)).toEqual({ resetAt: NOW + 5 * 3_600_000, scope: { kind: 'account' }, named: true });
     }
   });
 
@@ -141,19 +158,34 @@ describe('limit failover decisions', () => {
     return { ...created, app };
   };
 
+  // The plugin made the switch it was told to; an open switch holds every later decision.
+  const applied = async (runtime, report) => {
+    const answer = await runtime.decide(report);
+    if (answer.ticket) runtime.settle(answer.ticket, true);
+    return answer;
+  };
+
   it('switches an opted-in provider to its next account, and announces it once the plugin made the switch', async () => {
     const { runtime, broadcastUiEvent } = createRuntime();
     const answer = await runtime.decide(quotaReport());
-    expect(answer).toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
+    expect(answer).toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
     expect(broadcastUiEvent).not.toHaveBeenCalled();
 
     expect(runtime.settle(answer.ticket, true)).toBe(true);
     expect(broadcastUiEvent).toHaveBeenCalledWith({
       type: 'openchamber:limit-failover',
-      properties: { kind: 'account', sessionId: 'ses_1', providerId: 'anthropic', fromAccount: 'Work', toAccount: 'Personal' },
+      properties: { kind: 'account', sessionId: 'ses_1', providerId: 'anthropic', fromAccount: 'Work', toAccount: 'Personal', borrowed: false },
     });
     // A ticket settles once.
     expect(runtime.settle(answer.ticket, true)).toBe(false);
+  });
+
+  it('announces an account the plugin borrowed as borrowed, with the reset its borrow lasts until', async () => {
+    const { runtime, broadcastUiEvent } = createRuntime();
+    const answer = await runtime.decide(quotaReport());
+    expect(answer.resetAt).toBeGreaterThan(NOW);
+    runtime.settle(answer.ticket, true, true);
+    expect(broadcastUiEvent.mock.calls[0][0].properties).toMatchObject({ kind: 'account', toAccount: 'Personal', borrowed: true });
   });
 
   it('announces nothing for a switch the plugin could not make, and forgets it', async () => {
@@ -216,7 +248,7 @@ describe('limit failover decisions', () => {
     const { runtime } = createRuntime();
     // An environment key serves the provider; the stored accounts are all candidates, the last one too.
     await expect(runtime.decide(quotaReport({ credentials: [ACCOUNT_B], activeCredentialID: undefined })))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
   });
 
   it('moves to the fallback model once every account has run out', async () => {
@@ -225,7 +257,7 @@ describe('limit failover decisions', () => {
       settings: { accountSwitchProviders: ['anthropic'], fallbackModel: 'openai/gpt-5.6' },
       now: () => now,
     });
-    await runtime.decide(quotaReport());
+    await applied(runtime, quotaReport());
     now += 2 * 60_000;
     const answer = await runtime.decide(quotaReport({ credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id }));
     expect(answer).toMatchObject({ action: 'switch-model', model: { providerID: 'openai', id: 'gpt-5.6' } });
@@ -244,7 +276,7 @@ describe('limit failover decisions', () => {
 
   it('uses the fallback model without account switching, and stops on the fallback itself', async () => {
     const { runtime } = createRuntime({ settings: { fallbackModel: 'anthropic/claude-sonnet' } });
-    await expect(runtime.decide(quotaReport()))
+    await expect(applied(runtime, quotaReport()))
       .resolves.toMatchObject({ action: 'switch-model', model: { providerID: 'anthropic', id: 'claude-sonnet' } });
     await expect(runtime.decide(quotaReport({ modelID: 'claude-sonnet' }))).resolves.toEqual({ action: 'none' });
   });
@@ -253,16 +285,16 @@ describe('limit failover decisions', () => {
     let now = NOW;
     const { runtime } = createRuntime({ now: () => now });
     const three = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C];
-    await runtime.decide(quotaReport({ credentials: three }));
+    await applied(runtime, quotaReport({ credentials: three }));
     now += 2 * 60_000;
-    await expect(runtime.decide(quotaReport({ credentials: three, activeCredentialID: ACCOUNT_B.id })))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_C.id });
+    await expect(applied(runtime, quotaReport({ credentials: three, activeCredentialID: ACCOUNT_B.id })))
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_C.id });
     now += 2 * 60_000;
-    await expect(runtime.decide(quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
+    await expect(applied(runtime, quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
       .resolves.toEqual({ action: 'none' });
     now += DEFAULT_EXHAUSTION_MS;
-    await expect(runtime.decide(quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_A.id });
+    await expect(applied(runtime, quotaReport({ credentials: three, activeCredentialID: ACCOUNT_C.id })))
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
   });
 
   it('skips an account only as long as the rate limit says to wait', async () => {
@@ -273,11 +305,11 @@ describe('limit failover decisions', () => {
       proposed: { retry: true, delay: 180_000 },
       ...overrides,
     });
-    await runtime.decide(longRateLimit({}));
+    await applied(runtime, longRateLimit({}));
     now += 4 * 60_000;
     // A's three-minute wait is over, so A is the way out when B runs out.
     await expect(runtime.decide(longRateLimit({ credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id })))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_A.id });
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
   });
 
   it('gives another session one retry on the account just switched to, without blaming it', async () => {
@@ -304,16 +336,16 @@ describe('limit failover decisions', () => {
       ...overrides,
     });
     // A runs out of Fable only: the Fable session moves to B...
-    await expect(runtime.decide(familyLimit('fable', 'seven_day_fable')))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
+    await expect(applied(runtime, familyLimit('fable', 'seven_day_fable')))
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
     now += 2 * 60_000;
     // ...then B's five-hour window runs out with A only out of Fable: A still
     // serves every other model, so it is the way out.
-    await expect(runtime.decide(familyLimit('sonnet', 'five_hour', {
+    await expect(applied(runtime, familyLimit('sonnet', 'five_hour', {
       credentials: [ACCOUNT_B, ACCOUNT_A],
       activeCredentialID: ACCOUNT_B.id,
       captured: { status: 'rejected', resetAt: now + 3_600_000, claim: 'five_hour' },
-    }))).resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_A.id });
+    }))).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
     // A Fable session is offered neither until A's mark lifts.
     now += 2 * 60_000;
     await expect(runtime.decide(familyLimit('fable', 'seven_day_fable', {
@@ -321,10 +353,34 @@ describe('limit failover decisions', () => {
       activeCredentialID: ACCOUNT_B.id,
     }))).resolves.toEqual({ action: 'none' });
     now += 24 * 60 * 60_000;
-    await expect(runtime.decide(familyLimit('fable', 'seven_day_fable', {
+    await expect(applied(runtime, familyLimit('fable', 'seven_day_fable', {
       credentials: [ACCOUNT_B, ACCOUNT_A],
       activeCredentialID: ACCOUNT_B.id,
-    }))).resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_A.id });
+    }))).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
+  });
+
+  it('gives no grace retry on an account the failover moved to that is already out for the model', async () => {
+    let now = NOW;
+    const { runtime } = createRuntime({ now: () => now });
+    const familyLimit = (family, claim, overrides = {}) => quotaReport({
+      modelID: `claude-${family}-5-5`,
+      error: { type: 'provider.rate-limit', message: '', body: null },
+      proposed: { retry: false },
+      captured: { status: 'rejected', resetAt: now + 24 * 60 * 60_000, claim },
+      ...overrides,
+    });
+    await applied(runtime, familyLimit('fable', 'seven_day_fable'));
+    now += 2 * 60_000;
+    // B runs out for the whole account and the failover moves back to A,
+    // which still serves Sonnet.
+    await expect(applied(runtime, familyLimit('sonnet', 'five_hour', {
+      credentials: [ACCOUNT_B, ACCOUNT_A],
+      activeCredentialID: ACCOUNT_B.id,
+      captured: { status: 'rejected', resetAt: now + 3_600_000, claim: 'five_hour' },
+    }))).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
+    // A Fable request on A inside the grace is a repeat on a spent window.
+    await expect(runtime.decide(familyLimit('fable', 'seven_day_fable', { sessionID: 'ses_2' })))
+      .resolves.toEqual({ action: 'none' });
   });
 
   it('fails a fixed session on its own account without touching the active one', async () => {
@@ -340,7 +396,7 @@ describe('limit failover decisions', () => {
     expect(marked).toEqual([ACCOUNT_B.id]);
     // Another session keeps the global behavior on A, and skips B, which ran out.
     await expect(runtime.decide(quotaReport({ sessionID: 'ses_2', credentials: [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C] })))
-      .resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_C.id });
+      .resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_C.id });
   });
 
   it('retries a pinned session on its pin when its request ran on the active account, then treats the pin as out', async () => {
@@ -384,7 +440,7 @@ describe('limit failover decisions', () => {
       .resolves.toEqual({ action: 'retry' });
     expect(created.broadcastUiEvent).toHaveBeenCalledWith({
       type: 'openchamber:limit-failover',
-      properties: { kind: 'account', sessionId: 'ses_1', providerId: 'anthropic', fromAccount: ACCOUNT_B.label, toAccount: ACCOUNT_C.label },
+      properties: { kind: 'account', sessionId: 'ses_1', providerId: 'anthropic', fromAccount: ACCOUNT_B.label, toAccount: ACCOUNT_C.label, borrowed: true },
     });
     await expect(accountOf('ses_1')).resolves.toEqual({ credentialID: ACCOUNT_C.id, strict: false });
     // The active account never moved.
@@ -425,19 +481,89 @@ describe('limit failover decisions', () => {
       error: { type: 'provider.rate-limit', message: '', body: null },
       proposed: { retry: false },
       captured: { status: 'rejected', resetAt: NOW + 3_600_000, claim: 'seven_day_fable' },
-    }))).resolves.toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_C.id });
+    }))).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_C.id });
   });
 
   it('switches once when two sessions report the same account together', async () => {
     const { runtime, broadcastUiEvent } = createRuntime();
-    const [first, second] = await Promise.all([
-      runtime.decide(quotaReport({ sessionID: 'ses_1' })),
-      runtime.decide(quotaReport({ sessionID: 'ses_2' })),
-    ]);
-    expect(first).toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
-    expect(second).toEqual({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
+    const firstAnswer = runtime.decide(quotaReport({ sessionID: 'ses_1' }));
+    const secondAnswer = runtime.decide(quotaReport({ sessionID: 'ses_2' }));
+    const first = await firstAnswer;
+    expect(first).toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
     runtime.settle(first.ticket, true);
+    const second = await secondAnswer;
+    expect(second).toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
+    runtime.settle(second.ticket, true);
     expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds an extension switch until the plugin settles the account write it was told to make', async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime } = createRuntime();
+      const answer = await runtime.decide(quotaReport());
+      const extensionWrite = vi.fn(async () => 'written');
+      const written = runtime.withAccountWrite(extensionWrite);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(extensionWrite).not.toHaveBeenCalled();
+      runtime.settle(answer.ticket, true);
+      await expect(written).resolves.toBe('written');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets account writes go on when the plugin never settles its switch', async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime } = createRuntime();
+      await runtime.decide(quotaReport());
+      const extensionWrite = vi.fn(async () => 'written');
+      const written = runtime.withAccountWrite(extensionWrite);
+      await vi.advanceTimersByTimeAsync(19_000);
+      expect(extensionWrite).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(written).resolves.toBe('written');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds account writes for a model switch too, until the plugin settles it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime } = createRuntime({ settings: { fallbackModel: 'openai/gpt-5.6' } });
+      const answer = await runtime.decide(quotaReport());
+      expect(answer).toMatchObject({ action: 'switch-model' });
+      const extensionWrite = vi.fn(async () => 'written');
+      const written = runtime.withAccountWrite(extensionWrite);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(extensionWrite).not.toHaveBeenCalled();
+      runtime.settle(answer.ticket, true);
+      await expect(written).resolves.toBe('written');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the grace of a newer extension switch when an older failover switch to that account settles as failed', async () => {
+    let now = NOW;
+    const { runtime } = createRuntime({ now: () => now });
+    const answer = await runtime.decide(quotaReport());
+    now += 25_000;
+    runtime.noteAccountSwitch(ACCOUNT_B.id);
+    runtime.settle(answer.ticket, false);
+    const onB = quotaReport({ sessionID: 'ses_2', credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id });
+    await expect(runtime.decide(onB)).resolves.toEqual({ action: 'retry' });
+  });
+
+  it('gives a session one retry on an account an extension just switched to, without blaming it', async () => {
+    const { runtime, broadcastUiEvent } = createRuntime();
+    runtime.noteAccountSwitch(ACCOUNT_B.id);
+    const onB = quotaReport({ credentials: [ACCOUNT_B, ACCOUNT_A], activeCredentialID: ACCOUNT_B.id });
+    await expect(runtime.decide(onB)).resolves.toEqual({ action: 'retry' });
+    expect(broadcastUiEvent).not.toHaveBeenCalled();
+    await expect(runtime.decide(onB)).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_A.id });
   });
 });
 
@@ -462,13 +588,54 @@ describe('limit failover route', () => {
       .expect(400);
   });
 
+  it('frees the account queue when the reporting plugin left before the answer', async () => {
+    const deciding = Promise.withResolvers();
+    const settingsRead = Promise.withResolvers();
+    const runtime = createLimitFailoverRuntime({
+      fsPromises: fs,
+      path,
+      instanceDir: os.tmpdir(),
+      readSettings: async () => {
+        deciding.resolve();
+        await settingsRead.promise;
+        return { accountSwitchProviders: ['anthropic'] };
+      },
+      authorizeRequest: () => true,
+    });
+    const app = express();
+    runtime.registerRoutes(app, express);
+    const server = app.listen(0);
+    const socketClosed = Promise.withResolvers();
+    server.on('connection', (socket) => socket.once('close', socketClosed.resolve));
+    const controller = new AbortController();
+    try {
+      await new Promise((resolve) => server.once('listening', resolve));
+      const left = fetch(`http://localhost:${server.address().port}/api/openchamber/limit-failover`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(quotaReport()),
+        signal: controller.signal,
+      }).catch((error) => error);
+      await deciding.promise;
+      controller.abort();
+      await left;
+      await socketClosed.promise;
+      settingsRead.resolve();
+      // Without the release the write would wait out the 30-second lease and the test would time out.
+      await expect(runtime.withAccountWrite(async () => 'written')).resolves.toBe('written');
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it('answers a valid report', async () => {
     const response = await request(createApp())
       .post('/api/openchamber/limit-failover')
       .set('authorization', 'Bearer token')
       .send(quotaReport())
       .expect(200);
-    expect(response.body).toMatchObject({ action: 'activate-credential', credentialID: ACCOUNT_B.id });
+    expect(response.body).toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_B.id });
   });
 
   it('settles a ticket only for the managed child, once', async () => {
@@ -609,13 +776,14 @@ describe('limit failover route', () => {
       .send({ sessionID: 'ses_1', providerID: 'anthropic', mode: 'fixed', credentialID: ACCOUNT_A.id })
       .expect(200);
     // A is out of Fable, and the session ran on B, which now hits its limit.
-    await runtime.decide(quotaReport({
+    const moved = await runtime.decide(quotaReport({
       sessionID: 'ses_9',
       modelID: 'claude-fable-5-2',
       error: { type: 'provider.rate-limit', message: '', body: null },
       proposed: { retry: false },
       captured: { status: 'rejected', resetAt: NOW + 24 * 60 * 60_000, claim: 'seven_day_fable' },
     }));
+    runtime.settle(moved.ticket, true);
     // The pin is out for Fable too, so it does not move to C. The reset is
     // named and within a day, so the turn waits for it instead of stopping.
     await expect(runtime.decide(quotaReport({
@@ -718,24 +886,36 @@ describe('limit failover plugin', () => {
     return module.default;
   };
 
-  const createContext = () => {
+  const SECRETS = { [ACCOUNT_A.id]: 'secret-a', [ACCOUNT_B.id]: 'secret-b' };
+
+  const createContext = ({ providerID = 'anthropic', integrationID = 'anthropic' } = {}) => {
     const hooks = {};
+    const hookOptions = {};
     return {
       hooks,
+      hookOptions,
       ctx: {
         session: {
-          hook: async (name, callback) => { hooks[name] = callback; },
+          hook: vi.fn(async (name, callback, options) => { hooks[name] = callback; hookOptions[name] = options; }),
           switchModel: vi.fn(async () => undefined),
         },
-        provider: { get: vi.fn(async () => ({ location: {}, data: { id: 'anthropic', integrationID: 'anthropic' } })) },
+        provider: { get: vi.fn(async () => ({ location: {}, data: { id: providerID, integrationID } })) },
         integration: {
-          get: vi.fn(async () => ({
+          get: vi.fn(async (input) => ({
             location: {},
-            data: { id: 'anthropic', connections: [{ type: 'env', name: 'ANTHROPIC_API_KEY' }, { type: 'credential', ...ACCOUNT_A }, { type: 'credential', ...ACCOUNT_B }] },
+            data: {
+              id: input.integrationID,
+              connections: input.integrationID === integrationID
+                ? [{ type: 'env', name: 'ANTHROPIC_API_KEY' }, { type: 'credential', ...ACCOUNT_A }, { type: 'credential', ...ACCOUNT_B }]
+                : [],
+            },
           })),
           connection: {
             active: vi.fn(async () => ({ type: 'credential', ...ACCOUNT_A })),
-            resolve: vi.fn(async (connection) => ({ type: 'oauth', access: `token-${connection.id}`, refresh: 'refresh', expires: 0 })),
+            // A Claude account is an OAuth sign-in; the Console accounts here are keys.
+            resolve: vi.fn(async (connection) => (integrationID === 'anthropic'
+              ? { type: 'oauth', access: `token-${connection.id}`, refresh: 'refresh', expires: 0 }
+              : { type: 'key', key: SECRETS[connection.id] })),
           },
         },
         credential: { activate: vi.fn(async () => undefined) },
@@ -743,10 +923,28 @@ describe('limit failover plugin', () => {
     };
   };
 
-  const retryEvent = (type = 'provider.quota') => ({
+  // OpenCode Go served by a Console account: its requests carry the account's secret to the Console's gateway.
+  const consoleContext = () => createContext({ providerID: 'opencode-go', integrationID: 'opencode' });
+
+  const modelRequest = () => ({
+    sessionID: 'ses_1',
+    model: { providerID: 'opencode-go', id: 'glm' },
+    request: new Request('https://gateway.example.test/v1/messages', {
+      method: 'POST',
+      headers: { authorization: 'Bearer secret-a', 'x-api-key': 'secret-a', 'x-client': 'openchamber' },
+    }),
+  });
+
+  const goLimit = () => retryEvent('provider.go-limit', { providerID: 'opencode-go', id: 'glm' });
+
+  const useAccountB = (ticket, resetAt = Date.now() + 3_600_000) => vi.fn(async () => new Response(JSON.stringify({
+    action: 'use-credential', credentialID: ACCOUNT_B.id, resetAt, ticket,
+  })));
+
+  const retryEvent = (type = 'provider.quota', model = { providerID: 'anthropic', id: 'claude-opus' }) => ({
     sessionID: 'ses_1',
     agent: 'build',
-    model: { providerID: 'anthropic', id: 'claude-opus' },
+    model,
     error: { type, message: 'usage limit', response: { body: '{}' }, retryAfterMs: 90_000 },
     attempt: 2,
     decision: { retry: false },
@@ -772,7 +970,7 @@ describe('limit failover plugin', () => {
     const { ctx, hooks } = createContext();
     await plugin.setup(ctx);
     await withCallbackEnv(async () => {
-      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'activate-credential', credentialID: ACCOUNT_B.id, ticket: 't1' })));
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'use-credential', credentialID: ACCOUNT_B.id, ticket: 't1' })));
       vi.stubGlobal('fetch', fetchMock);
       const event = retryEvent();
       await hooks.retry(event);
@@ -793,7 +991,7 @@ describe('limit failover plugin', () => {
       expect(event.decision).toEqual({ retry: true, delay: 0 });
       const [settleUrl, settleInit] = fetchMock.mock.calls[1];
       expect(settleUrl).toBe('http://127.0.0.1:4100/api/openchamber/limit-failover/settle');
-      expect(JSON.parse(settleInit.body)).toEqual({ ticket: 't1', applied: true });
+      expect(JSON.parse(settleInit.body)).toEqual({ ticket: 't1', applied: true, borrowed: false });
     });
   });
 
@@ -803,13 +1001,284 @@ describe('limit failover plugin', () => {
     ctx.credential.activate.mockRejectedValueOnce(new Error('credential removed'));
     await plugin.setup(ctx);
     await withCallbackEnv(async () => {
-      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'activate-credential', credentialID: ACCOUNT_B.id, ticket: 't2' })));
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'use-credential', credentialID: ACCOUNT_B.id, ticket: 't2' })));
       vi.stubGlobal('fetch', fetchMock);
       const event = retryEvent();
       await hooks.retry(event);
       expect(event.decision).toEqual({ retry: false });
-      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't2', applied: false });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't2', applied: false, borrowed: false });
     });
+  });
+
+  it('leaves an account another writer switched to after the report, and retries on it', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    // The failure was read on A; by the time the answer arrives an extension switched to B.
+    ctx.integration.connection.active
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_A })
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_B });
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'use-credential', credentialID: ACCOUNT_B.id, ticket: 't3' })));
+      vi.stubGlobal('fetch', fetchMock);
+      const event = retryEvent();
+      await hooks.retry(event);
+      expect(ctx.credential.activate).not.toHaveBeenCalled();
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't3', applied: false, borrowed: false });
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+    });
+  });
+
+  it('writes no account once its hold on account writes may have run out', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const startedAt = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValueOnce(startedAt).mockReturnValue(startedAt + 10_000);
+      try {
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'use-credential', credentialID: ACCOUNT_B.id, ticket: 't4' })));
+        vi.stubGlobal('fetch', fetchMock);
+        const event = retryEvent();
+        await hooks.retry(event);
+        expect(ctx.credential.activate).not.toHaveBeenCalled();
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't4', applied: false, borrowed: false });
+        expect(event.decision).toEqual({ retry: false });
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
+  it('borrows the account the server names for a Console provider, and leaves the active one active', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks, hookOptions } = consoleContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = useAccountB('b1');
+      vi.stubGlobal('fetch', fetchMock);
+      const event = goLimit();
+      await hooks.retry(event);
+
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://127.0.0.1:4100/api/openchamber/limit-failover');
+      expect(init.headers.authorization).toBe('Bearer token');
+      expect(JSON.parse(init.body)).toMatchObject({
+        providerID: 'opencode-go',
+        credentials: [ACCOUNT_A, ACCOUNT_B],
+        activeCredentialID: ACCOUNT_A.id,
+      });
+      expect(ctx.credential.activate).not.toHaveBeenCalled();
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+      const [settleUrl, settleInit] = fetchMock.mock.calls[1];
+      expect(settleUrl).toBe('http://127.0.0.1:4100/api/openchamber/limit-failover/settle');
+      expect(JSON.parse(settleInit.body)).toEqual({ ticket: 'b1', applied: true, borrowed: true });
+
+      // The active account stays A; the request carries B's secret wherever A's stood.
+      expect(hookOptions['http.request']).toEqual({ providerID: 'opencode-go' });
+      const sent = modelRequest();
+      await hooks['http.request'](sent);
+      expect(sent.request.headers.get('authorization')).toBe('Bearer secret-b');
+      expect(sent.request.headers.get('x-api-key')).toBe('secret-b');
+      expect(sent.request.headers.get('x-client')).toBe('openchamber');
+
+      // A failure of that request is B's, and one hook serves every later borrow.
+      await hooks.retry(goLimit());
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).activeCredentialID).toBe(ACCOUNT_B.id);
+      expect(ctx.session.hook.mock.calls.filter(([name, , options]) => name === 'http.request' && options?.providerID === 'opencode-go')).toHaveLength(1);
+    });
+  });
+
+  it('goes back to the active account once its limit has reset', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const resetAt = Date.now() + 60_000;
+      const fetchMock = useAccountB('t6', resetAt);
+      vi.stubGlobal('fetch', fetchMock);
+      await hooks.retry(goLimit());
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(resetAt + 1);
+      try {
+        const sent = modelRequest();
+        await hooks['http.request'](sent);
+        expect(sent.request.headers.get('authorization')).toBe('Bearer secret-a');
+        await hooks.retry(goLimit());
+        expect(JSON.parse(fetchMock.mock.calls[2][1].body).activeCredentialID).toBe(ACCOUNT_A.id);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+  });
+
+  it('sends requests with the account the user made active, whatever was borrowed before', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', useAccountB('t7'));
+      await hooks.retry(goLimit());
+      ctx.integration.connection.active.mockResolvedValue({ type: 'credential', ...ACCOUNT_B });
+      const sent = modelRequest();
+      await hooks['http.request'](sent);
+      expect(sent.request.headers.get('authorization')).toBe('Bearer secret-a');
+    });
+  });
+
+  it('reports a borrow that failed and keeps OpenCode\'s decision', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    await plugin.setup(ctx);
+    ctx.session.hook.mockRejectedValueOnce(new Error('hooks closed'));
+    await withCallbackEnv(async () => {
+      const fetchMock = useAccountB('b2');
+      vi.stubGlobal('fetch', fetchMock);
+      const event = goLimit();
+      await hooks.retry(event);
+      expect(event.decision).toEqual({ retry: false });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 'b2', applied: false, borrowed: false });
+    });
+  });
+
+  it('leaves an account the user made active after the report, and retries on it', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    // The failure was read on A; by the time the answer arrives the user switched to B.
+    ctx.integration.connection.active
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_A })
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_B });
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = useAccountB('b3');
+      vi.stubGlobal('fetch', fetchMock);
+      const event = goLimit();
+      await hooks.retry(event);
+      expect(ctx.session.hook.mock.calls.some(([name, , options]) => name === 'http.request' && options?.providerID === 'opencode-go')).toBe(false);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 'b3', applied: false, borrowed: false });
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+    });
+  });
+
+  it('offers a Go key still stored under Go\'s own integration, and borrows it like a Console account', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = consoleContext();
+    const strandedKey = { id: 'cred_go', label: 'Go key' };
+    ctx.integration.get.mockImplementation(async ({ integrationID }) => ({
+      location: {},
+      data: integrationID === 'opencode-go'
+        ? { id: 'opencode-go', connections: [{ type: 'credential', ...strandedKey }] }
+        : { id: 'opencode', connections: [{ type: 'credential', ...ACCOUNT_A }] },
+    }));
+    ctx.integration.connection.resolve.mockImplementation(async (connection) => (
+      connection.id === strandedKey.id ? { type: 'key', key: 'go-secret' } : { type: 'oauth', access: 'secret-a', metadata: { server: 'https://opencode.ai/console' } }
+    ));
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+        action: 'use-credential', credentialID: strandedKey.id, resetAt: Date.now() + 3_600_000, ticket: 'b9',
+      })));
+      vi.stubGlobal('fetch', fetchMock);
+      await hooks.retry(goLimit());
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).credentials).toEqual([ACCOUNT_A, strandedKey]);
+      const sent = modelRequest();
+      await hooks['http.request'](sent);
+      expect(sent.request.headers.get('authorization')).toBe('Bearer go-secret');
+    });
+  });
+
+  it('sends a borrowed account with its own workspace, never the active account\'s', async () => {
+    const signIn = (access, orgID) => ({ type: 'oauth', access, metadata: { orgID } });
+    const key = (secret) => ({ type: 'key', key: secret });
+    for (const { active, borrowed, sentWith, expected } of [
+      // The Console's config adds the active sign-in's workspace to every model request.
+      { active: signIn('secret-a', 'org_a'), borrowed: key('secret-b'), sentWith: 'org_a', expected: null },
+      { active: signIn('secret-a', 'org_a'), borrowed: signIn('secret-b', 'org_b'), sentWith: 'org_a', expected: 'org_b' },
+      // An active key sends no workspace; a borrowed sign-in still names its own.
+      { active: key('secret-a'), borrowed: signIn('secret-b', 'org_b'), sentWith: null, expected: 'org_b' },
+    ]) {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = consoleContext();
+      ctx.integration.connection.resolve.mockImplementation(async (connection) => (connection.id === ACCOUNT_B.id ? borrowed : active));
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        vi.stubGlobal('fetch', useAccountB('b10'));
+        await hooks.retry(goLimit());
+        const sent = modelRequest();
+        if (sentWith) sent.request.headers.set('x-opencode-org-id', sentWith);
+        await hooks['http.request'](sent);
+        expect(sent.request.headers.get('authorization')).toBe('Bearer secret-b');
+        expect(sent.request.headers.get('x-opencode-org-id')).toBe(expected);
+        expect(sent.request.headers.get('x-client')).toBe('openchamber');
+      });
+    }
+  });
+
+  it('borrows nothing from an account of another Console, or one without a secret', async () => {
+    for (const other of [{ type: 'key', key: 'secret-b', metadata: { server: 'https://console.example.test' } }, { type: 'external' }]) {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = consoleContext();
+      ctx.integration.connection.resolve.mockImplementation(async (connection) => (
+        connection.id === ACCOUNT_B.id ? other : { type: 'oauth', access: 'secret-a', metadata: { server: 'https://opencode.ai/console' } }
+      ));
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        const fetchMock = useAccountB('t8');
+        vi.stubGlobal('fetch', fetchMock);
+        const event = goLimit();
+        await hooks.retry(event);
+        // No announcement, no borrow: the secret would reach a server its account never signed in to.
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't8', applied: false, borrowed: false });
+        expect(event.decision).toEqual({ retry: false });
+        expect(ctx.session.hook.mock.calls.some(([name, , options]) => name === 'http.request' && options?.providerID === 'opencode-go')).toBe(false);
+      });
+    }
+  });
+
+  it('does not move to the fallback model when another writer switched accounts after the report', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    ctx.integration.connection.active
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_A })
+      .mockResolvedValueOnce({ type: 'credential', ...ACCOUNT_B });
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'switch-model', model: { providerID: 'openai', id: 'gpt-5.6' }, ticket: 't5' })));
+      vi.stubGlobal('fetch', fetchMock);
+      const event = retryEvent();
+      await hooks.retry(event);
+      expect(ctx.session.switchModel).not.toHaveBeenCalled();
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ ticket: 't5', applied: false, borrowed: false });
+      expect(event.decision).toEqual({ retry: true, delay: 0 });
+    });
+  });
+
+  it('keeps OpenCode\'s decision and writes nothing when OpenChamber is not running', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    await plugin.setup(ctx);
+    const fetchMock = vi.fn(async () => { throw new TypeError('fetch failed'); });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', undefined);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', undefined);
+    try {
+      // OpenCode run on its own (CLI, TUI) has no callback address.
+      const alone = retryEvent();
+      await hooks.retry(alone);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(alone.decision).toEqual({ retry: false });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+    // An address left from a server that has since stopped.
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', fetchMock);
+      const stopped = retryEvent();
+      await hooks.retry(stopped);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(stopped.decision).toEqual({ retry: false });
+    });
+    expect(ctx.credential.activate).not.toHaveBeenCalled();
   });
 
   it('switches the session model when told to', async () => {
@@ -1010,7 +1479,7 @@ describe('limit failover plugin', () => {
         }
         const body = init?.body ? JSON.parse(init.body) : {};
         if (String(url).endsWith('/limit-failover/usage')) return new Response(JSON.stringify({ stored: true }));
-        return new Response(JSON.stringify({ action: 'activate-credential', credentialID: ACCOUNT_B.id, ticket: 't9' }));
+        return new Response(JSON.stringify({ action: 'use-credential', credentialID: ACCOUNT_B.id, resetAt: Date.now() + 3_600_000, ticket: 't9' }));
       });
       vi.stubGlobal('fetch', fetchMock);
       await hooks.retry(retryEvent());

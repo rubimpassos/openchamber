@@ -12,13 +12,21 @@ const checkResponse = z.object({
   currentVersion: z.string().optional(),
   error: z.string().optional(),
 });
-const errorResponse = z.object({ error: z.string(), code: z.string().optional() });
+const errorResponse = z.object({ error: z.string(), code: z.string().optional(), currentVersion: z.string().optional() });
+const npmPermissionResponse = errorResponse.extend({
+  code: z.literal('UPDATE_NPM_PERMISSION_DENIED'),
+  directory: z.string().min(1),
+});
 
 type UpdateTarget = { owner: 'electron'; version: string } | { owner: 'package-manager' };
 type InstallResult =
   | { success: true; autoRestart: boolean; target: UpdateTarget }
-  | { success: false; error?: string };
-type AppliedResult = { status: 'applied' } | { status: 'timeout' } | { status: 'failed'; error: string };
+  | { success: false; error?: string; unwritableDirectory?: string };
+type AppliedResult =
+  | { status: 'applied' }
+  | { status: 'timeout' }
+  | { status: 'failed'; error: string }
+  | { status: 'install-failed'; currentVersion?: string };
 
 export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<InstallResult> {
   try {
@@ -28,6 +36,10 @@ export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<Inst
     });
     const payload = await response.json();
     if (!response.ok) {
+      const denied = npmPermissionResponse.safeParse(payload);
+      if (denied.success) {
+        return { success: false, error: denied.data.error, unwritableDirectory: denied.data.directory };
+      }
       const error = errorResponse.safeParse(payload);
       return { success: false, error: error.success ? error.data.error : undefined };
     }
@@ -69,6 +81,9 @@ export async function waitForUpdateApplied(
         const parsed = errorResponse.safeParse(await response.json().catch(() => null));
         if (parsed.success && parsed.data.code === 'DESKTOP_UPDATE_RESTART_FAILED') {
           return { status: 'failed', error: parsed.data.error };
+        }
+        if (parsed.success && parsed.data.code === 'UPDATE_INSTALL_FAILED') {
+          return { status: 'install-failed', currentVersion: parsed.data.currentVersion };
         }
         if (target.owner === 'package-manager' && (response.status === 401 || response.status === 403)) {
           const health = await fetchUpdate('/health', { headers: { Accept: 'application/json' }, signal });

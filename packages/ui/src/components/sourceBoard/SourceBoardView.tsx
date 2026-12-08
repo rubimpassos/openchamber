@@ -13,7 +13,7 @@ import { IDLE_PULL_STATUS, readyValue, useReferenceBrowser } from '@/components/
 import { ReferencePreview } from '@/components/references/ReferencePreview';
 import type { ReferenceCommentActions } from '@/components/references/ReferenceComments';
 import {
-    canChangeDiscussionState,
+    canChangeReferenceState,
     DEFAULT_REPOSITORY_FILTER,
     REPOSITORY_KIND_ICONS,
     referenceNumberLabel,
@@ -25,6 +25,7 @@ import {
     type ReferencePickerItem,
     type ReferencePickerSelection,
 } from '@/components/references/referencePickerItems';
+import { branchWriteAllowed } from '@/components/references/referenceControls';
 import { itemDirectory } from '@/components/references/acrossRepositories';
 import { usePreviewReturnScroll } from '@/components/references/usePreviewReturnScroll';
 import { forgetRepositoryPullStatus, forgetRepositoryPullStatuses, useRepositoryAcrossReferenceList, useTrackerItemDetail, useRepositoryHostProvider, useRepositoryReadContext, useRepositoryReferenceList } from '@/components/references/referenceSources';
@@ -62,7 +63,7 @@ import { SourceBoardTrackerStatus } from './SourceBoardTrackerStatus';
 import { SourceBoardReply } from './SourceBoardReply';
 import { SourceBoardAcrossNote } from './SourceBoardAcrossNote';
 import { SourceBoardChecksDialog } from './SourceBoardChecksDialog';
-import { SourceBoardLabels, SourceBoardReviewers } from './SourceBoardMetaEditors';
+import { SourceBoardAssignees, SourceBoardLabels, SourceBoardReviewerPicker } from './SourceBoardMetaEditors';
 import { SourceBoardContainerPicker, SourceBoardProjectPicker, SourceBoardRepositoryPicker } from './SourceBoardPickers';
 import { choiceForFocus, resolveBoardTab, shouldRememberAll, useBoardRepository, useLinkRepository } from './boardRepository';
 import { isSameRepositoryItemLink } from './openTrackerItem';
@@ -387,7 +388,7 @@ const SourceBoardBody: React.FC<{
     });
     const pinnedOutsideItem = asksOutside ? pinnedOutside.items.find(namesPinnedLink) ?? null : null;
     const { detail: pinnedTracker, followed: pinnedTrackerFollowed } = useTrackerItemDetail(
-        tracker && pinnedTrackerId ? { provider: tracker, id: pinnedTrackerId } : null,
+        tracker && pinnedTrackerId ? { provider: tracker, id: pinnedTrackerId, identifier: pinnedTrackerId } : null,
         true,
     );
     const pinnedReference = tab === 'repository' ? pinnedAskedItem ?? pinnedOutsideItem : null;
@@ -474,7 +475,7 @@ const SourceBoardBody: React.FC<{
     const [trackerProjectChoice, setTrackerProjectChoice] = React.useState<{ itemKey: string; projectId: string } | null>(null);
     const trackerItemKey = previewItem?.source === 'tracker' ? referencePickerItemKey(previewItem) : null;
     const trackerProjectOverride = trackerProjectChoice && trackerProjectChoice.itemKey === trackerItemKey ? trackerProjectChoice.projectId : null;
-    const mappedPath = previewItem?.source === 'tracker' ? resolveTrackerMappedProjectPath(mapping, previewItem.item.container) : null;
+    const mappedPath = previewItem?.source === 'tracker' ? resolveTrackerMappedProjectPath(mapping, (browser.shownTrackerItem ?? previewItem.item).container) : null;
     const mappedProject = mappedPath ? projects.find((entry) => normalizeProjectPath(entry.path) === normalizeProjectPath(mappedPath)) ?? null : null;
     const actionProjectEntry = tracker
         ? projects.find((entry) => entry.id === trackerProjectOverride) ?? mappedProject ?? project
@@ -519,6 +520,11 @@ const SourceBoardBody: React.FC<{
         </span>
     ) : null;
 
+    const { refreshRepositoryDetail, list: { retry: retryList } } = browser;
+    const refreshRepositoryItem = React.useCallback(
+        () => Promise.all([refreshRepositoryDetail(), retryList()]).then(() => undefined),
+        [refreshRepositoryDetail, retryList],
+    );
     const latestPull = previewItem?.source === 'repository' && browser.repositoryLatestDetail.status === 'ready'
         ? browser.repositoryLatestDetail.value.pull
         : null;
@@ -531,7 +537,7 @@ const SourceBoardBody: React.FC<{
             project={actionProject}
             context={readContext}
             onStartWorktree={(target, selection) => setWorktreeRequest({ project: target, selection })}
-            onChanged={browser.list.retry}
+            onChanged={refreshRepositoryItem} branchWriteAccess={branchWriteAllowed(browser.repositoryDetail)}
             startIn={startIn}
             onLeave={onLeave}
             worktreeAvailable={!readsNestedRepository && !previewLinked}
@@ -559,15 +565,6 @@ const SourceBoardBody: React.FC<{
         />
     ) : null;
 
-    const previewDiscussion = previewItem?.source === 'repository' && previewItem.reference.kind === 'discussion' && browser.repositoryDetail.status === 'ready'
-        ? browser.repositoryDetail.value.discussion
-        : undefined;
-
-    const { refreshRepositoryDetail, list: { retry: retryList } } = browser;
-    const refreshRepositoryItem = React.useCallback(
-        () => Promise.all([refreshRepositoryDetail(), retryList()]).then(() => undefined),
-        [refreshRepositoryDetail, retryList],
-    );
     const writableReference = previewItem?.source === 'repository' && context ? { context, reference: previewItem.reference } : null;
     const saveText = writableReference ? async (input: { title: string; body: string }) => {
         await updateRepositoryItemText(sourceControl, writableReference.context, writableReference.reference, input);
@@ -593,7 +590,7 @@ const SourceBoardBody: React.FC<{
             await sourceControl.refreshProviderReads(context, { item }).catch(() => undefined);
             forgetRepositoryPullStatus(item);
         }
-        await refreshRepositoryDetail();
+        await refreshRepositoryItem();
     };
 
     const listContextValue = useRepositoryReadContext(tracker ? null : allRepositories?.[0] ?? directory);
@@ -651,18 +648,18 @@ const SourceBoardBody: React.FC<{
             onIncludeDiffChange={() => undefined}
             now={browser.now}
             footer={actions}
-            trackerStateControl={previewItem?.source === 'tracker' ? <SourceBoardTrackerStatus item={previewItem.item} onChanged={browser.list.retry} /> : undefined}
+            trackerStateControl={browser.shownTrackerItem ? <SourceBoardTrackerStatus item={browser.shownTrackerItem} onChanged={() => { void browser.list.retry(); void browser.refreshTrackerDetail(); }} /> : undefined}
             onOpenTrackerItem={(item) => browser.openItem({ source: 'tracker', provider: item.provider, item })}
             onOpenStackLayer={openStackLayer}
             revisionChoice={latestPull?.revisions ? { revisions: latestPull.revisions, selected: browser.previewRevision, onSelect: browser.selectPreviewRevision } : undefined}
             onOpenChecks={previewPull && readContext ? () => setChecksOpenFor(previewKey) : undefined}
-            onRefresh={previewItem?.source === 'repository' && readContext ? refreshFromHost : undefined}
+            onRefresh={previewItem?.source === 'tracker' ? browser.refreshTrackerDetail : previewItem?.source === 'repository' && readContext ? refreshFromHost : undefined}
             onSaveText={saveText}
             threadActions={threadActions}
             commentActions={commentActions}
-            stateMenu={previewItem?.source === 'repository' && previewItem.reference.state !== 'merged' && context
-                && (previewItem.reference.kind !== 'discussion' || canChangeDiscussionState(previewItem.reference, previewDiscussion)) ? (
-                <SourceBoardStateMenuItems item={previewItem} context={context} onChanged={refreshRepositoryItem} />
+            stateMenu={previewItem?.source === 'repository' && context
+                && canChangeReferenceState(previewItem.reference, browser.repositoryDetail) ? (
+                <SourceBoardStateMenuItems item={previewItem} context={context} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} onChanged={refreshRepositoryItem} />
             ) : undefined}
             commentAttachments={previewItem?.source === 'repository'
                 ? { onAttach: attachments.attachComment, onAttachAll: attachments.attachComments }
@@ -676,9 +673,10 @@ const SourceBoardBody: React.FC<{
                     onChanged={refreshRepositoryItem}
                 />
             ) : undefined}
+            assigneesControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'issue' && previewItem.reference.linked !== true && context ? <SourceBoardAssignees key={referencePickerItemKey(previewItem)} issue={previewItem.reference} detail={browser.repositoryDetail} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess} context={context} onChanged={refreshRepositoryItem} sheet={isMobile} /> : undefined}
             reviewersControl={previewItem?.source === 'repository' && previewItem.reference.kind === 'pull' && context ? (
                 <span className="inline-flex flex-wrap items-center gap-2">
-                    <SourceBoardReviewers
+                    <SourceBoardReviewerPicker
                         key={referencePickerItemKey(previewItem)}
                         pull={previewItem.reference}
                         detail={browser.repositoryDetail}
@@ -694,12 +692,12 @@ const SourceBoardBody: React.FC<{
                             context={context}
                             projectOwnsDirectory={projectOwnsDirectory}
                             currentDirectory={currentDirectory}
-                            onLeave={onLeave}
+                            onLeave={onLeave} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess}
                         />
                     ) : null}
                 </span>
             ) : undefined}
-            reply={previewItem?.source === 'repository' && context && previewDiscussion?.canComment !== false ? (
+            reply={previewItem?.source === 'repository' && context ? (
                 <SourceBoardReply
                     key={referencePickerItemKey(previewItem)}
                     reference={previewItem.reference}
@@ -719,7 +717,7 @@ const SourceBoardBody: React.FC<{
                     projectOwnsDirectory={projectOwnsDirectory}
                     currentDirectory={currentDirectory}
                     onLeave={onLeave}
-                    revision={browser.previewRevision}
+                    revision={browser.previewRevision} writeAccess={readyValue(browser.repositoryDetail)?.writeAccess}
                 />
             ) : null}
         />

@@ -6,13 +6,19 @@ import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { LeadBriefStore } from './brief-store.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { TranslatedEvent } from '../event-stream/translate-v2.js';
+import { openDigest } from './metadata.js';
 import type { LeadDigest } from './metadata.js';
+import type { QuietCompaction } from '../event-stream/quiet-compaction.js';
 
-export const SLEEP_COMPACTION_MIN_TOKENS = 100_000;
-const DEFAULT_CACHE_LIFETIME_MS = 5 * 60 * 1000;
+export const SLEEP_COMPACTION_MIN_TOKENS = 200_000;
+const SLEEP_COMPACTION_WINDOW_SHARE = 0.75;
+const DEFAULT_CACHE_LIFETIME_MS = 60 * 60 * 1000;
+const CLAUDE_CACHE_LIFETIME_MS = 5 * 60 * 1000;
 const AFTER_CACHE_MS = 30 * 1000;
 const READ_TIMEOUT_MS = 10 * 1000;
 const PENDING_TTL_MS = 2 * 60 * 1000;
+const INVENTORY_RETRY_MS = 1000;
+const INVENTORY_MAX_RETRY_MS = 60_000;
 
 export interface LeadChild {
   id: string;
@@ -20,15 +26,26 @@ export interface LeadChild {
   status?: { type: string } | undefined;
 }
 
+export interface LeadModel {
+  id: string;
+  providerID: string;
+  family: string | null;
+  modelID: string | null;
+  cacheLifetimeMs: number | null;
+  window: number | null;
+}
+
 export interface SessionLeadRuntimeOptions {
   briefs: Pick<LeadBriefStore, 'read' | 'remove'>;
   readSessionMetadata: (sessionId: string, options: { directory: string }) => Promise<SessionMetadata | null | undefined>;
   buildOpenCodeUrl: (route: string, directory: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  readCacheLifetime: (sessionId: string, directory: string) => Promise<number | null>;
+  readModel: (sessionId: string, directory: string) => Promise<LeadModel | null>;
   isSessionWarm?: ((sessionId: string, cacheLifetimeMs: number) => boolean) | undefined;
   listChildren: (sessionId: string) => Promise<LeadChild[]>;
+  listLeads: (signal: AbortSignal) => Promise<{ id: string; directory: string }[]>;
   clearInherited: (sessionId: string, parentId: string, directory: string) => Promise<{ changed: boolean }>;
+  quiet?: Pick<QuietCompaction, 'mark' | 'unmark'> | undefined;
   fetchImpl?: typeof fetch;
   now?: () => number;
   setTimer?: typeof setTimeout;
@@ -53,9 +70,22 @@ const tokensSchema = z.object({
   reasoning: z.number().catch(0),
   cache: z.object({ read: z.number().catch(0), write: z.number().catch(0) }).catch({ read: 0, write: 0 }),
 });
-const contextSchema = z.array(z.object({ type: z.string(), tokens: tokensSchema.optional() }).passthrough());
+const timeSchema = z.object({ created: z.number().optional().catch(undefined), completed: z.number().optional().catch(undefined) });
+const contextSchema = z.array(z.object({ type: z.string(), tokens: tokensSchema.optional(), time: timeSchema.optional().catch(undefined) }).passthrough());
 const activeSchema = z.record(z.string(), z.unknown());
 const revertSchema = z.object({ revert: z.unknown().optional() });
+
+const sleepLifetime = (model: LeadModel | null) => {
+  if (model?.cacheLifetimeMs) return model.cacheLifetimeMs;
+  const isClaude = model !== null && (model.providerID === 'claude-agent' || [model.id, model.family, model.modelID].some((name) => name?.includes('claude')));
+  return isClaude ? CLAUDE_CACHE_LIFETIME_MS : DEFAULT_CACHE_LIFETIME_MS;
+};
+
+const sleepThreshold = (window: number | null) => (
+  window === null ? SLEEP_COMPACTION_MIN_TOKENS : Math.min(SLEEP_COMPACTION_MIN_TOKENS, window * SLEEP_COMPACTION_WINDOW_SHARE)
+);
+
+const SLEEP_NEWS_LINES = 5;
 
 const formatList = (items: readonly string[]) => items.map((item) => `- ${item}`).join('\n');
 
@@ -66,11 +96,13 @@ export const sleepSummaryText = ({ sessionId, digest, children }: { sessionId: s
       + ' as the lead rules describe. Read it when something below is not enough to go on.',
   ];
   if (digest) {
-    if (digest.needsYou.length > 0) {
-      sections.push(`Waiting on the user, as the digest last said:\n${formatList(digest.needsYou.map(({ question, recommended }) => (recommended ? `${question} (you recommended: ${recommended})` : question)))}`);
+    if (digest.questions.length > 0) {
+      sections.push(`Question cards waiting on the user, as the digest last had them (lead.digest without arguments returns them in full):\n${formatList(digest.questions.map(({ id, title, recommended }) => `${id}: ${title}${recommended ? ` (you recommended: ${recommended})` : ''}`))}`);
     }
-    if (digest.now.length > 0) sections.push(`Where each strand stood:\n${formatList(digest.now)}`);
-    if (digest.news.length > 0) sections.push(`News you had for the user:\n${formatList(digest.news)}`);
+    if (digest.tracks.length > 0) {
+      sections.push(`Tracks in the digest:\n${formatList(digest.tracks.map(({ id, title, line, sessionId }) => `${id}: ${[title, line].filter(Boolean).join(': ')}${sessionId ? ` (${sessionId})` : ''}`))}`);
+    }
+    if (digest.news.length > 0) sections.push(`The last news you wrote for the user:\n${formatList(digest.news.slice(-SLEEP_NEWS_LINES).map(({ text }) => text))}`);
     if (digest.suggestions.length > 0) sections.push(`Work you offered the user next:\n${formatList(digest.suggestions)}`);
   } else {
     sections.push('The digest was never written.');
@@ -88,10 +120,12 @@ export const createSessionLeadRuntime = ({
   readSessionMetadata,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  readCacheLifetime,
+  readModel,
   isSessionWarm,
   listChildren,
+  listLeads,
   clearInherited,
+  quiet,
   fetchImpl = fetch,
   now = Date.now,
   setTimer = setTimeout,
@@ -101,13 +135,16 @@ export const createSessionLeadRuntime = ({
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const generations = new Map<string, number>();
   const pending = new Map<string, { at: number; digest: LeadDigest | undefined }>();
+  const idles = new Map<string, number>();
+  let resumeController: AbortController | null = null;
+  let resumeRetry: ReturnType<typeof setTimeout> | null = null;
 
   const nextGeneration = (sessionId: string) => {
     const generation = (generations.get(sessionId) ?? 0) + 1;
     generations.set(sessionId, generation);
     return generation;
   };
-  const isCurrent = (sessionId: string, generation: number) => generations.get(sessionId) === generation;
+  const isCurrent = (sessionId: string, generation: number) => (generations.get(sessionId) ?? 0) === generation;
 
   const cancel = (sessionId: string) => {
     const timer = timers.get(sessionId);
@@ -134,15 +171,14 @@ export const createSessionLeadRuntime = ({
     return unwrapOpenCodeResponse(await response.json());
   };
 
-  const contextTokens = async (sessionId: string, directory: string) => {
+  const lastTurn = async (sessionId: string, directory: string) => {
     const messages = contextSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}/context`, directory));
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
-      if (message?.type !== 'assistant' || !message.tokens) continue;
-      const { input, output, reasoning, cache } = message.tokens;
-      return input + output + reasoning + cache.read + cache.write;
-    }
-    return 0;
+    const measured = messages.filter((message) => message.type === 'assistant').findLast((message) => message.tokens)?.tokens;
+    const endedAt = Math.max(...messages.map((message) => message.time?.completed ?? message.time?.created ?? -Infinity));
+    return {
+      tokens: measured ? measured.input + measured.output + measured.reasoning + measured.cache.read + measured.cache.write : 0,
+      endedAt: Number.isFinite(endedAt) ? endedAt : null,
+    };
   };
 
   const isBusy = async (sessionId: string) => Boolean(activeSchema.parse(await request('/api/session/active', ''))[sessionId]);
@@ -150,11 +186,31 @@ export const createSessionLeadRuntime = ({
     revertSchema.parse(await request(`/api/session/${encodeURIComponent(sessionId)}`, directory)).revert != null
   );
 
-  const sleep = async (sessionId: string, directory: string, cacheLifetimeMs: number, generation: number) => {
+  const schedule = (sessionId: string, directory: string, deadline: number) => {
+    cancel(sessionId);
+    const generation = generations.get(sessionId) ?? 0;
+    timers.set(sessionId, setTimer(() => {
+      timers.delete(sessionId);
+      if (!isCurrent(sessionId, generation)) return;
+      return sleep(sessionId, directory, generation)
+        .catch((error) => warn('[session-lead] sleep compaction failed:', error instanceof Error ? error.message : String(error)));
+    }, Math.max(0, deadline - now())));
+  };
+
+  const sleep = async (sessionId: string, directory: string, generation: number) => {
+    const model = await readModel(sessionId, directory).catch(() => null);
+    const cacheLifetimeMs = sleepLifetime(model);
+    const turn = await lastTurn(sessionId, directory);
+    if (turn.tokens < sleepThreshold(model?.window ?? null)) return;
+    if (!isCurrent(sessionId, generation)) return;
+    const idleAt = Math.max(turn.endedAt ?? -Infinity, idles.get(sessionId) ?? -Infinity);
+    if (Number.isFinite(idleAt) && idleAt + cacheLifetimeMs + AFTER_CACHE_MS > now()) {
+      schedule(sessionId, directory, idleAt + cacheLifetimeMs + AFTER_CACHE_MS);
+      return;
+    }
+    if (isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
     const metadata = await readSessionMetadata(sessionId, { directory });
     if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata)) return;
-    if (await contextTokens(sessionId, directory) < SLEEP_COMPACTION_MIN_TOKENS) return;
-    if (!isCurrent(sessionId, generation) || isSessionWarm?.(sessionId, cacheLifetimeMs)) return;
     const lead = readLead(metadata);
     if (!lead) return;
     const hasBrief = await briefs.read(sessionId).then((brief) => brief !== null, (error: Error) => {
@@ -162,31 +218,72 @@ export const createSessionLeadRuntime = ({
       return false;
     });
     if (await hasStagedRevert(sessionId, directory) || await isBusy(sessionId)) return;
-    if (!isCurrent(sessionId, generation)) return;
-    if (hasBrief) pending.set(sessionId, { at: now(), digest: lead.digest });
+    await quiet?.mark(sessionId);
+    if (!isCurrent(sessionId, generation)) {
+      quiet?.unmark(sessionId);
+      return;
+    }
+    if (hasBrief) pending.set(sessionId, { at: now(), digest: openDigest(lead) });
     try {
       await request(`/api/session/${encodeURIComponent(sessionId)}/compact`, directory, { method: 'POST', body: JSON.stringify({}) });
     } catch (error) {
       pending.delete(sessionId);
+      quiet?.unmark(sessionId);
       throw error;
     }
   };
 
-  const arm = async (sessionId: string, directory: string) => {
-    cancel(sessionId);
-    const generation = generations.get(sessionId) ?? 0;
+  const arm = async (sessionId: string, directory: string, idleSince: () => Promise<number>, isResumeCurrent = () => true) => {
+    const seen = generations.get(sessionId) ?? 0;
     const metadata = await readSessionMetadata(sessionId, { directory }).catch(() => undefined);
     if (isBotConversationMetadata(metadata) || isBotMainMetadata(metadata)) return;
     const lead = readLead(metadata);
     if (!lead) return;
-    const lifetime = await readCacheLifetime(sessionId, directory).catch(() => null) ?? DEFAULT_CACHE_LIFETIME_MS;
-    if (!isCurrent(sessionId, generation)) return;
-    timers.set(sessionId, setTimer(() => {
-      timers.delete(sessionId);
-      if (!isCurrent(sessionId, generation)) return;
-      return sleep(sessionId, directory, lifetime, generation)
-        .catch((error) => warn('[session-lead] sleep compaction failed:', error instanceof Error ? error.message : String(error)));
-    }, lifetime + AFTER_CACHE_MS));
+    const lifetime = sleepLifetime(await readModel(sessionId, directory).catch(() => null));
+    const idleAt = await idleSince();
+    if (!isCurrent(sessionId, seen) || !isResumeCurrent()) return;
+    schedule(sessionId, directory, idleAt + lifetime + AFTER_CACHE_MS);
+  };
+
+  const pauseResume = () => {
+    resumeController?.abort();
+    resumeController = null;
+    if (resumeRetry !== null) clearTimer(resumeRetry);
+    resumeRetry = null;
+  };
+
+  const restoreTimers = async (signal: AbortSignal, retryDelay: number) => {
+    const current = () => !signal.aborted;
+    let leads;
+    try {
+      leads = await listLeads(signal);
+    } catch (error) {
+      if (!current()) return;
+      warn('[session-lead] could not list leads to resume sleep compaction:', error instanceof Error ? error.message : String(error));
+      resumeRetry = setTimer(() => {
+        if (!current()) return;
+        resumeRetry = null;
+        return restoreTimers(signal, Math.min(retryDelay * 2, INVENTORY_MAX_RETRY_MS));
+      }, retryDelay);
+      resumeRetry.unref?.();
+      return;
+    }
+    if (!current()) return;
+    for (const { id, directory } of leads) {
+      const idleSince = async () => {
+        const turn = await lastTurn(id, directory).catch(() => null);
+        if (!turn) return now();
+        const latest = Math.max(turn.endedAt ?? -Infinity, idles.get(id) ?? -Infinity);
+        return Number.isFinite(latest) ? latest : now();
+      };
+      void arm(id, directory, idleSince, current);
+    }
+  };
+
+  const resumeSleep = () => {
+    pauseResume();
+    resumeController = new AbortController();
+    return restoreTimers(resumeController.signal, INVENTORY_RETRY_MS);
   };
 
   const processPayload = (payload: TranslatedEvent, directory: string) => {
@@ -201,7 +298,7 @@ export const createSessionLeadRuntime = ({
     }
     if (event.data.type === 'session.deleted') {
       cancel(sessionID);
-      generations.delete(sessionID);
+      idles.delete(sessionID);
       pending.delete(sessionID);
       void briefs.remove(sessionID).catch((error) => warn('[session-lead] could not remove a deleted lead\'s brief:', error instanceof Error ? error.message : String(error)));
       return;
@@ -210,7 +307,9 @@ export const createSessionLeadRuntime = ({
       if (status?.type === 'busy' || status?.type === 'retry') cancel(sessionID);
       return;
     }
-    void arm(sessionID, directory);
+    const idleAt = now();
+    idles.set(sessionID, idleAt);
+    void arm(sessionID, directory, () => Promise.resolve(idleAt));
   };
 
   const sleepSummary = async (sessionId: string) => {
@@ -222,8 +321,9 @@ export const createSessionLeadRuntime = ({
   };
 
   const stop = () => {
+    pauseResume();
     for (const sessionId of [...timers.keys()]) cancel(sessionId);
   };
 
-  return { processPayload, sleepSummary, isBusy, stop };
+  return { processPayload, resumeSleep, pauseResume, sleepSummary, isBusy, stop };
 };

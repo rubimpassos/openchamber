@@ -12,7 +12,7 @@ Services keep the iframe. They add a host-owned child process from the same pack
 
 Do not put `docker` (or any product name) on `connectHost`. The SDK knows panel, service, and a loopback proxy. The package owns the integration.
 
-Declare the OpenChamber floor with `engines.openchamber` (`1.22.0` or `>=1.22.0`). Install refuses when this host is older. Put a semver `version` on `package.json` (`1.0.0`); install requires it and Settings → Extensions shows `v1.0.0` on the card.
+Declare the first OpenChamber release that supports your service in `engines.openchamber`. Put a semver `version` on `package.json` (`1.0.0`); install requires it and Settings → Extensions shows `v1.0.0` on the card.
 
 ## Model
 
@@ -83,7 +83,7 @@ Socket entry shapes:
 Parse rules:
 
 - `apiVersion` is `1`. Wire `v` on postMessage stays `1`.
-- `engines.openchamber` is optional. Values are `1.22.0` or `>=1.22.0` only. Install returns `host-too-old` when this OpenChamber build is older.
+- `engines.openchamber` sets an optional minimum host version. Both `X.Y.Z` and `>=X.Y.Z` mean at least `X.Y.Z`. OpenChamber checks a valid floor before manifest validation during install and when applying an update. Update discovery still validates the full manifest first, so an update whose manifest this host refuses is not offered. A host below the floor returns `host-too-old`. Hosts that validate the manifest first can report a schema error for fields they do not support.
 - `contributes.panel` stays required. Same id / name / icon / entry rules as any guest.
 - `contributes.service` is optional. A guest without `service` is HTML-only.
 - `service.entry` is a relative path inside the package. Ship compiled JS; the host never compiles TypeScript.
@@ -102,7 +102,7 @@ Extra keys still drop, not forward.
 
 | Method | Role |
 |---|---|
-| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. |
+| `serviceRequest` | `{ method, path, query?, body? }` → `{ status, body }`. Proxy to this guest's service loopback only. `path` starts with `/`, no scheme. `bytes` in place of `body` sends a file, `responseType: 'bytes'` returns one as `{ status, bytes }` (*Files in one call*, below). |
 | `serviceStatus` | `stopped` \| `starting` \| `ready` \| `failed`. |
 
 Do not add: raw unix socket from the panel, arbitrary `spawn`, arbitrary filesystem, `host.docker`.
@@ -113,17 +113,41 @@ Error codes:
 - `DISABLED` — extension paused in Settings → Extensions (service stopped; tokens/grants stay)
 - `SERVICE_FAILED` — process crashed or never became ready; nothing was sent to it
 - `REQUEST_FAILED` — the request was sent but got no usable answer (timeout, dropped connection); the service may have acted on it
-- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes; it acted on the request, the answer is dropped whole
+- `RESPONSE_TOO_LARGE` — the service answered with more than `GUEST_REQUEST_RESPONSE_MAX` bytes, or more than `GUEST_SERVICE_BYTES_MAX` for `responseType: 'bytes'`; it acted on the request, the answer is dropped whole
+- `FILE_TOO_LARGE` — `bytes` over `GUEST_SERVICE_BYTES_MAX`; nothing was sent
+- `UNSUPPORTED` — `bytes` or `responseType: 'bytes'` on a host without `features.serviceBytes`; nothing was sent
 - Existing: `HOST_TIMEOUT`, `HOST_REJECTED`, `HOST_UNAVAILABLE`, `BAD_PATH`
 
 Server routes (authenticated UI session):
 
 - `POST /api/guests/:id/service/request`
+- `POST /api/guests/:id/service/transfer` — the same call when it carries bytes
 - `GET /api/guests/:id/service/status`
 - `PUT /api/guests/:id/capabilities` — `{ granted }`, the full requested list or `[]` to withdraw
 - `PUT /api/guests/:id/service/sockets` — `{ id, path }` (`path` empty or null clears the override). Stops a running service so the next request respawns with the new env.
 
 The panel never receives `OPENCHAMBER_SERVICE_TOKEN` and never dials the port itself. Opaque iframe origin stays. Only the host proxy talks to loopback.
+
+### Files in one call
+
+A panel and its service exchange a file (a session archive, an image, a folder packed as a zip) in one `serviceRequest`, in either direction:
+
+```ts
+// Panel → service: the service reads the request body as it would any upload.
+const zip = new Uint8Array(await file.arrayBuffer());
+const saved = await host.serviceRequest({ method: 'PUT', path: '/sessions/import', query: { name: file.name }, bytes: zip });
+
+// Service → panel: the answer's bytes, whatever Content-Type the service set.
+const { status, bytes } = await host.serviceRequest({ method: 'GET', path: '/sessions/export', query: { id }, responseType: 'bytes' });
+const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+```
+
+- The service sees `bytes` as the raw request body with `Content-Type: application/octet-stream` and no other framing. Names, types and options travel in `query`.
+- `responseType: 'bytes'` hands back the service's answer untouched. Without it the answer is decoded as UTF-8 text, so binary content would not survive.
+- Each direction carries up to `GUEST_SERVICE_BYTES_MAX`, 64 MiB. The whole file is held in memory in the panel, in the app and on the server while it moves, which is what the limit is for. A service that needs more reads and writes the file on disk itself and passes a path.
+- A call with bytes in either direction waits up to `GUEST_SERVICE_BYTES_TIMEOUT_MS` (300 s), for a service that packs an archive before answering. A text call keeps 20 s.
+- `bytes` cannot go with `body` or with `GET`.
+- Feature-gate on `features.serviceBytes` from `onReady`. A host without it knows only text bodies of 64 000 characters and text answers of 8 000 000 bytes.
 
 VS Code stays `unsupported` for the guest catalog. Hosted mobile and Capacitor mobile load the catalog from the connected OpenChamber server. None of them spawn services.
 
@@ -183,7 +207,7 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 
 ## Example
 
-`examples/service-echo` is a checked-in service extension: a Node HTTP server on loopback that the panel calls through `serviceRequest` and whose status it shows. Bundle the service with `--node`, install the folder from Settings → Extensions, allow the local service in the approval dialog, then open the rail panel. Streaming from a service to the panel (shell into a container, log tails) is deferred; it needs a streaming call on the SDK first.
+`examples/service-echo` is a checked-in service extension: a Node HTTP server on loopback that the panel calls through `serviceRequest` and whose status it shows. Bundle the service with `--node`, install the folder from Settings → Extensions, allow the local service in the approval dialog, then open the rail panel. Streaming from a service to the panel (shell into a container, log tails) is deferred; it needs a streaming call on the SDK first. A whole file moves in one call today (*Files in one call*).
 
 ## Calling OpenChamber
 
@@ -201,6 +225,8 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 | `sessions.answerForm(sessionId, formId, values, message?)` | `sessionControl: { answers: true }` | Answers the form a `question-asked` event names in `event.question.id` (`kind: "form"`). `values` are keyed by the field `key` from the event's content; a choice field takes an option's `value`. `null` dismisses the form and `message` tells the agent why. A `page` cannot be answered from a service: send to the session instead |
 | `setInstructions(directory, text)` | `contributes.instructions` | Text the agent reads in every session under `directory`, or everywhere with `null`, up to `SERVICE_INSTRUCTIONS_MAX` (4096). Empty text removes it. It stays on the server, so no message waits on your process |
 | `setMark(target, mark)` | `contributes.marks` | Puts one icon on the sidebar rows `target` names, in place of the one you set there before; `null` removes it. `target` is `{ sessionId }`, `{ directory, branch }` or `{ directory }`; `mark` is `{ icon, tone, text, url? }`. Answers `{ saved: true }`. See *Marks on sidebar rows* |
+| `providerAccounts.list()` | `contributes.providerAccounts` | Lists connected model providers with stored accounts. See [Switch provider accounts](#switch-provider-accounts) |
+| `providerAccounts.activate({ providerId, accountId, expectedActiveAccountId? })` | `contributes.providerAccounts` | Switches the provider's active account and returns its current state |
 | `emit(topic, data?)` | nothing | Sends `data` to the extension's open frames, which hear it through `host.onServiceEvent`. Up to `SERVICE_EVENT_RATE_MAX` (30) a second and `SERVICE_EVENT_DATA_MAX` (64 000) characters of JSON. Nothing replays: a frame that opens later reads the current state from the service |
 | `readSettings()` | nothing | The fields of `contributes.integration.settings`, the `secret` ones included |
 | `needsConfiguration(message)` | nothing | Shows `message` on the extension's card until cleared with `null` |
@@ -208,6 +234,34 @@ Ship `service/main.js` already built. Same packaging rule as `panel/main.js`.
 A service sends at most 60 prompts an hour, counting starts, sends and retries, and sets its status at most 30 times a minute. Panel events stop at 30 a second and 256,000 characters a second. Marks change at most `SERVICE_MARK_RATE_MAX` (60) times a minute. Past a limit the call answers 429 and does nothing.
 
 `sessionControl` shows in the approval dialog as its own line, and `content: true` adds `transcript`. `answers: true` adds `sessionAnswers`, a line of its own too: the service answers for the user in any session, so a messenger bridge can carry the agent's requests to the user and their decisions back. Hosts up to 2.6.1 refuse the key, so declare an `engines.openchamber` floor above it. An answer to a request that settled meanwhile, in the app or on another device, is a 404. A failed session call answers what the session service told the caller, never its internals.
+
+## Switch provider accounts
+
+Add `"providerAccounts": true` beside `contributes.service`. The resulting `providerAccounts` capability appears on its own line in the approval dialog. One grant covers all connected model providers. Filter the list in your extension. The `opencode` role is unnecessary and still refuses raw credential reads and all writes.
+
+```ts
+import { createServiceHost } from '@openchamber/sdk';
+
+const host = createServiceHost({ env: process.env });
+const providers = await host.providerAccounts.list();
+// After the user chooses an account, use the provider and account IDs from the list.
+const result = await host.providerAccounts.activate({
+	providerId,
+	accountId,
+	expectedActiveAccountId,
+});
+```
+
+Each provider has `{ id, name, accounts }`. Each account has `{ id, label, plan, active }`. `plan` comes only from a field OpenCode documents for the account; `null` means there is no authoritative plan, and since OpenCode documents none today, expect `null`. Keys, tokens, and other credential fields stay on the host. Environment-only connections and integrations that do not serve a model provider are absent.
+
+Activation changes the account for the whole OpenCode instance. The result contains `{ status, provider }`, where `provider` has the same shape as a list entry:
+
+- `activated`: OpenCode reports the target as active, including when it was already active.
+- `stale`: the supplied `expectedActiveAccountId` differs from the current selection. The host compares right before its write, ordered with limit failover's switches and other extensions; a switch the user makes in Settings → Providers at the same moment can still land in between. The call changes nothing and returns the current account list for that provider. Refresh your UI before asking the user to confirm another switch. A retry can reuse the original expectation, but must not automatically switch using the new one.
+
+Omit `expectedActiveAccountId` for an unconditional switch. The host orders extension switches together with limit failover, whether OpenChamber started OpenCode or the external plugin bridge reports from it. A switch in Settings → Providers goes to OpenCode directly and can still change the selection concurrently, because OpenCode does not accept an activation precondition.
+
+An unknown provider or an account outside that provider throws `ServiceHostError` with `ACCOUNT_NOT_FOUND` (404). A failed read or an unconfirmed switch throws `PROVIDER_ACCOUNTS_UNAVAILABLE` (502). After an unconfirmed switch, read the provider again before you retry: OpenCode may have applied the write. An absent or withdrawn approval is refused as `NOT_GRANTED` or `DISABLED`. Enterprise extension policy applies to both calls. Both methods require a host release that supports `contributes.providerAccounts`.
 
 ## Marks on sidebar rows (`contributes.marks`)
 
@@ -386,19 +440,19 @@ Declared in the manifest, not answered by the service: OpenChamber reads it to d
 | `referencePrefix` | `{ changeRequest, issue }`, 1–4 characters each (`#`, `!`) |
 | `repositoryPath` | `"owner/name"` or `"namespace/name"` (nested groups) |
 | `instances` | `{ defaultInstances: up to 4 https origins, custom, allowLoopbackHttp, allowPort, placeholder }`. With `custom: false` the user can add only the default instances, and there must be at least one |
-| `capabilities` | `projects`, `issues`, `changeRequests`, `draftChangeRequests`, `draftConversion?` (the service also serves `/pr/draft`; absent means the route answers 501), `merge` (`false` or `{ methods: ["merge" \| "squash" \| "rebase" \| "submit"] }`, with `submit` the only method when present), `ci`, `comments`, `commentEdit` (the service also serves `/issues/comment/update` and `/issues/comment/delete`, and their `/pr` twins; it also turns the comment menu on), `reviews`, `state`, `labels`, `reviewers`, `changeRequestPatch`, `liveSummaries`, `reviewModel?` (`"verdict"` by default, or `"votes"`), `revisions?`. One left out is off. Review threads, uploads, stacks, the reference picker, multiple accounts and how a change request is created are fixed by OpenChamber |
+| `capabilities` | `projects`, `issues`, `changeRequests`, `draftChangeRequests`, `draftConversion?` (the service also serves `/pr/draft`; absent means the route answers 501), `merge` (`false` or `{ methods: ["merge" \| "squash" \| "rebase" \| "submit"] }`, with `submit` the only method when present), `ci`, `comments`, `commentEdit` (the service also serves `/issues/comment/update` and `/issues/comment/delete`, and their `/pr` twins; it also turns the comment menu on), `reviews`, `state`, `labels`, `reviewers`, `reviewThreads` (`{ reply, resolve }`, each a boolean and false when left out; starting a thread is not declarable), `reviewDrafts?` (`{ fileComments }`; declaring it turns on `/pr/review/state` and the draft routes and publishes `features.reviewDrafts`; with `fileComments: false` the host refuses a draft comment without a line before it reaches the service), `reviewDismiss?` (`"others"` or `"own"`; absent means no dismissal), `reviewUndismiss?` (`true` when the service also serves `{ dismissed: false }` on the dismissal route, which restores a dismissed review), `changeRequestPatch`, `liveSummaries`, `reviewModel?` (`"verdict"` by default, or `"votes"`), `revisions?`. One left out is off. Uploads, stacks, the reference picker, multiple accounts and how a change request is created are fixed by OpenChamber |
 | `login` | Optional `{ kind: "service", hint }`. The service owns sign-in; `hint` is 1 to 2000 characters shown when this instance has no login. At least `login` or `token` is required |
 | `token` | Optional `{ header: "authorization" \| "private-token", scheme: "bearer" \| "token" \| "basic" \| "none", username?, scopes, createPath? }`. `private-token` takes the bare token (`none`); `authorization` takes `Bearer`, `token` or `basic`. `basic` needs `username: true`, and `username: true` is refused with any other scheme |
 | `transport` | `{ httpsUsername: { kind: "login" } \| { kind: "fixed", value }, appendDotGitToHttpsClone }`: how Git over HTTPS signs in with the stored token |
 | `limits` | `{ commentMaxLength (≤ 1 000 000), reviewerId: "numeric" \| "login", labelsMax (≤ 100), reviewersMax (≤ 50) }` |
 | `trackedItems` | `{ batchLimit }`, 1–50 items per `liveSummaries` call |
-| `presentation` | `{ abbreviation (1–8), promptNoun, sharedNumberSpace, iconPath? (24×24 SVG path data), urls: { changeRequest[], issue[] }, features: { authorCanReview, issueCloseReason, submitRequirements?, issueEdit?, changeRequestEdit? }, changeRequestTemplates[] }` |
+| `presentation` | `{ abbreviation (1–8), promptNoun, sharedNumberSpace, iconPath? (24×24 SVG path data), urls: { changeRequest[], issue[] }, features: { authorCanReview, issueCloseReason, issueAssignees?, issueEdit?, changeRequestEdit?, baseChange?, updateBranch?, rebase?, submitRequirements? }, changeRequestTemplates[] }` |
 
 `presentation.urls` are web path templates such as `/{owner}/{repo}/pulls/{number}`: `/`, then segments that are each a literal (`[A-Za-z0-9._~-]`) or one placeholder (`SOURCE_CONTROL_URL_TOKENS`). `{repo}` and `{number}` appear once, and the owner once as `{owner}` for `owner/name` paths or `{namespace+}` (one or more segments) for `namespace/name` paths. OpenChamber compiles them into the pattern that recognises a pasted link; an extension never supplies a regular expression. `changeRequestTemplates` are repository file paths (`.gitea/pull_request_template.md`), first match wins.
 
 ### Change-based hosts
 
-A host that reviews one change at a time, with numbered revisions and per-label votes (Gerrit is the model), declares the fields below. Each is optional, and a manifest without them parses, installs and publishes exactly as before. Hosts older than these fields refuse a manifest that uses them as `invalid-service`, because every object is strict. Declare an `engines.openchamber` floor of the first release that has them, newer than 2.5.0.
+A host that reviews one change at a time, with numbered revisions and per-label votes (Gerrit is the model), declares the fields below. Each is optional, and a manifest without them parses, installs and publishes exactly as before. Declare an `engines.openchamber` floor of the first release that has them, newer than 2.5.0. Older hosts that validate the manifest first can report `invalid-service` for the unknown fields.
 
 | Field | Effect |
 |---|---|
@@ -459,16 +513,21 @@ Answer HTTP 200 with `{ "ok": true, "data": … }` or `{ "ok": false, "error": {
 | `auth.status` | `{ user: { id, login, name?, email?, avatarUrl? } \| null }`: the service's current login for this exact instance; called only when `login` is declared, with no candidate token |
 | `changeRequestStatus` | The branch's status as the badge shows it (`ChangeRequestStatus` in the UI): its open pull request, else its most recent closed or merged one, so a merged branch is not offered a new pull request |
 | `listChangeRequests`, `listIssues`, `issueComments`, `projectUpstream`, `projectBranches`, `listLabels`, `listReviewerCandidates` | A JSON object or array within `SOURCE_CONTROL_PROVIDER_RESPONSE_MAX`; the UI parses these DTOs itself |
- | `changeRequestContext` | The UI's `ChangeRequestContext`: comments, files and diff, and with `includeTimeline` its `verdicts`, `reviewers`, and `reviewerStates` (`[{ user: { id, username, avatarUrl? }, state: "pending" \| "approved" \| "changes_requested" \| "commented" \| "dismissed" }]`). Invalid reviewer entries are dropped, and the field is omitted when none survive. Also carries `references` as in `getIssue` when `includeReferences` is set |
+ | `changeRequestContext` | The UI's `ChangeRequestContext`: comments, files and diff, and with `includeTimeline` its `verdicts`, `reviewers`, and `reviewerStates` (`[{ user: { id, username, avatarUrl? }, state: "pending" \| "approved" \| "changes_requested" \| "commented" \| "dismissed" }]`). Invalid reviewer entries are dropped, and the field is omitted when none survive. With `includeTimeline`, a `reviewComments` entry that belongs to a thread carries `thread: { id, resolved, resolvable, first, outdated?, canReply?, canResolve? }`: `id` is the `threadId` the thread routes receive, `first` marks the comment that opened it (the others list under it as replies), `resolvable` lets Resolve show at all, and `outdated` drops the comment's line. `canReply` / `canResolve` false hide that action for this account; left out, the action shows when its `reviewThreads` flag is declared and the service's refusal explains a write it does not allow. `branchWriteAccess: false` hides the base change, Update branch and Rebase for this account; left out, they show once the context has been read or its read failed, when their `presentation.features` flags are set. Also carries `references` as in `getIssue` when `includeReferences` is set |
  | `getIssue` | The issue detail as the UI's own DTO. With `includeReferences` (the Source Board asks for it), both detail methods can carry `references`, `[{ kind: "issue" \| "pull", number, url, createdAt, title?, repo?, author? }]` (`author` is `{ login, avatarUrl? }`), one per URL and oldest first. Malformed entries are dropped without failing the read. The field is omitted when no usable links remain |
 | `readChangeRequestPatch` | `{ patch, meta: { owner, repo, number } }`: the change request's whole unified diff (`diff --git` per file) and the repository it was read from. Served to the Changes view and walkthroughs only when `capabilities.changeRequestPatch` is on. `sourceRepo`, when given, names the repository the change request lives in; read only within the bound repository's network |
 | `readChangeRequestFile` | `{ original, modified }`: one file at the diff's base (the merge base) and at the head, for `path` (`previousPath` for the old side of a rename). `status` `A` has an empty `original`, `D` an empty `modified`. Same capability and network rule as the patch |
 | `liveSummaries` | `{ summaries, issueSummaries }` for the refs asked; an item the forge cannot answer is left out, a 401 fails the batch |
 | `readChangeRequestHead` | `{ project: { id, owner, name }, headSha (40 hex), headBranch, headOwner }` |
 | `resolveChangeRequestSource` | `{ sourceProject, targetProject, classification, headSha, headRef, endpoint }`; OpenChamber checks the endpoint is on the instance and names `sourceProject`, and that the sha is the one it expected |
+| `reviewState` | `/pr/review/state`: `{ connected: true, viewerIsAuthor, headSha (40 hex), draft, threads, truncated }`. `draft` is `{ id, body, comments: [{ id, path, side: "old" \| "new", line, startLine, body, author }] }` or `null`; `threads` carries the thread shape and stays `[]` for a host without a thread model. Served only with `capabilities.reviewDrafts` |
 | `mutation.resolveTarget` | `{ providerTarget (≤ 4 KB JSON), target }`; `target` has exactly the keys OpenChamber stores and must match the context's target. On a replay, return `replayOf.target` unchanged |
 | `mutation.perform` | Only the stored result keys (`number`, `merged`, `state`, `ready`, …) |
 | `mutation.reconcile` | `{ state: "succeeded" \| "failed" \| "outcome-unknown", result? }`: after a restart, whether the write recorded as running landed |
+
+`listReviewerCandidates` carries `role: "assignee"` when the assignee picker asks, so a service that declares `issueAssignees` answers the people an issue can be assigned to; without a `role`, or with `"reviewer"`, answer the reviewers.
+
+A change request's context may also carry `reviews`, the summaries the item preview lists under its review decision: `[{ id, state, author: { login, avatarUrl? } | null, submittedAt: string | null }]`, where `state` is `approved`, `changes_requested`, `commented`, `pending` or `dismissed`. `id` is a non-empty string, and extra fields in an entry are ignored. A review can be dismissed or restored only where the descriptor's `reviewDismiss` says so. Omit `reviews` when the host cannot read them: absent means unknown, while an empty list claims nobody reviewed, and the preview says None only then. The context may also carry `canDismissReviews: boolean`, whether the acting account may dismiss, restore or withdraw reviews on this change request; the board offers those actions only when it is `true`, so leave it out when the forge does not say.
 
 A change request is in reach when the repository it targets is in the context's repository network (the primary remote's repository and its fork parent), as the built-in hosts do: refuse one whose target is outside it, and do not check where its head comes from. A maintainer's upstream clone reads, comments on, reviews and merges a contributor's fork pull request through the target repository, which the forge already authorises for the token. Creating one is the other direction: its `headRemote` must be in the network.
 
@@ -478,16 +537,30 @@ A capability opens the mutation routes below; one that is off answers 501 there 
 |---|---|---|---|
 | `changeRequests` | `/pr/create` | `change-request-create` | `{ title, draft, body?, remote?, headRemote? }`. `remote` is where the pull request opens and `headRemote` where its head branch lives; either left out means the context's `primaryRemote`. A head on another remote is usually a fork: name its branch the way the forge expects (Gitea and GitHub take `owner:branch`) and refuse a remote that is not in the target's network |
 | `changeRequests` | `/pr/update` | `change-request-update` | `{ title, body? }`: a new title, and a new body when given |
+| `changeRequests` (`presentation.features.baseChange`) | `/pr/base` | `change-request-base` | `{ base }`: the branch the change request is compared against |
+| `changeRequests` (`presentation.features.updateBranch`) | `/pr/update-branch` | `change-request-update-branch` | `{ expectedHeadSha }`: bring the head up to date with the base, refusing when the head is no longer that sha |
+| `changeRequests` (`presentation.features.rebase`) | `/pr/rebase` | `change-request-rebase` | `{ expectedHeadSha }`: rebase the head onto the base, refusing when the head is no longer that sha |
 | `merge` | `/pr/merge` | `change-request-merge` | `{ method }`, one of the declared `merge.methods` |
 | `draftChangeRequests` | `/pr/ready` | `change-request-ready` | `{}` |
 | `comments` | `/pr/comment`, `/issues/comment` | `change-request-comment`, `issue-comment` | `{ body }` |
 | `commentEdit` | `/pr/comment/update`, `/pr/comment/delete`, `/issues/comment/update`, `/issues/comment/delete` | `change-request-comment-update`, `change-request-comment-delete`, `issue-comment-update`, `issue-comment-delete` | `{ commentId, body }` for update, `{ commentId }` for delete. The service checks the comment sits on the resolved item before it writes: an id is only unique per repository on most hosts |
 | `state` | `/pr/state`, `/issues/state` | `change-request-state`, `issue-state` | `{ state }`: `open` or `closed` |
+| `issues` | `/issues/assignees` | `issue-assignees` | `{ names }`: the whole set, as the assignee candidates name it. Declared by `presentation.features.issueAssignees`; without it the route answers 400 and the preview offers no assignee control |
 | `labels` | `/pr/labels`, `/issues/labels` | `change-request-labels`, `issue-labels` | `{ names }`: the whole set |
 | `reviewers` | `/pr/reviewers` | `change-request-reviewers` | `{ names }`: the whole set, as `limits.reviewerId` spells them |
 | `reviews` | `/pr/review` | `change-request-review` | `{ verdict: "approve" \| "request-changes", body? }`, for the `headSha` in the target. With `reviewModel: "votes"`, `{ votes, body? }` instead |
+| `reviewThreads.reply` | `/pr/thread/reply` | `change-request-thread-reply` | `{ threadId, body }` |
+| `reviewThreads.resolve` | `/pr/thread/resolve` | `change-request-thread-resolve` | `{ threadId, resolved }`: the thread's new state |
+| `reviewDrafts` | `/pr/review/comment`, `/pr/review/comment/update`, `/pr/review/comment/delete`, `/pr/review/discard` | `change-request-review-comment`, `change-request-review-comment-update`, `change-request-review-comment-delete`, `change-request-review-discard` | `{ position, body }` for create, `{ commentId, body }` for update, `{ commentId }` for delete, `{}` for discard. The draft lives on the host, and `/pr/review/state` reads it back |
+| `reviewDismiss` | `/pr/review/dismiss` | `change-request-review-dismiss` | With `"others"`: `{ reviewId, dismissed?, message? }`; `dismissed` defaults to true, a dismissal carries a nonblank message (the host refuses one without) and a restore (`dismissed: false`, only with `reviewUndismiss`) carries none. With `"own"`: `{ dismissed: true }`, no review id or message |
 
-Review threads have routes too, but they stay off for an extension's Git host.
+The three branch writes are off by default: `baseChange`, `updateBranch` and `rebase` read as `false` unless the manifest sets them, and a route whose flag is off answers `400 INVALID_SOURCE_CONTROL_MUTATION_CONTEXT` without reaching the service. For update and rebase, OpenChamber compares the `headSha` your `mutation.resolveTarget` returns with the `expectedHeadSha` the reader saw and refuses with `409 SOURCE_CONTROL_MUTATION_TARGET_MISMATCH` before `mutation.perform` is sent, so return the head the forge reports now.
+
+The host checks the ids a guest sends: a `reviewId` is a positive decimal number of at most 16 digits. A guest whose own ids use another shape meets a `400` on the write rather than a rewrite.
+
+Each `reviewThreads` flag opens its route only when the manifest declares it: one that is off answers 501 there and never reaches the service. `/pr/thread/start` always answers 501 for an extension. The descriptor publishes the same flags, with `start` false, so the board offers only the thread actions the host serves. A `reviewState` answer may carry threads to read too; OpenChamber keeps their `canReply` and `canResolve` only where the matching flag is declared and sets them false otherwise.
+
+Each capability opens its routes only when the manifest declares it: one that is off answers 501 there and never reaches the service. `reviewDismiss` and `reviewUndismiss` publish their flags on the descriptor, so the board offers only the review actions the host serves.
 
 Deadlines: `changeRequestStatus` 12 s (past it the last known status shows), other reads 20 s, mutation steps 30 s, `auth.*` 15 s (`sourceControlProviderTimeoutMs`).
 
@@ -573,7 +646,7 @@ A service with this role is a work item tracker next to Linear: YouTrack, Jira, 
     "token": { "header": "authorization", "scheme": "bearer", "createPath": "/users/me?tab=account-security" },
     "oauth": { "authorizeUrl": "/hub/api/rest/oauth2/auth", "tokenUrl": "/hub/api/rest/oauth2/token", "scopes": ["YouTrack"] }
   },
-  "capabilities": { "stateUpdate": true, "labels": true, "priority": true, "filters": { "people": true }, "projectMapping": true, "sessionComments": true },
+  "capabilities": { "stateUpdate": true, "labels": true, "priority": true, "fields": true, "filters": { "people": true }, "projectMapping": true, "sessionComments": true },
   "stateFilters": ["open", "all", "todo", "in-progress", "done", "inReview"],
   "identifier": "key-number",
   "urls": { "item": ["/issue/{id}", "/{segments+}/issue/{id}", "/agiles/{segment}/current?issue={id}"] }
@@ -586,7 +659,7 @@ A service with this role is a work item tracker next to Linear: YouTrack, Jira, 
 | `label` | The tracker's name on its card and in the picker, untranslated, 1 to 64 characters |
 | `instances` | `{ kind: "fixed", origin }` when every account lives on one https origin; `{ kind: "user", label, placeholder? }` when the user types the server at connect (a self-hosted server, a per-company site). A typed server is an https origin, or http on this machine for a development server; paths, queries and credentials are refused, the service builds the paths. The accounts of one tracker live on one server; the API and the item pages share that origin |
 | `auth` | `token`, `oauth`, or both. `token` is the Git host's token block (`header`, `scheme`, `username?` with `basic`, `scopes?`, `createPath?`). `oauth` is `{ authorizeUrl, tokenUrl, scopes? }`: https URLs, or paths on the instance for a `user` tracker; OpenChamber runs PKCE S256 with a client id (and secret) the user enters on the card, and keeps the tokens |
-| `capabilities` | Flags, each off when left out: `multipleAccounts`, `stateUpdate` (also `states.list`), `children`, `labels`, `priority`, `filters.people`, `filters.priority`, `projectMapping` (also `containers.list`), `sessionComments` (also `comments.create`). Host access for SDK guests is not declared: the host keeps it off, because the service itself never sees a token |
+| `capabilities` | Flags, each off when left out: `multipleAccounts`, `stateUpdate` (also `states.list`), `children`, `labels`, `priority`, `fields` (the provider's own rows on the item), `filters.people`, `filters.priority`, `projectMapping` (also `containers.list`), `sessionComments` (also `comments.create`). Host access for SDK guests is not declared: the host keeps it off, because the service itself never sees a token |
 | `stateFilters` | In menu order, 2 to 16 unique ids: `open`, `all`, then the neutral categories you answer (`triage`, `backlog`, `todo`, `in-progress`, `done`, `canceled`) and your own ids (`inReview`, `^[a-z][a-zA-Z0-9-]{0,31}$`). What `items.list` is asked for |
 | `identifier` | The shape of an item's key: `key-number` (`PROJ-42`), `number` (`123`), `short-code` (letters and digits). OpenChamber compares identifiers case-insensitively everywhere and sends them upper-cased |
 | `urls.item` | 1 to 8 link templates: `/`, segments that are each a literal (`[A-Za-z0-9._~-]`) or a placeholder of `TRACKER_URL_TOKENS` (`{id}` the identifier, `{segment}` any one segment, `{segments+}` one or more, at most once), and optionally `?name={id}` when the identifier travels in the query. `{id}` once per template, in the path or the query. OpenChamber compiles them against the instance into the pattern that recognises a pasted link, on the server and in every client; an extension never supplies a regular expression |
@@ -612,10 +685,10 @@ OpenChamber posts `POST /tracker` (`TRACKER_PROVIDER_PATH`) with the service bea
 | `items.updateState` | 30 s | `{ id, stateId }` | `{ item }` after the change. A write: the handle may send `POST`, `PUT`, `PATCH`, `DELETE` |
 | `items.liveSummaries` | 20 s | `{ identifiers }` (up to 50) | `{ items: [{ identifier, title, state: { name, category } }] }`; identifiers you do not know are left out |
 | `states.list` | 20 s | `{ containerId }` | `{ states: [{ id, name, category, position }] }` |
-| `containers.list` | 20 s | `{}` | `{ containers: [{ id, key, name }] }`: the projects, teams or spaces items belong to, for project mapping |
+| `containers.list` | 20 s | `{}` | `{ containers: [{ id, key, name, kind?, parent? }] }`: the scopes items belong to, for the board's scope menu and project mapping. `kind` is `project` (also when left out), `board` or `sprint`; `parent` is the `{ id, key, name }` of the scope it sits in, so the menu can nest a board under its project and a sprint under its board. Project mapping covers only `project` scopes; a site without boards or sprints sends projects alone. They are fields of this answer, not of the manifest: a host older than `kind`/`parent` installs the extension and then rejects every answer that carries them as `502 MALFORMED_PROVIDER_RESPONSE`. Declare an `engines.openchamber` floor of the first release that has them, so the install-time engines check refuses that older host before it ever asks |
 | `comments.create` | 30 s | `{ identifier, body }` | `{ comment: { id } }`, or `{ comment: null }` for an unknown identifier. A write. `body` is Markdown OpenChamber wrote: `[OpenChamber session completed](https://…/?session=…)` |
 
-Items answer in the neutral shapes without `provider`; OpenChamber adds it. An item's `url` is an absolute http(s) URL. `state.category` is one of the six categories or null; `priority` one of `none`, `urgent`, `high`, `medium`, `low`. Parse the body with `readTrackerProviderRequest` (`TrackerProviderRequest`; `null` → HTTP 400) and answer HTTP 200 `{ ok: true, data }` or `{ ok: false, error: { message, status?, code? } }` (`TrackerProviderResult`). OpenChamber checks answers with `trackerProviderSchemasV1`, bounded in count and length; one that does not parse is `502 MALFORMED_PROVIDER_RESPONSE`, never an empty list. A `status: 401` writes the account off (the card says it needs attention until the user connects again) only when OpenChamber's proxy saw the server answer 401 through the call's handle; a 401 the service reports on its own is a malformed answer.
+Items answer in the neutral shapes without `provider`; OpenChamber adds it. An item's `url` is an absolute http(s) URL. `state.category` is one of the six categories or null; `priority` one of `none`, `urgent`, `high`, `medium`, `low`. `fields` is an optional list of up to 20 `{ id, label, value }` rows for what the neutral shape does not carry (a sprint, story points, a due date, components, a fix version): `id` is your stable field id, unique within the item after trimming, `label` is the name to show (1 to 128 characters) and `value` is the text as it should read (1 to 1,024 characters). A field you do not have is left out, not sent empty, and OpenChamber draws the rows it receives on the item. Only the item itself shows them: rows on its `parent` or `children` are accepted but dropped, and they still count toward the size limit below, so leave them off nested items. `items.list` and `items.get` carry the same `fields` for one revision of an item (the same `updatedAt`): the preview shows the rows of the newer read, so a row missing from it is gone, and an item without fields leaves the key out on both. Hosts older than `fields` refuse a manifest that declares `capabilities.fields` as `invalid-service`, and one whose item schema predates the key rejects an answer that carries it as `502 MALFORMED_PROVIDER_RESPONSE`, so declare an `engines.openchamber` floor of the first release that has them. Parse the body with `readTrackerProviderRequest` (`TrackerProviderRequest`; `null` → HTTP 400) and answer HTTP 200 `{ ok: true, data }` or `{ ok: false, error: { message, status?, code? } }` (`TrackerProviderResult`). OpenChamber checks answers with `trackerProviderSchemasV1`, bounded in count and length; one that does not parse is `502 MALFORMED_PROVIDER_RESPONSE`, never an empty list. The whole answer, serialized as UTF-8, stays within `TRACKER_PROVIDER_RESPONSE_MAX` (2,000,000 bytes); OpenChamber stops reading a longer one and the read fails before any item is checked. Long fields can cross it on a full page (100 items with 20 fields of 1,024 characters do), so answer `items.list` with fewer items and a `cursor` for the rest before a page would exceed the limit. A `status: 401` writes the account off (the card says it needs attention until the user connects again) only when OpenChamber's proxy saw the server answer 401 through the call's handle; a 401 the service reports on its own is a malformed answer.
 
 ### Reaching the server
 

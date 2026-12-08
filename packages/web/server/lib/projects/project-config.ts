@@ -1,21 +1,25 @@
-import { DateTime, IANAZone } from 'luxon';
+import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, keepServerOwnedState, normalizeState } from './scheduled-task-state.js';
+import { whileReachable } from '../directory-reachability/while-reachable.js';
+import { DateTime, IANAZone } from '../shared/luxon.js';
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
 import { asNonEmptyString, isBoolean, isRecord, isString } from '../shared/object-guards.js';
 import type { promises as fsPromises } from 'node:fs';
-import type { FileHandle } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
 import type { JsonValue as JsonInput } from '../shared/json-values.js';
 import type { StorageSwitch } from '../project-context/contracts.js';
-import type { DiscoveredLoop, LoopDefinition } from '../scheduled-tasks/loops.js';
-import type { ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledTaskStatus, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
+import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
+import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
+import { resolvePlansDirectory } from './plans-directory.js';
+import { createProjectFileLocks } from './file-lock.js';
+import { createPersonalSetupStorage } from './personal-setup-storage.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
-import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { normalizeExecution } from './scheduled-task-execution.js';
 import {
-  DEFAULT_PLANS_DIR,
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
   SHARED_CONFIG_RELATIVE_PATH,
@@ -28,13 +32,12 @@ import {
   projectSetupPatchToStored,
   projectSetupViewOf,
   serializeSharedProjectConfig,
+  sharedPlansDirOf,
   sharedTrustHashOf,
 } from './project-setup.js';
 
 const PROJECT_CONFIG_VERSION = 1;
 const MAX_CRON_LENGTH = 200;
-const MAX_BRANCH_LENGTH = 200;
-const MAX_LAST_ERROR_LENGTH = 2_000;
 const worktreeCleanupSchema = z.object({
   projectID: z.string().regex(/^[a-zA-Z0-9._:-]+$/),
   projectDirectory: z.string().min(1),
@@ -49,11 +52,12 @@ const worktreeCleanupSchema = z.object({
 });
 
 export interface ProjectConfigDependencies {
-  fsPromises: Pick<typeof fsPromises, 'mkdir' | 'open' | 'readFile' | 'readdir' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
+  fsPromises: Pick<typeof fsPromises, 'lstat' | 'mkdir' | 'open' | 'readFile' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'>;
   path: PlatformPath;
   projectsDirPath: string;
   createTaskID?: () => string;
   switchNotesTodosStorage?: (projectID: string, change: StorageSwitch) => Promise<void>;
+  storageIdOf?: (projectID: string) => string;
 }
 
 interface NormalizeTaskOptions {
@@ -82,13 +86,9 @@ type SharedEntryMutation = (stored: JsonValue | undefined) => JsonValue | undefi
 
 const hasScheduleFields = (value: unknown): value is TaskScheduleSource & { kind?: unknown; weekdays?: unknown; date?: unknown; cron?: unknown } =>
   Boolean(value) && typeof value === 'object';
-const hasExecutionFields = (value: unknown): value is { prompt?: unknown; notify?: unknown; providerID?: unknown; modelID?: unknown; variant?: unknown; agent?: unknown; goalEnabled?: unknown; permissionAutoAccept?: unknown; useDefaults?: unknown; goalTokenBudget?: unknown } =>
-  Boolean(value) && typeof value === 'object';
 const hasTaskFields = (value: unknown): value is ScheduledTaskInput => Boolean(value) && typeof value === 'object';
-const hasStateFields = (value: unknown): value is ScheduledTaskStatePatch => Boolean(value) && typeof value === 'object';
 const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Boolean(value) && typeof value === 'object';
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isInputArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
@@ -100,13 +100,6 @@ const hasRandomUUID = (value: Crypto | undefined): value is Crypto =>
 const hasLoopDefinition = (loop: DiscoveredLoop): loop is ResolvedLoop =>
   Boolean(loop.definition) && typeof loop.definition === 'object';
 const cleanupSessionIDOf = (value: JsonValue) => isJsonObject(value) ? value.sessionID : undefined;
-
-const clampLength = (value: string, maxLength: number) => {
-  return value.length > maxLength ? value.slice(0, maxLength) : value;
-};
-
-const isTaskStatus = (value: unknown): value is ScheduledTaskStatus =>
-  value === 'running' || value === 'success' || value === 'error' || value === 'idle' || value === 'queued' || value === 'sent' || value === 'skipped' || value === 'failed' || value === 'cancelled';
 
 const normalizeTimeValue = (time: string | null) => {
   if (!time) {
@@ -275,93 +268,6 @@ const normalizeSchedule = (value: ScheduledTaskInput['schedule'], existingSchedu
   return { kind, cron, timezone };
 };
 
-const normalizeExecution = (value: ScheduledTaskInput['execution'], targetSessionId: string | null): ScheduledTaskExecution => {
-  if (!hasExecutionFields(value)) {
-    throw new Error('execution is required');
-  }
-
-  const prompt = clampLength(asNonEmptyString(value.prompt) || '', MAX_TASK_PROMPT_LENGTH);
-  const providerID = asNonEmptyString(value.providerID);
-  const modelID = asNonEmptyString(value.modelID);
-  const variant = asNonEmptyString(value.variant);
-  const agent = asNonEmptyString(value.agent);
-  const goalEnabled = value.goalEnabled === true;
-  const permissionAutoAccept = value.permissionAutoAccept === true;
-  const useDefaults = value.useDefaults === true;
-  const goalTokenBudget = isFiniteNumber(value.goalTokenBudget)
-    && value.goalTokenBudget > 0
-    ? Math.floor(value.goalTokenBudget)
-    : undefined;
-
-  if (!prompt) {
-    throw new Error('execution.prompt is required');
-  }
-  if (!useDefaults && !targetSessionId && !providerID) {
-    throw new Error('execution.providerID is required');
-  }
-  if (!useDefaults && !targetSessionId && !modelID) {
-    throw new Error('execution.modelID is required');
-  }
-  if (targetSessionId && Boolean(providerID) !== Boolean(modelID)) throw new Error('execution providerID and modelID are required together');
-
-  const execution: ScheduledTaskExecution = {
-    prompt,
-    notify: value.notify === 'attention' ? 'attention' : 'finish',
-  };
-  if (providerID && modelID) {
-    execution.providerID = providerID;
-    execution.modelID = modelID;
-  }
-  if (useDefaults) execution.useDefaults = true;
-  if (variant) execution.variant = variant;
-  if (agent) execution.agent = agent;
-  if (goalEnabled) execution.goalEnabled = true;
-  if (goalEnabled && goalTokenBudget) execution.goalTokenBudget = goalTokenBudget;
-  if (permissionAutoAccept) execution.permissionAutoAccept = true;
-  return execution;
-};
-
-const normalizeState = (value: ScheduledTaskInput['state'], fallback: ScheduledTaskState | undefined): ScheduledTaskState => {
-  const source = hasStateFields(value) ? value : fallback || {};
-  const lastRunAt = isFiniteNumber(source.lastRunAt)
-    ? Math.max(0, Math.round(source.lastRunAt))
-    : undefined;
-  const lastDurationMs = isFiniteNumber(source.lastDurationMs)
-    ? Math.max(0, Math.round(source.lastDurationMs))
-    : undefined;
-  const nextRunAt = isFiniteNumber(source.nextRunAt)
-    ? Math.max(0, Math.round(source.nextRunAt))
-    : undefined;
-  const lastScheduledFor = isFiniteNumber(source.lastScheduledFor)
-    ? Math.max(0, Math.round(source.lastScheduledFor))
-    : undefined;
-  const lastSessionId = asNonEmptyString(source.lastSessionId);
-  const lastErrorRaw = asNonEmptyString(source.lastError);
-  const lastError = lastErrorRaw ? clampLength(lastErrorRaw, MAX_LAST_ERROR_LENGTH) : undefined;
-  const lastRunIsolated = source.lastRunIsolated === true;
-  const lastRunBranchRaw = asNonEmptyString(source.lastRunBranch);
-  const lastRunBranch = lastRunBranchRaw ? clampLength(lastRunBranchRaw, MAX_BRANCH_LENGTH) : undefined;
-
-  const state: ScheduledTaskState = {
-    createdAt: isFiniteNumber(source.createdAt)
-      ? Math.max(0, Math.round(source.createdAt))
-      : Date.now(),
-    updatedAt: isFiniteNumber(source.updatedAt)
-      ? Math.max(0, Math.round(source.updatedAt))
-      : Date.now(),
-    lastStatus: isTaskStatus(source.lastStatus) ? source.lastStatus : 'idle',
-  };
-  if (lastRunAt !== undefined) state.lastRunAt = lastRunAt;
-  if (lastDurationMs !== undefined) state.lastDurationMs = lastDurationMs;
-  if (nextRunAt !== undefined) state.nextRunAt = nextRunAt;
-  if (lastScheduledFor !== undefined) state.lastScheduledFor = lastScheduledFor;
-  if (lastSessionId) state.lastSessionId = lastSessionId;
-  if (lastError) state.lastError = lastError;
-  state.lastRunIsolated = lastRunIsolated || undefined;
-  state.lastRunBranch = lastRunBranch;
-  return state;
-};
-
 const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options: NormalizeTaskOptions): ScheduledTask => {
   const {
     now,
@@ -471,7 +377,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     projectsDirPath,
     createTaskID,
     switchNotesTodosStorage,
+    storageIdOf = (projectID: string) => projectID,
   } = deps;
+
+  const { withFileWriteLock } = createProjectFileLocks({ fsPromises, path });
 
   const taskIDFactory = isTaskFactory(createTaskID)
     ? createTaskID
@@ -482,10 +391,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       return `task_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     });
 
-  const writeLocks = new Map<string, Promise<void>>();
-  const PROJECT_FILE_LOCK_WAIT_MS = 10_000;
-  const PROJECT_FILE_LOCK_STALE_MS = 60_000;
-  const PROJECT_FILE_LOCK_RETRY_MS = 20;
 
   const sanitizeProjectID = (projectID: string | undefined) => {
     const value = asNonEmptyString(projectID);
@@ -515,99 +420,6 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const safeProjectID = sanitizeProjectID(projectID);
     if (projectConfigFileStemOf(safeProjectID) === safeProjectID) return null;
     return path.join(projectsDirPath, `${safeProjectID}.json`);
-  };
-
-  const isProcessAlive = (pid: number) => {
-    if (!Number.isInteger(pid) || pid <= 0) {
-      return false;
-    }
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return hasReadableErrorFields(error) && error.code === 'EPERM';
-    }
-  };
-
-  const acquireProjectFileLock = async (projectID: string | undefined) => {
-    const configPath = resolveProjectConfigPath(projectID);
-    const lockPath = `${configPath}.lock`;
-    const startedAt = Date.now();
-
-    await fsPromises.mkdir(path.dirname(configPath), { recursive: true });
-
-    while (Date.now() - startedAt < PROJECT_FILE_LOCK_WAIT_MS) {
-      let handle: FileHandle | undefined;
-      try {
-        const opened = await fsPromises.open(lockPath, 'wx');
-        handle = opened;
-        const lockPayload = {
-          pid: process.pid,
-          at: Date.now(),
-        };
-        await handle.writeFile(JSON.stringify(lockPayload));
-        return {
-          release: async () => {
-            try {
-              await opened.close();
-            } catch {
-              void 0;
-            }
-            try {
-              const raw = await fsPromises.readFile(lockPath, 'utf8');
-              const parsed: JsonValue = JSON.parse(raw);
-              if (Number(isJsonObject(parsed) ? parsed.pid : undefined) !== process.pid) {
-                return;
-              }
-              await fsPromises.unlink(lockPath);
-            } catch {
-              return;
-            }
-          },
-        };
-      } catch (error) {
-        if (handle) {
-          try {
-            await handle.close();
-          } catch {
-            void 0;
-          }
-        }
-        if (!hasReadableErrorFields(error) || error.code !== 'EEXIST') {
-          throw error;
-        }
-
-        try {
-          const raw = await fsPromises.readFile(lockPath, 'utf8');
-          const parsed: JsonValue = JSON.parse(raw);
-          const lockPid = Number(isJsonObject(parsed) ? parsed.pid : undefined);
-          const lockAt = Number(isJsonObject(parsed) ? parsed.at : undefined);
-          const staleByPid = Number.isInteger(lockPid) && lockPid > 0 && !isProcessAlive(lockPid);
-          const staleByAge = Number.isFinite(lockAt) && (Date.now() - lockAt) > PROJECT_FILE_LOCK_STALE_MS;
-          if (staleByPid || staleByAge || !Number.isInteger(lockPid)) {
-            await fsPromises.unlink(lockPath).catch(() => {});
-            continue;
-          }
-        } catch {
-          try {
-            const stat = await fsPromises.stat(lockPath);
-            const mtimeMs = Number(stat?.mtimeMs);
-            if (Number.isFinite(mtimeMs) && (Date.now() - mtimeMs) > PROJECT_FILE_LOCK_STALE_MS) {
-              await fsPromises.unlink(lockPath).catch(() => {});
-              continue;
-            }
-          } catch {
-            void 0;
-          }
-        }
-
-        await new Promise((resolve) => {
-          setTimeout(resolve, PROJECT_FILE_LOCK_RETRY_MS);
-        });
-      }
-    }
-
-    throw new Error(`timeout acquiring project config lock for ${projectID}`);
   };
 
   const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[]) => {
@@ -668,12 +480,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     })
   );
 
-  const writeRawProjectConfigToDisk = async (projectID: string | undefined, document: object) => {
-    const filePath = resolveProjectConfigPath(projectID);
-    const parentDirectory = path.dirname(filePath);
+  const writeJsonDocumentAtomic = async (filePath: string, document: SharedProjectDocument) => {
     const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-
-    await fsPromises.mkdir(parentDirectory, { recursive: true });
+    await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
     try {
       await fsPromises.writeFile(temporaryPath, JSON.stringify(document, null, 2), 'utf8');
       await fsPromises.rename(temporaryPath, filePath);
@@ -681,6 +490,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
       throw error;
     }
+  };
+
+  const writeRawProjectConfigToDisk = async (projectID: string | undefined, document: SharedProjectDocument) => {
+    await writeJsonDocumentAtomic(resolveProjectConfigPath(projectID), document);
     const legacyPath = resolveLegacyProjectConfigPath(projectID);
     if (legacyPath) {
       await fsPromises.rm(legacyPath, { force: true }).catch(() => {});
@@ -696,31 +509,22 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     });
   };
 
-  const withProjectWriteLock = async <Result>(projectID: string | undefined, mutate: () => Promise<Result>) => {
-    const key = sanitizeProjectID(projectID);
-    const previous = writeLocks.get(key) || Promise.resolve();
-    let release: (() => void) | undefined;
-    const next = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const chained = previous.finally(() => next);
-    writeLocks.set(key, chained);
+  const withProjectWriteLock = async <Result>(projectID: string | undefined, mutate: () => Promise<Result>) => (
+    withFileWriteLock(sanitizeProjectID(projectID), resolveProjectConfigPath(projectID), mutate)
+  );
 
-    await previous;
-    try {
-      const fileLock = await acquireProjectFileLock(projectID);
-      try {
-        return await mutate();
-      } finally {
-        await fileLock.release();
-      }
-    } finally {
-      release?.();
-      const current = writeLocks.get(key);
-      if (current === chained) {
-        writeLocks.delete(key);
-      }
-    }
+  const {
+    resolveSetupPath, withSetupWriteLock, readSetup, readSetupOfStorage, writeSetupOfStorage, removeSetupFromCheckoutUnlocked, adoptPersonalSetup,
+  } = createPersonalSetupStorage({
+    path, projectsDirPath, storageIdOf, sanitizeProjectID, withFileWriteLock, withProjectWriteLock,
+    readJsonDocumentIfPresent, writeJsonDocumentAtomic,
+    readCheckoutDocument: readRawProjectConfigFromDisk,
+    writeCheckoutDocument: writeRawProjectConfigToDisk,
+  });
+  const readRawSetup = async (projectID: string | undefined) => {
+    const setup: SharedProjectDocument = (await readSetup(projectID)).document;
+    if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) setup.notesTodosInRepository = true;
+    return setup;
   };
 
   const listScheduledTasks = async (projectID: string) => {
@@ -744,6 +548,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         existingTask,
         allowCreate: true,
       });
+      keepServerOwnedState(normalizedTask.state, existingTask?.state);
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;
@@ -939,7 +744,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
               {
                 ...task,
                 ...loop.definition,
-                execution: { ...task.execution, ...loop.definition.execution },
+                execution: { ...task.execution, ...loop.definition.execution, check: loop.definition.execution.check },
                 loopFile: loop.filePath,
               },
               {
@@ -1042,24 +847,22 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   const readSharedProjectFile = async (projectPath: string): Promise<SharedProjectRead<JsonObject>> => {
     let raw;
     try {
-      raw = await fsPromises.readFile(sharedConfigPathOf(projectPath), 'utf8');
+      raw = await whileReachable(projectPath, () => fsPromises.readFile(sharedConfigPathOf(projectPath), 'utf8'));
     } catch (error) {
       if (hasObjectErrorFields(error) && error.code === 'ENOENT') return { status: 'missing' };
-      return { status: 'invalid', reason: error instanceof Error ? error.message : String(error) };
+      return { status: 'invalid', unread: true, reason: error instanceof Error ? error.message : String(error) };
     }
     return parseSharedProjectConfig(raw);
   };
 
   const readSharedProjectConfig = async (projectID: string | undefined, personalRaw: SharedProjectDocument): Promise<SharedProjectRead<JsonObject>> => {
     const projectPath = projectPathOf(projectID, personalRaw);
-    if (!projectPath) return { status: 'missing' };
-    return readSharedProjectFile(projectPath);
+    return projectPath ? readSharedProjectFile(projectPath) : { status: 'missing' };
   };
 
   const assertProjectCheckout = async (projectPath: string) => {
-    if (!projectPath) throw new Error('project checkout not found');
     try {
-      if (!(await fsPromises.stat(projectPath)).isDirectory()) throw new Error('project checkout not found');
+      if (!projectPath || !(await whileReachable(projectPath, () => fsPromises.stat(projectPath))).isDirectory()) throw new Error('project checkout not found');
     } catch {
       throw new Error('project checkout not found');
     }
@@ -1186,33 +989,47 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     return true;
   };
 
-  const readProjectSetup = async (projectID: string | undefined) => mergedProjectSetupOf(projectID, await readRawProjectConfigFromDisk(projectID));
+  const readProjectSetup = async (projectID: string | undefined) => mergedProjectSetupOf(projectID, await readRawSetup(projectID));
 
   const updateProjectSetup = async (projectID: string | undefined, patch: SharedProjectDocument) => {
     const stored = projectSetupPatchToStored(patch);
-    return withProjectWriteLock(projectID, async () => {
-      const existing = await readRawProjectConfigFromDisk(projectID);
-      const merged: SharedProjectDocument = { ...existing, ...stored };
+    const safeProjectID = sanitizeProjectID(projectID);
+    return withSetupWriteLock(safeProjectID, (storageID) => withProjectWriteLock(safeProjectID, async () => {
+      const existing = await readSetupOfStorage(storageID, safeProjectID);
+      const checkout = await readRawProjectConfigFromDisk(safeProjectID);
+      const merged: SharedProjectDocument = { ...existing.document, ...stored };
       for (const [key, value] of Object.entries(stored)) {
         if (value === undefined) delete merged[key];
       }
-      const commit = () => writeRawProjectConfigToDisk(projectID, merged);
-      const enabled = merged.notesTodosInRepository === true;
-      if ((existing.notesTodosInRepository === true) !== enabled && switchNotesTodosStorage && projectID !== undefined) {
-        await switchNotesTodosStorage(projectID, { enabled, file: notesTodosFileOf(projectID, merged), commit });
+      const wasEnabled = checkout.notesTodosInRepository === true;
+      const enabled = Object.hasOwn(stored, 'notesTodosInRepository') ? stored.notesTodosInRepository === true : wasEnabled;
+      if (enabled) merged.notesTodosInRepository = true;
+      else delete merged.notesTodosInRepository;
+      const commit = async () => {
+        await writeSetupOfStorage(storageID, merged);
+        if (existing.inCheckout || enabled !== wasEnabled) {
+          const { notesTodosInRepository: _previous, ...rest } = checkout;
+          await writeRawProjectConfigToDisk(safeProjectID, enabled ? { ...rest, notesTodosInRepository: true } : rest);
+          if (existing.inCheckout) await removeSetupFromCheckoutUnlocked(safeProjectID);
+        }
+      };
+      if (wasEnabled !== enabled && switchNotesTodosStorage) {
+        await switchNotesTodosStorage(safeProjectID, { enabled, file: notesTodosFileOf(safeProjectID, merged), commit });
       } else {
         await commit();
       }
-      return mergedProjectSetupOf(projectID, merged);
-    });
+      return mergedProjectSetupOf(safeProjectID, merged);
+    }));
   };
 
   const updateSharedProjectSetup = async (projectID: string | undefined, patch: SharedProjectDocument) => (
-    withProjectWriteLock(projectID, async () => {
-      const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    withSetupWriteLock(projectID, (storageID) => withProjectWriteLock(projectID, async () => {
+      const personal = await readSetupOfStorage(storageID, sanitizeProjectID(projectID));
+      const personalRaw = personal.document;
       const projectPath = projectPathOf(projectID, personalRaw);
       await assertProjectCheckout(projectPath);
       const currentRead = await readSharedProjectConfig(projectID, personalRaw);
+      if (currentRead.status === 'invalid' && currentRead.unread) throw new Error(currentRead.reason);
       const current = currentRead.status === 'ok' ? currentRead.config : EMPTY_SHARED_PROJECT_CONFIG;
       const document = currentRead.document ?? {};
       const next = applySharedProjectSetupPatch(current, patch);
@@ -1226,9 +1043,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const personalNext = { ...personalRaw };
       if (hash) personalNext.sharedTrust = { hash, trustedAt: Date.now() };
       else delete personalNext.sharedTrust;
-      await writeRawProjectConfigToDisk(projectID, personalNext);
+      await writeSetupOfStorage(storageID, personalNext);
+      if (personal.inCheckout) await removeSetupFromCheckoutUnlocked(sanitizeProjectID(projectID));
+      if ((await readRawProjectConfigFromDisk(projectID)).notesTodosInRepository === true) personalNext.notesTodosInRepository = true;
       return mergedProjectSetupOf(projectID, personalNext);
-    })
+    }))
   );
 
   const updateSharedProjectEntry = async (projectID: string, projectPath: string, key: string, mutate: SharedEntryMutation) => {
@@ -1256,12 +1075,10 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   };
 
   const resolveSharedPlansDir = async (projectID: string) => {
-    const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    const personalRaw = await readRawSetup(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
-    const shared = await readSharedProjectConfig(projectID, personalRaw);
-    const relative = shared.status === 'ok' && shared.config.plansDir ? shared.config.plansDir : DEFAULT_PLANS_DIR;
-    return path.join(projectPath, ...relative.split('/'));
+    return resolvePlansDirectory(fsPromises, path, projectPath, sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw)));
   };
 
   const notesTodosFileOf = (projectID: string | undefined, personalRaw: SharedProjectDocument) => {
@@ -1270,7 +1087,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   };
 
   const resolveNotesTodosFile = async (projectID: string) => {
-    const personalRaw = await readRawProjectConfigFromDisk(projectID);
+    const personalRaw = await readRawSetup(projectID);
     if (personalRaw.notesTodosInRepository !== true) return null;
     const file = notesTodosFileOf(projectID, personalRaw);
     if (!file) throw new Error('project checkout not found');
@@ -1299,6 +1116,11 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     updateSuggestedTasksSection,
     readBotsSection,
     updateBotsSection,
+    isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
+      isLoopCheckApproved(loopFile, check, readLoopApprovals(await readRawProjectConfigFromDisk(projectID)))
+    ),
     resolveProjectConfigPath,
+    resolveSetupPath,
+    adoptPersonalSetup,
   };
 };

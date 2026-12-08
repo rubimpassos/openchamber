@@ -7,7 +7,7 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - `contract.ts` owns the vocabulary shared by every runtime: navigation status, annotation payloads and their guards. It validates payloads that come from a page we do not control.
 - `controlClient.ts` owns the client side of agent control: which mounted or sleeping tab serves a request, the claim that grants one client the right to act, and the panel's opener and closer registrations.
 - `pageDriver.ts` composes agent actions from driver steps. `pageActions.ts` holds the self-contained scripts those steps evaluate inside a page.
-- `annotationOverlay.ts`, `annotationSession.ts`, `annotationPrompt.ts`, `annotationScreenshot.ts`, `overlayTheme.ts` and `previewFrameHost.ts` own annotation: the overlay injected into a page, one session from overlay to screenshot, the prompt the agent reads, the image drawn on the capture, theme resolution for the overlay, and the parent half of the preview-frame bridge.
+- `annotationOverlay.ts`, `annotationSession.ts`, `annotationPrompt.ts`, `annotationScreenshot.ts`, `overlayTheme.ts` and `previewFrameHost.ts` own annotation: the overlay injected into a page, one session from overlay to screenshot, the prompt the agent reads, the image drawn on the capture, theme resolution for the overlay, and the parent half of the preview-frame bridge. `annotationScreenshotStore.ts` keeps each annotation's screenshot where every window of the app and a reload can read it; `hooks/useAnnotationScreenshots.ts` puts it into the composer that shows the draft.
 - `devServers.ts`, `announcedServers.ts`, `hiddenDevServers.ts`, `devServerWait.ts`, `devTunnel.ts` and `mobileDevTunnel.ts` own dev-server discovery, the wait for a server that is starting, and tunnelling a remote loopback server into a local origin.
 - `crashRecovery.ts`, `liveTabs.ts`, `history.ts`, `url.ts`, `viewport.ts`, `uploads.ts` and `hostCapability.ts` own one policy each.
 - `openPanel.ts` routes chat and extension links to an available Browser panel.
@@ -58,9 +58,10 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - Session-to-tab memory is module state only. After a reload a session falls back to its newest registered tab.
 - A dev-server wait retries only a loopback address with a connection-stage error. A tab restored from saved state never retries, and a tab nobody watches holds its retry without loading a page in the background.
 - Dev-server wait keys carry the directory, because tab ids repeat across projects as `browser:<url>`.
-- A link opened in a new panel tab (user, background or agent tab) sends the opening page's referrer, under that page's referrer policy, on the tab's first load. The referrer is kept in memory for the tab the link created and dropped when the tab mounts. A link to an address that already has a tab reveals that tab; when that tab is still blank or failed and loads the address again, that load sends the link's referrer under the link's policy, and a tab that shows a page is not reloaded. The referrer is not kept for that tab, a restored tab never gets one, and opening the address any other way drops one a never-mounted tab left behind. An open-tab event without a referrer, from an older desktop shell, opens the tab without one.
+- A link opened in a new panel tab (user, background or agent tab) sends the opening page's referrer, under that page's referrer policy, on the tab's first load. The referrer is kept in memory for the tab the link created and dropped when the tab mounts. A link to an address that already has a tab reveals that tab; when that tab is still blank or failed and loads the address again, that load sends the link's referrer under the link's policy, and a tab that shows a page is not reloaded. The referrer is not kept for that tab, a restored tab never gets one, and opening the address any other way drops one a never-mounted tab left behind. An open-tab event without a referrer, from an older desktop shell, opens the tab without one. An open-tab event that names a session (a popup an agent action opened) opens a background tab of that session, whoever owns the tab it came from; a tab opened this way from the user's tab is marked `usesUserLogins` and stays in the user's profile with the user's sign-ins, and the mark is saved with the tab; the panel tells the shell which session acts for the length of each input action (click, hover, typing, a dialog answer) (`desktop_browser_agent_action`), and a shell older than the panel ignores that and keeps the popup a window.
 - A tab opened from a link has one history entry once its first load commits or fails, so Back never returns to the blank page it attached at. That first commit or failure also restarts the dev-server wait, as a load someone asked for does, so settling on the blank page first does not end the wait for a local dev server's gateway.
-- Announcements carry the base path of an app; discovery carries the ports that actually listen. When discovery is available it decides which servers exist, and an announcement supplies the path for its port. When discovery returns nothing, announcements stand alone.
+- Announcements carry the base path of an app; discovery carries the ports that actually listen. When discovery is available it decides which servers exist, and an announcement supplies the path for its port. Without an announcement, the address a running project action opened for that port (the one set in the action, or one found in its output) replaces the `localhost` address discovery builds. Only actions on the same network count: the host's folders share one set of ports, and each space has its own. When discovery returns nothing, announcements stand alone.
+- On a remote web instance a listed server is unreachable only when its address is a loopback one. An address the action named, such as `http://dev-host:3101/`, stays clickable.
 - A tunnel failure is reported. The original loopback URL is never loaded as a fallback.
 - A crash recovery policy allows a bounded number of reloads within a window. Once the attempts are spent, the panel reports the crash.
 - Viewport scaling changes only how the page is drawn. The page lays out at the chosen size.
@@ -100,6 +101,10 @@ The body is prompt content the agent reads, so it stays English whatever the UI 
 ### Why the screenshot shows the whole visible page with marks on top
 
 A crop around each target answers what the element looks like and loses where it is and what sits next to it, which is the more useful half of pointing at something. The marks are drawn on the full capture instead.
+
+### Why an annotation's screenshot is stored in IndexedDB under its draft and not only attached
+
+The inline-comment draft is shared by every window, but an attached file lives in one window's memory, so an annotation filed from another window (a context panel in its own window) or before a reload reached the composer with its prompt saying a screenshot is attached and no image. The bytes go to IndexedDB, keyed by the draft's id, before the draft is added, so a window that sees the draft can already read them; localStorage was rejected because a screenshot is large and every write there reaches every window as a `storage` event. Each composer brings a missing screenshot back from the store and keeps one attached locally stored, which also covers a failed send that restores its drafts. A record goes when its draft leaves the store or loses its screenshot, in whichever window that happens, and a window that held the file drops it too; records without a draft older than a minute are pruned at startup, since the draft is added only after the record is written.
 
 ### Why the screenshot scales by the measured capture ratio
 
@@ -255,6 +260,10 @@ A start script can bring its servers up in the background and exit before they l
 
 An announcement knows the base path an app is served under, which a listening socket cannot reveal. A listening port is ground truth, while a terminal can wrap a line and turn half a URL into a plausible address on a port where nothing runs.
 
+### Why a project action's address comes from its terminal tab and not from the server
+
+The server builds every address as `http://localhost:<port>/`, because a listening socket does not say which name reaches it. A project action can be set to open another address, and that address lives in the user's project actions, which the discovery route does not read. The action's terminal tab already keeps the address it opened, and the list reads it only while that run is active, so no second copy can outlive the run.
+
 ### Why announced servers are kept in memory only
 
 They describe one run of one command. A stored copy is the kind of stale address that sends the panel to the wrong page.
@@ -262,6 +271,18 @@ They describe one run of one command. A stored copy is the kind of stale address
 ### Why the server list is ordered around the panel's folder
 
 Discovery lists everything listening on the machine, and most of it belongs to the OS or other apps. The folder a process runs in separates the user's dev servers from that noise, and the panel's own folder comes first. A server whose folder is unknown stays in, and so does one that announced itself.
+
+### Why the list is grouped by folder and not labelled per row
+
+The list shows each work folder as a caption with its servers under it (`groupDevServersByFolder`), in the order placement gives, and servers without a work folder last, captioned "Other" only when other groups exist. A caption names the folder the way the sidebar does, the project's label or the worktree's title, with the sidebar's folder or worktree icon: a bare folder name over the rows did not read as a project. A folder label on every row repeated the same name down the list and pushed the address into a different position on each row; grouped rows put the address in one column at the end.
+
+### Why a browser's port is listed only on request
+
+A browser started with a remote debugging port (the perf scripts' Chrome, a debugger session) listens on loopback from whatever folder launched it, often a worktree, and its port answers with a page ("Content shell remote debugging"). It is never a dev server, so a port whose process is a known browser is set aside behind "show hidden ports" unless it announced itself. The test is the command name, which `lsof` cuts at 15 characters, so it matches by prefix.
+
+### Why a port that serves no web page is listed only on request
+
+Windows discovery (`netstat`) reports no folder, so the folder test above cannot separate anything there, and the list used to be every listening port. The server asks each port for its root page (`packages/web/server/lib/dev-servers`): one that answered with something else is set aside behind "show hidden ports", next to the ones started outside every project. A port that has not answered yet, or a server too old to ask, stays in the list, as does an announced server, so a slow first compile never hides the app being started. A page's title and favicon name the row, and the port stays beside them.
 
 ### Why a failed tunnel is reported and the original URL is not loaded
 
@@ -319,6 +340,10 @@ Agent tabs run unthrottled, so one left behind by a finished session keeps a bus
 ### Why schemeless input defaults to `https:` except on loopback
 
 Dev servers overwhelmingly speak plain HTTP. Defaulting `localhost:5173` to HTTPS turns the most common address in the panel into a connection error.
+
+### Why typed text that is no address becomes a Google search
+
+The address bar is the panel's only input, so text such as `react hooks` is a search. Text counts as an address when its host could be a site: a dotted name, an IP, a loopback name or any name with an explicit port. A bare word is a search, and so is any text with a space. An explicit scheme other than http(s), with or without `//`, still gives a blank page. In the iframe runtime the frame loads the search with `igu=1`, the flag Google needs before it allows framing; the address bar shows the plain search address.
 
 ### Why retry uses a wider localhost test than the tunnel
 

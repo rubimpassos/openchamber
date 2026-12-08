@@ -52,6 +52,7 @@ import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage'
 import { BrowserPage } from '@/components/sections/browser/BrowserPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
+import { useOutboundProxyAvailability } from '@/hooks/useOutboundProxySetting';
 import { AboutSettings } from '@/components/sections/openchamber/AboutSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsScrollbarTopClearanceContext } from '@/components/sections/shared/settingsScrollbarClearance';
@@ -76,6 +77,7 @@ import {
   type SettingsPageMeta,
 } from '@/lib/settings/metadata';
 import { buildSettingsSearchResults, type SettingsSearchResult } from '@/lib/settings/search';
+import { findSettingsSearchAnchor } from '@/lib/settings/search-notifications';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { useSourceControlProviders } from '@/lib/source-control/providers/registry';
 import { acknowledgeNewSettingPage, getNewSettingPages } from '@/lib/settings/newSettings';
@@ -189,7 +191,6 @@ function getCurrentHistoryState(): SettingsHistoryState {
   return state ?? {};
 }
 
-
 export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile, isWindowed, visiblePageSlugs, initialMobileStage = 'nav', registerBackHandler }) => {
   const { t } = useI18n();
   const deviceInfo = useDeviceInfo();
@@ -236,8 +237,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
   }, []);
 
-
   const routingAvailable = useUIStore((state) => state.routingFeatureAvailable);
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const enterpriseMode = useEnterpriseMode();
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
   const runtimeCtx = React.useMemo(
@@ -269,13 +270,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     dictationEnabled: state.dictationEnabled,
     sttProvider: state.sttProvider,
   })));
+  const outboundProxySupported = useOutboundProxyAvailability();
   const searchAvailabilityCtx = React.useMemo(
-    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings }),
-    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings],
+    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported }),
+    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported],
   );
   const newSettingPages = getNewSettingPages(searchAvailabilityCtx);
   const hasNewSettings = newSettingPages.some((page) => visiblePages.some((visible) => visible.slug === page));
-
   React.useEffect(() => {
     if (isMobile && mobileStage === 'nav') return;
     if (!newSettingPages.includes(settingsSlug)) return;
@@ -409,7 +410,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         oauthRedirectUri: '',
         oauthCallbackPort: '',
         oauthAuthServerMetadataUrl: '',
-        protocol: 'legacy',
+        protocol: 'auto',
         timeoutStartup: '',
         timeoutCatalog: '',
         timeoutExecution: '',
@@ -578,10 +579,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       if (cancelled) {
         return;
       }
-      const escapedId = globalThis.CSS?.escape
-        ? globalThis.CSS.escape(targetId)
-        : targetId.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
-      const target = containerRef.current?.querySelector<HTMLElement>(`[data-settings-item="${escapedId}"]`);
+      const target = findSettingsSearchAnchor(containerRef.current, targetId);
       if (!target) {
         attempts += 1;
         if (attempts < PENDING_ITEM_MAX_FRAMES) frame = window.requestAnimationFrame(reveal);

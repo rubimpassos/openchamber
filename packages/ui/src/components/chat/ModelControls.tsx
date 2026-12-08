@@ -1,8 +1,12 @@
 import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
+import { useOpenWhenReady } from '@/hooks/useOpenWhenReady';
 import React from 'react';
 import { useChatColumnActions, useChatSessionSelection } from './chatColumnSession';
 import { MobileModelButton } from './MobileModelButton';
 import { useAgentMissingFromCatalog, useModelMissingFromCatalog } from './agentAvailability';
+import { formatCost, formatDate, formatKnowledge, formatTokens } from './modelControlsFormat';
+import { useSpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
+import { useActiveSpaceTarget } from '@/lib/spaces/space-model-offer';
 import type { EditPermissionMode } from '@/stores/types/sessionTypes';
 import type { ModelMetadata } from '@/types';
 import type { Agent, Message, PermissionRuleset, Session } from '@/lib/opencode/model';
@@ -11,7 +15,6 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuLabel,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
@@ -34,7 +37,6 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { useDeviceInfo } from '@/lib/device';
 import { mergeModelMetadataWithLiveModel } from '@/lib/modelMetadata';
 import { getModelDisplayName as getSharedModelDisplayName } from '@/lib/modelDisplay';
-import { formatCompactNumber } from '@/lib/numberFormat';
 import { getEditModeColors } from '@/lib/permissions/editModeColors';
 import { cn } from '@/lib/utils';
 import { usePopupSideOnOpen } from '@/components/ui/popup-side';
@@ -46,14 +48,16 @@ import { useConfigStore, isStaleAutoSelection, selectConfigAgentsForDirectory, s
 import { filterVisibleAgents } from '@/stores/useAgentsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
+import { readSessionRecordModel } from './sessionRecordModel';
 import { useSessionMessagesSelector, useSessionRenderable, useSessionSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { useSync } from '@/sync/use-sync';
 import { useUIStore } from '@/stores/useUIStore';
+import { carryColumnLevelToAgent } from './columnAgentLevel';
 import { useModelLists } from '@/hooks/useModelLists';
 import { useIsTextTruncated } from '@/hooks/useIsTextTruncated';
 import { formatEffortLabel, getCycledPrimaryAgentName, getEffortTone, getEffortToneClass, isPrimaryMode, type MobileControlsPanel } from './mobileControlsUtils';
-import { getCurrentIntlLocale, isRightToLeft, useI18n } from '@/lib/i18n';
+import { isRightToLeft, useI18n } from '@/lib/i18n';
 import { useOpenCodeReadiness } from '@/hooks/useOpenCodeReadiness';
 import { eventMatchesShortcut, formatShortcutForDisplay, getEffectiveShortcutCombo, normalizeCombo } from '@/lib/shortcuts';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
@@ -236,23 +240,6 @@ const getModalityIcons = (metadata: ModelMetadata | undefined, direction: 'input
     return result;
 };
 
-const formatUsdCurrency = (value: number) => new Intl.NumberFormat(getCurrentIntlLocale(), {
-    style: 'currency',
-    currency: 'USD',
-    maximumFractionDigits: 4,
-    minimumFractionDigits: 2,
-}).format(value);
-
-const formatKnowledgeDate = (value: Date) => new Intl.DateTimeFormat(getCurrentIntlLocale(), { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(value);
-
-const formatReleaseDate = (value: Date, timeZone?: string) => new Intl.DateTimeFormat(getCurrentIntlLocale(), {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone,
-}).format(value);
-
-
 const IconBadge: React.FC<{ iconName: IconComponent; label: string }> = ({ iconName, label }) => (
     <span
         className="flex size-5 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground"
@@ -282,27 +269,6 @@ const EditModeIcon: React.FC<{ mode: EditPermissionMode; className?: string }> =
     return <Icon name="question" className={combinedClassName} style={iconStyle} />;
 };
 
-const formatTokens = (value?: number | null) => {
-    if (typeof value !== 'number' || Number.isNaN(value)) {
-        return '—';
-    }
-
-    if (value === 0) {
-        return '0';
-    }
-
-    const formatted = formatCompactNumber(value);
-    return formatted.endsWith('.0') ? formatted.slice(0, -2) : formatted;
-};
-
-const formatCost = (value?: number | null) => {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-        return '—';
-    }
-
-    return formatUsdCurrency(value);
-};
-
 const getCapabilityIcons = (metadata?: ModelMetadata) => {
     const result: { key: string; icon: IconComponent; label: string }[] = [];
     for (const definition of CAPABILITY_DEFINITIONS) {
@@ -311,37 +277,6 @@ const getCapabilityIcons = (metadata?: ModelMetadata) => {
         }
     }
     return result;
-};
-
-const formatKnowledge = (knowledge?: string) => {
-    if (!knowledge) {
-        return '—';
-    }
-
-    const match = knowledge.match(/^(\d{4})-(\d{2})$/);
-    if (match) {
-        const year = Number.parseInt(match[1], 10);
-        const monthIndex = Number.parseInt(match[2], 10) - 1;
-        const knowledgeDate = new Date(Date.UTC(year, monthIndex, 1));
-        if (!Number.isNaN(knowledgeDate.getTime())) {
-            return formatKnowledgeDate(knowledgeDate);
-        }
-    }
-
-    return knowledge;
-};
-
-const formatDate = (value?: string) => {
-    if (!value) {
-        return '—';
-    }
-
-    const parsedDate = new Date(value);
-    if (Number.isNaN(parsedDate.getTime())) {
-        return value;
-    }
-
-    return formatReleaseDate(parsedDate, /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'UTC' : undefined);
 };
 
 type ModelControlsProps = {
@@ -381,8 +316,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const { focusInput: focusColumnInput } = useChatColumnActions();
     const columnDirectory = useChatSessionSelection().directory;
     const catalogDirectory = selection ? columnDirectory ?? undefined : undefined;
-    const { isReady, isUnavailable } = useOpenCodeReadiness('models', catalogDirectory);
-    const { isReady: canSelectAgent } = useOpenCodeReadiness('agents', catalogDirectory);
+    const { isReady, isLoaded: modelsLoaded, isUnavailable } = useOpenCodeReadiness('models', catalogDirectory);
+    const { isReady: canSelectAgent, isLoaded: agentsLoaded, isUnavailable: agentsUnavailable } = useOpenCodeReadiness('agents', catalogDirectory);
     const readinessLabel = isUnavailable ? t('common.unavailable') : t('common.loading');
     const providers = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
     const catalogAgents = useConfigStore((state) => selectConfigAgentsForDirectory(state, catalogDirectory));
@@ -390,9 +325,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const loadCatalogAgents = useConfigStore((state) => state.loadAgents);
     React.useEffect(() => {
         if (!catalogDirectory) return;
-        if (!isReady) void loadCatalogProviders({ directory: catalogDirectory, source: 'ModelControls:column' });
-        if (!canSelectAgent) void loadCatalogAgents({ directory: catalogDirectory, source: 'ModelControls:column' });
-    }, [canSelectAgent, catalogDirectory, isReady, loadCatalogAgents, loadCatalogProviders]);
+        if (!modelsLoaded) void loadCatalogProviders({ directory: catalogDirectory, source: 'ModelControls:column' });
+        if (!agentsLoaded) void loadCatalogAgents({ directory: catalogDirectory, source: 'ModelControls:column' });
+    }, [agentsLoaded, catalogDirectory, loadCatalogAgents, loadCatalogProviders, modelsLoaded]);
     const getAgentColor = useAgentColors();
     const favoriteAgents = useUIStore((state) => state.favoriteAgents);
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
@@ -517,7 +452,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         ? { providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t('chat.modelControls.autoModel') } }
         : null), [autoReady, t]);
     const isAutoSelected = isAutoModel(currentProviderId, currentModelId);
-    const modelUnavailable = useModelMissingFromCatalog(catalogDirectory, currentProviderId, currentModelId);
+    const modelMissing = useModelMissingFromCatalog(catalogDirectory, currentProviderId, currentModelId);
 
     const { isMobile: deviceIsMobile } = useDeviceInfo();
     const uiIsMobile = useUIStore((state) => state.isMobile);
@@ -542,11 +477,11 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const agentListRef = React.useRef<HTMLDivElement>(null);
     const modelMenuSide = usePopupSideOnOpen(agentMenuOpen, modelTriggerRef, 'top');
     const agentMenuSide = usePopupSideOnOpen(isAgentSelectorOpen, agentTriggerRef, 'top');
-    const variantTriggerRef = React.useRef<HTMLDivElement>(null);
     useWidthMorph(modelTriggerRef);
     useWidthMorph(agentTriggerRef);
-    useWidthMorph(variantTriggerRef);
     const setAgentMenuOpen = selection ? onModelSelectorOpenChange ?? setLocalModelSelectorOpen : setModelSelectorOpen;
+    const handleModelMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, isReady, isUnavailable, setAgentMenuOpen);
+    const handleAgentMenuOpenChange = useOpenWhenReady(controlledSessionId ?? currentSessionId, canSelectAgent, agentsUnavailable, setIsAgentSelectorOpen);
     const openAddProviderSettings = React.useCallback(() => {
         requestProviderConnect(true);
         setSettingsPage('providers');
@@ -554,6 +489,15 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         setAgentMenuOpen(false);
         closeMobilePanel();
     }, [requestProviderConnect, setSettingsPage, setSettingsDialogOpen, setAgentMenuOpen, closeMobilePanel]);
+    const activeTarget = useActiveSpaceTarget();
+    const spaceTarget = React.useMemo(() => {
+        if (!selection) return activeTarget;
+        return columnDirectory ? { requestId: null, directory: columnDirectory } : null;
+    }, [activeTarget, columnDirectory, selection]);
+    const space = useSpaceModelPicker(spaceTarget, providers, isCompact
+        ? (open) => setActiveMobilePanel(open ? 'model' : null)
+        : setAgentMenuOpen);
+    const refusedBySpace = Boolean(currentProviderId) && space?.allows(currentProviderId) === false;
     const [desktopModelQuery, setDesktopModelQuery] = React.useState('');
     const keyboardOwnsModelSelectionRef = React.useRef(false);
     const lastModelPointerPositionRef = React.useRef<{ x: number; y: number } | null>(null);
@@ -952,14 +896,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
 
         const restoreAgentName = latestLoadedUserChoice.agent || resolveLiveAgentName() || undefined;
 
-        const recordModelKey = sessionRecordChoice && latestLoadedUserChoice === sessionRecordChoice
-            ? `${sessionRecordChoice.providerID}/${sessionRecordChoice.modelID}#${sessionRecordChoice.variant ?? ''}`
-            : null;
-        const recordModelSwitched = recordModelKey !== null
-            && useSelectionStore.getState().isSessionModelSwitched(currentSessionId, recordModelKey);
-        const markRecordModelFollowed = () => {
-            if (recordModelKey) useSelectionStore.getState().markSessionModelFollowed(currentSessionId, recordModelKey);
-        };
+        const recordModel = readSessionRecordModel(currentSessionId, sessionRecordChoice, latestLoadedUserChoice);
 
         const savedSessionModel = getSessionModelSelection(currentSessionId);
         const savedAuto = Boolean(savedSessionModel) && isAutoModel(savedSessionModel!.providerId, savedSessionModel!.modelId);
@@ -968,12 +905,12 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         } else if (savedAuto) {
             if (!autoReady) return;
             tryApplyModelSelection(AUTO_PROVIDER_ID, AUTO_MODEL_ID, restoreAgentName);
-            markRecordModelFollowed();
+            recordModel.follow();
             latestLoadedUserChoiceRestoreRef.current = restoreKey;
             return;
-        } else if (!recordModelSwitched && shouldPreserveManualModelOverride({
+        } else if (!recordModel.outranksSaved && shouldPreserveManualModelOverride({
             selectionSource: useConfigStore.getState().selectionSource,
-            savedSessionModel,
+            savedSessionModel, sessionModelPick: recordModel.pick,
             candidate: latestLoadedUserChoice,
         })) {
             if (savedSessionModel) {
@@ -984,7 +921,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     restoreAgentName,
                 );
             }
-            markRecordModelFollowed();
+            recordModel.follow();
             latestLoadedUserChoiceRestoreRef.current = restoreKey;
             return;
         }
@@ -1006,7 +943,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             )
             : undefined;
         let restoredVariant: string | null | undefined = savedVariant !== undefined ? savedVariant : historicalVariant;
-        if (recordModelSwitched && historicalVariant) restoredVariant = historicalVariant;
+        if (recordModel.outranksSaved && historicalVariant) restoredVariant = historicalVariant;
         const applyResult = applyModelSelectionWithVariant(
             latestLoadedUserChoice.providerID,
             latestLoadedUserChoice.modelID,
@@ -1021,7 +958,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             saveSessionAgentSelection(currentSessionId, latestLoadedUserChoice.agent);
         }
         saveSessionModelSelection(currentSessionId, latestLoadedUserChoice.providerID, latestLoadedUserChoice.modelID);
-        markRecordModelFollowed();
+        recordModel.follow();
         latestLoadedUserChoiceRestoreRef.current = restoreKey;
         restoredSessionSelectionRef.current = currentSessionId;
 
@@ -1345,18 +1282,17 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         if (currentProviderId && currentModelId) {
             commitVariantSelectionForModel(currentProviderId, currentModelId, variant ?? null);
             rememberVariantForModel(currentProviderId, currentModelId, variant ?? null);
+            const pickedSessionId = selection ? controlledSessionId : currentSessionId;
+            if (pickedSessionId) useSelectionStore.getState().pickSessionModel(pickedSessionId, currentProviderId, currentModelId);
         }
-    }, [commitVariantSelectionForModel, currentModelId, currentProviderId, rememberVariantForModel]);
+    }, [commitVariantSelectionForModel, controlledSessionId, currentModelId, currentProviderId, currentSessionId, rememberVariantForModel, selection]);
 
     const handleAgentChange = React.useCallback((agentName: string, options?: { closeModelSelector?: boolean }) => {
         if (selection) {
             if (!controlledSessionId) return;
             pickSessionAgent(controlledSessionId, agentName);
-            if (
-                currentProviderId && currentModelId && selection.variant !== undefined
-                && getAgentModelVariantForSession(controlledSessionId, agentName, currentProviderId, currentModelId) === undefined
-            ) {
-                saveAgentModelVariantForSession(controlledSessionId, agentName, currentProviderId, currentModelId, selection.variant);
+            if (currentProviderId && currentModelId) {
+                carryColumnLevelToAgent(controlledSessionId, agentName, { providerId: currentProviderId, modelId: currentModelId }, selection.variant, { fillUnremembered: true });
             }
             addRecentAgent(agentName);
             if (options?.closeModelSelector ?? true) {
@@ -1371,7 +1307,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             if (currentSessionId) {
                 pickSessionAgent(currentSessionId, agentName);
             }
-            setAgent(agentName);
+            setAgent(agentName, { pick: true });
             addRecentAgent(agentName);
             if (options?.closeModelSelector ?? true) {
                 setAgentMenuOpen(false);
@@ -1389,10 +1325,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         currentModelId,
         currentProviderId,
         currentSessionId,
-        getAgentModelVariantForSession,
         isCompact,
         pickSessionAgent,
-        saveAgentModelVariantForSession,
         setAgent,
         setAgentMenuOpen,
         selection,
@@ -1481,8 +1415,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     };
 
     const currentModelDisplayName = getCurrentModelDisplayName();
+    const modelUnavailable = modelMissing || refusedBySpace;
     const modelUnavailableText = modelUnavailable
-        ? t('chat.modelControls.modelUnavailable', { model: currentModelDisplayName })
+        ? t(refusedBySpace ? 'spaces.modelPicker.modelRefused' : 'chat.modelControls.modelUnavailable', { model: currentModelDisplayName })
         : undefined;
     const modelLabelRef = React.useRef<HTMLSpanElement>(null);
     const isModelLabelTruncated = useIsTextTruncated(modelLabelRef, [currentModelDisplayName, isCompact]);
@@ -1762,7 +1697,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const handleMobileModelApply = (providerId: string, modelId: string) => {
         const result = selection
             ? applyModelSelectionWithVariant(providerId, modelId, resolveModelVariantSelection(providerId, modelId) ?? null)
-            : tryApplyModelSelection(providerId, modelId);
+            : tryApplyModelSelection(providerId, modelId, resolveLiveAgentName() ?? undefined);
         if (result !== 'applied') {
             if (result === 'provider-missing') {
                 console.error('[ModelControls] Provider not available for selection:', providerId);
@@ -1795,13 +1730,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     favoriteModels={favoriteModelsList}
                     recentModels={recentModelsList}
                     hiddenModels={hiddenModels}
+                    space={space}
                     searchQuery={mobileModelQuery}
                     onSearchQueryChange={setMobileModelQuery}
                     onSelect={(entry) => handleMobileModelApply(entry.providerID, entry.modelID)}
                     labels={modelPickerLabels}
                     selectedModel={currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null}
                     leadingEntry={autoEntry}
-                    searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings }}
+                    searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings, iconOnly: true }}
                     isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                     onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
                     onEntryDetails={(entry) => {
@@ -1876,6 +1812,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             }
 
             rememberVariantForModel(targetProviderId, targetModelId, variant ?? null);
+            const pickedSessionId = selection ? controlledSessionId : currentSessionId;
+            if (pickedSessionId) useSelectionStore.getState().pickSessionModel(pickedSessionId, targetProviderId, targetModelId);
             closeMobilePanel();
             requestAnimationFrame(focusColumnInput);
         };
@@ -1963,6 +1901,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                             <TooltipLabelWithShortcut label={currentMetadata.name || getCurrentModelDisplayName()} shortcut={modelShortcut} />
                         </span>
                         <span className="typography-meta text-muted-foreground">{getProviderDisplayName()}</span>
+                        {hasVariants && !isAutoSelected ? (
+                            <span className="typography-meta text-muted-foreground">
+                                <TooltipLabelWithShortcut
+                                    label={`${t('chat.modelControls.thinking')}: ${currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default')}`}
+                                    shortcut={thinkingShortcut}
+                                />
+                            </span>
+                        ) : null}
                     </div>
                     <div className="flex flex-col gap-1.5">
                         <span className="typography-meta font-semibold uppercase tracking-wide text-muted-foreground">{t('chat.modelControls.capabilities')}</span>
@@ -2045,16 +1991,14 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 className="model-controls__model-trigger min-w-0"
             />;
         }
-        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
-            keyboardOwnsModelSelectionRef.current = true;
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
-
+        const cycleThinkingVariant = (
+            selectedItem: ModelPickerEntry,
+            direction: 1 | -1,
+            options?: { applyImmediatelyIfSelected?: boolean },
+        ) => {
             const { providerID, modelID } = selectedItem;
             const variantKeys = getModelVariantOptions(providerID, modelID);
             if (variantKeys.length === 0) return false;
-
-            e.preventDefault();
-            e.stopPropagation();
 
             const mapKey = buildModelRefKey(providerID, modelID);
             const hasPendingVariant = pendingThinkingVariants.has(mapKey);
@@ -2066,8 +2010,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const variantsWithDefault: Array<string | undefined> = [undefined, ...variantKeys];
             const currentVariantIndex = variantsWithDefault.indexOf(activeModelVariant);
             const safeCurrentIndex = currentVariantIndex >= 0 ? currentVariantIndex : 0;
-            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
-            const direction = e.key === forwardKey ? 1 : -1;
             const nextVariantIndex = (safeCurrentIndex + direction + variantsWithDefault.length) % variantsWithDefault.length;
             const nextVariant = variantsWithDefault[nextVariantIndex];
 
@@ -2081,8 +2023,24 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 next.add(mapKey);
                 return next;
             });
-            rememberVariantForModel(providerID, modelID, nextVariant ?? null);
+            if (options?.applyImmediatelyIfSelected && providerID === currentProviderId && modelID === currentModelId) {
+                handleVariantSelect(nextVariant);
+            } else {
+                rememberVariantForModel(providerID, modelID, nextVariant ?? null);
+            }
             setModelPickerRenderVersion((version) => version + 1);
+            return true;
+        };
+
+        const handleThinkingVariantKey = (e: React.KeyboardEvent, selectedItem: ModelPickerEntry) => {
+            keyboardOwnsModelSelectionRef.current = true;
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return false;
+            const forwardKey = isRightToLeft(e.currentTarget) ? 'ArrowLeft' : 'ArrowRight';
+            const direction: 1 | -1 = e.key === forwardKey ? 1 : -1;
+            if (!cycleThinkingVariant(selectedItem, direction)) return false;
+
+            e.preventDefault();
+            e.stopPropagation();
             return true;
         };
 
@@ -2120,11 +2078,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             handleCycleAgentFromModelPicker(cycleAgentDirection);
         };
 
-        const handleModelMenuOpenChange = (nextOpen: boolean) => {
-            setAgentMenuOpen(nextOpen);
-        };
-
-
         const renderThinkingSlot = (entry: ModelPickerEntry, { isHighlighted, isSelected }: { isHighlighted: boolean; isSelected: boolean }) => {
             const hasThinkingVariants = getModelVariantOptions(entry.providerID, entry.modelID).length > 0;
             const mapKey = buildModelRefKey(entry.providerID, entry.modelID);
@@ -2139,21 +2092,36 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             const displayLabel = effectiveVariant ? formatEffortLabel(effectiveVariant) : t('chat.modelControls.default');
 
             return (
-                <span className={cn(
-                    'typography-micro whitespace-nowrap lowercase',
-                    isHighlighted
-                        ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70')
-                        : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground'),
-                )}>
+                <button
+                    type="button"
+                    data-model-picker-thinking-button="true"
+                    aria-label={`${t('chat.modelControls.thinking')}: ${displayLabel}`}
+                    title={t('chat.modelControls.thinking')}
+                    onMouseDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }}
+                    onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        cycleThinkingVariant(entry, 1, { applyImmediatelyIfSelected: true });
+                    }}
+                    className={cn(
+                        'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
+                        isHighlighted
+                            ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
+                            : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
+                    )}
+                >
                     <span aria-hidden="true" className="opacity-60">/ </span>{displayLabel}
-                </span>
+                </button>
             );
         };
 
         return (
             <Tooltip delayDuration={600}>
                 {!isCompact ? (
-                    <DropdownMenu open={isReady && agentMenuOpen} onOpenChange={isReady ? handleModelMenuOpenChange : undefined}>
+                    <DropdownMenu open={isReady && agentMenuOpen} onOpenChange={handleModelMenuOpenChange}>
                         <TooltipTrigger asChild>
                             <DropdownMenuTrigger asChild nativeButton={false}>
                                 <div
@@ -2206,12 +2174,28 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                             </span>
                                         </span>
                                     )}
+                                    {modelSelectionReady && isReady && hasVariants && !isAutoSelected && (
+                                        <span className="model-controls__variant-inline flex flex-shrink-0 items-center gap-1">
+                                            <Icon name="brain-ai-3" className={cn('model-controls__variant-icon flex-shrink-0 text-muted-foreground', controlIconSize)} />
+                                            <span aria-hidden="true" className={cn('model-controls__variant-slash text-muted-foreground/60', controlTextSize)}>/</span>
+                                            <span
+                                                className={cn(
+                                                    'model-controls__variant-label',
+                                                    controlTextSize,
+                                                    'font-medium min-w-0 truncate lowercase max-w-[120px]',
+                                                    getEffortToneClass(currentVariant),
+                                                )}
+                                            >
+                                                {currentVariant ? formatEffortLabel(currentVariant) : t('chat.modelControls.default')}
+                                            </span>
+                                        </span>
+                                    )}
                                 </div>
                             </DropdownMenuTrigger>
                         </TooltipTrigger>
                         <DropdownMenuContent
                             side={modelMenuSide}
-                            className="w-[min(380px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
+                            className="w-[min(424px,calc(100vw-2rem))] p-0 flex flex-col overflow-hidden"
                             align="end"
                             alignOffset={-40}
                             constrainToMain
@@ -2222,12 +2206,15 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 providers={providers}
                                 favoriteModels={favoriteModelsList}
                                 recentModels={recentModelsList}
+                                space={space}
                                 searchQuery={desktopModelQuery}
                                 onSearchQueryChange={setDesktopModelQuery}
                                 onSelect={handleSharedModelSelect}
                                 labels={modelPickerLabels}
                                 selectedModel={currentProviderId && currentModelId ? { providerID: currentProviderId, modelID: currentModelId } : null}
                                 leadingEntry={autoEntry}
+                                sectionRail
+                                stickyHeaders={false}
                                 searchAction={selection ? null : { label: t('chat.modelControls.addNewProvider'), icon: 'add', onSelect: openAddProviderSettings }}
                                 leadingAction={onRunInParallel ? {
                                     label: t('chat.modelControls.runInParallel'),
@@ -2464,7 +2451,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     };
 
     const renderVariantSelector = () => {
-        if (!isReady || !hasVariants || isAutoSelected) {
+        if (!isCompact || !isReady || !hasVariants || isAutoSelected) {
             return null;
         }
 
@@ -2483,7 +2470,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         getEffortToneClass(currentVariant),
                         isGreyEffort ? 'group-hover:text-foreground' : 'group-hover:opacity-100',
                         isMobile && 'max-w-[60px]',
-                        isDesktop && 'max-w-[180px]',
                     )}
                 >
                     {displayVariant}
@@ -2507,78 +2493,23 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 ? t('chat.modelControls.inheritedVariantTooltip', { variant: displayVariant })
                 : `${t('chat.modelControls.thinking')}: ${displayVariant}`;
 
-        if (isCompact) {
-            return (
-                <button
-                    type="button"
-                    onClick={() => setActiveMobilePanel('variant')}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onPointerDownCapture={(event) => {
-                        if (event.pointerType === 'touch') event.preventDefault();
-                    }}
-                    aria-label={tooltipText}
-                    className={cn(
-                        'model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none',
-                        buttonHeight,
-                        'cursor-pointer hover:bg-transparent',
-                    )}
-                >
-                    {triggerLabel}
-                </button>
-            );
-        }
-
         return (
-            <Tooltip delayDuration={600}>
-                <DropdownMenu>
-                    <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild nativeButton={false}>
-                            <div
-                                ref={variantTriggerRef}
-                                aria-label={tooltipText}
-                                className={cn(
-                                    'model-controls__variant-trigger group flex flex-shrink-0 items-center gap-1 cursor-pointer select-none hover:bg-transparent overflow-hidden',
-                                    buttonHeight,
-                                )}
-                            >
-                                {triggerLabel}
-                            </div>
-                        </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <DropdownMenuContent side="top" align="end" alignOffset={-40} className="w-max max-w-[calc(100vw-2rem)]">
-                        <DropdownMenuLabel className={PICKER_SECTION_HEADER_CLASS}>{t('chat.modelControls.thinking')}</DropdownMenuLabel>
-                        <DropdownMenuItem className="typography-meta" onSelect={() => handleVariantSelect(undefined)}>
-                            <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                <span className="typography-meta font-medium text-foreground truncate min-w-0 lowercase">{t('chat.modelControls.default')}</span>
-                                {isDefault && <Icon name="check" className="size-4 text-inherit flex-shrink-0" />}
-                            </div>
-                        </DropdownMenuItem>
-                        {displayVariants.map((variant) => {
-                            const selected = currentVariant === variant;
-                            const label = formatEffortLabel(variant);
-                            return (
-                                <DropdownMenuItem
-                                    key={variant}
-                                    className="typography-meta"
-                                    onSelect={() => handleVariantSelect(variant)}
-                                >
-                                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
-                                        <span className="typography-meta font-medium text-foreground truncate min-w-0 lowercase">{label}</span>
-                                        {selected && <Icon name="check" className="size-4 text-inherit flex-shrink-0" />}
-                                    </div>
-                                </DropdownMenuItem>
-                            );
-                        })}
-                        <div className="-mx-1 -mb-1 mt-1 flex items-center gap-x-4 overflow-hidden whitespace-nowrap border-t border-edge-muted px-3 pt-1 pb-1.5 typography-micro text-muted-foreground">
-                            <span>{t('chat.modelControls.keyboardHintNavigate')}</span>
-                            {thinkingShortcut ? <span>{t('chat.modelControls.keyboardHintSwitchThinking', { shortcut: thinkingShortcut })}</span> : null}
-                        </div>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <TooltipContent side="top">
-                    <TooltipLabelWithShortcut label={tooltipText} shortcut={thinkingShortcut} />
-                </TooltipContent>
-            </Tooltip>
+            <button
+                type="button"
+                onClick={() => setActiveMobilePanel('variant')}
+                onMouseDown={(event) => event.preventDefault()}
+                onPointerDownCapture={(event) => {
+                    if (event.pointerType === 'touch') event.preventDefault();
+                }}
+                aria-label={tooltipText}
+                className={cn(
+                    'model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none',
+                    buttonHeight,
+                    'cursor-pointer hover:bg-transparent',
+                )}
+            >
+                {triggerLabel}
+            </button>
         );
     };
 
@@ -2643,7 +2574,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             return (
                 <div className="flex flex-shrink-0 items-center gap-2">
                     <Tooltip delayDuration={600}>
-                        <DropdownMenu open={canSelectAgent && isAgentSelectorOpen} onOpenChange={canSelectAgent ? setIsAgentSelectorOpen : undefined}>
+                        <DropdownMenu open={canSelectAgent && isAgentSelectorOpen} onOpenChange={handleAgentMenuOpenChange}>
                             <TooltipTrigger asChild>
                                 <DropdownMenuTrigger asChild nativeButton={false}>
                                     <div ref={agentTriggerRef} aria-label={agentUnavailableText} className={cn(

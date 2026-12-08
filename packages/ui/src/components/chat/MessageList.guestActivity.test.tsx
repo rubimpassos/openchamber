@@ -43,7 +43,14 @@ const assistant = (id: string, created: number, finish: 'tool-calls' | 'stop', t
 });
 
 const prompt = [user('prompt', 'Find the middleware.', 1), assistant('prompt-answer', 2, 'stop', 'Launched a task.')];
-const noticeTurn = [user('notice', NOTICE, 10), assistant('notice-step', 11, 'tool-calls', 'Reading the result first.'), assistant('notice-answer', 13, 'stop', 'It lives in auth.ts.')];
+// A turn's fold state outlives the list (`useTurnExpansion` keeps it per turn id), so each test opens its own turn.
+let noticeId = 'notice';
+let testIndex = 0;
+const noticeTurnOf = () => [
+    user(noticeId, NOTICE, 10),
+    assistant(`${noticeId}-step`, 11, 'tool-calls', 'Reading the result first.'),
+    assistant(`${noticeId}-answer`, 13, 'stop', 'It lives in auth.ts.'),
+];
 
 let host: HTMLElement;
 let root: Root;
@@ -52,12 +59,20 @@ let flush: () => Promise<void>;
 const ref = React.createRef<MessageListHandle>();
 
 beforeEach(() => {
+    testIndex += 1;
+    noticeId = `notice-${testIndex}`;
     const dom = new Window({ url: 'https://app.test' });
     const frames = new Map<number, FrameRequestCallback>();
     let nextFrame = 0;
     const requestAnimationFrame = (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; };
     const cancelAnimationFrame = (id: number) => { frames.delete(id); };
     Object.assign(dom, { requestAnimationFrame, cancelAnimationFrame });
+    const matchMedia = dom.matchMedia.bind(dom);
+    dom.matchMedia = (query) => {
+        const result = matchMedia(query);
+        if (query.includes('prefers-reduced-motion')) Object.defineProperty(result, 'matches', { value: true });
+        return result;
+    };
     Object.defineProperties(dom.HTMLElement.prototype, {
         clientHeight: { configurable: true, get: () => 2400 },
         clientWidth: { configurable: true, get: () => 800 },
@@ -78,9 +93,9 @@ beforeEach(() => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = () => new Promise(() => {});
     const ui = useUIStore.getState();
-    const previousUi = { activityRenderMode: ui.activityRenderMode, showReasoningTraces: ui.showReasoningTraces, stickyUserHeader: ui.stickyUserHeader };
+    const previousUi = { keepStepNotes: ui.keepStepNotes, expandAllSteps: ui.expandAllSteps, showReasoningTraces: ui.showReasoningTraces, stickyUserHeader: ui.stickyUserHeader };
     const previousGuests = useGuestsStore.getState().guests;
-    useUIStore.setState({ activityRenderMode: 'collapsed', showReasoningTraces: true, stickyUserHeader: false });
+    useUIStore.setState({ keepStepNotes: false, expandAllSteps: false, showReasoningTraces: true, stickyUserHeader: false });
     useGuestsStore.setState({ guests: [extension] });
     host = document.createElement('div');
     document.body.append(host);
@@ -139,20 +154,18 @@ const show = async (messages: ChatMessageEntry[]) => {
     await flush();
 };
 
-// What a reader can see: rows inside a closed fold are inert.
-const visible = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)].filter((element) => !element.closest('[inert]'));
-const notices = () => visible('[data-guest-message]');
-const bubbles = () => visible('[data-user-message-bubble]').map((bubble) => bubble.textContent ?? '');
-const fold = () => host.querySelector<HTMLElement>('[data-live-turn-activity="notice"]');
-const head = () => host.querySelector<HTMLElement>('#turn-notice');
-const toggleFold = () => act(async () => fold()?.querySelector<HTMLButtonElement>('button[aria-controls]')?.click());
-// Where the list places the row an element is drawn in; rows are positioned, so DOM order says nothing.
-const rowTop = (element: Element | null | undefined): number => (
-    Number.parseFloat(element?.closest<HTMLElement>('[data-row-key]')?.parentElement?.style.top ?? '')
+const notices = () => [...host.querySelectorAll<HTMLElement>('[data-guest-message]')];
+const bubbles = () => [...host.querySelectorAll<HTMLElement>('[data-user-message-bubble]')].map((bubble) => bubble.textContent ?? '');
+const fold = () => host.querySelector<HTMLElement>(`[data-live-turn-activity="${noticeId}"]`);
+const head = () => host.querySelector<HTMLElement>(`#turn-${noticeId}`);
+const toggleFold = () => act(async () => fold()?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+// Rows sit in normal flow in reading order, so document order is the order a reader sees.
+const isAfter = (later: Element | null | undefined, earlier: Element | null | undefined): boolean => (
+    Boolean(later && earlier && earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING)
 );
 
-test('a plugin message an extension claims is a step of its turn\'s Activity, drawn once and only there', async () => {
-    await show([...prompt, ...noticeTurn]);
+test('a plugin message an extension claims is a step of its turn\'s fold, drawn once and only there', async () => {
+    await show([...prompt, ...noticeTurnOf()]);
     // Closed: the notice is nowhere, its turn is still a turn, and the prompt keeps its bubble.
     expect(notices()).toHaveLength(0);
     expect(host.textContent).not.toContain('Background task DONE');
@@ -165,23 +178,23 @@ test('a plugin message an extension claims is a step of its turn\'s Activity, dr
     await flush();
     expect(notices()).toHaveLength(1);
     const notice = notices()[0];
-    expect(notice?.id).toBe('message-notice');
+    expect(notice?.id).toBe(`message-${noticeId}`);
     expect(notice?.textContent).toContain('Background task DONE');
     expect(notice?.textContent).toContain('Find the auth middleware');
     expect(head()?.contains(notice ?? null)).toBe(false);
     // In the order it was sent: under the fold's header, above the step that answered it.
-    expect(notice?.closest('[data-row-key]')?.getAttribute('data-row-key')).toBe('step:notice');
-    expect(rowTop(notice)).toBeGreaterThan(rowTop(fold()));
-    expect(rowTop(host.querySelector('[data-message-id="notice-step"]'))).toBeGreaterThan(rowTop(notice));
+    expect(notice?.closest('[data-row-key]')?.getAttribute('data-row-key')).toBe(`step:${noticeId}`);
+    expect(isAfter(notice, fold())).toBe(true);
+    expect(isAfter(host.querySelector(`[data-message-id="${noticeId}-step"]`), notice)).toBe(true);
 
     await toggleFold();
     await flush();
     expect(notices()).toHaveLength(0);
 });
 
-test('Show notes keeps what the agent wrote in view and the plugin message in the fold', async () => {
-    useUIStore.setState({ activityRenderMode: 'text' });
-    await show([...prompt, ...noticeTurn]);
+test('keeping step notes keeps what the agent wrote in view and the plugin message in the fold', async () => {
+    useUIStore.setState({ keepStepNotes: true });
+    await show([...prompt, ...noticeTurnOf()]);
     expect(host.textContent).toContain('Reading the result first.');
     expect(host.textContent).toContain('It lives in auth.ts.');
     expect(notices()).toHaveLength(0);
@@ -189,7 +202,7 @@ test('Show notes keeps what the agent wrote in view and the plugin message in th
 });
 
 test('the notice follows the extension: a bubble while it is paused, a step again once it is back', async () => {
-    await show([...prompt, ...noticeTurn]);
+    await show([...prompt, ...noticeTurnOf()]);
     expect(bubbles()).toHaveLength(1);
 
     await act(async () => useGuestsStore.setState({ guests: [{ ...extension, enabled: false }] }));
@@ -205,27 +218,28 @@ test('the notice follows the extension: a bubble while it is paused, a step agai
     expect(head()?.textContent).toBe('');
 });
 
-test('with Activity expanded by default the notice stays the row that opens its turn', async () => {
-    useUIStore.setState({ activityRenderMode: 'summary' });
-    await show([...prompt, ...noticeTurn]);
+test('with every step open the notice is the first row of its opened fold', async () => {
+    useUIStore.setState({ expandAllSteps: true });
+    await show([...prompt, ...noticeTurnOf()]);
     expect(notices()).toHaveLength(1);
-    expect(head()?.contains(notices()[0] ?? null)).toBe(true);
-    expect(fold()).toBeNull();
+    expect(head()?.contains(notices()[0] ?? null)).toBe(false);
+    expect(notices()[0]?.closest('[data-row-key]')?.getAttribute('data-row-key')).toBe(`step:${noticeId}`);
+    expect(isAfter(notices()[0], fold())).toBe(true);
 });
 
-test('a notice still waiting for its reply shows once, under its own Activity', async () => {
-    await show([...prompt, user('notice', NOTICE, 10)]);
+test('a notice still waiting for its reply shows once, as the live row under its own fold', async () => {
+    await show([...prompt, user(noticeId, NOTICE, 10)]);
     expect(notices()).toHaveLength(1);
-    expect(fold()?.contains(notices()[0] ?? null)).toBe(true);
+    expect(isAfter(notices()[0], fold())).toBe(true);
     expect(head()?.contains(notices()[0] ?? null)).toBe(false);
     expect(bubbles()).toEqual(['Find the middleware.']);
 });
 
-test('going to a folded notice opens its Activity', async () => {
-    await show([...prompt, ...noticeTurn]);
+test('going to a folded notice opens its fold', async () => {
+    await show([...prompt, ...noticeTurnOf()]);
     expect(notices()).toHaveLength(0);
-    await act(async () => { ref.current?.scrollToMessageId('notice'); });
+    await act(async () => { ref.current?.scrollToMessageId(noticeId); });
     await flush();
     expect(notices()).toHaveLength(1);
-    expect(notices()[0]?.id).toBe('message-notice');
+    expect(notices()[0]?.id).toBe(`message-${noticeId}`);
 });

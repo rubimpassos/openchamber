@@ -141,7 +141,7 @@ const knowledge = z.object({ notes: z.array(z.object({ body, createdAt: count })
   plans: z.array(z.object({ id: text, title: text, body })).max(256),
   memory: z.object({ global: z.array(memoryTitle).max(2000), project: z.array(memoryTitle).max(2000), enabled: z.boolean(), complete: z.boolean() }),
   linking: z.boolean(), naming: z.boolean(), rendering: z.boolean(), secrets: z.boolean(), workflows: z.boolean(),
-  directTools: z.boolean().optional(), readAloud: z.boolean(), checkout: z.object({ directory: projectDirectorySchema, branch: z.string().max(1024), placeholder: z.boolean() }).nullable() });
+  directTools: z.boolean().optional(), projectActions: z.boolean(), toolHost: z.boolean().nullable(), readAloud: z.boolean(), checkout: z.object({ directory: projectDirectorySchema, branch: z.string().max(1024), placeholder: z.boolean() }).nullable() });
 const policyReply = repositoryPolicyFilesSchema;
 const association = z.object({ operation: text, digest: z.string().regex(/^[a-f0-9]{64}$/) });
 const author = z.object({ login: text, bot: z.boolean() });

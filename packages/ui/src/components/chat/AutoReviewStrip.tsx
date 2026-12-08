@@ -34,10 +34,12 @@ const AutoReviewRunRow = memo(({ run }: { readonly run: AutoReviewRun }) => {
   const [unfoldedRun, setUnfoldedRun] = React.useState<string | null>(null);
   const disputeId = React.useId();
   const handleOpenReviewSession = () => {
+    const label = t('chat.autoReview.reviewSessionLabel');
     openContextPanelTab(run.directory, {
       mode: 'chat',
       dedupeKey: `session:${run.reviewSessionID}`,
-      label: t('chat.autoReview.reviewSessionLabel'),
+      label,
+      sessionTitleFallback: label,
       readOnly: true,
     });
   };

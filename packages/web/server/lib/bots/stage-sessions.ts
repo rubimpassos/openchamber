@@ -71,7 +71,7 @@ type StageSessionsOptions = {
     readonly session: Pick<SessionClient['session'], 'update' | 'get' | 'interrupt'>;
     readonly message: Pick<SessionClient['message'], 'list'>;
   };
-  readonly permissionAutoAcceptRuntime: Pick<PermissionAutoAcceptRuntime, 'setSessionPolicy'>;
+  readonly permissionAutoAcceptRuntime: Pick<PermissionAutoAcceptRuntime, 'setSessionMode'>;
   readonly sessionKnowledgeRuntime: Pick<ReturnType<typeof createSessionKnowledgeRuntime>, 'sync'>;
   readonly activityProbe: Pick<SessionActivityProbe, 'fetchActiveSessionStatuses' | 'hasWorkingChildren'>;
   readonly readSessionDefaults: (projectId: string) => Promise<JsonValue | undefined>;
@@ -114,11 +114,11 @@ function requireFunction(value: unknown, name: string): asserts value is (...arg
 }
 
 export const createBotStageSessions = ({ sessionService, clientFor, permissionAutoAcceptRuntime, sessionKnowledgeRuntime, activityProbe, readSessionDefaults, readTokenSnapshot, isolated }: StageSessionsOptions) => {
-  for (const [name, value] of Object.entries({ create: sessionService?.create, send: sessionService?.send, clientFor, setSessionPolicy: permissionAutoAcceptRuntime?.setSessionPolicy, sync: sessionKnowledgeRuntime?.sync, fetchActiveSessionStatuses: activityProbe?.fetchActiveSessionStatuses, hasWorkingChildren: activityProbe?.hasWorkingChildren, readSessionDefaults, readTokenSnapshot, isolatedCreate: isolated?.create, isolatedDispatch: isolated?.dispatch, isolatedOutcome: isolated?.outcome, isolatedReconcile: isolated?.reconcile, isolatedStop: isolated?.stop })) requireFunction(value, name);
+  for (const [name, value] of Object.entries({ create: sessionService?.create, send: sessionService?.send, clientFor, setSessionMode: permissionAutoAcceptRuntime?.setSessionMode, sync: sessionKnowledgeRuntime?.sync, fetchActiveSessionStatuses: activityProbe?.fetchActiveSessionStatuses, hasWorkingChildren: activityProbe?.hasWorkingChildren, readSessionDefaults, readTokenSnapshot, isolatedCreate: isolated?.create, isolatedDispatch: isolated?.dispatch, isolatedOutcome: isolated?.outcome, isolatedReconcile: isolated?.reconcile, isolatedStop: isolated?.stop })) requireFunction(value, name);
   const select = async (projectId: string, bot: BotDefinition, stage: Stage) => selectionSchema.parse(bot.models[stage].useDefaults ? await readSessionDefaults(projectId) : bot.models[stage]);
   const configure = async ({ bot, stage, sessionId, directory }: Pick<RunningRequest, 'bot' | 'stage' | 'sessionId' | 'directory'>) => {
     await clientFor(directory).session.update({ sessionID: sessionId, permissions: botStagePermissions(stage, bot) });
-    if (stage !== 'fixing' || bot.permissionMode !== 'default') await permissionAutoAcceptRuntime.setSessionPolicy(sessionId, stage === 'fixing' ? bot.permissionMode : 'ask', directory);
+    if (stage !== 'fixing' || bot.permissionMode !== 'default') await permissionAutoAcceptRuntime.setSessionMode(sessionId, stage === 'fixing' ? bot.permissionMode : 'ask', directory);
     await sessionKnowledgeRuntime.sync(sessionId, directory, { includeMemorySaveRule: stage === 'fixing' });
   };
   const create = async (request: CreateRequest, onCreated: OnCreated) => {

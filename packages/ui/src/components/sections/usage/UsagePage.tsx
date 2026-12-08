@@ -13,7 +13,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import type { UsageWindows, QuotaProviderId } from '@/types';
-import { getAllModelFamilies, getDisplayModelName, sortModelFamilies, groupModelsByFamilyWithGetter } from '@/lib/quota/model-families';
+import { getAllModelFamilies, sortModelFamilies, groupModelsByFamilyWithGetter } from '@/lib/quota/model-families';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
@@ -160,6 +160,15 @@ export const UsagePage: React.FC = () => {
     void updateDesktopSettings({ usageSelectedModels: { ...selectedModels, [selectedProviderId]: nextSelected } });
   }, [providerModelNames, providerSelectedModels, selectedModels, selectedProviderId, setSelectedModels]);
 
+  const providerNotConfigured = (
+    <>
+      <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.providerNotConfiguredTitle')}</p>
+      <p className="typography-meta text-[var(--status-warning)]/80 mt-1">
+        {t('settings.usage.page.state.providerNotConfiguredDescription')}
+      </p>
+    </>
+  );
+
   if (!selectedProviderId) {
     return (
         <div className="flex h-full items-center justify-center text-muted-foreground">
@@ -214,19 +223,9 @@ export const UsagePage: React.FC = () => {
 
       {selectedResult && !selectedResult.configured && !hasCredentialsForm && (
         <div className="mb-8 rounded-lg bg-[var(--status-warning-background)] px-4 py-3">
-          {selectedProviderId === 'claude' ? (
-            <>
-              <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.claudeSignedOutTitle')}</p>
-              <ClaudeCodeSignIn onSignedIn={() => void fetchProviderQuota('claude')} />
-            </>
-          ) : (
-            <>
-              <p className="typography-ui-label font-medium text-[var(--status-warning)]">{t('settings.usage.page.state.providerNotConfiguredTitle')}</p>
-              <p className="typography-meta text-[var(--status-warning)]/80 mt-1">
-                {t('settings.usage.page.state.providerNotConfiguredDescription')}
-              </p>
-            </>
-          )}
+          {selectedProviderId === 'claude'
+            ? <ClaudeCodeSignIn onSignedIn={() => void fetchProviderQuota('claude')} notConnected={providerNotConfigured} />
+            : providerNotConfigured}
         </div>
       )}
 
@@ -291,7 +290,7 @@ export const UsagePage: React.FC = () => {
                           <UsageCard
                             key={model.name}
                             title={label}
-                            subtitle={getDisplayModelName(model.name)}
+                            subtitle={model.name}
                             window={window}
                             providerId={selectedProviderId}
                             showToggle
@@ -345,7 +344,7 @@ export const UsagePage: React.FC = () => {
                           <UsageCard
                             key={model.name}
                             title={label}
-                            subtitle={getDisplayModelName(model.name)}
+                            subtitle={model.name}
                             window={window}
                             providerId={selectedProviderId}
                             showToggle

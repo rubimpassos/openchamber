@@ -6,7 +6,9 @@ import process from "node:process"
 
 import { startBrowser } from "./browser.mjs"
 import { createSelector, diffMap, keepingChangedFiles, listChangedFiles, readMapAt, readRecordedRequests, workingTreeFiles } from "./changed.mjs"
-import { DEFAULT_MODEL, attachKeptStand, startStand } from "./stand.mjs"
+import { DEFAULT_MODEL, attachKeptStand, startStand, prepareStandTools } from "./stand.mjs"
+import { enterNamespace } from "./namespace.mjs"
+import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
 import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
@@ -39,6 +41,9 @@ Options:
   --out <dir>       Artifacts directory (default: tmp/verify/<time>)
   --keep            Keep the stand running after the run; prints how to attach
   --attach <file>   Reuse a stand kept by --keep (its stand.json)
+  --service         Run the server the way the desktop app does: in its own
+                    process, under Electron as Node, through the desktop
+                    service entry
   --headed          Show the browser window
   --chrome <path>   Chrome executable
   --help            Show this help`
@@ -58,6 +63,7 @@ const parseArgs = (argv) => {
     else if (value === "--keep") options.keep = true
     else if (value === "--attach") options.attach = resolve(argv[++index])
     else if (value === "--headed") options.headed = true
+    else if (value === "--service") process.env.OPENCHAMBER_VERIFY_SERVICE = "1"
     else if (value === "--chrome") options.chrome = argv[++index]
     else if (value.startsWith("--")) throw new Error(`Unknown option: ${value}`)
     else options.selection.push(value)
@@ -162,8 +168,8 @@ const WARMUP = [
   { do: "session.send", session: "s", prompt: "Так, виправ у retry.ts." },
   { do: "open", session: "s" },
   { do: "see", on: "chat.answer", text: "Змінені файли", timeout: 90 },
-  { do: "click", on: "panel.surface", surface: "diff" },
-  { do: "click", on: "diff.file", text: "retry.ts", timeout: 60 },
+  { do: "click", on: "panel.surface", surface: "git" },
+  { do: "click", on: "git.file", text: "retry.ts", timeout: 60 },
   { do: "see", on: "diff.added", timeout: 60 },
   { do: "click", on: "panel.surface", surface: "editor" },
   { do: "see", on: "files.row", path: "src", timeout: 60 },
@@ -181,7 +187,14 @@ const warmUp = async ({ stand, browser, vocabulary }) => {
 
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)
 
-export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir, round }) => {
+const chargeHosted = (result, requests) => {
+  if (!requests.length) return
+  result.ok = false
+  result.hosted = true
+  result.failure = { step: result.failure?.step ?? null, do: "hosted model", on: null, message: describeHostedRequests(requests) }
+}
+
+export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir, round, hostedRequests = () => [] }) => {
   const dir = join(outDir, round > 1 ? `round-${round}` : "", scenario.id)
   mkdirSync(dir, { recursive: true })
   const startedAt = Date.now()
@@ -192,6 +205,7 @@ export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir
   } catch (error) {
     result.ok = false
     result.failure = { step: null, do: "reset", on: null, message: error.message }
+    chargeHosted(result, hostedRequests())
     result.seconds = Math.round((Date.now() - startedAt) / 100) / 10
     writeFileSync(join(dir, "result.json"), JSON.stringify(result, null, 2))
     return result
@@ -227,8 +241,9 @@ export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir
     result.ok = false
     result.failure = { step: null, do: "page", on: null, message: "the page reloaded or hot-updated during the scenario, so its result does not count; rerun it with the source unchanged" }
   }
-  result.seconds = Math.round((Date.now() - startedAt) / 100) / 10
   await page.dispose()
+  chargeHosted(result, hostedRequests())
+  result.seconds = Math.round((Date.now() - startedAt) / 100) / 10
   writeFileSync(join(dir, "result.json"), JSON.stringify(result, null, 2))
   return result
 }
@@ -242,8 +257,9 @@ const describeFailure = (failure) => `${failure.step ? `step ${failure.step} ` :
  */
 export const playOrRetry = async (play, outDir, retryFailed) => {
   const first = await play(outDir)
-  if (first.ok || !retryFailed) return first
+  if (first.ok || first.hosted || !retryFailed) return first
   const again = await play(join(outDir, "retry"))
+  if (again.hosted) return again
   return again.ok ? { ...again, flaky: { ...first.failure, dir: first.dir, artifacts: first.artifacts } } : first
 }
 
@@ -264,13 +280,29 @@ const main = async () => {
     return 0
   }
   validateIsolation(chosen, Boolean(options.attach))
+  if (process.platform === "linux" && options.attach) throw new Error("--attach does not work on Linux: a kept stand runs in a network namespace of its own")
+  await prepareStandTools()
+  const handedOver = await enterNamespace()
+  if (handedOver !== null) return handedOver
   const outDir = options.out ?? join(REPO_ROOT, "tmp/verify", stamp())
   mkdirSync(outDir, { recursive: true })
   const log = (message) => console.log(`[verify] ${message}`)
   const startedAt = Date.now()
+  // Each stand has its own guard log; a request is charged once, to the
+  // scenario (or warm-up) of the stand it happened on.
+  const guardReaders = new Map()
+  const hostedRequestsOf = (stand) => {
+    const guardLog = stand.describe().guardLog
+    if (!guardReaders.has(guardLog)) guardReaders.set(guardLog, createGuardReader(guardLog))
+    return guardReaders.get(guardLog)
+  }
   const resources = createRunResources({ options, outDir, log }, {
     startStand, startBrowser, attachKeptStand, acquireSlot,
-    warmUp: (running) => warmUp({ ...running, vocabulary }),
+    warmUp: async (running) => {
+      await warmUp({ ...running, vocabulary })
+      const requests = hostedRequestsOf(running.stand)()
+      if (requests.length) throw new Error(`The warm-up ${describeHostedRequests(requests)}`)
+    },
   })
   let active
   let exiting = false
@@ -289,7 +321,7 @@ const main = async () => {
       for (const scenario of chosen) {
         const result = await playOrRetry(async (dir) => {
           active = await resources.acquire(scenario)
-          return runScenario({ scenario, ...active, vocabulary, outDir: dir, round: options.repeat > 1 ? round : 1 })
+          return runScenario({ scenario, ...active, vocabulary, outDir: dir, round: options.repeat > 1 ? round : 1, hostedRequests: hostedRequestsOf(active.stand) })
         }, outDir, options.retryFailed)
         if (result.flaky) console.log(`FLAKY ${scenario.id}: failed, then passed when played again\n     ${describeFailure(result.flaky)}${result.flaky.artifacts.length ? `\n     ${result.flaky.dir}/${result.flaky.artifacts.at(-1)}` : ""}`)
         result.round = round
@@ -301,6 +333,13 @@ const main = async () => {
       }
     }
     await resources.stopBrowser()
+    // Work in the background can still ask a model until the server is down.
+    if (!options.keep) await resources.close()
+    const late = [...guardReaders.values()].flatMap((read) => read())
+    if (late.length) {
+      results.push({ id: "after the last scenario", ok: false, hosted: true, failure: { step: null, do: "hosted model", on: null, message: describeHostedRequests(late) } })
+      console.log(`FAIL after the last scenario\n     ${describeHostedRequests(late)}`)
+    }
     const failedCount = results.filter((result) => !result.ok).length
     const totalSeconds = Math.round((Date.now() - startedAt) / 1000)
     const flaky = results.filter((result) => result.flaky).map((result) => result.id)

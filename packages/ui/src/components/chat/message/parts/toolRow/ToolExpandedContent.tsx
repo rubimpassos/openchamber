@@ -26,6 +26,7 @@ import { useStreamingTextThrottle } from '../../../hooks/useStreamingTextThrottl
 import { getToolOutput } from '../toolOutput';
 import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { executeOutputTruncation, executeScript, executeToolCalls, isEditTool, isExecuteTool, isFileChangeTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, todoWriteItems, isWriteTool, isOpenChamberTool, openChamberCallSummary } from '@/lib/opencode/tools';
+import { askedQuestions } from '@/lib/opencode/questionInput';
 import { parseWebSearchOutput, webSearchProviderOf } from '@/lib/opencode/websearch';
 import { OpenChamberToolOutput } from '../OpenChamberToolOutput';
 import { LeadToolOutput } from '../LeadToolOutput';
@@ -60,6 +61,7 @@ interface ToolExpandedContentProps {
     onShowPopup?: (content: ToolPopupContent) => void;
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
+    delegateHeaderTooltips?: boolean;
 }
 
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -72,6 +74,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
     onShowPopup,
     presentation,
     headerActionsSlot,
+    delegateHeaderTooltips,
 }) => {
     const { t } = useI18n();
     const runtime = React.useContext(RuntimeAPIContext);
@@ -304,21 +307,21 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                 );
             }
 
-            const questionInput = input as { questions?: Array<{ question?: string; header?: string; options?: Array<{ label: string; description: string }>; multiple?: boolean }> } | undefined;
-            if (questionInput?.questions && Array.isArray(questionInput.questions) && questionInput.questions.length > 0) {
+            const questions = askedQuestions(input);
+            if (questions.length > 0) {
                 return renderScrollableBlock(
                     <div className="space-y-2">
-                        {questionInput.questions.map((q, index) => (
+                        {questions.map((q, index) => (
                             <div key={index} className="space-y-0.5">
                                 {q.header ? (
-                                    <div dir="auto" className="typography-micro text-muted-foreground">{coerceToText(q.header)}</div>
+                                    <div dir="auto" className="typography-micro text-muted-foreground">{q.header}</div>
                                 ) : null}
-                                <FormMarkdown content={coerceToText(q.question)} size="meta" className="text-foreground" />
-                                {Array.isArray(q.options) && q.options.length > 0 ? (
-                                    <div className="flex flex-wrap gap-1 mt-0.5">
+                                <FormMarkdown content={q.question} size="meta" className="text-foreground" />
+                                {q.options.length > 0 ? (
+                                    <div className="flex flex-col items-start gap-1 mt-0.5">
                                         {q.options.map((opt) => (
-                                            <span key={coerceToText(opt.label)} dir="auto" className="typography-micro px-1.5 py-0.5 rounded oc-tile-inset text-muted-foreground">
-                                                {coerceToText(opt.label)}
+                                            <span key={opt.label} dir="auto" className="typography-micro max-w-full px-1.5 py-0.5 rounded oc-tile-inset text-muted-foreground [overflow-wrap:anywhere]">
+                                                {opt.label}
                                             </span>
                                         ))}
                                     </div>
@@ -342,43 +345,36 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
         }
 
         if (isFileChangeTool(part.tool) && (diffEntries.length > 0 || !!diagnosticSection)) {
-            const renderEntryActions = (entry: DiffPatchEntry) => (
-                <>
-                                {entry.renderMode === 'diff' ? (
-                                    <DiffViewToggle
-                                        mode={diffViewMode}
-                                        onModeChange={setDiffViewMode}
-                                        iconClassName="size-3.5"
-                                    />
-                                ) : null}
-                                <HoverTooltip label={t('chat.toolPart.openFileAtFirstChange')}>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                                        onClick={(event) => openEntryFile(entry, event)}
-                                        aria-label={t('chat.toolPart.openFileAtFirstChange')}
-                                    >
-                                        <Icon name="file-edit" className="size-3.5" />
-                                    </Button>
-                                </HoverTooltip>
-                                <HoverTooltip label={t('chat.toolPart.openFileDiff')}>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
-                                        onClick={(event) => openEntryDiff(entry, event)}
-                                        aria-label={t('chat.toolPart.openFileDiff')}
-                                    >
-                                        <Icon name="git-pull-request" className="size-3.5" />
-                                    </Button>
-                                </HoverTooltip>
-                </>
-            );
+            const renderEntryActions = (entry: DiffPatchEntry, delegateTooltips = false) => {
+                const renderOpenAction = (label: string, icon: 'file-edit' | 'git-pull-request', onClick: React.MouseEventHandler<HTMLButtonElement>) => {
+                    const button = (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            onClick={onClick}
+                            aria-label={label}
+                            data-row-tooltip={delegateTooltips ? label : undefined}
+                        >
+                            <Icon name={icon} className="size-3.5" />
+                        </Button>
+                    );
+                    return delegateTooltips ? button : <HoverTooltip label={label}>{button}</HoverTooltip>;
+                };
+                return (
+                    <>
+                        {entry.renderMode === 'diff' ? (
+                            <DiffViewToggle mode={diffViewMode} onModeChange={setDiffViewMode} iconClassName="size-3.5" />
+                        ) : null}
+                        {renderOpenAction(t('chat.toolPart.openFileAtFirstChange'), 'file-edit', (event) => openEntryFile(entry, event))}
+                        {renderOpenAction(t('chat.toolPart.openFileDiff'), 'git-pull-request', (event) => openEntryDiff(entry, event))}
+                    </>
+                );
+            };
             const singleEntry = diffEntries.length === 1 && headerActionsSlot ? diffEntries[0] : null;
             return renderScrollableBlock(
                 <div className="space-y-3">
-                    {singleEntry && isExpanded && headerActionsSlot ? createPortal(renderEntryActions(singleEntry), headerActionsSlot) : null}
+                    {singleEntry && isExpanded && headerActionsSlot ? createPortal(renderEntryActions(singleEntry, delegateHeaderTooltips), headerActionsSlot) : null}
                     {diffEntries.map((entry) => (
                         <div key={entry.id} className="w-full min-w-0">
                             {singleEntry ? null : (

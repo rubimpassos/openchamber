@@ -176,7 +176,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
       headers: [],
       ...MCP_DRAFT_OAUTH_UNSET,
       oauthAuthServerMetadataUrl: '',
-      protocol: 'legacy',
+      protocol: 'auto',
       timeoutStartup: '',
       timeoutCatalog: '',
       timeoutExecution: '',

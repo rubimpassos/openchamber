@@ -12,7 +12,8 @@ import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { WorkStatusSectionsDialog } from './WorkStatusSectionsDialog';
 import { WorkStatusSectionList } from './WorkStatusSectionList';
-import { getWorkStatusPanelPresentation } from './sections';
+import { getWorkStatusPanelPresentation, isWorkStatusSectionVisible } from './sections';
+import { useLoadSessionTodos } from './useLoadSessionTodos';
 import { useWorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 import { WorkStatusPresenceProvider } from './presence';
 import { Icon } from '@/components/icon/Icon';
@@ -37,6 +38,11 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
   const sectionLayout = useWorkStatusSectionLayout();
   const { allSectionsHidden } = sectionLayout;
   const [sectionsDialogOpen, setSectionsDialogOpen] = React.useState(false);
+  useLoadSessionTodos(
+    sessionId,
+    directory,
+    sectionsDialogOpen || (visible && isWorkStatusSectionVisible(sectionLayout.hiddenSections, 'tasks')),
+  );
   const [renderedSections, setRenderedSections] = React.useState(1);
   const frameRef = React.useRef<number | null>(null);
 
@@ -115,19 +121,17 @@ export const WorkStatusPanel: React.FC<Props> = ({ sessionId, directory, visible
   return (
     <aside
       ref={overlayRef}
+      data-theme-part="work-status"
       aria-label={t('chat.workStatus.ariaLabel')}
       aria-hidden={!interactive}
       inert={!interactive}
       className={cn(
-        'relative my-4 ms-2 me-4 flex shrink-0 flex-col self-start overflow-hidden',
-        'max-h-[calc(100%-2rem)]',
-        overlay && [
-          'absolute inset-e-3 top-3 z-30 mx-0 my-0',
-          'max-h-[calc(100%-1.5rem)]',
-        ],
+        'relative flex shrink-0 flex-col self-start overflow-hidden',
+        overlay
+          ? 'absolute inset-e-3 top-3 z-30 max-h-[calc(100%-1.5rem)] rounded-xl'
+          : 'mb-2 ms-1 me-1.5 max-h-[calc(100%-0.5rem)] rounded-[calc(10px*var(--oc-corners,1))] bg-background',
         'motion-reduce:transition-none',
-        'oc-panel-edge rounded-xl',
-        !overlay && 'bg-background',
+        'oc-panel-edge',
       )}
       data-edge-hidden={overlay && !interactive ? '' : undefined}
       data-edge-floating={overlay ? '' : undefined}

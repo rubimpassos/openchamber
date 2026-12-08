@@ -7,9 +7,10 @@ import {
   isStandaloneBrowserPanelPartition, shouldCancelAgentBrowserRequest,
 } from './agent-browser-policy.mjs';
 import {
-  applyBrowserPanelUserAgent, browserPanelPermissionAuditDetails, browserPanelWindowOpenTarget,
+  applyBrowserPanelUserAgent, browserPanelPermissionAuditDetails,
   shouldAllowBrowserPanelCertificateError, shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
+import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { spaceIdOfPreviewPartition } from './space-preview.mjs';
 
 // Package precedent: evaluate main's real boundaries without starting Electron.
@@ -58,7 +59,7 @@ const harness = () => {
     fs: { readFileSync: () => { if (readError) throw readError; return JSON.stringify(settings); } },
     settingsFilePath: () => '/synthetic/settings.json',
     os: { networkInterfaces: () => ({ eth0: [{ address: '192.168.1.10' }] }) },
-    BrowserWindow: { getAllWindows: () => [window] }, browserPanelPopups: new Set(),
+    BrowserWindow: { getAllWindows: () => [window] }, isBrowserPanelPopup: () => false,
     process: { env: { OPENCHAMBER_SERVER_URL: 'https://env.example' }, versions: { electron: '45.0.0' } },
     session: { fromPartition }, app: { on() {} },
     applyBrowserPanelUserAgent, shouldAllowBrowserPanelPermission,
@@ -163,6 +164,7 @@ test('clear-data, capture and favicon use the agent session without accessing ap
   });
   const invoke = vm.runInNewContext(`${declaration('handleInvoke')}\nhandleInvoke;`, {
     ...shared, session: h.context.session, resolveBrowserPanelContents: resolve,
+    contextWindows: { handles: () => false }, browserPanelChallenges: { handles: () => false },
     isBrowsingSession: (candidate) => [BROWSER_PANEL_PARTITION, AGENT_BROWSER_PARTITION].some((partition) => candidate === h.fromPartition(partition)),
     FAVICON_MIME_TYPES: new Set(['image/png']), MAX_FAVICON_BYTES: 512 * 1024, Buffer, URL,
   });
@@ -184,18 +186,25 @@ test('agent links remain in their own view while human popups keep their existin
   const loads = [];
   const start = main.indexOf("app.on('web-contents-created',");
   const end = main.indexOf('\nconst isLocalSender =', start);
+  const browserPanelWindowOpen = createBrowserPanelWindowOpen({
+    BrowserWindow: { fromWebContents: () => null }, log: { warn() {} },
+    isBrowsingSession: (candidate) => candidate === h.fromPartition(BROWSER_PANEL_PARTITION),
+    agentActions: { userInput() {}, actingSession: () => null },
+  });
   vm.runInNewContext(main.slice(start, end), {
     ...shared, session: h.context.session, app: { on: (_event, handler) => { created = handler; } },
     currentAgentBrowserPolicy: () => buildAgentBrowserPolicy({ serverUrls: ['https://front.example'] }),
-    browserPanelWindowOpenTarget, BrowserWindow: { fromWebContents: () => null },
-    BROWSER_PANEL_POPUP_WEB_PREFERENCES: {},
     browserPanelDriver: { run: async () => undefined },
-    loadUrlInsideWebContents: (contents, url) => loads.push({ contents, url }),
+    browserPanelWindowOpen,
   });
   for (const partition of [AGENT_BROWSER_PARTITION, BROWSER_PANEL_PARTITION]) {
     let open;
     const handlers = {};
-    const contents = { getType: () => 'webview', session: h.fromPartition(partition), setWindowOpenHandler: (handler) => { open = handler; }, on: (event, handler) => { handlers[event] = handler; } };
+    const contents = {
+      getType: () => 'webview', session: h.fromPartition(partition), isDestroyed: () => false,
+      loadURL(url) { loads.push({ contents: this, url }); return Promise.resolve(); },
+      setWindowOpenHandler: (handler) => { open = handler; }, on: (event, handler) => { handlers[event] = handler; },
+    };
     created(null, contents);
     assert.equal(open({ url: 'https://public.example/login', disposition: 'new-window' }).action, partition === AGENT_BROWSER_PARTITION ? 'deny' : 'allow');
     if (partition === AGENT_BROWSER_PARTITION) {

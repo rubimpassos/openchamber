@@ -79,7 +79,7 @@ try {
   });
   const noHost = () => { throw new Error('A host session was attempted'); };
   const stages = createBotStageSessions({ sessionService: { create: noHost, send: noHost }, clientFor: noHost,
-    permissionAutoAcceptRuntime: { setSessionPolicy: noHost }, sessionKnowledgeRuntime: { sync: noHost },
+    permissionAutoAcceptRuntime: { setSessionMode: noHost }, sessionKnowledgeRuntime: { sync: noHost },
     activityProbe: { fetchActiveSessionStatuses: noHost, hasWorkingChildren: noHost }, readSessionDefaults: noHost, readTokenSnapshot: noHost, isolated,
   });
   const bot = botDefinitionSchema.parse({ id: 'discovery', name: 'Discovery', mission: 'Find a verified defect', isolated: true,

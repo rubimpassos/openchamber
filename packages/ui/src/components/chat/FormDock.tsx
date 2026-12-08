@@ -18,9 +18,10 @@ import { getRestartInterruption, type RestartInterruptionCause } from '@/lib/ses
 import { questionToolLink, type RecoveredQuestion } from '@/sync/recoverable-questions';
 import { readWebSearchConsent } from '@/lib/opencode/websearch';
 import { useUIStore } from '@/stores/useUIStore';
-import { useScopedBlockingForms, useRecoveredQuestions, useSession, useSessions } from '@/sync/sync-context';
+import { useScopedBlockingForms, useRecoveredQuestions, useSession } from '@/sync/sync-context';
 import { revealWaitingPage, useRequestReveal } from '@/sync/request-reveal';
 import { useChatSessionSelection } from './chatColumnSession';
+import { useIsRequestFromSubagent } from './requestSource';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
@@ -181,7 +182,6 @@ const FormDockPanel: React.FC<{
     const isMobile = useUIStore((state) => state.isMobile);
     const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
     const chatDirectory = useChatSessionSelection().directory ?? undefined;
-    const sessions = useSessions(chatDirectory);
     const session = useSession(orphanedQuestion?.sessionID ?? '', chatDirectory);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
@@ -234,10 +234,7 @@ const FormDockPanel: React.FC<{
         saveFormDraft(draftScope, { fieldsSignature, values, step });
     }, [draftScope, fieldsSignature, step, values]);
 
-    const isFromSubagent = React.useMemo(() => {
-        const source = sessions.find((session) => session.id === form.sessionID);
-        return Boolean(source?.parentID);
-    }, [form.sessionID, sessions]);
+    const isFromSubagent = useIsRequestFromSubagent(form.sessionID);
 
     const shown = React.useMemo(() => visibleFields(fields, values), [fields, values]);
     const missing = React.useMemo(() => missingRequiredKeys(fields, values), [fields, values]);

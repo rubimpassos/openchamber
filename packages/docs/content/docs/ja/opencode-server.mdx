@@ -29,6 +29,8 @@ OpenChamber は OpenCode の `service.json` から実行中サービスのアド
 
 このオプションをオフにすると、共有サービスを停止せずに OpenChamber 独自のプライベートな OpenCode サーバーへ戻ります。
 
+systemd などのサービスマネージャーが OpenCode を実行している場合は、このオプションをオフのままにして、代わりに [すでに実行しているサーバーに接続](#すでに実行しているサーバーに接続する) してください。この方法で接続したサーバーを OpenChamber が起動または再起動することはありません。
+
 `opencode update` の後も、実行中のサービスは再起動するまで古いバージョンのままです。OpenChamber は接続時に、実行中のサービスより新しい OpenCode のリリースがインストールされていればサービスを再起動します（エンタープライズモードを除く）。OpenCode 更新通知で **更新** を選ぶと `opencode upgrade` が実行され、続けて **OpenCodeを再読み込み** を選ぶと新しいバージョンでサービスが再起動します。
 
 ## 外部のローカルサーバーで OpenChamber ツールを有効にする
@@ -41,6 +43,8 @@ OpenChamber が外部のローカルサーバー（**共有 OpenCode サービ�
 グローバルの `opencode.json` が読み取り専用、または組織によって管理されている場合は、同じバナーで **パスをコピー** を選択し、管理されている OpenCode 設定の `plugins` リストにそのフォルダーパスを追加してください。
 
 登録すると、OpenChamber の実行中は OpenChamber のツール、制限時のフェイルオーバー、セッションタイトルが自動的に有効になり、重複する組み込みの OpenCode ツール（OpenCode 組み込みのブラウザや自動化ツールなど）は OpenChamber が開いているあいだ非表示になります。OpenChamber を閉じるとプラグインはオフになり、OpenCode は標準の組み込みツールとプロンプトに戻ります。
+
+OpenCode がプラグインを読み込んだフォルダーのセッションには、Issue をリンクするタイミング、ページを描くタイミング、シークレットを求めるタイミングなど、OpenChamber のツールに関する指示も渡され、そこでは [リード](/ja/leads/) も動作します。プロジェクト設定でフォルダーのプラグインをオフにすると、これらの指示もオフになります。
 
 OpenChamber ツールを使用するには同じマシン上のローカル OpenCode サーバーが必要であり、リモートサーバーに接続している場合は利用できません。
 
@@ -127,7 +131,9 @@ OPENCHAMBER_UI_PASSWORD='secret' openchamber startup enable
 openchamber startup enable --port 3000 --api-only --host 0.0.0.0 --ui-password secret
 ```
 
-`startup enable` は現在の環境をサービスにスナップショットするため、同じシェルから `openchamber` を起動した場合に近い動作になります。これにより、プロバイダートークン、`PATH`、SSH agent 設定、その他の CLI 認証/設定変数が利用できます。デスクトップアプリ独自の設定や管理対象の OpenCode のパスワードなど、実行中の OpenChamber がそのシェルに設定した変数は除外されます。最小限のサービス環境にしたい場合は `--no-env-snapshot` を使ってください。
+`startup enable` は現在の環境をサービスにスナップショットするため、同じシェルから `openchamber` を起動した場合に近い動作になります。プロバイダートークン、SSH agent 設定、その他の CLI 認証/設定変数は保存されますが、`PATH` は保存されません。デスクトップアプリ独自の設定や管理対象の OpenCode のパスワードなど、実行中の OpenChamber がそのシェルに設定した変数は除外されます。最小限のサービス環境にしたい場合は `--no-env-snapshot` を使ってください。
+
+Linux では、`DISPLAY`、`WAYLAND_DISPLAY`、入力メソッドの設定など、再ログイン後に古くなるログインセッションの値もスナップショットから除外されます。以前のバージョンで Linux のサービスを有効にした場合は、サービスに使わせたい環境のシェルから、元のオプションを付けて（`OPENCHAMBER_UI_PASSWORD` をコマンドの前に指定していた場合はそれも再度指定して） `openchamber startup enable` をもう一度実行してください。これでスナップショットが書き直されます。サービスを再起動するだけでは古いスナップショットが残ります。
 
 スタートアップサービスは `--port`、`--host`、`--ui-password`、`--api-only` を記憶します。CLI の restart と update restart は保存済み設定を再利用します。
 

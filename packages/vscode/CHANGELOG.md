@@ -1,3 +1,68 @@
+## [2.9.0] - 2026-12-04
+
+### Improvements
+
+- **Chat: the text you read stays still while a reply streams.** A sent prompt moves to the top and the reply fills in below it. Activity has one view that folds to a single line when the answer lands, and the Activity mode setting is gone.
+- Chat: long chats scroll smoother and open faster.
+- Chat: each question in an agent's form takes its own note.
+- Diff: tool diffs highlight the part of a line that changed.
+- Chat: a shell row drops the repeated `cd` into the project, shortens paths inside it and tints the command lightly.
+- Usage: fold each provider in Work Status, and the choice is remembered (thanks to @mv2sa).
+
+### Fixes
+
+- Skills: a supporting file path with `..` could write outside the skill's folder (thanks to @DeryFerd).
+- Chat: a reply looked finished while the provider call was retried (thanks to @DeryFerd).
+- Chat: a send after picking files could go out as another session's draft when you switched sessions (thanks to @yulia-ivashko).
+- Chat: Send now could move a reply to the wrong turn after a reconnect, and actions on a just-queued message could fail (thanks to @IbrahimKhan12).
+- Chat: the context meter used the routing alias's limit for models like GitHub Copilot Auto (thanks to @Yshuro).
+- Chat: UI blocks failed to draw over an unused name, a missing `)` or a component name inside a string, and right-to-left questions laid out left to right (thanks to @konradzamojski, @itzrnvr and @D0ktay).
+- Chat: a permission card for any folder showed a bare `*` with no command, and long options in a waiting question were cut off (thanks to @yulia-ivashko).
+- Chat: folded reasoning summaries mangled identifiers and globs, and empty user bubbles showed (thanks to @gaojunran and @weixiongshang).
+- Settings: a settings file saved with a byte order mark was read as unreadable.
+
+## [2.8.2] - 2026-11-30
+
+### New
+
+- Chat: keep the model and thinking level when you switch between Plan, Build and other agents. Turn it on in Settings > Chat > Composer.
+
+### Improvements
+
+- Chat: a running turn can be folded away, and its header sums up the work in a few words.
+- Chat: the chat width setting has Default and Wider; Full is gone and turns into Wider.
+
+### Fixes
+
+- Composer: undo right after switching sessions no longer brings the previous session's draft into the new one.
+- Composer: Windows text suggestions replace a half-typed word (thanks to @yulia-ivashko).
+
+## [2.8.1] - 2026-11-26
+
+### New
+
+- **Grouped activity, the new default.** Tool calls join into phases such as explore, edit and run, so a long turn reads as a few groups.
+- Press Stop or Esc before the model answers and the prompt comes back to the composer.
+- A steered message shows when it is still waiting for the agent (thanks to @Galnaz).
+- Expanded quotes show the words around the selected text.
+- Turn on skills from MCP servers in Settings > Skills.
+- Get a warning when a session spends more than an amount you set (thanks to @JosueGalRe).
+- The session list can show date headings and hide subagent sessions (thanks to @Galnaz and @gaojunran).
+
+### Improvements
+
+- Copilot, Z.ai and Zhipu credits follow the used or remaining setting.
+
+### Fixes
+
+- The panel stayed blank after an extension update (thanks to @yulia-ivashko).
+- Queuing a message in one panel erased another panel's queued messages.
+- A permission already accepted in another window showed an "Input needed" notification.
+- Commit message generation sent the diff to a fallback model when the chosen one was off.
+- A stale panel or a queued message could switch the session back to a model or agent nobody picked (thanks to @yulia-ivashko).
+- The chat lost the editor theme when VS Code was slow to send it (thanks to @HansG89).
+- OpenCode folder trust and link opening follow VS Code's rules (thanks to @Galnaz).
+
 ## [2.8.0] - 2026-11-22
 
 ### New

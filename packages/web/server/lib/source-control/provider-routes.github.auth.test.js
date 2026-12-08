@@ -522,7 +522,7 @@ describe('GitHub account routes', () => {
         });
       }
       if (pathname.endsWith('/check-runs')) return Response.json({ check_runs: [{}] });
-      if (pathname.endsWith('/status/abc')) return Response.json({ statuses: [{}] });
+      if (pathname.endsWith('/commits/abc/status')) return Response.json({ statuses: [{}] });
       return Response.json([]);
     }));
 
@@ -722,6 +722,7 @@ describe('GitHub account routes', () => {
         return Response.json({ check_runs: [{ id: 12, name: 'test', status: 'completed', conclusion: 'success', details_url: detailsUrl }] });
       }
       if (pathname.endsWith('/actions/runs/10/jobs')) return Response.json({ jobs: [{ name: 'test' }] });
+      if (pathname.endsWith('/commits/abc/status')) return Response.json({ statuses: [] });
       return Response.json([]);
     }));
 
@@ -732,6 +733,48 @@ describe('GitHub account routes', () => {
 
     expect(response.body.ci.summary).toMatchObject({ state: 'success', total: 1 });
     expect(response.body.ci.runs[0].job).toEqual({ runId: '10', jobId: '11', url: detailsUrl });
+  });
+
+  const passedRun = () => Response.json({ check_runs: [{ id: 12, name: 'test', status: 'completed', conclusion: 'success' }] });
+  const refused = () => Response.json({ message: 'Resource not accessible by personal access token' }, { status: 403 });
+  const noRuns = () => Response.json({ check_runs: [] });
+  const statusesOf = (...statuses) => () => Response.json({ state: 'pending', statuses });
+  const readPullContext = async (checkRunsResponse, statusResponse) => {
+    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 7, login: 'first' } });
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/repos/team/project/pulls/5') {
+        return Response.json({
+          number: 5, title: 'Change', html_url: 'https://github.com/team/project/pull/5', state: 'open',
+          head: { ref: 'feature', sha: 'abc' }, base: { ref: 'main' }, user: { id: 7, login: 'first' },
+        });
+      }
+      if (pathname === '/repos/team/project/commits/abc/check-runs') return checkRunsResponse();
+      if (pathname === '/repos/team/project/commits/abc/status') return statusResponse();
+      return Response.json([]);
+    }));
+
+    return request(makeApp({
+      resolveGitHubRepoFromDirectory: vi.fn(async () => ({ repo: { owner: 'team', repo: 'project' } })),
+    })).get('/api/source-control/github/pulls/context')
+      .query(boundQuery(account.accountId, { number: 5 })).expect(200);
+  };
+
+  it.each([
+    ['counts a pending commit status beside passed check runs and lists both', passedRun, statusesOf({ context: 'ci/external', state: 'pending' }), { state: 'pending', total: 2, success: 1, pending: 1 }, ['test', 'ci/external']],
+    ['lists the commit statuses of a commit without check runs', noRuns, statusesOf({ context: 'ci/external', state: 'success', target_url: 'https://ci.example.com/1' }), { state: 'success', total: 1, success: 1 }, ['ci/external']],
+    ['keeps the loaded check runs but no all-passed result when the commit statuses cannot be read', passedRun, refused, { state: 'unknown', total: 1, success: 1, pending: 0 }, ['test']],
+    ['reads a complete empty answer as no checks', noRuns, statusesOf(), { state: 'unknown', total: 0 }, []],
+    ['treats a commit status in a state GitHub does not document as an unread status list', passedRun, statusesOf({ context: 'ci/external', state: 'PENDING' }), { state: 'unknown', total: 1, success: 1, pending: 0 }, ['test']],
+  ])('%s', async (_name, checkRunsResponse, statusResponse, summary, runNames) => {
+    const response = await readPullContext(checkRunsResponse, statusResponse);
+    expect(response.body.ci.summary).toMatchObject(summary);
+    expect((response.body.ci.runs ?? []).map((run) => run.name)).toEqual(runNames);
+  });
+
+  it('publishes no checks result when the check runs cannot be read and the status list is empty', async () => {
+    const response = await readPullContext(refused, statusesOf());
+    expect(response.body.ci).toBeNull();
   });
 
   it('constrains canonical pull context selectors to the bound fork network', async () => {
@@ -1334,7 +1377,7 @@ describe('gh CLI account consent', () => {
     await expect(getOctokitForAccountId('github.com#cli:9')).resolves.toBeNull();
     expect(usedCliToken(fetch)).toBe(false);
 
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     await expect(getOctokitForAccountId('github.com#cli:9')).resolves.toMatchObject({ accountId: 'github.com#cli:9', source: 'cli' });
   });
 
@@ -1345,7 +1388,7 @@ describe('gh CLI account consent', () => {
     await expect(getGitHubCliCredential('github.com#cli:9')).resolves.toBeNull();
     expect(usedCliToken(fetch)).toBe(false);
 
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     await expect(getGitHubCliCredential('github.com#cli:9')).resolves.toMatchObject({
       credentialId: 'github.com#cli:9', credentialRevision: 1, providerUserId: 'github.com#9',
       accessToken: 'cli-token', status: 'valid',
@@ -1359,7 +1402,7 @@ describe('gh CLI account consent', () => {
   it('stops using the gh token after switching back to a saved account', async () => {
     const fetch = stubGitHubUsers();
     const saved = await auth.setGitHubAuth({ accessToken: 'token-a', user: { id: 7, login: 'saved-user' } });
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const response = await request(makeApp()).post('/api/source-control/github/auth/activate')
       .send({ accountId: saved.accountId }).expect(200);
@@ -1434,7 +1477,7 @@ describe('gh CLI account consent', () => {
     delete process.env.GH_TOKEN;
     delete process.env.GITHUB_TOKEN;
     const fetch = stubGitHubUsers();
-    auth.setGhCliDisabled(true);
+    await auth.setGhCliDisabled(true);
     const cliStatus = async () => (await request(makeApp()).get('/api/source-control/github/auth/status').expect(200)).body.cli;
     try {
       expect(await cliStatus()).toEqual({ available: true, disabled: true, active: false });
@@ -1546,7 +1589,7 @@ describe('gh CLI account consent', () => {
       if (answer === 'network') throw new TypeError('fetch failed');
       return Response.json({ message: 'Bad credentials' }, { status: 401 });
     }));
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
     expect(await auth.isGhCliActiveForHost('github.com')).toBe(true);
@@ -1560,7 +1603,7 @@ describe('gh CLI account consent', () => {
     stubGitHubUsers();
     const saved = await auth.setGitHubAuth({ accessToken: 'token-a', user: { id: 7, login: 'saved-user' } });
     await auth.markGitHubAuthAccountInvalid(saved.accountId);
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const response = await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
 
@@ -1647,7 +1690,7 @@ describe('gh logins on github.com', () => {
 
   it('lists both logins as usable with only one current once the switch is on', async () => {
     await fs.writeFile(path.join(ghConfigDir, 'hosts.yml'), 'github.com:\n  user: cli-user\n  users:\n    cli-user: {}\n    work-user: {}\n');
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
 
     const before = await request(makeApp()).get('/api/source-control/github/auth/status').expect(200);
     expect(cliRows(before.body)).toEqual([

@@ -1,78 +1,84 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
-import { classifyLimitFailure, DEFAULT_EXHAUSTION_MS, modelFamilyOf, reportSchema, parseModelSetting } from './policy.js';
+import { classifyLimitFailure, DEFAULT_EXHAUSTION_MS, LIMIT_ERROR_TYPES, modelFamilyOf, reportSchema, parseModelSetting } from './policy.js';
 import { toClaudeUsage, withoutLapsedWindows } from '../quota/providers/claude/transforms.js';
 import { createSessionAccountStore } from './session-accounts.js';
-import type { LimitFailure, LimitReport, LimitScope } from './policy.js';
-import type { Application, ExpressFactory } from '../shared/http-contracts.js';
-import type { LimitFailoverAnnouncement, LimitFailoverDecision, LimitFailoverDependencies, StoredFailoverSettings } from './runtime-contracts.js';
-export type { LimitFailoverAnnouncement, LimitFailoverDecision, LimitFailoverDependencies, StoredFailoverSettings } from './runtime-contracts.js';
+import {
+  USAGE_PROVIDER_ID,
+  USAGE_URL,
+  providerAccountPutSchema,
+  querySchema,
+  requestAccountBodySchema,
+  sessionAccountBodySchema,
+  sessionAccountPutSchema,
+  usageReportSchema,
+} from './account-schemas.js';
+import { createManagedAccountSetupCode } from './managed-account-hooks.js';
+import type { FailoverModel, LimitFailure, LimitReport, LimitScope } from './policy.js';
+import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
+
+export type LimitFailoverAnnouncement = {
+  kind: 'account';
+  sessionId: string;
+  providerId: string;
+  fromAccount: string | null;
+  toAccount: string;
+  borrowed: boolean;
+} | {
+  kind: 'model';
+  sessionId: string;
+  providerId: string;
+  modelId: string;
+  toProviderId: string;
+  toModelId: string;
+};
+
+export type LimitFailoverDecision =
+  | { action: 'none' }
+  | { action: 'retry' }
+  | { action: 'fail' }
+  | { action: 'wait'; delay: number }
+  | { action: 'use-credential'; credentialID: string; resetAt: number; ticket: string }
+  | { action: 'switch-model'; model: FailoverModel; ticket: string };
+
+export interface LimitFailoverDependencies {
+  fsPromises: typeof import('node:fs/promises');
+  path: typeof import('node:path');
+  instanceDir: string;
+  dataDir?: string | null;
+  readSettings: () => Promise<StoredFailoverSettings | null>;
+  authorizeRequest: (req: Request) => boolean;
+  broadcastUiEvent?: (event: { type: 'openchamber:limit-failover'; properties: LimitFailoverAnnouncement }) => void;
+  now?: () => number;
+}
+
+export interface StoredFailoverSettings {
+  accountSwitchProviders?: unknown;
+  fallbackModel?: unknown;
+  fallbackVariant?: unknown;
+}
 
 const isStoredModelSelection = (value: unknown): value is string => typeof value === 'string';
 
 interface SwitchTicket {
   sessionID: string;
   credentialID: string | null;
-  announcement: LimitFailoverAnnouncement;
+  announcement: LimitFailoverAnnouncement | null;
+  release: () => void;
 }
 
 type SessionPin = NonNullable<Awaited<ReturnType<ReturnType<typeof createSessionAccountStore>['get']>>>;
 type AccountUsage = { readonly id: string; readonly label: string; readonly usage: ReturnType<typeof toClaudeUsage> | null };
 type UsageSnapshot = { readonly at: number; readonly accounts: readonly AccountUsage[] };
 
-const settleSchema = z.object({ ticket: z.string().min(1), applied: z.boolean() });
-
-// The usage sweep answers for one provider only: the Anthropic OAuth usage
-// endpoint, which every stored Claude account's own token can read.
-const USAGE_PROVIDER_ID = 'anthropic';
-const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
-
-const usageReportSchema = z.object({
-  providerID: z.literal(USAGE_PROVIDER_ID),
-  accounts: z.array(z.object({
-    id: z.string().min(1).max(200),
-    label: z.string().max(200).catch(''),
-    usage: z.unknown(),
-  })).min(1).max(20),
-});
-
-const querySchema = z.object({
-  providerID: z.string().min(1).optional(),
-  sessionID: z.string().optional(),
-  modelID: z.string().min(1).optional(),
-});
-
-const sessionAccountBodySchema = z.object({
-  sessionID: z.string().min(1).max(200),
-  providerID: z.string().min(1).max(200).optional().catch(undefined),
-  modelID: z.string().min(1).max(200).optional().catch(undefined),
-  activeCredentialID: z.string().min(1).max(200).optional().catch(undefined),
-});
-
-const requestAccountBodySchema = z.object({
-  sessionID: z.string().min(1).max(200),
-  providerID: z.string().min(1).max(200),
-  modelID: z.string().min(1).max(200).optional().catch(undefined),
-  activeCredentialID: z.string().min(1).max(200).optional().catch(undefined),
-});
-
-const providerAccountPutSchema = z.object({
-  providerID: z.string().min(1).max(200),
-  credentialID: z.string().min(1).max(200).nullable(),
-});
-
-const sessionAccountPutSchema = z.object({
-  sessionID: z.string().min(1).max(200),
-  providerID: z.string().min(1).max(200),
-  mode: z.enum(['global', 'preferred', 'fixed']),
-  credentialID: z.string().min(1).max(200).optional(),
-});
+const settleSchema = z.object({ ticket: z.string().min(1), applied: z.boolean(), borrowed: z.boolean().default(false) });
 
 const PLUGIN_ID = 'openchamber-limit-failover';
 const ROUTE = '/api/openchamber/limit-failover';
 
 const SWITCH_GRACE_MS = 60_000;
+const ACCOUNT_LEASE_MS = 20_000;
 
 /** A named reset further out than this holds the turn too long to wait out. */
 const MAX_WAIT_MS = 24 * 60 * 60 * 1000;
@@ -91,26 +97,34 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 // No imports: OpenCode loads the entry from its own directory, where nothing
 // is installed. It reaches the server through the callback address and token
 // the agent tool runtime puts into the managed child's environment.
-export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(["provider.quota", "provider.free-limit", "provider.budget-limit", "provider.model-budget-limit", "provider.go-limit", "provider.chatgpt-limit", "provider.rate-limit"])
+export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(${JSON.stringify([...LIMIT_ERROR_TYPES])})
 const LIMIT_FAILOVER_ROUTE = ${JSON.stringify(ROUTE)}
 const USAGE_URL = ${JSON.stringify(USAGE_URL)}
+const ACCOUNT_LEASE_MS = ${ACCOUNT_LEASE_MS}
+// Accounts of the OpenCode Console: its providers reach one gateway over HTTP with the account's secret in a header.
+const CONSOLE_INTEGRATION_ID = "opencode"
+const GO_PROVIDER_ID = "opencode-go"
+const CONSOLE_DEFAULT_SERVER = "https://opencode.ai/console"
+const CONSOLE_RETIRED_SERVER = "https://console.opencode.ai"
+const CONSOLE_WORKSPACE_HEADER = "x-opencode-org-id"
 
 // Location-scoped reads answer { location, data }.
-const storedConnections = async (ctx, providerID) => {
+const failoverAccounts = async (ctx, providerID) => {
   const provider = (await ctx.provider.get({ providerID }).catch(() => undefined))?.data
   const integrationID = provider?.integrationID ?? providerID
   const integration = (await ctx.integration.get({ integrationID }).catch(() => undefined))?.data
   const active = await ctx.integration.connection.active(integrationID).catch(() => undefined)
+  // Go keys saved before a Console account took Go over stay under Go's own integration, and open the same gateway.
+  const strandedGoKeys = integrationID === CONSOLE_INTEGRATION_ID && providerID === GO_PROVIDER_ID
+    ? (await ctx.integration.get({ integrationID: GO_PROVIDER_ID }).catch(() => undefined))?.data?.connections ?? []
+    : []
+  const connections = [...(integration?.connections ?? []), ...strandedGoKeys].filter((connection) => connection.type === "credential")
   return {
-    connections: (integration?.connections ?? []).filter((connection) => connection.type === "credential"),
-    activeCredentialID: active?.type === "credential" ? active.id : undefined,
-  }
-}
-const failoverAccounts = async (ctx, providerID) => {
-  const { connections, activeCredentialID } = await storedConnections(ctx, providerID)
-  return {
+    integrationID,
+    active,
+    connections,
     credentials: connections.map((connection) => ({ id: connection.id, label: connection.label })),
-    activeCredentialID,
+    activeCredentialID: active?.type === "credential" ? active.id : undefined,
   }
 }
 
@@ -125,180 +139,78 @@ const captureHeaders = (response) => {
   return { status, ...(resetAt !== undefined ? { resetAt } : {}), ...(claim ? { claim } : {}) }
 }
 
-`;
+// A borrowed account lasts until the active account's limit resets, or until the user makes another one active.
+const borrowedAccount = (borrowedAccounts, providerID, activeCredentialID) => {
+  const borrowed = borrowedAccounts.get(providerID)
+  if (borrowed && borrowed.primaryID === activeCredentialID && borrowed.until > Date.now()) return borrowed
+  borrowedAccounts.delete(providerID)
+  return undefined
+}
 
-const createManagedAccountSetupCode = (callbackExpr: string) => `
-    // The 429 headers a session hit last, consumed by the retry report that
-    // follows it; a report without them decides as before.
-    const captured = new Map()
-    const rememberCaptured = (sessionID, info) => {
-      captured.set(sessionID, { info, at: Date.now() })
-      if (captured.size > 100) captured.delete(captured.keys().next().value)
-    }
-    const takeCaptured = (sessionID) => {
-      const entry = captured.get(sessionID)
-      if (!entry) return undefined
-      captured.delete(sessionID)
-      return Date.now() - entry.at <= 60_000 ? entry.info : undefined
-    }
+// The Console a credential belongs to, as OpenCode's console-access.ts reads it.
+const consoleServer = (value) => {
+  const server = typeof value.metadata?.server === "string" ? value.metadata.server : CONSOLE_DEFAULT_SERVER
+  return server === CONSOLE_RETIRED_SERVER || server.startsWith(CONSOLE_RETIRED_SERVER + "/")
+    ? CONSOLE_DEFAULT_SERVER + server.slice(CONSOLE_RETIRED_SERVER.length)
+    : server
+}
 
-    await ctx.session.hook("http.response", async (event) => {
-      if (event.model.providerID !== "anthropic" || event.response.status !== 429) return
-      const info = captureHeaders(event.response)
-      if (info && info.resetAt !== undefined) rememberCaptured(event.sessionID, info)
-    })
+// What a request needs to go out as the borrowed account: each account's secret, and proof that both belong to
+// one Console, so a secret never reaches a server its account did not sign in to.
+const borrowedSecrets = async (ctx, accounts, credentialID) => {
+  const resolve = (connection) => connection && ctx.integration.connection.resolve(connection).catch(() => undefined)
+  const [from, to] = await Promise.all([
+    resolve(accounts.active),
+    resolve(accounts.connections.find((connection) => connection.id === credentialID)),
+  ])
+  const secret = (value) => (value?.type === "key" ? value.key : value?.type === "oauth" ? value.access : undefined)
+  if (!secret(from) || !secret(to) || consoleServer(from) !== consoleServer(to)) return undefined
+  const workspace = (value) => (typeof value.metadata?.orgID === "string" && value.metadata.orgID ? value.metadata.orgID : undefined)
+  return { from: secret(from), to: secret(to), fromWorkspace: workspace(from), toWorkspace: workspace(to) }
+}
 
-    // The account the last request of each pinned session went out on, for
-    // the failure report that may follow it.
-    const usedCredential = new Map()
-    const rememberUsed = (sessionID, credentialID) => {
-      usedCredential.delete(sessionID)
-      if (credentialID === undefined) return
-      usedCredential.set(sessionID, credentialID)
-      if (usedCredential.size > 200) usedCredential.delete(usedCredential.keys().next().value)
-    }
-
-    // Sessions the server last named a fixed account for: when the server
-    // cannot be asked, their requests still never go out on another account.
-    const fixedSessions = new Set()
-    const FIXED_UNSIGNED = "The account this session is fixed to cannot sign this request. Sign in to it again in Settings, Providers."
-
-    // A pinned session's request goes out on its own account. The Claude
-    // sign-in plugin signs every request with the active credential before
-    // this hook runs (it loads from the global config, this one from
-    // OpenChamber's), so only the token is swapped, on the same request object
-    // the sign-in plugin keeps for its response transforms.
-    await ctx.session.hook("http.request", async (event) => {
-      rememberUsed(event.sessionID, undefined)
-      const target = (${callbackExpr})
-      if (!target) return
-      let answer
-      let stored
-      try {
-        stored = await storedConnections(ctx, event.model.providerID)
-        const response = await fetch(target.url + "/request-account", {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-          body: JSON.stringify({
-            sessionID: event.sessionID,
-            providerID: event.model.providerID,
-            modelID: event.model.id,
-            activeCredentialID: stored.activeCredentialID,
-          }),
-          signal: AbortSignal.timeout(10_000),
-        })
-        if (!response.ok) throw new Error("request-account " + response.status)
-        answer = await response.json()
-      } catch {
-        if (fixedSessions.has(event.sessionID)) throw new Error(FIXED_UNSIGNED)
-        // The request goes out on the active account.
-        return
-      }
-      if (answer?.strict === true) fixedSessions.add(event.sessionID)
-      else fixedSessions.delete(event.sessionID)
-      if (typeof answer?.credentialID !== "string" || answer.credentialID === stored.activeCredentialID) return
-      // Only a request the sign-in plugin signed with an OAuth token can take
-      // another account's token.
-      const authorization = event.request.headers.get("authorization")
-      const connection = stored.connections.find((candidate) => candidate.id === answer.credentialID)
-      const value = connection && authorization?.startsWith("Bearer ")
-        ? await ctx.integration.connection.resolve(connection).catch(() => undefined)
-        : undefined
-      if (value?.type === "oauth" && typeof value.access === "string" && value.access.length > 0) {
-        event.request.headers.set("authorization", "Bearer " + value.access)
-        rememberUsed(event.sessionID, answer.credentialID)
-        return
-      }
-      // A fixed session never runs on another account: without its own token
-      // the request does not go out.
-      if (answer.strict === true) throw new Error(FIXED_UNSIGNED)
-    }, { providerID: "anthropic" })
-
-    // A session following the global settings starts its turn on the
-    // provider's preferred account once that account's limit lifted.
-    await ctx.session.hook("prompt", async (event) => {
-      const target = (${callbackExpr})
-      if (!target) return
-      try {
-        // The turn's model and the credential active before this turn, so the
-        // server can refuse an account that is out for this model and can tell
-        // a real switch from a turn that was already on it.
-        const session = await ctx.session.get?.({ sessionID: event.sessionID })?.catch(() => undefined)
-        const model = session?.data?.model ?? session?.model
-        const activeCredentialID = model?.providerID
-          ? (await failoverAccounts(ctx, model.providerID).catch(() => undefined))?.activeCredentialID
-          : undefined
-        const response = await fetch(target.url + "/session-account", {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-          body: JSON.stringify({ sessionID: event.sessionID, providerID: model?.providerID, modelID: model?.id, activeCredentialID }),
-          signal: AbortSignal.timeout(10_000),
-        })
-        if (!response.ok) return
-        const answer = await response.json()
-        if (typeof answer?.activate !== "string") return
-        await ctx.credential.activate({ credentialID: answer.activate })
-      } catch {
-        // The turn runs on whatever account is active.
-      }
-    })
-
-    // Every stored Claude account's plan usage, for the account picker and the
-    // headroom choice. Each account's own token reads only its usage and is
-    // sent nowhere: the sweep posts the usage JSON alone.
-    let sweeping = false
-    const sweepUsage = async () => {
-      const target = (${callbackExpr})
-      if (!target || sweeping) return
-      sweeping = true
-      try {
-        const provider = (await ctx.provider.get({ providerID: "anthropic" }).catch(() => undefined))?.data
-        const integrationID = provider?.integrationID ?? "anthropic"
-        const integration = (await ctx.integration.get({ integrationID }).catch(() => undefined))?.data
-        const connections = (integration?.connections ?? []).filter((connection) => connection.type === "credential")
-        const results = []
-        for (const connection of connections) {
-          const value = await ctx.integration.connection.resolve(connection).catch(() => undefined)
-          if (value?.type !== "oauth" || typeof value.access !== "string" || value.access.length === 0) continue
-          const response = await fetch(USAGE_URL, {
-            headers: { authorization: "Bearer " + value.access },
-            signal: AbortSignal.timeout(10_000),
-          }).catch(() => undefined)
-          const usage = response?.ok ? await response.json().catch(() => undefined) : undefined
-          results.push({ id: connection.id, label: connection.label ?? "", usage: usage !== null && typeof usage === "object" ? usage : null })
-        }
-        if (results.length === 0) return
-        await fetch(target.url + "/usage", {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-          body: JSON.stringify({ providerID: "anthropic", accounts: results }),
-          signal: AbortSignal.timeout(10_000),
-        }).catch(() => undefined)
-      } catch {
-      } finally {
-        sweeping = false
-      }
-    }
-    const sweepTimer = setInterval(sweepUsage, 10 * 60_000)
-    sweepTimer.unref?.()
-    const firstSweep = setTimeout(sweepUsage, 5_000)
-    firstSweep.unref?.()
-
+// OpenCode builds every request with the active account. This puts the borrowed account's secret where the
+// active one's stands in the headers, so the active account never changes.
+const borrowCredentials = async (ctx, borrowedAccounts, event) => {
+  const providerID = event.model.providerID
+  if (!borrowedAccounts.has(providerID)) return
+  const accounts = await failoverAccounts(ctx, providerID)
+  const borrowed = borrowedAccount(borrowedAccounts, providerID, accounts.activeCredentialID)
+  const secrets = borrowed && await borrowedSecrets(ctx, accounts, borrowed.credentialID)
+  if (!secrets) return
+  for (const [name, value] of [...event.request.headers]) {
+    if (value.includes(secrets.from)) event.request.headers.set(name, value.replaceAll(secrets.from, secrets.to))
+    // The Console's config pins the active account's workspace in a header, and refuses a credential of another
+    // workspace sent with it.
+    else if (value === secrets.fromWorkspace) event.request.headers.delete(name)
+  }
+  // The request names the borrowed account's workspace the way the Console's config would for it: an account
+  // signed in to a workspace sends it, and one without (a key belongs to one already) sends none.
+  if (secrets.toWorkspace) event.request.headers.set(CONSOLE_WORKSPACE_HEADER, secrets.toWorkspace)
+}
 `;
 
 export const createLimitFailoverSetupCode = ({ callbackExpr, managed = false }: { readonly callbackExpr: string; readonly managed?: boolean }) => `${managed ? createManagedAccountSetupCode(callbackExpr) : ''}
+    // Provider id -> { primaryID, credentialID, until }: the account requests borrow while the active one waits
+    // out its limit. Kept with the hooks of this plugin instance, so a reloaded plugin starts without either.
+    const borrowedAccounts = new Map()
+    const borrowingProviders = new Set()
     await ctx.session.hook("retry", async (event) => {
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
       const target = (${callbackExpr})
       if (!target) return
 ${managed ? '      const capturedInfo = takeCaptured(event.sessionID)' : ''}
       try {
+        const sentAt = Date.now()
+        const providerID = event.model.providerID
+        const accounts = await failoverAccounts(ctx, providerID)
+        const borrowed = borrowedAccount(borrowedAccounts, providerID, accounts.activeCredentialID)
         const response = await fetch(target.url, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
           body: JSON.stringify({
             sessionID: event.sessionID,
-            providerID: event.model.providerID,
+            providerID,
             modelID: event.model.id,
             error: {
               type: event.error.type,
@@ -309,7 +221,9 @@ ${managed ? '      const capturedInfo = takeCaptured(event.sessionID)' : ''}
             proposed: event.decision,
 ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
             ...(usedCredential.has(event.sessionID) ? { usedCredentialID: usedCredential.get(event.sessionID) } : {}),` : ''}
-            ...(await failoverAccounts(ctx, event.model.providerID)),
+            credentials: accounts.credentials,
+            // The account the failed request went out with.
+            activeCredentialID: borrowed?.credentialID ?? accounts.activeCredentialID,
           }),
           signal: AbortSignal.timeout(10_000),
         })
@@ -327,18 +241,39 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
           event.decision = { retry: true, delay: 0 }
           return
         }
-        if (answer.action !== "activate-credential" && answer.action !== "switch-model") return
-        // The server announces a switch only once it happened, so it hears the outcome either way.
-        const settle = (applied) => answer.ticket
-          ? fetch(target.url + "/settle", {
-              method: "POST",
-              headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
-              body: JSON.stringify({ ticket: answer.ticket, applied }),
-              signal: AbortSignal.timeout(10_000),
-            }).catch(() => undefined)
-          : undefined
+        if (answer.action !== "use-credential" && answer.action !== "switch-model") return
+        // The server announces a move only once it happened, and holds account
+        // writes until it hears the outcome, so it hears it either way.
+        const settle = (applied, borrowed = false) => fetch(target.url + "/settle", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + target.token },
+          body: JSON.stringify({ ticket: answer.ticket, applied, borrowed }),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => undefined)
+        // A Console account is borrowed; any other is made active, under the server's hold on account writes.
+        const borrows = answer.action === "use-credential" && accounts.integrationID === CONSOLE_INTEGRATION_ID
         try {
-          if (answer.action === "activate-credential") {
+          // An account another writer made active after the report is fresh: retry on it instead.
+          const current = await failoverAccounts(ctx, providerID)
+          if (current.activeCredentialID !== accounts.activeCredentialID) {
+            await settle(false)
+            event.decision = { retry: true, delay: 0 }
+            return
+          }
+          if (borrows) {
+            if (!await borrowedSecrets(ctx, accounts, answer.credentialID)) throw new Error("account cannot be borrowed")
+            if (!borrowingProviders.has(providerID)) {
+              await ctx.session.hook("http.request", (request) => borrowCredentials(ctx, borrowedAccounts, request), { providerID })
+              borrowingProviders.add(providerID)
+            }
+            borrowedAccounts.set(providerID, {
+              primaryID: accounts.activeCredentialID,
+              credentialID: answer.credentialID,
+              until: borrowed?.until ?? answer.resetAt,
+            })
+          } else if (answer.action === "use-credential") {
+            // Half the lease is left for the write itself, which the lease must outlast.
+            if (Date.now() - sentAt >= ACCOUNT_LEASE_MS / 2) throw new Error("account lease running out")
             await ctx.credential.activate({ credentialID: answer.credentialID })
           } else {
             await ctx.session.switchModel({ sessionID: event.sessionID, model: answer.model })
@@ -348,7 +283,7 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
           return
         }
         event.decision = { retry: true, delay: 0 }
-        await settle(true)
+        await settle(true, borrows)
 ${managed ? '        void sweepUsage()' : ''}
       } catch {
         // OpenCode's own decision stands when the server cannot be reached.
@@ -421,6 +356,12 @@ export const createLimitFailoverRuntime = ({
   /** Credential id -> when this runtime made it active. */
   const switchedAt = new Map<string, number>();
   /**
+   * Credential id -> when a switch from outside the failover made it active
+   * (`noteAccountSwitch`: the user's pick in Settings, an extension). Equal to
+   * its `switchedAt` while that switch is the latest one.
+   */
+  const pickedAt = new Map<string, number>();
+  /**
    * `session:credential` -> when that session last used its one grace retry
    * on that account, or caused the switch to it. Only entries newer than the
    * account's switch count, so a later switch back gets a fresh grace.
@@ -436,9 +377,28 @@ export const createLimitFailoverRuntime = ({
   /** Provider id -> the credential the plugin last saw active. */
   const lastActive = new Map<string, string>();
 
-  const openTicket = (at: number, ticket: SwitchTicket) => {
+  let accountQueue: Promise<unknown> = Promise.resolve();
+  const inAccountQueue = <Result>(run: () => Promise<Result>, holdAfter: (result: Result) => Promise<void> | undefined = () => undefined) => {
+    const result = accountQueue.then(run);
+    accountQueue = result.then(holdAfter).catch(() => {});
+    return result;
+  };
+
+  const leases = new Map<string, Promise<void>>();
+  const openTicket = (at: number, ticket: Omit<SwitchTicket, 'release'>) => {
     const id = randomUUID();
-    tickets.set(id, { ...ticket, openedAt: at });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = () => {
+        clearTimeout(timer);
+        leases.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(release, ACCOUNT_LEASE_MS);
+      timer.unref?.();
+    });
+    leases.set(id, held);
+    tickets.set(id, { ...ticket, release, openedAt: at });
     return id;
   };
 
@@ -446,19 +406,25 @@ export const createLimitFailoverRuntime = ({
     for (const [credentialID, when] of switchedAt) {
       if (when <= at - SWITCH_GRACE_MS) switchedAt.delete(credentialID);
     }
+    for (const [credentialID, when] of pickedAt) {
+      if (when <= at - SWITCH_GRACE_MS) pickedAt.delete(credentialID);
+    }
     for (const [key, when] of settledAt) {
       if (when <= at - SWITCH_GRACE_MS) settledAt.delete(key);
     }
     for (const [id, ticket] of tickets) {
-      if (ticket.openedAt <= at - SWITCH_GRACE_MS) tickets.delete(id);
+      if (ticket.openedAt > at - SWITCH_GRACE_MS) continue;
+      ticket.release();
+      tickets.delete(id);
     }
   };
 
-  const materializePlugin = async () => {
-    await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
-    return pluginDirectory;
+  const materializePlugin = async (targetDir = instanceDir) => {
+    const directory = path.join(targetDir, 'limit-failover', PLUGIN_ID);
+    await fsPromises.mkdir(directory, { recursive: true });
+    await fsPromises.writeFile(path.join(directory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
+    await fsPromises.writeFile(path.join(directory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
+    return directory;
   };
 
   const markExhausted = (credentialID: string, scope: LimitScope, until: number) => {
@@ -545,7 +511,7 @@ export const createLimitFailoverRuntime = ({
 
   /**
    * What the plugin should do about one reported failure:
-   * `activate-credential`, `switch-model`, `retry` (the active account changed
+   * `use-credential`, `switch-model`, `retry` (the active account changed
    * after this request went out), `fail` (a fixed session on its own account:
    * the turn ends with the error instead of moving) or `none`.
    */
@@ -571,7 +537,10 @@ export const createLimitFailoverRuntime = ({
       const switched = switchedAt.get(active);
       // A grace retry covers a request sent before a switch, not a repeat on an
       // account already out for this model: that one is marked and decided.
-      const alreadyOut = isExhaustedFor(active, families, at);
+      // An account picked from outside the failover still gets its one retry:
+      // the pick is newer than the mark.
+      const picked = switched !== undefined && pickedAt.get(active) === switched;
+      const alreadyOut = !picked && isExhaustedFor(active, families, at);
       if (!alreadyOut && switched !== undefined && !((settledAt.get(key) ?? -Infinity) >= switched)) {
         settledAt.set(key, at);
         return { action: 'retry' };
@@ -583,7 +552,10 @@ export const createLimitFailoverRuntime = ({
       const next = nextCredential(report, at);
       if (next) {
         settledAt.set(`${report.sessionID}:${next.id}`, at);
-        if (switchedAt.has(next.id)) return { action: 'activate-credential', credentialID: next.id };
+        if (switchedAt.has(next.id)) {
+          const ticket = openTicket(at, { sessionID: report.sessionID, credentialID: null, announcement: null });
+          return { action: 'use-credential', credentialID: next.id, resetAt: failure.resetAt, ticket };
+        }
         switchedAt.set(next.id, at);
         const ticket = openTicket(at, {
           sessionID: report.sessionID,
@@ -594,9 +566,10 @@ export const createLimitFailoverRuntime = ({
             providerId: report.providerID,
             fromAccount: report.credentials.find((credential) => credential.id === active)?.label ?? null,
             toAccount: next.label,
+            borrowed: false,
           },
         });
-        return { action: 'activate-credential', credentialID: next.id, ticket };
+        return { action: 'use-credential', credentialID: next.id, resetAt: failure.resetAt, ticket };
       }
     }
 
@@ -645,6 +618,7 @@ export const createLimitFailoverRuntime = ({
           providerId: report.providerID,
           fromAccount: report.credentials.find((credential) => credential.id === used)?.label ?? null,
           toAccount: next.label,
+          borrowed: true,
         },
       });
       return { action: 'retry' };
@@ -684,25 +658,37 @@ export const createLimitFailoverRuntime = ({
     return { action: 'wait', delay };
   };
 
-  const settle = (ticketID: string, applied: boolean) => {
+  const settle = (ticketID: string, applied: boolean, borrowed = false) => {
     const ticket = tickets.get(ticketID);
     if (!ticket) return false;
     tickets.delete(ticketID);
+    ticket.release();
     if (applied) {
-      if (ticket.credentialID) lastActive.set(ticket.announcement.providerId, ticket.credentialID);
-      broadcastUiEvent({ type: 'openchamber:limit-failover', properties: ticket.announcement });
-    } else if (ticket.credentialID) {
+      if (ticket.announcement) {
+        // A borrowed account leaves the active one as it was.
+        if (ticket.credentialID && !borrowed) lastActive.set(ticket.announcement.providerId, ticket.credentialID);
+        const announcement = ticket.announcement.kind === 'account' ? { ...ticket.announcement, borrowed } : ticket.announcement;
+        broadcastUiEvent({ type: 'openchamber:limit-failover', properties: announcement });
+      }
+    } else if (ticket.credentialID && switchedAt.get(ticket.credentialID) === ticket.openedAt) {
       switchedAt.delete(ticket.credentialID);
       settledAt.delete(`${ticket.sessionID}:${ticket.credentialID}`);
     }
     return true;
   };
 
-  let queue: Promise<void | LimitFailoverDecision> = Promise.resolve();
-  const decide = (report: LimitReport) => {
-    const result = queue.then(() => decideNow(report));
-    queue = result.catch(() => {});
-    return result;
+  const decide = (report: LimitReport) => inAccountQueue(
+    () => decideNow(report),
+    (decision) => ('ticket' in decision ? leases.get(decision.ticket) : undefined),
+  );
+
+  const withAccountWrite = <Result>(run: () => Promise<Result>) => inAccountQueue(run);
+
+  const noteAccountSwitch = (credentialID: string) => {
+    const at = now();
+    forgetOldSettlements(at);
+    switchedAt.set(credentialID, at);
+    pickedAt.set(credentialID, at);
   };
 
   // The account list the UI reads: the plugin's last usage sweep merged with
@@ -768,13 +754,18 @@ export const createLimitFailoverRuntime = ({
       if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
       const report = reportSchema.safeParse(req.body);
       if (!report.success) return res.status(400).json({ error: 'Invalid limit report' });
-      return res.json(await decide(report.data));
+      const decision = await decide(report.data);
+      if (res.destroyed) {
+        if ('ticket' in decision) settle(decision.ticket, false);
+        return;
+      }
+      return res.json(decision);
     });
     app.post(`${ROUTE}/settle`, express.json({ limit: '16kb' }), (req, res) => {
       if (!authorizeRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
       const outcome = settleSchema.safeParse(req.body);
       if (!outcome.success) return res.status(400).json({ error: 'Invalid outcome' });
-      return res.json({ settled: settle(outcome.data.ticket, outcome.data.applied) });
+      return res.json({ settled: settle(outcome.data.ticket, outcome.data.applied, outcome.data.borrowed) });
     });
 
     // The plugin's prompt hook: whether a session following the global
@@ -801,7 +792,7 @@ export const createLimitFailoverRuntime = ({
       // still serves would put sessions on another family back on a spent
       // window, and the failover would move them away again on every turn.
       if (exhaustionOf(preferred.credentialID, now()).length > 0) return res.json({ activate: null });
-      switchedAt.set(preferred.credentialID, now());
+      noteAccountSwitch(preferred.credentialID);
       return res.json({ activate: preferred.credentialID });
     });
 
@@ -888,5 +879,5 @@ export const createLimitFailoverRuntime = ({
     });
   };
 
-  return { pluginDirectory, materializePlugin, decide, settle, registerRoutes, registerUiRoutes };
+  return { pluginDirectory, materializePlugin, decide, settle, withAccountWrite, noteAccountSwitch, registerRoutes, registerUiRoutes };
 };

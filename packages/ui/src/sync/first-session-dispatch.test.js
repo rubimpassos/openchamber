@@ -31,8 +31,8 @@ beforeEach(() => {
   globalThis.fetch = async () => Response.json({ text: '', signature: '' });
   opencodeClient.createSession = async () => response.promise;
   opencodeClient.getSession = async (id, scope) => stores.getChild(scope)?.getState().session.find((entry) => entry.id === id) ?? response.promise;
-  opencodeClient.sendMessage = async (params) => { messages.push(params); return 'accepted'; };
-  opencodeClient.sendCommand = async (params) => { commands.push(params); return 'accepted'; };
+  opencodeClient.sendMessage = async (params) => { messages.push(await withSelection(params)); return 'accepted'; };
+  opencodeClient.sendCommand = async (params) => { commands.push(await withSelection(params)); return 'accepted'; };
   opencodeClient.getFilesystemHomeInfo = async () => ({ home: '/home/test', chatsRoot: '/home/test/chats' });
   originalConfig = useConfigStore.getState(); originalCommands = useCommandsStore.getState();
   useConfigStore.setState({ isConnected: true, hasEverConnected: true, activateDirectory: async () => {}, agents: [] });
@@ -63,6 +63,8 @@ afterEach(() => {
   useGlobalSessionsStore.getState().resetForRuntimeSwitch();
 });
 
+// The client resolves the selection as the request leaves, so the doubles do the same.
+const withSelection = async (params) => (params.resolveSelection ? { ...params, ...await params.resolveSelection() } : params);
 const send = (providerID = 'provider', modelID = 'model') => useSessionUIStore.getState().sendMessage(
   'first', providerID, modelID, 'build', undefined, undefined, undefined, undefined, 'normal', { draftSnapshot: draft });
 const current = (id) => ({ id, directory, projectID: 'project', title: '', agent: 'build',

@@ -44,7 +44,7 @@ export interface PersonalProjectSetup extends Omit<SharedProjectConfig, 'plansDi
 export type SharedProjectRead<Document extends SharedProjectDocument = SharedProjectDocument> =
   | { status: 'ok'; config: SharedProjectConfig; document: Document }
   | { status: 'missing'; document?: never }
-  | { status: 'invalid'; reason: string; document?: Document };
+  | { status: 'invalid'; reason: string; unread?: boolean; document?: Document };
 
 export interface StoredProjectSetupPatch {
   'setup-worktree'?: string[];
@@ -94,6 +94,7 @@ export type ScheduledTaskSchedule =
 export type ScheduledTaskExecution = {
   prompt: string;
   notify?: 'attention' | 'finish';
+  check?: string;
   providerID?: string;
   modelID?: string;
   variant?: string;
@@ -112,6 +113,8 @@ export type ScheduledTaskState = {
   lastDurationMs?: number | undefined;
   nextRunAt?: number | undefined;
   lastScheduledFor?: number | undefined;
+  waitingForFolder?: number | undefined;
+  sendRetry?: { due: number; attempts: number } | undefined;
   lastSessionId?: string | undefined;
   lastError?: string | undefined;
   lastRunIsolated?: boolean | undefined;
@@ -181,6 +184,7 @@ export interface ScheduledTaskInput {
 export interface ScheduledTaskStore<Task = ScheduledTask> extends ScheduledTaskConfig<Task> {
   upsertScheduledTask: (projectID: string, input: ScheduledTaskInput) => Promise<{ task: Task; tasks: Task[]; created: boolean }>;
   reconcileLoopTasks: (projectID: string, loops: Awaited<ReturnType<typeof discoverLoops>>) => Promise<Task[]>;
+  isLoopCheckApproved?: (projectID: string, loopFile: string, check: string) => Promise<boolean>;
   listScheduledWorktreeCleanups: () => Promise<ScheduledWorktreeCleanup[]>;
   saveScheduledWorktreeCleanup: (projectID: string, record: Omit<ScheduledWorktreeCleanup, 'projectID'>) => Promise<ScheduledWorktreeCleanup>;
   finishScheduledWorktreeCleanup: (projectID: string, sessionID: string, remove: ((record: ScheduledWorktreeCleanup, resumingRemoval: boolean) => Promise<void>) | null, options: { signal: AbortSignal }) => Promise<boolean>;
@@ -194,6 +198,8 @@ export interface ScheduledTaskStatePatch {
   lastDurationMs?: unknown;
   nextRunAt?: unknown;
   lastScheduledFor?: unknown;
+  waitingForFolder?: unknown;
+  sendRetry?: unknown;
   lastSessionId?: unknown;
   lastError?: unknown;
   lastRunIsolated?: unknown;

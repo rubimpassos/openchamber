@@ -118,7 +118,7 @@ describe('annotation voice indicators', () => {
         // When the app supplies its authoritative phase.
         overlay.receive({ type: 'voice', phase });
         // Then the microphone, recording, loading, cancel and finish states remain distinct.
-        const selectors = ['[aria-label="Dictate"]', '.rec', '.spin', '[aria-label="Cancel"]', '[aria-label="Insert"]'];
+        const selectors = ['[aria-label="Dictate"]', '.rec', '.spin', '.voice [aria-label="Cancel"]', '[aria-label="Insert"]'];
         expect(selectors.map((selector) => overlay.root.querySelector(selector)?.hasAttribute('hidden'))).toEqual(hidden);
       } finally {
         overlay.dispose();
@@ -314,7 +314,7 @@ describe('annotation overlay script', () => {
       }
       expect(ends.at(-1)).toBe('L200 50');
 
-      shadow.root!.querySelector('.editor button')!.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+      shadow.root!.querySelector('.editor button[aria-label="Attach"]')!.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
       const payload = await completion;
       expect(payload.strokes).toHaveLength(1);
       expect(payload.strokes[0].points).toHaveLength(201);

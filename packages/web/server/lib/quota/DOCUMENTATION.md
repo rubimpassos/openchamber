@@ -16,8 +16,8 @@ This module fetches quota and usage signals for supported providers in the web s
 - Claude and Cline rolling windows carry durations because consumers rank limits by how soon they run out. Calendar-month limits and Claude extra-usage spend caps have no fixed rolling duration.
 - Decoded Codex CLI profile claims identify the displayed account only. The claims are unverified and grant no authority.
 - Codex usage requests reject redirects because the bearer credential belongs to the fixed usage origin.
+- The Codex usage read never renews the stored OpenAI login. A plain 401 for a login whose stored `expires` has passed says the access token expired and that a Codex message renews it; any other plain 401 reads as an expired session.
 - Unreadable API-key file or environment references resolve to no credential. Sending the unresolved reference as a bearer token would misreport missing configuration as an authentication failure.
-- Google quota accepts the direct login methods `oauth` and `gemini-cli` (what OpenCode stores for "OAuth with Google (Gemini CLI)") and legacy credentials without a method ID. Other methods belong to their plugins and are not sent to Google quota endpoints.
 
 Node server entrypoints apply `../network-defaults.js` before serving requests,
 including the daemon launched directly through `server/index.js`. Connection
@@ -28,8 +28,6 @@ extension applies the same policy in its own process at activation.
 - `packages/web/server/lib/quota/index.ts`: public entrypoint loaded by the runtime and feature-route composition through its `.js` specifier.
 - `packages/web/server/lib/quota/routes.ts`: Express route registration for quota endpoints.
 - `packages/web/server/lib/quota/providers/index.js`: provider registry, configured-provider list, and provider dispatcher.
-- `packages/web/server/lib/quota/providers/antigravity/`: Antigravity-specific auth, API, and transform modules.
-- `packages/web/server/lib/quota/providers/google/`: Google-specific auth, API, and transform modules.
 - `packages/web/server/lib/quota/providers/claude/`: Claude credential discovery, usage transforms, and rate-limit handling.
 - `packages/web/server/lib/quota/utils/`: shared auth, transform, and formatting helpers.
 
@@ -52,15 +50,13 @@ the list loses its usage card with no error.
 
 | Provider ID | Display name | Module | Auth aliases/keys |
 | --- | --- | --- | --- |
-| `antigravity` | Antigravity | `providers/antigravity/index.js` | Antigravity accounts file (`~/.config/opencode/antigravity-accounts.json` or the `$OPENCODE_CONFIG_DIR` equivalent) |
-| `claude` | Claude | `providers/claude/` | Claude Code Keychain entry, Claude Code credentials file, OpenCode `auth.json` (`anthropic`, `claude`), `CLAUDE_CODE_OAUTH_TOKEN` |
+| `claude` | Claude | `providers/claude/` | Connected in OpenCode as `anthropic`, `claude`, `claude-agent` or `claude-code`; then the Claude Code Keychain entry, Claude Code credentials file, the OpenCode `anthropic`/`claude` login, `CLAUDE_CODE_OAUTH_TOKEN` |
 | `cline-pass` | ClinePass | `providers/cline-pass.js` | `cline-pass` (API key under `key` or `token`) |
 | `codex` | Codex | `providers/codex.js` | `openai`, `codex`, `chatgpt` |
 | `cursor` | Cursor | `providers/cursor.js` | Environment/token files, OpenChamber-managed credentials, or explicit one-time Cursor import |
 | `deepinfra` | DeepInfra | `providers/deepinfra.js` | `deepinfra`, `deep-infra`, `deep_infra` (API key under `key` or `token`) |
 | `deepseek` | DeepSeek | `providers/deepseek.js` | `deepseek` (API key under `key` or `token`) |
 | `exe-dev` | exe.dev | `providers/exe-dev.js` | Usage API token stored under `~/.config/openchamber/quota/` |
-| `google` | Google | `providers/google/index.js` | `google`, `google.oauth` |
 | `hyper` | Charm Hyper | `providers/hyper.js` | `hyper` (API key under `key` or `token`) |
 | `github-copilot` | GitHub Copilot | `providers/copilot.js` | `github-copilot`, `copilot` |
 | `github-copilot-addon` | GitHub Copilot Add-on | `providers/copilot.js` | `github-copilot`, `copilot` |
@@ -127,19 +123,24 @@ OpenCode Go has two credential shapes and they are not interchangeable. An API k
 
 - **Credential selection**: OpenCode marks exactly one credential active per integration and credentials are global, so the active `opencode` OAuth credential is the selected account and organization. The reader carries only the Console `server` and `orgID` metadata; a credential whose `server` is not `https://opencode.ai/console`, whose `orgID` is missing or malformed, or that is an API key does not count as a Console sign-in. When both exist, the `opencode` credential (sign-in or API key) serves Go and the `opencode-go` key is the fallback: when there is no `opencode` credential, when the sign-in's read fails, and when the Console refuses the `opencode` key (no Go subscription, expired, rejected). A temporary failure of the `opencode` key (network, HTTP 5xx, unreadable answer) is reported as that key's failure and never falls back, because OpenCode keeps Go on that key through it. The sign-in's error surfaces only when there is no key.
 - **API key meters**: an API key reads the Console Go status first and uses its meters exactly like a sign-in does. The usage API reports each window as a floored integer `percent`, so with it the rows sat up to a point below the Console page, which rounds `used / limit` (#5278); rounding on our side cannot recover the lost fraction. The Console read is best-effort for a key: any failure (HTTP error, a `product` other than Go, no usable meter, network) falls through to the usage API, which owns every API-key error message below. A key that fails both ways costs two requests per refresh. Verified live on 2026-10-22 with an `oc_sk_` key: the status answers 200 with the same meters as the sign-in, and an expired `sk-` key gets 401 `api_key_expired` there too. The billing status answers a key with 403, so the key path never shows a credits row.
-- **API key on `opencode`**: an API key on the shared `opencode` integration is read the same way as an `opencode-go` key, and ahead of it. OpenCode loads the Console workspace's providers with that key and binds OpenCode Go to the `opencode` integration when the workspace has Go (the Console config lists `opencode-go`, and `ConfigProviderPlugin.integrate` gives it the document's integration ID), so requests to Go models carry that key and an `opencode-go` key beside it is never used. When the Console refuses the key, its config carries no `opencode-go` and OpenCode keeps Go on its own integration, which the fallback to the `opencode-go` key mirrors; after that fallback the `opencode-go` key's own error is shown, since that is the key OpenCode uses. Verified live with OpenCode 2.3.2 on 2026-11-21 (#6679): a working `opencode` key with an invalid `opencode-go` key answers Go prompts, and the swap does too. The usage API accepts any key of a Console workspace and answers 403 when the workspace has no Go subscription; for this key a 403 is reported as the absent subscription, the same message as the Console sign-in path. That 403 meaning comes from the Console's own handler for legacy `sk-` keys; new `oc_sk_` keys and keys of migrated workspaces are proxied to a separate inference service, so re-check its answer there when the endpoint changes. An API key and a Console sign-in never coexist on `opencode`, since OpenCode keeps one active credential per integration.
+- **API key on `opencode`**: an API key on the shared `opencode` integration is read the same way as an `opencode-go` key, and ahead of it. OpenCode loads the Console workspace's providers with that key and binds OpenCode Go to the `opencode` integration when the workspace has Go (the Console config lists `opencode-go`, and `ConfigProviderPlugin.integrate` gives it the document's integration ID), so requests to Go models carry that key and an `opencode-go` key beside it is never used. When the Console refuses the key, its config carries no `opencode-go` and OpenCode keeps Go on its own integration, which the fallback to the `opencode-go` key mirrors; after that fallback the `opencode-go` key's own error is shown, since that is the key OpenCode uses. Verified live with OpenCode 2.3.2 on 2026-11-21 (#6679): a working `opencode` key with an invalid `opencode-go` key answers Go prompts, and the swap does too. The usage API accepts any key of a Console workspace and answers 403 when the workspace has no Go subscription; for this key a 403 is the absent subscription, the same as on the Console sign-in path. That 403 meaning comes from the Console's own handler for legacy `sk-` keys; new `oc_sk_` keys and keys of migrated workspaces are proxied to a separate inference service, so re-check its answer there when the endpoint changes. An API key and a Console sign-in never coexist on `opencode`, since OpenCode keeps one active credential per integration.
 - **Read-only and per-call**: the access token is read through `../opencode/auth.js` on every fetch, so switching accounts drops the previous account instead of showing stale numbers. OpenChamber never refreshes the token itself: OpenCode owns that, and an expired access token (local `expires`, or a 401/403) is surfaced as "sign in again" rather than a competing refresh.
 - **Account name**: a successful Go usage read carries `accountLabel` when the credential has a display label in OpenCode. The label comes from the sign-in or key that supplied the meters, including a fallback key. A failed Go read or an unnamed credential has no account label. The shared response parser (`packages/ui/src/lib/quota/fetchQuota.ts`) keeps the field for all surfaces.
 - **Meters**: the response's `product` must be `go`, `go-plus` or `go-teams`, the plan ids OpenCode's Go page and docs use; anything else is an absent subscription. The same holds for a Go product with no `access` object: a subscription that ended, was refunded, or was never active keeps `product: "go"` and sends `access: null`, which is the absent subscription and not a body we failed to read (#6779). Only an `access` that is present and carries no usable meter is the malformed response. `access.meters.fiveHour` / `week` / `month` map to the existing `5h` / `weekly` / `monthly` windows. `limitMicroCents` and `usedMicroCents` are decimal strings; the percentage is `used / limit`, never a hardcoded plan limit. A missing meter, a non-positive or unparseable limit, or an invalid reset timestamp skips that window alone; no usable window is a failed refresh, not zero usage.
 - **Credits balance**: the Go status response carries no credit balance. Alongside the Console read (never with a locally expired sign-in), the provider also reads the billing status, so a slow billing endpoint adds no time beyond the slower of the two requests. When the Go read succeeds, it surfaces its `availableMicroCents` (integer micro-cents as a decimal string; the Console counts `1_000_000` micro-cents per cent, so `100_000_000` is one USD) as a `credits_balance` window with a money `valueLabel` and no percent or reset. This read is best-effort: any failure (network, HTTP, malformed, or an absent amount) drops the row rather than failing the refresh or reporting a `$0.00` balance, and it never runs on the API-key path.
 - **Trusted origin**: Console requests, with a sign-in token or an API key, go only to the fixed Console URLs with `redirect: 'error'`, so the bearer token is never forwarded to another origin.
 - **Failure classes stay distinct**: not configured (no credential), expired sign-in (expired local token or 401/403), expired API key, absent subscription (unexpected `product`, a Go product without `access`, or a 403 for an `opencode` API key), malformed response, and temporary request failure each return their own configured flag and message.
+- **No Go means not configured**: when the `opencode` credential reports an absent subscription and there is no `opencode-go` key, the result is `configured: false` with `Not configured`, so no surface draws a Go card for a Zen-only account (#6663). With an `opencode-go` key the absent subscription stays a configured failure: the fallback key's own error, or the Console's when that key expired.
 - **Expired API key**: Console keys carry an expiry and nothing renews them; the usage API answers an expired one with 401 and `error.code: 'api_key_expired'`. The message points to the "OpenCode Console account" row on the OpenCode card in Providers, because that sign-in serves Go and OpenCode renews it. When a Console sign-in exists and its own read failed before the key fallback, the Console error is shown instead, so the advice never asks for an account that is already connected. Any other 401 stays "authentication failed".
 - Keep `packages/web/server/lib/quota/providers/opencode-go.js` and `packages/vscode/src/opencodeGoQuota.ts` in sync — the VS Code extension duplicates this logic rather than importing the web provider.
 
-### Why an ended subscription is the absent-subscription message and not its own
+### Why an ended subscription is the absent-subscription class and not its own
 
-A refunded or cancelled Go subscription keeps `product: "go"` and sends `access: null` (#6779). A dedicated message would name the state more precisely, but the card already answers "no active subscription" every other way a workspace can lack Go — an unexpected `product`, a 403 on the shared key — and "it ended" is that same fact with a date on it. One message keeps the advice, and the tests asserting it, in one place; the ended-at date lives in the status response, not in a quota window we would have to render.
+A refunded or cancelled Go subscription keeps `product: "go"` and sends `access: null` (#6779). A dedicated class would name the state more precisely, but every other way a workspace can lack Go (an unexpected `product`, a 403 on the shared key) is already the absent subscription, and "it ended" is that same fact with a date on it. The ended-at date lives in the status response, not in a quota window we would have to render.
+
+### Why an absent subscription hides the card and is not an error
+
+Everyone signed in to the Console for Zen holds an `opencode` credential, so `isConfigured` lists Go for them, and a red "No active OpenCode Go subscription" on every refresh told them about a product they never bought (#6663). Nothing is broken there, so the result says Go is not configured and the UI hides the card the way it hides any provider without a credential. `isConfigured` still answers from the credential alone, because knowing the subscription costs a request and the list is read without network calls.
 
 ### Why the `opencode` credential comes before the `opencode-go` key
 
@@ -155,7 +156,7 @@ The OpenCode Go result also carries the active Console sign-in's monthly spend b
 
 ### Invariants
 
-- A failed Go read for a subscribed workspace stays failed so the page retains its last meters. Budgets turn that failure into a sample only when the workspace has no Go subscription, leaving the Go error alongside the budgets.
+- A failed Go read for a subscribed workspace stays failed so the page retains its last meters. Budgets turn that failure into a sample only when the workspace has no Go subscription. A not-configured Go result becomes the budgets alone, without an error; a configured failure keeps its Go error alongside them.
 - A malformed budget is dropped independently, so it cannot hide other valid budgets.
 
 On the first OpenCode Go usage refresh after upgrading, OpenChamber deletes the obsolete `quota/opencode-go.json` credential file without reading its cookie value.
@@ -265,7 +266,7 @@ Codex `credits.balance` is an OpenAI credit count, not a dollar amount. Web/Elec
 
 For `spend_control.individual_limit`, an explicit `unit: "usd"` produces a `usage` window with dollar signs and cents, using the existing localized Usage label. Other or missing units keep the `credits` window and its integer formatting. The unit comes from the response; no plan, organization or credit conversion is inferred.
 
-A Codex usage 401 whose body has `error.type: "rejected_by_access_enforcement"` is OpenCode's `chatgpt-token-sharing` sign-in ("Sign in with ChatGPT"). Its token is minted for `https://api.openai.com/v1` with the `chatgpt.tokens.use.direct` scope, which OpenAI admits only on the Responses route, and OpenAI publishes no usage endpoint for that sign-in. The numbers then come from the Codex CLI's own sign-in on the same machine (`providers/codex-cli.js`): `$CODEX_HOME/auth.json` (`~/.codex` by default), `tokens.access_token` and `tokens.account_id`, which the usage endpoint accepts because the CLI signs in with OpenAI's app client. Without that file, with an API-key CLI sign-in, or when the endpoint refuses the CLI token as well, both runtimes say that OpenAI shows usage for this sign-in only at `chatgpt.com/settings/usage` and name the legacy Codex sign-ins as the ones that show it in the app. Any other 401 reads as an expired session. The CLI read is tried only after that exact refusal: a legacy sign-in never consults the CLI, and `isConfigured` still answers from OpenCode alone. Web and VS Code keep this branch identical.
+A Codex usage 401 whose body has `error.type: "rejected_by_access_enforcement"` is OpenCode's `chatgpt-token-sharing` sign-in ("Sign in with ChatGPT"). Its token is minted for `https://api.openai.com/v1` with the `chatgpt.tokens.use.direct` scope, which OpenAI admits only on the Responses route, and OpenAI publishes no usage endpoint for that sign-in. The numbers then come from the Codex CLI's own sign-in on the same machine (`providers/codex-cli.js`): `$CODEX_HOME/auth.json` (`~/.codex` by default), `tokens.access_token` and `tokens.account_id`, which the usage endpoint accepts because the CLI signs in with OpenAI's app client. Without that file, with an API-key CLI sign-in, or when the endpoint refuses the CLI token as well, both runtimes say that OpenAI shows usage for this sign-in only at `chatgpt.com/settings/usage` and name the legacy Codex sign-ins as the ones that show it in the app. Any other 401 reads as an expired access token when the stored login's `expires` has passed, and as an expired session otherwise. The CLI read is tried only after that exact refusal: a legacy sign-in never consults the CLI, and `isConfigured` still answers from OpenCode alone. Web and VS Code keep this branch identical.
 
 - **The CLI file is read-only and read fresh per request.** OpenChamber never refreshes or writes the CLI's tokens; the CLI renews them on its own runs, and an expired CLI token is just a refused retry.
 - **The CLI account's numbers are named.** The result carries `accountLabel`, the `email` the usage endpoint reports (else the one in the CLI token's `https://api.openai.com/profile` claim), whenever the numbers come from the CLI. Every surface that lists usage by provider shows it next to the provider name: the usage page header, the work status panel, the compact cards of the mobile popover, and the VS Code header dropdown; the shared response parser (`packages/ui/src/lib/quota/fetchQuota.ts`) must keep the field or none of them can.
@@ -283,18 +284,27 @@ Showing the email only when the CLI account differs from the one OpenChamber cha
 
 The Claude provider already reads Claude Code's credentials the same way: a tool the user runs anyway holds a token that the provider's usage endpoint accepts. A second OpenAI sign-in inside OpenChamber for usage alone would double the logins to keep fresh, and a usage-only setting was dropped because the label already says whose numbers they are.
 
+### Why the Codex usage read reports an expired login and does not renew it
+
+OpenCode renews a stored login only when a request goes through that provider, so a parked Codex login keeps an expired access token until the user chats with it, and the usage read gets a 401. Renewing the login from the usage read would spare the user that step, but OpenAI rotates the refresh token on every exchange, so a background quota read racing OpenCode's own refresh can spend the token OpenCode still holds and sign the chat out. The read reports the expired token instead, and renewal happens only on an action the user starts: a Codex request through OpenCode. The xAI provider makes the same choice for the same reason. `providers/codex-unauthorized.js` holds the check both runtimes use.
+
 ## Claude credential and limit semantics
 
 Claude quota reports the subscription limits Claude Code itself is bound by, read from `GET https://api.anthropic.com/api/oauth/usage`.
 
+- **Connected in OpenCode first**: Claude is configured only while OpenCode has an active credential or environment key for `anthropic`, `claude`, `claude-agent` (the built-in Claude Agent provider, which records the choice of the Claude Code login and holds no token) or `claude-code`. Until then no credential source is read, the Keychain included, and the provider answers "Not configured", whatever `CLAUDE_CONFIG_DIR` or the Settings store say.
 - **Credential sources**: without `CLAUDE_CONFIG_DIR`, the macOS Keychain entry `Claude Code-credentials`, then `~/.claude/.credentials.json`, then the OpenCode `auth.json` entry, then `CLAUDE_CODE_OAUTH_TOKEN`. With an explicit home, only that home's Keychain service and `.credentials.json` are read. The service suffix is the first eight hex characters of SHA-256 of the literal override, including a trailing slash. Verified against Claude Code 2.1.325 on macOS. The Keychain wins over the credentials file because the macOS file can be stale.
-- **Environment source**: server composition injects a live reader from the existing environment runtime. Settings user variables override OpenCode service variables, then the inherited environment; project variables never apply. Enterprise mode suppresses the Settings/service overlay before reading either source. An unreadable Settings store or an explicit home without usable credentials keeps the Claude card visible with a failed result, never another account's quota. VS Code retains its separate OpenCode-only credential reader.
+- **Environment source**: server composition injects a live reader from the existing environment runtime. Settings user variables override OpenCode service variables, then the inherited environment; project variables never apply. Enterprise mode suppresses the Settings/service overlay before reading either source. With Claude connected, an unreadable Settings store or an explicit home without usable credentials keeps the Claude card visible with a failed result, never another account's quota. VS Code retains its separate OpenCode-only credential reader.
 - **All sources are read-only.** OpenChamber never writes to Claude Code's credential store and never refreshes the OAuth token, because Anthropic does not support two live refresh tokens for one `client_id` — refreshing here would sign the user out of Claude Code. Credentials are read fresh per request so a Claude Code refresh is picked up immediately; an expired token yields an explicit "open Claude Code to sign in again" error rather than a bare 401. A 403 is not an expired token: Anthropic answers it for a valid token without the `user:profile` scope, which every `claude setup-token` token (the usual `CLAUDE_CODE_OAUTH_TOKEN`) lacks, so it reads as "this token cannot read usage" and names the Claude Code sign-in that can. Both runtimes keep the two apart.
 - **Limits come from the `limits` array**, keyed by `kind`: `session` maps to the `5h` window, `weekly_all` to `7d`, and `weekly_scoped` to a per-model `7d` window named by `scope.model.display_name`. The legacy `five_hour`/`seven_day` fields are only a fallback; `seven_day_sonnet`/`seven_day_opus` are no longer populated by Anthropic. Unrecognized limit kinds and Anthropic's rotating internal code names (`nimbus_quill`, `tangelo`, ...) are ignored rather than guessed at.
 - **Extra usage** is reported as the `extra_usage` window from `spend`, only while `spend.enabled` is true, with a money `valueLabel`.
 - **Rate limiting**: Anthropic returns 429 aggressively. The last successful usage payload is cached in memory and reserved during a cooldown (`Retry-After`, else five minutes, capped at one hour). `Retry-After: 0` sets no cooldown, so the next refresh asks Anthropic again; a missing, unparseable or negative header, or an HTTP date that is not in the future, gets the five-minute default. The cache is keyed by a hash of the access and refresh tokens, so switching accounts drops it instead of showing the previous account's numbers. A changed hash clears the cooldown too, even when no payload was cached yet, so a Claude Code refresh is tried immediately. A credential whose `expiresAt` has already passed is reported as expired before the request and never starts a cooldown.
 - **Runtime parity**: Web/Electron and VS Code preserve the last successful Claude values during the same bounded 429 cooldown, and both check the token's expiry before the request, so an expired token reads as an expired session instead of a rate limit. Quota dispatchers also coalesce concurrent refreshes for the same provider in each runtime, while requests for different providers remain parallel.
 - **Request deadline**: the usage request, body included, gets 15 seconds and then reads as "Request timed out". Without it a request Anthropic never answers would hold the coalesced refresh open, and every later refresh would join it instead of asking again. Codex usage requests, the Codex CLI fallback included, have the same deadline in both runtimes. A deadline missed while reading a Codex 401 body or the CLI fallback is a timeout too, never an expired session or the usage-page message. VS Code's Node 18 host rejects a body read cut by the deadline with a generic `AbortError`, so `packages/vscode/src/usageRequest.ts` rethrows the deadline signal's own `TimeoutError` instead.
+
+### Why a Claude Code sign-in alone does not show Claude usage
+
+Claude Code signed in on the machine says nothing about OpenCode: a person who chats only through GitHub Copilot saw a Claude card with a subscription no session could spend, read from their Keychain without being asked. Usage lists what sessions can use, so the OpenCode connection decides and the Claude Code login is only where the token comes from. A switch for reading the Claude Code login was the alternative; it would add a setting for something the Providers page already answers.
 
 ### Why an explicit Claude home stops credential fallback
 
@@ -315,7 +325,7 @@ xAI quota reports the SuperGrok billing cycle from `POST https://grok.com/grok_a
 ## Add a new provider (quick steps)
 1. Choose module shape based on complexity:
    - Simple providers: create `packages/web/server/lib/quota/providers/<provider>.js`.
-   - Complex providers (multi-source auth, multiple API calls, non-trivial transforms): create `packages/web/server/lib/quota/providers/<provider>/` with split modules like Google (`index.js`, `auth.js`, `api.js`, `transforms.js`).
+   - Complex providers (multi-source auth, multiple API calls, non-trivial transforms): create `packages/web/server/lib/quota/providers/<provider>/` with split modules like Claude (`index.js`, `transforms.js`).
 2. Export `providerId`, `providerName`, `aliases`, `isConfigured`, and `fetchQuota`.
 3. Use shared helpers from `packages/web/server/lib/quota/utils/index.js` (`buildResult`, `toUsageWindow`, auth/conversion helpers) to keep payload shape consistent.
 4. Register the provider in `packages/web/server/lib/quota/providers/index.js`.
@@ -323,45 +333,19 @@ xAI quota reports the SuperGrok billing cycle from `POST https://grok.com/grok_a
 6. Update this file with the new provider ID, module path, and alias/auth details.
 7. Validate with `bun run type-check`, `bun run lint`, and `bun run build`.
 
-## Google OAuth client compatibility
+## Why there is no Google or Antigravity quota
 
-The `google` quota provider reads the active OpenCode login. Gemini CLI and
-Antigravity both pack project context into the refresh token with `|`, and a
-generic OAuth method with empty metadata does not identify its issuing client.
-The provider keeps the Gemini model keys and quota parsing for either login.
-
-Expired or missing access tokens first use the Gemini CLI OAuth client. Only
-HTTP 400/401 with the parsed OAuth code `unauthorized_client` permits one attempt
-with the Antigravity client. This compatibility probe leaves the selected
-credential unchanged. Other authorization errors, bare HTTP failures, malformed
-responses, rate limits, and transport failures never trigger the alternate
-client. A valid access token requires no exchange.
-
-`providers/google/oauth.js` owns the shared refresh logic and installed-app
-client constants for web/Electron and VS Code, including direct Antigravity
-refreshes which use only their own client. Exchanges go to the fixed Google token
-URL, reject redirects, and have a 15-second deadline each. Failures preserve HTTP
-status and an allowlisted OAuth code, or a transport/response category internally.
-The panel keeps its existing refresh failure text; raw error bodies and exception
-messages never reach the quota result. Failed refreshes
-return configured failure without querying quota with expired access.
-
-Refreshes are read-only with respect to OpenCode credentials. Neither a guessed
-client nor refreshed tokens are written back. Refresh-token rotation and changes
-to quota endpoint semantics are outside this compatibility fix.
-
-## Antigravity quota and limit semantics
-
-Antigravity reports dual-layer quota for Google Cloud Code / Antigravity IDE accounts, querying Google's `retrieveUserQuotaSummary` endpoint (falling back to `daily-cloudcode-pa.googleapis.com` and `fetchAvailableModels` flat quotaInfo).
-
-- **Windows**: each model row carries its group's rolling 5-hour (`5h`) and 7-day weekly (`weekly`) limits across Gemini and 3P (Claude/GPT) model groups. The provider card itself exposes no top-level windows (`windows: {}`), matching the Google provider: one overview row could only reflect a single group and would mislead a user whose tighter limit lives in the other group.
-- **Bottleneck prioritization**: when a group's weekly limit is exhausted or more constrained than its 5-hour limit, the weekly window is prioritized first in the model's window map.
-- **Runtime parity**: `packages/web/server/lib/quota/providers/antigravity/` and `packages/vscode/src/quotaProviders.ts` (`fetchAntigravityQuota`) implement the same summary parsing, fallback chain, and bottleneck ordering — keep them in sync.
-- **Client identity**: both runtimes take their request headers from `providers/antigravity/client.js`. The `User-Agent` is `antigravity/<ANTIGRAVITY_CLIENT_VERSION> <os>/<arch>`, with the platform of the machine the request runs on. Google gates the "Gemini Models" group of the daily host's `retrieveUserQuotaSummary` by that version: `antigravity/1.11.5` got the Claude/GPT group alone, answered 200, and the Gemini rows disappeared without an error (#5138). Keep the constant at the version Antigravity's own updater lists, the `version:` line of its [updater manifest](https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml). A summary that has groups but none for Gemini logs one server-side warning per process that names the constant. The Google provider keeps its own headers.
-
-### Why a pinned client version and not one read from Antigravity's updater
-
-Reading the updater manifest on every start would track releases without a code change, but it adds a request to a Google host the quota card does not otherwise need, and a failed or changed manifest would still need a fallback version in code. A single constant plus the missing-group warning keeps the requests the same and makes the next stale version show up in the server log.
+Google publishes no quota API for Gemini or Antigravity sign-ins. The only
+numbers sit behind `cloudcode-pa.googleapis.com/v1internal`
+(`retrieveUserQuota`, `retrieveUserQuotaSummary`, `fetchAvailableModels`),
+which Google's own clients call with their own OAuth clients and headers.
+Reading them from here meant borrowing the Antigravity OAuth client and
+sending an `antigravity/<version>` User-Agent. Section 6 of the
+[Google Antigravity Additional Terms of Service](https://antigravity.google/terms/)
+makes third-party software using the user's Antigravity sign-in grounds for
+suspending their Antigravity and Gemini CLI accounts. A usage card is not worth
+that risk to someone's account, so both providers were removed from web and
+VS Code.
 
 ## MiniMax M3 / Token Plan migration
 
@@ -390,7 +374,7 @@ saved list include ClinePass through the provider registry.
 
 ## DeepInfra balance semantics
 
-DeepInfra reports the spendable credit through `GET https://api.deepinfra.com/v1/me?checklist=true` (bearer API key). The documented `checklist.stripe_balance` is **negative when funds are ready to spend** and **positive when money is owed**, so the provider negates it before rendering the `credits_balance` money label (`-$X.XX` when a balance is owed). The API key is read from the OpenCode `auth.json` entry (`deepinfra`, `deep-infra`, `deep_infra`). Keep `packages/web/server/lib/quota/providers/deepinfra.js` and `packages/vscode/src/quotaProviders.ts` (`fetchDeepinfraQuota`) in sync — the VS Code extension duplicates this parsing logic rather than importing the web provider.
+DeepInfra reports the spendable credit through `GET https://api.deepinfra.com/v1/me?checklist=true` (bearer API key). The documented `checklist.stripe_balance` is **negative when funds are ready to spend** and **positive when money is owed**, and `checklist.recent` is the usage since the most recent invoice, which that balance does not include yet. The spendable credit is `-(stripe_balance + recent)`, the figure DeepInfra's billing page shows as prepaid credits; a missing or blank `recent` counts as 0, and one that is present but not a number is missing data, like a blank `stripe_balance`. The sum is rounded to cents before its sign is read, so a remainder under half a cent shows `$0.00`. The provider renders it as the `credits_balance` money label (`-$X.XX` when a balance is owed). The API key is read from the OpenCode `auth.json` entry (`deepinfra`, `deep-infra`, `deep_infra`). Keep `packages/web/server/lib/quota/providers/deepinfra.ts` and `packages/vscode/src/quotaProviders.ts` (`fetchDeepinfraQuota`) in sync — the VS Code extension duplicates this parsing logic rather than importing the web provider.
 
 ## Charm Hyper balance semantics
 
@@ -513,12 +497,19 @@ where entitlement is unbounded (`-1` or null), `credits_used` provides the only
 meaningful consumption indicator. It crosses the quota response as numeric
 `creditsUsed` so changing the UI locale translates the message without refetching.
 
-The label is fixed to the used axis, so with the display preference set to
-`remaining` the bar and its caption flip to remaining while the number still reads
-`… used`. That mismatch is accepted deliberately: the Kimi section of this document
-declined a `valueLabel` for exactly this reason, and the label suppressing the
-percent is the defect this change removes, so shipping the percent instead would
-trade a wrong number for no number.
+The window also carries the two numbers behind the label as `credits: { used,
+limit }`. Shared UI formats them itself, so the figure follows the used/remaining
+display preference like a percent does: `4,074.9 / 20,000` while showing usage,
+`15,925.1 / 20,000` while showing what is left, with no axis word, since the
+preference already names the axis. The fixed `… used` label stays on the wire for
+clients built before `credits` existed (their quota schema drops the unknown
+field and keeps showing the label) and for the agent's usage tool.
+
+### Why structured credits and not a new `value` kind
+
+`value` is a discriminated union that every client parses with a closed list of
+kinds, so a new kind would fail the whole quota response on an older mobile or
+VS Code build. An extra optional field is stripped by those parsers instead.
 
 ## OpenRouter key semantics
 
@@ -577,7 +568,6 @@ provider-specific request and on-demand meters.
 
 - Keep provider IDs stable; clients use them directly.
 - Avoid adding alias-based dispatch in `fetchQuotaForProvider`; dispatch currently expects exact provider IDs.
-- Keep Google behavior changes isolated and review `providers/google/*` together.
 - Z.ai Coding Plan exposes separate 5-hour and weekly token/credit limit entries plus a monthly `TIME_LIMIT` for MCP tools. The API renamed the limit type from `TOKENS_LIMIT` to `CREDIT_LIMIT` (same `unit`/`number` window semantics); `CREDIT_LIMIT` entries additionally carry `usage` (total), `currentValue` (consumed), and `remaining`, surfaced as a credit `valueLabel`, and the payload's `data.level` becomes `planLabel`. Web and VS Code must preserve these windows and stay in sync.
 - Z.ai gift (bonus) resets come from a supplementary `GET https://api.z.ai/api/biz/customer-package-reset/list?targetType=PERSONAL` with the same bearer token, fetched after a successful quota fetch. `expireTime` strings (`YYYY-MM-DD HH:mm:ss`) are parsed as UTC+8. Only `available: true` records with a numeric `recordId` and a parseable, non-expired `expireTime` are considered; the nearest expiry wins and is attached as `giftReset` (`{recordId, expireAt, grantType?}`) on the window matching `windowSeconds` (`fiveHourResets` → 5h, `weekResets` → weekly). `grantType` is a server-side enum delivered per record (the z.ai frontend threads the record's value into its activation request; no literal values are hardcoded client-side); when present as a non-empty string it is kept on `giftReset`. Expired records are never shown. The request is supplementary: any failure, non-ok response, or malformed payload leaves the quota result untouched with no `giftReset`. Activation goes through `POST /api/quota/:providerId/gift-reset/use` (z.ai aliases only), which posts `{targetType: 'PERSONAL', resetType, recordId, requestId: <uuid>, grantType}` to `https://api.z.ai/api/biz/customer-package-reset/use` (`resetType` is `'FIVE_HOUR'` for the 5h window and `'WEEK'` for the weekly window — the weekly value was verified live against a real weekly reset). `grantType` is threaded unchanged from the list record the user activates; `'GLOBAL'` — the only value observed so far, verified live in late October 2026, when z.ai made the field required — is the fallback when a record carries none. An explicitly supplied value that is not a non-empty string is rejected before the upstream request. Activation fails without the field. Both runtimes must keep this in sync.
 

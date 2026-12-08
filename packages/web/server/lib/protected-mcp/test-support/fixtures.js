@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createProtectedMcpService } from '../service/service.js';
@@ -32,7 +31,8 @@ export async function installStdioFixture(directory) {
 
 /** A running service over temporary state, trusting files the test user owns. */
 export async function startService({ enforcement, now, fetchImpl } = {}) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'protected-mcp-'));
+  // A socket path has a short length limit, so the sockets live in a short folder.
+  const root = await fs.mkdtemp('/tmp/protected-mcp-');
   const stateDir = path.join(root, 'state');
   const runDir = path.join(root, 'run');
   await fs.mkdir(runDir, { mode: 0o700 });

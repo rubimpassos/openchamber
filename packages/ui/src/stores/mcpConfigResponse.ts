@@ -33,6 +33,7 @@ const mcpConfigBaseSchema = z.object({
   codemode: z.boolean().optional(),
   timeout: mcpTimeoutSchema.optional(),
   protocol: z.enum(MCP_PROTOCOLS).optional(),
+  pool: z.boolean().optional(),
 });
 
 const mcpServerSchema = z.discriminatedUnion('type', [

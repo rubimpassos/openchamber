@@ -32,7 +32,7 @@ const setup = async (maxItems = 4) => {
         expect(record.run.selection).toEqual({ providerID: 'chosen', modelID: 'investigate' });
         calls.push(['send', value]); if (lost) throw new Error('response lost'); return { promptDispatched: true };
       },
-    }, clientFor: () => client, permissionAutoAcceptRuntime: { setSessionPolicy: async (...args) => calls.push(['mode', ...args]) },
+    }, clientFor: () => client, permissionAutoAcceptRuntime: { setSessionMode: async (...args) => calls.push(['mode', ...args]) },
     sessionKnowledgeRuntime: { sync: async (...args) => calls.push(['knowledge', ...args]) },
     activityProbe: { fetchActiveSessionStatuses: async () => unavailable ? null : completed ? {} : { ses_discovery: { type: 'busy' } }, hasWorkingChildren: async () => false },
     readSessionDefaults: async () => { throw new Error('should use bot selection'); }, readTokenSnapshot: async () => 7,

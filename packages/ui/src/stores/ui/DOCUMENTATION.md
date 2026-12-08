@@ -21,8 +21,15 @@ Neighbouring stores still own terminal state and the files view's open paths.
 - There is one `useUIStore` instance for all action groups.
 - Initial arrays, maps, templates, and keyboard preferences are created when
   the store initializer runs.
+- Turn-verdict notification preferences start off, and the template editor
+  tolerates a local snapshot saved before those template keys existed.
 - Persistence keeps the `ui-store` key, version 30, migration ordering, and
-  the same saved fields.
+  the same saved fields. A context panel window swaps only the storage
+  (`contextWindowPersistOptions`): its zone layout and tabs go to its own
+  record, and it writes back only the shared fields it changed.
+- The context-panel actions listed in `lib/contextWindow/routing.ts` are
+  wrapped when the store is composed; while the main window's panel is in a
+  window of its own, they run there.
 - `contextPanelWidths` holds one width per surface that declares its own
   (`lib/surfaces/registry.ts`), clamped to the declared limits on every write.
   A surface with no declaration never gets an entry. The field is saved with

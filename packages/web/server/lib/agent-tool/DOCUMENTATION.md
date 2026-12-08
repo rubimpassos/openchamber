@@ -87,9 +87,9 @@ the user can want independently:
   plugin sends the call id (`context.id`) with the callback so the server can
   find the waiting call when the chat answers it, and copies the answer into
   the call's metadata (`metadata.openchamber.answer`), so every client shows
-  the page as answered. The waiting callback sends Bun's `timeout: false`,
-  since Bun's fetch otherwise ends a request with no response after about six
-  minutes. While the call waits, OpenCode holds any chat message
+  the page as answered. The route keeps the response of a long call alive
+  (*Why a long call's response starts before its result*), and the waiting
+  callback also sends Bun's `timeout: false`. While the call waits, OpenCode holds any chat message
   for that session until the call returns, so the plugin registers a
   `session.prompt` hook: the user's prompt for the session aborts the
   waiting call, which returns `{ answered: false, reason: "chat" }`, and the
@@ -155,7 +155,7 @@ the user can want independently:
   card where the user types one secret the agent asked for (`label`, `reason`,
   optional `placeholder`). Both wait, and so does a `secret.forget` with
   `saved: true`, which the user confirms on a card, with the same plugin machinery as a page
-  with `awaitAnswer` (call id, `timeout: false`, the `session.prompt` hook
+  with `awaitAnswer` (call id, the kept-alive response, `timeout: false`, the `session.prompt` hook
   that ends the wait when the user writes in the chat and leaves it running
   for an agent's or a queued prompt, the inbox events for the user's prompt
   moved to steer, and the inbox check
@@ -190,6 +190,18 @@ the user can want independently:
   control route refuses `terminal.*`. VS Code has no such tool, since the
   plugin is not injected there. It sits behind Code Mode like usage, and its catalog line says to
   read it when the answer is in a terminal the user is looking at.
+- `openchamber_actions` — `actions.list`, `actions.run`, `actions.logs` and
+  `actions.stop`, the project's actions the actions menu runs
+  (`../openchamber-control/project-actions.js`). Off by default: enabled only
+  while `agentActionsToolEnabled` is `true`, and the actions read the setting
+  on every call and refuse while it is not. The runtime builds that module from
+  its `projectActions` dependency and calls it itself, outside the control
+  service. A run is the same command terminal the menu starts, marked with the
+  session OpenCode reported, so the actions take that session like secrets do
+  and never a payload's `contextSessionId`. Its description and inputs live in
+  `actions-tool.ts`.
+  Behind Code Mode; the session context tells an agent about the tool only in a
+  project that has actions (`../session-knowledge/`).
 - `openchamber_workflow` — `workflow.*`, scripts that fan a large task out to
   many agents, run by OpenChamber (`../workflows/DOCUMENTATION.md`). Off by
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
@@ -205,6 +217,25 @@ the user can want independently:
   so no other session carries its declaration. Direct, never behind Code Mode:
   the agent's prompt names it,
   and the sessions that see it are the ones that need it.
+- `openchamber_report` — `report.send`, how a session another agent runs
+  states where it stands as its turn ends: `state` (`done`, `waiting`,
+  `needs-decision`, `failed`) with `summary`, plus `waitingFor` and `minutes`
+  for a wait and `question` for a decision
+  (`../openchamber-control/session-report.ts`). Registered with the control
+  tool, because `ownWork` exists only there, and gated like the workflow
+  answer tool: the managed config denies it in every session and only a
+  session created with `ownWork` or handed to a lead allows it
+  (`OPERATOR_CHILD_RULES`), so no other session carries its declaration.
+  A subagent of such a session copies that allow rule with its parent's
+  permissions until the lead runtime strips it, so the plugin's `context`
+  hook (`REPORT_SUBAGENT_HOOK`, and the bridge's gate for an external
+  OpenCode) also removes the tool from any session with a `parentID`: a
+  subagent reports to the session that started it.
+  Direct, never behind Code Mode: the session's standing note names it, and
+  one call at the end of every turn should not take a script to write. The
+  callback takes the session OpenCode reported, never a payload field, so one
+  session cannot report for another. Its description and inputs live in
+  `gated-tools.ts`, next to the workflow answer tool's and the deny rules.
 
 Both default to on, are toggled in Settings → General → OpenChamber Tools, and take
 effect in the running OpenCode within a couple of seconds — OpenChamber rewrites
@@ -228,7 +259,7 @@ both settings are `false`.
   `openchamber_workflow_answer` stay direct (`codemode: false`): the chat
   draws a page, a secret card, images or a run card from the tool's own call,
   and inside an `execute` script that call is only an entry in `execute`'s
-  list.
+  list. `openchamber_report` is direct for the reason in its entry above.
 - Behind Code Mode each tool also registers a namespace of its own name with
   a one-line description (`CODE_MODE_CATALOG_LINES`). The catalog always
   lists namespaces with their descriptions but tools only within a small
@@ -246,9 +277,20 @@ both settings are `false`.
   wins on a conflict. Rejecting the flattened shape turned a call that plainly
   carried a `url` into "url is required", which reads as a broken tool rather
   than a malformed call. The schema declares the inputs only inside
-  `parameters`, and `additionalProperties: true` at the root lets flattened
-  inputs and unknown fields (a stale `wait` or `timeout`) through to the
-  adapter.
+  `parameters`. The input schema leaves fields open so OpenCode delivers
+  flattened inputs and unknown names to the adapter. The callback checks
+  names for the resolved action and in nested records before dispatching.
+  An error names the refused field and the expected keys. The action still
+  validates values, requirements, and source-specific objects such as wait
+  arguments. Empty fillers (`null`, `""`, `false`, `[]`, `{}`) for unused
+  fields in a tool's shared parameter list remain compatible: some models
+  fill the whole list. A misspelled name still fails, even with an empty
+  value. `secret.run` checks field names before requesting shell approval too.
+  Stale `wait` or `timeout` on session actions still explain how to get a
+  result without waiting inside the call.
+- A new action input needs both its declaration in the tool's shared schema
+  and its name in the action's allowlist. Cover the new field with a valid
+  call so it cannot be documented yet refused.
 
 ### Why scheduling is its own tool and not part of `openchamber`
 
@@ -389,9 +431,18 @@ default and when to set it. Field names and JSON types carry the rest.
   task (strict models otherwise read the old unconditional "never delegate" as
   a hard ban and refused user-requested sends).
 - Optional behavior switches (`worktree`, `pullRequest`, `goal`, `agent`,
-  `variant`, `returnResult`) state their default and an explicit "only when
+  `variant`, `returnResult`, `lead`) state their default and an explicit "only when
   the user asks" rule so agents do not invent worktrees, goal mode, or result
   deliveries the user never requested.
+- `agent` has one exception to that rule: both descriptions tell the agent to
+  pass `build` for a task that edits files, because the default can be plan
+  and a worker started in plan cannot write anything. `session.create` without
+  an agent takes the project default, then the Chats or global default, then
+  OpenCode `default_agent`, then `build` (`resolveDefaultSelection` in
+  `../openchamber-sessions/routes.ts`). A scheduled task this tool creates in
+  a new session always names its model, so it skips those settings and gets OpenCode
+  `default_agent`, then `build`. The defaults themselves stay: sessions an
+  agent starts follow the same defaults as the user's own new chats.
 - `pullRequest` is a pull or merge request number in the project. The session
   starts in a worktree made from it the way the New worktree dialog makes one
   (`../git/DOCUMENTATION.md`, *Worktree creation from a GitHub pull request*);
@@ -445,6 +496,29 @@ first thing (2026-10-02). The tool descriptions carried a second copy of each
 trigger, which cost about 2,000 characters per request and pushed two of them
 past the 2048-character cut.
 
+### Why the place to save a plan is in the catalog line, the description and a note after the reminder
+
+OpenCode's Plan mode reminder names `~/.opencode/plan` as the only place for
+plan files, and the Project knowledge panel does not read it. An agent asked to
+save a plan followed the reminder with its file tools and never opened the
+knowledge tool's description (#7465). So the destination sits in the tool's
+`CODE_MODE_CATALOG_LINES` entry, in view before a tool is chosen and shared by
+the managed plugin and the bridge for an external OpenCode. The description
+repeats it for an agent without `execute`, which sees no catalog. The catalog
+alone was not enough: the reminder says "write them only in", and
+`glm-5.3-flash` still wrote a file in two of five saves. So both plugins' session
+`context`, `compaction` and `generate` hooks put a short note after each Plan mode reminder in the request
+(eight of eight saves went to Project knowledge, and eight of eight requests for
+a file to the folder). In the system prompt the same note missed one of eight.
+The note follows reminders in history whichever agent runs now, so leaving Plan
+mode keeps the cached prefix, and OpenCode's compaction and `generate` requests,
+which reuse a turn's cached prefix, carry the same note. All of it leaves Plan mode's folder to a user who
+asks for a file, and goes when the tool is off. The reminder itself stays as
+OpenCode writes it: OpenCode finds it in the history by its exact text and
+appends another when it is gone. The note matches only the reminder's opening
+line, in `<system-update>` or, before OpenCode 2.4, `<system-reminder>`; should
+that change, the catalog line remains.
+
 ### Why the terminal is its own tool, off by default
 
 A terminal is the one surface here whose content the user did not write for the
@@ -459,6 +533,34 @@ It sits behind Code Mode like usage: two actions with a short result are worth
 one namespace line in the catalog, and the catalog line says when to read it —
 the answer is in a terminal the user is looking at — so an agent does not
 sample the panel on every task.
+
+### Why project actions are their own tool, off by default
+
+Running an action starts a process on the user's machine, often a server that
+binds a port, so it is a trade the user switches on, the same as the terminal
+reader; inside `openchamber` it would arrive with a tool that is on by default.
+A run the agent starts belongs to the agent: the user's own run of that action
+is never replaced or stopped, a run call while it goes answers with whose run
+it is, and `actions.stop` refuses any run another session or the user started.
+The rules sit in the service, so the description only states them.
+
+### Why a long call's response starts before its result
+
+A call that waits for the user, or runs a command for up to ten minutes, has no
+result for longer than `fetch` allows. The bundled OpenCode runs on Node, whose
+`fetch` ignores Bun's `timeout: false` and ends a request after five minutes
+without response headers, or without a body chunk after that: the card closed
+on the user and the agent got "fetch failed". So after `keepAliveMs` the route
+sends the headers and then one space per interval, which JSON allows before the
+result; the plugin trims it. `Cache-Control: no-transform` keeps the
+compression middleware from holding the spaces back. Every action gets it, so a
+new slow one needs nothing. It lives in the server because the generated plugin
+imports nothing, and raising Node's limit takes undici's own dispatcher.
+
+A waiting call whose connection still breaks (OpenChamber stopped or crashed
+while an external OpenCode went on) answers with the tool's connection-lost
+note in place of the raw fetch error, which an agent read as a reason to ask
+again.
 
 ## Security invariants
 
@@ -488,10 +590,13 @@ sample the panel on every task.
   tool cannot delete.
 - A cancelled turn aborts the session's in-flight actions. OpenCode 2 gives a
   plugin tool no abort signal and the plugin's request stays open, so the
-  server tracks in-flight actions per session and `abortSession(sessionID)` is
-  called from the event dispatch in `server/index.js` when the stream reports
-  `session.idle` with `aborted: true`; the abort signal then reaches the
-  shared service as before. A dropped HTTP request still aborts as well.
+  server tracks in-flight actions per session and the event dispatch in
+  `server/runtime.ts` hands every session event to `processSessionEvent`, which
+  aborts them when the stream reports `session.idle` with `aborted: true`; the
+  abort signal then reaches the shared service as before. A dropped HTTP request
+  still aborts as well. The same function releases a session's answer waits on
+  `session.idle` and `session.error`, and stops its project action runs on
+  `session.archived` and `session.deleted`.
 - A call the user stops ends as a stopped call: when `context.signal` has
   aborted, the generated `execute` rethrows instead of returning an `ok:false`
   envelope. Since OpenCode 2.3.0 a tool that reads its signal stops
@@ -679,7 +784,8 @@ the existing trimming, case folding and IPv4-mapped IPv6 handling. Its callers
 are this folder's runtime and `../git/repository-credential-runtime.js`; imports
 keep their `.js` specifiers.
 
-`runtime.ts` owns the callback envelope, plugin options, dependency contract
+`answer-wait-plugin.ts` holds the plugin source of a call that waits for the user,
+`keep-alive.ts` the kept-alive response. `runtime.ts` owns the callback envelope, plugin options, dependency contract
 and result envelope. Action fields remain unchecked until their owning service
 validates them. `AgentToolInput` extends the control service's `ControlInput`
 with the adapter and tool-specific fields. Execution options and successful
@@ -715,8 +821,15 @@ a directory with a package manifest resolving its entrypoint. The plugin imports
 nothing and declares plain JSON Schema. Its generated comments and source text
 remain unchanged by the server's TypeScript conversion.
 
-### Why workflow permission rules are session-overridable
+### Why the answer and report tools are denied in the config and allowed per session
 
 OpenCode applies configuration rules to every agent before reading the session's
-own rules. The managed rule denies the workflow answer tool globally, while a
-workflow agent's session can allow it.
+own rules. The managed rules deny the workflow answer tool and the report tool
+globally, while a workflow agent's session allows the first and a session
+another agent runs allows the second. A tool left visible to every session
+costs its schema on every request and gets called where the server refuses it.
+An external OpenCode has no managed config, so the bridge plugin's `context`
+hook removes both from a request unless the session's rules allow them
+(`external-plugin-fragment.ts`). Both plugins also remove the report tool from
+a session with a `parentID`, because OpenCode copies a parent's rules into a
+subagent and the allow rule would otherwise reach it.

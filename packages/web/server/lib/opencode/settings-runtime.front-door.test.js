@@ -143,12 +143,8 @@ describe('front-door settings runtime', () => {
 
   it('does not notify after a failed disk write and permits retry', async () => {
     const onSettingsWritten = vi.fn();
-    const fixture = await makeRuntime({ onSettingsWritten });
     const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('full'), { code: 'ENOSPC' }));
-    // The injected fs captures the original methods; create another runtime with the failing rename.
-    const runtime = createSettingsRuntime({
-      fsPromises: { ...fs, rename }, path, crypto, SETTINGS_FILE_PATH: fixture.settingsFile, onSettingsWritten,
-    });
+    const { runtime } = await makeRuntime({ onSettingsWritten, fsPromises: { ...fs, rename } });
     await expect(runtime.writeSettingsToDisk({ locale: 'uk' })).rejects.toMatchObject({ code: 'ENOSPC' });
     expect(onSettingsWritten).not.toHaveBeenCalled();
     await runtime.writeSettingsToDisk({ locale: 'en' });

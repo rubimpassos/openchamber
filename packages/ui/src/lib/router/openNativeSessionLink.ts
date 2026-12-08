@@ -5,7 +5,7 @@ import { getBotsRuntime } from '@/lib/botsRuntime';
 import { botsRouteTargetSchema } from './types';
 import { openBotsFromRoute } from './openBotsFromRoute';
 import { openGuestPanelFromRoute } from './openGuestPanelFromRoute';
-import { openSession } from './openSessionFromRoute';
+import { openSessionForNotice } from './openSessionFromRoute';
 
 const text = z.string().trim().nullish();
 const nativeSessionLinkSchema = z.object({
@@ -30,7 +30,7 @@ export async function openNativeSessionLink(event: CustomEvent<unknown>): Promis
   }
   if (!sessionId) return;
   const runtime = getBotsRuntime();
-  await openSession(sessionId, { directory, messageId, requireKnownSession, signal: runtime.signal });
+  await openSessionForNotice(sessionId, { directory, messageId, requireKnownSession, signal: runtime.signal });
   if (runtime.signal.aborted) return;
   if (guestId && directory) await openGuestPanelFromRoute(directory, guestId);
 }

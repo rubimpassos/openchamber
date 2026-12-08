@@ -138,8 +138,9 @@ describe('guest toast buttons', () => {
       await show({ kind: 'info', message: 'Saved', action: 'restart-opencode', copy: true, persistent: true });
       await click('Restart OpenCode');
       expect(await result).toContain('OpenCode');
-      expect(requests).toHaveLength(1);
-      expect(requests[0]).toContain('/api/config/reload');
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toContain('/health');
+      expect(requests[1]).toContain('/api/config/reload');
       expect(dismissed.mock.calls).toHaveLength(1);
     } finally {
       fetch.mockRestore();

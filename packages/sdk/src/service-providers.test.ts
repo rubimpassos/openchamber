@@ -159,9 +159,9 @@ describe('source-control provider contract', () => {
     expect(readSourceControlProviderRequest(call({ session: { ...session, handle: '' } }))).toBeNull();
   });
 
-  test('forwards the auth hooks, the fifteen reads and the three mutation steps, each with its deadline', () => {
-    expect(SOURCE_CONTROL_PROVIDER_METHODS.filter((method) => !method.includes('.'))).toHaveLength(15);
-    expect(SOURCE_CONTROL_PROVIDER_METHODS).toHaveLength(21);
+  test('forwards the auth hooks, the sixteen reads and the three mutation steps, each with its deadline', () => {
+    expect(SOURCE_CONTROL_PROVIDER_METHODS.filter((method) => !method.includes('.'))).toHaveLength(16);
+    expect(SOURCE_CONTROL_PROVIDER_METHODS).toHaveLength(22);
     expect(isSourceControlProviderMethod('mutation.perform')).toBe(true);
     expect(isSourceControlProviderMethod('references')).toBe(false);
     expect(sourceControlProviderTimeoutMs('changeRequestStatus')).toBe(12_000);
@@ -303,6 +303,35 @@ describe('source-control provider contract', () => {
     }).success).toBe(true);
   });
 
+  test('a change request context checks each review and keeps its siblings', () => {
+    const review = { id: '301', state: 'approved', author: { login: 'octo' }, submittedAt: '2026-10-03T10:00:00Z' };
+    const context = { issueComments: [{ id: '1', body: 'Still here' }] };
+    const { changeRequestContext } = schemas.data;
+    expect(changeRequestContext.parse({ ...context, reviews: [review] })).toEqual({ ...context, reviews: [review] });
+    // Fields OpenChamber does not read still pass, including extra ones in an entry.
+    const extra = { ...review, id: '302', extra: 1 };
+    expect(changeRequestContext.parse({ ...context, reviews: [extra], voteLabels: [] })).toEqual({ ...context, reviews: [extra], voteLabels: [] });
+
+    const malformed = [
+      { ...review, state: 'pendingish' },
+      { ...review, id: '' },
+      { ...review, author: 'octo' },
+    ];
+    const sibling = { ...review, id: '303' };
+    expect(changeRequestContext.parse({ ...context, reviews: [...malformed, sibling] })).toEqual({ ...context, reviews: [sibling] });
+
+    const none = changeRequestContext.parse({ ...context, reviews: malformed });
+    expect(none).toEqual(context);
+    expect(Object.hasOwn(none, 'reviews')).toBe(false);
+    expect(changeRequestContext.parse({ ...context, reviews: [] })).toEqual({ ...context, reviews: [] });
+    // A roster that is not a list, or longer than the cap, is unknown; the comments beside it still answer.
+    for (const reviews of ['none', { id: '301' }, Array.from({ length: 1_001 }, () => review)]) {
+      const unknown = changeRequestContext.parse({ ...context, reviews });
+      expect(unknown).toEqual(context);
+      expect(Object.hasOwn(unknown, 'reviews')).toBe(false);
+    }
+  });
+
   test('invalid reviewer states do not discard comments or references', () => {
     const context = {
       issueComments: [{ id: '1', body: 'Still here' }],
@@ -433,6 +462,28 @@ describe('notifications provider contract', () => {
     expect(schemas.envelope.safeParse({ ok: false, error: { message: 'channel_not_found', status: 404, code: 'NOT_FOUND' } }).success).toBe(true);
     expect(schemas.outboundRequest.safeParse({ method: 'GET', path: 'https://evil.example/x' }).success).toBe(false);
   });
+
+  test('an item may carry a short list of provider fields, bounded', () => {
+    const schemas = trackerProviderSchemasV1;
+    const summary = {
+      id: 'i-1', identifier: 'PROJ-42', title: 'Broken login', url: 'https://youtrack.example.com/issue/PROJ-42',
+      state: { id: 's-1', name: 'Open', category: 'todo' },
+      fields: [{ id: 'f-1', label: 'Story points', value: '5' }, { id: 'f-2', label: 'Sprint', value: 'Sprint 12' }],
+    };
+    expect(schemas.data['items.list'].safeParse({ items: [summary], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['items.get'].safeParse({ item: summary }).success).toBe(true);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [] }], cursor: null, hasMore: false }).success).toBe(true);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: '5', color: '#fff' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: '', label: 'Points', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: '   ', label: 'Points', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'a', label: 'Points', value: '5' }, { id: ' a ', label: 'Sprint', value: '12' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: '', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: '   ', value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: '' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'x'.repeat(129), value: '5' }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: [{ id: 'f-1', label: 'Points', value: 'x'.repeat(1_025) }] }], cursor: null, hasMore: false }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, fields: Array.from({ length: 21 }, (_, index) => ({ id: `f-${index}`, label: 'Field', value: 'v' })) }], cursor: null, hasMore: false }).success).toBe(false);
+  });
 });
 
 describe('tracker provider contract', () => {
@@ -527,6 +578,14 @@ describe('tracker provider contract', () => {
     expect(schemas.data['items.liveSummaries'].safeParse({ items: [{ identifier: 'PROJ-42', title: 'Broken login', state: { name: 'Done', category: 'done' } }] }).success).toBe(true);
     expect(schemas.data['items.liveSummaries'].safeParse({ items: [{ identifier: 'PROJ-42', title: 'Broken login', state: { name: 'Done', category: null } }] }).success).toBe(false);
     expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'p-1', key: 'PROJ', name: 'Project' }] }).success).toBe(true);
+    expect(schemas.data['containers.list'].safeParse({ containers: [
+      { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' },
+      { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' } },
+      { id: 's-1', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'b-1', key: null, name: 'Board' } },
+    ] }).success).toBe(true);
+    expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'e-1', key: null, name: 'Epic', kind: 'epic' }] }).success).toBe(false);
+    expect(schemas.data['containers.list'].safeParse({ containers: [{ id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }] }).success).toBe(false);
+    expect(schemas.data['items.list'].safeParse({ items: [{ ...summary, container: { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project' } }], cursor: null, hasMore: false }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9' } }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: null }).success).toBe(true);
     expect(schemas.data['comments.create'].safeParse({ comment: { id: 'c-9', body: 'echo' } }).success).toBe(false);

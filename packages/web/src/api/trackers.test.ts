@@ -25,6 +25,7 @@ const neutralItem = {
   assignee: { name: 'Ada', avatarUrl: null },
   container: { id: 'team-eng', key: 'ENG', name: 'Engineering' },
   labels: [{ id: 'l1', name: 'Bug', color: 'EB5757' }],
+  fields: [{ id: 'f1', label: 'Story points', value: '5' }],
   parent: null,
   progress: { total: 2, done: 1, more: false },
   updatedAt: '2026-09-30T10:00:00.000Z',
@@ -157,6 +158,8 @@ describe('web trackers: the neutral routes', () => {
     if (!result.connected || !result.item) throw new Error('expected an item');
     expect(result.item.comments).toEqual([{ id: 'c1', body: 'Still broken', createdAt: null, author: { name: 'Bob', avatarUrl: null } }]);
     expect(result.item.children?.map((child) => child.identifier)).toEqual(['ENG-13']);
+    // Provider fields are shown on the item only; a child's rows are dropped.
+    expect(result.item.children?.[0]?.fields).toBeUndefined();
     expect(result.item.childrenMore).toBe(true);
   });
 
@@ -178,6 +181,9 @@ describe('web trackers: the neutral routes', () => {
     expect(lastBody()).toBe(JSON.stringify({ kind: 'started', sessionId: 's1', identifier: 'ENG-12' }));
     await expect(api.preferencesSet('linear', { sessionComments: true })).resolves.toEqual({ sessionComments: true });
     expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('PUT');
+    await api.refreshItemReads('linear', 'ENG-12');
+    expect(lastPath()).toBe('/api/tracker/linear/read-cache/refresh?scope=item&identifier=ENG-12');
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.method).toBe('POST');
   });
 });
 
@@ -193,7 +199,7 @@ describe('web trackers: a server from before /api/tracker', () => {
       if (path.startsWith('/api/linear/auth/status')) {
         return Response.json({
           connected: true,
-          user: { id: 'u', name: 'ada', displayName: 'Ada', email: 'ada@example.com', avatarUrl: null },
+          user: { id: 'u', name: 'Ada', displayName: 'ada', email: 'ada@example.com', avatarUrl: null },
           organization: { id: 'org-1', name: 'OpenChamber', urlKey: 'oc' },
           workspaces: [{ id: 'org-1', name: 'OpenChamber', urlKey: 'oc', current: true, user: null, authorizedAt: 5 }],
         });
@@ -206,7 +212,7 @@ describe('web trackers: a server from before /api/tracker', () => {
           title: 'Broken login',
           url: 'https://linear.app/openchamber/issue/ENG-12',
           state: { id: 's-started', name: 'In Progress', type: 'started' },
-          assignee: { name: 'ada', displayName: 'Ada', avatarUrl: null },
+          assignee: { name: 'Ada', displayName: 'ada', avatarUrl: null },
           team: { id: 'team-eng', key: 'ENG', name: 'Engineering' },
           priority: 1,
           labels: [],
@@ -247,6 +253,41 @@ describe('web trackers: a server from before /api/tracker', () => {
       }],
       cursor: null,
       hasMore: false,
+    });
+  });
+
+  it('carries a container kind and parent through item list and detail reads', async () => {
+    const sprint = { id: 's-1', key: null, name: 'Sprint 1', kind: 'sprint', parent: { id: 'b-1', key: null, name: 'Board' } };
+    const item = { ...neutralItem, provider: 'jira', container: sprint };
+    trackerServer((path) => Response.json(path.includes('/items/get') ? { connected: true, item } : { connected: true, items: [item], cursor: null, hasMore: false }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const list = await api.list('jira', {});
+    if (!list.connected) throw new Error('expected a list');
+    expect(list.items[0]?.container).toEqual(sprint);
+    const detail = await api.get('jira', 'uuid-12');
+    if (!detail.connected || !detail.item) throw new Error('expected an item');
+    expect(detail.item.container).toEqual(sprint);
+  });
+
+  it('carries a container kind and parent through the mapping read', async () => {
+    trackerServer(() => Response.json({
+      connected: true,
+      defaultProjectPath: null,
+      containers: [
+        { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project', projectPath: '/proj' },
+        { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' }, projectPath: null },
+      ],
+    }));
+    const api = createWebTrackerAPI({ fetch: fetchMock });
+    const mapping = await api.mappingGet('jira');
+    expect(lastPath()).toBe('/api/tracker/jira/mapping');
+    expect(mapping).toEqual({
+      connected: true,
+      defaultProjectPath: null,
+      containers: [
+        { id: 'p-1', key: 'PROJ', name: 'Project', kind: 'project', projectPath: '/proj' },
+        { id: 'b-1', key: null, name: 'Board', kind: 'board', parent: { id: 'p-1', key: 'PROJ', name: 'Project' }, projectPath: null },
+      ],
     });
   });
 

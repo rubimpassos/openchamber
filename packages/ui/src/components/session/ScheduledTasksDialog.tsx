@@ -31,6 +31,7 @@ import {
   type ScheduledTask,
   type ScheduledTaskStatus,
 } from '@/lib/scheduledTasksApi';
+import { ScheduledTaskNote } from './ScheduledTaskNote';
 import { ScheduledTaskEditorDialog, type ScheduledTaskScopeOption } from './ScheduledTaskEditorDialog';
 import { SuggestedTasksSettingsDialog } from '@/components/suggested-tasks/SuggestedTasksSettingsDialog';
 import { getModelDisplayName } from '@/lib/modelDisplay';
@@ -149,17 +150,6 @@ const LoopApprovalMark: React.FC<{ reason: NonNullable<ScheduledTask['loopApprov
       <Icon name={reason === 'outdated' ? 'file-edit' : 'git-branch'} className="h-3.5 w-3.5" />
     </span>
   );
-};
-
-const toneStyle = (tone: StatusTone): React.CSSProperties => {
-  if (tone === 'muted') {
-    return {};
-  }
-  return {
-    color: `var(--status-${tone})`,
-    backgroundColor: `var(--status-${tone}-background)`,
-    borderColor: `var(--status-${tone}-border)`,
-  };
 };
 
 export type ScheduledTasksLeaveReason = 'session' | 'file';
@@ -399,15 +389,18 @@ export function ScheduledTasksView({ layout, onLeave }: {
     setMutatingTaskID(task.id);
     try {
       const { sessionId, directory, persistError, skipped } = await runScheduledTaskNow(projectID, task.id);
+      if (skipped) {
+        await reloadTasks(projectID, { silent: true });
+        // A Suggested tasks scan's inbox says why under Last scan.
+        toast.info(task.suggestedScan ? t('suggestedTasks.run.status.skipped') : skipped);
+        return;
+      }
       await Promise.all([
         reloadTasks(projectID, { silent: true }),
         refreshGlobalSessions(),
       ]);
       if (persistError) {
         toast.warning(t('sessions.scheduledTasks.dialog.toast.startedPersistWarning'));
-      } else if (task.suggestedScan && skipped) {
-        // The inbox says why under Last scan.
-        toast.info(t('suggestedTasks.run.status.skipped'));
       } else {
         toast.success(task.suggestedScan ? t('suggestedTasks.toast.scanStarted') : t('sessions.scheduledTasks.dialog.toast.started'));
       }
@@ -601,7 +594,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                         <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />
                         {t('sessions.scheduledTasks.dialog.lastRun.runningNow')}
                       </span>
-                    ) : lastAt ? (
+                    ) : lastAt || status === 'queued' ? (
                       <>
                         {meta.tone !== 'muted' ? (
                           <span
@@ -611,9 +604,15 @@ export function ScheduledTasksView({ layout, onLeave }: {
                             {meta.spin ? <Spinner className="h-3.5 w-3.5" /> : <Icon name={meta.Icon} className="h-3.5 w-3.5" />}
                             {statusLabel}
                           </span>
+                        ) : status !== 'idle' ? (
+                          <span>{statusLabel}</span>
                         ) : null}
-                        <span className="text-muted-foreground/50">·</span>
-                        <span>{formatRelativeTime(lastAt, t)}</span>
+                        {lastAt ? (
+                          <>
+                            <span className="text-muted-foreground/50">·</span>
+                            <span>{formatRelativeTime(lastAt, t)}</span>
+                          </>
+                        ) : null}
                       </>
                     ) : (
                       <span>{t('sessions.scheduledTasks.dialog.lastRun.never')}</span>
@@ -630,13 +629,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                 </div>
 
                 {task.state?.lastError ? (
-                  <div
-                    className={cn('mt-3 flex items-start gap-2 rounded-md border p-2 typography-micro', dimmed && 'opacity-60')}
-                    style={toneStyle('error')}
-                  >
-                    <Icon name="error-warning" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span className="min-w-0 break-words">{task.state.lastError}</span>
-                  </div>
+                  <ScheduledTaskNote message={task.state.lastError} tone={status === 'queued' ? 'warning' : status === 'skipped' ? 'muted' : 'error'} dimmed={dimmed} />
                 ) : null}
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">

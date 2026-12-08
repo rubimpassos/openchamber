@@ -46,14 +46,15 @@ export interface Checkout {
 }
 
 export interface KnowledgeInput {
-  notes: Pick<KnowledgeNote, 'body' | 'createdAt'>[];
-  plans: KnowledgePlan[];
+  notes?: Pick<KnowledgeNote, 'body' | 'createdAt'>[] | undefined;
+  plans?: KnowledgePlan[] | undefined;
   memory: MemoryIndex;
   linking?: boolean;
   naming?: boolean;
   rendering?: boolean;
   secrets?: boolean;
   workflows?: boolean;
+  projectActions?: boolean;
   readAloud?: boolean;
   pullStacks?: readonly unknown[];
   checkout?: Checkout | null;
@@ -67,7 +68,7 @@ export interface KnowledgeCollector {
 }
 
 export interface KnowledgeEntries {
-  'openchamber.pinned': string;
+  'openchamber.pinned'?: string;
   'openchamber.memory': string;
   'openchamber.guidance': string;
   'openchamber.checkout'?: string;
@@ -90,6 +91,8 @@ export interface GuidanceOptions {
   rendering: boolean;
   secrets: boolean;
   workflows: boolean;
+  projectActions: boolean;
+  lead?: boolean;
   readAloud: boolean;
 }
 
@@ -115,6 +118,7 @@ export interface SessionKnowledgeDependencies {
   };
   resolveProjectId: (directory: string) => Promise<string | null>;
   isAgentMemoryEnabled?: () => Promise<boolean>;
+  isToolHost?: (directory: string) => Promise<boolean | null>;
   isMemoryToolAvailable?: () => Promise<boolean>;
   isSessionLinkingAvailable?: (() => boolean | Promise<boolean>) | null;
   isWorkNamingAvailable?: (directory: string) => boolean | Promise<boolean>;
@@ -125,6 +129,7 @@ export interface SessionKnowledgeDependencies {
   collectFollowedPullStacks?: (directory: string, session: { metadata: SessionMetadata | undefined }) => Promise<readonly unknown[]>;
   isSecretRequestAvailable?: () => boolean | Promise<boolean>;
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
+  hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   readSessionMetadata?: ((sessionId: string) => Promise<SessionMetadata | undefined>) | null;

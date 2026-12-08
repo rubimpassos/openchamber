@@ -1,7 +1,9 @@
 import type { Message, Part } from "@/lib/opencode/model"
-import { confirmedOptimisticIDs, mergeMessages, type OptimisticItem } from "./optimistic"
+import { confirmedOptimisticIDs, isPendingInboxMessage, mergeMessages, type OptimisticItem } from "./optimistic"
 import type { SessionMaterializationReason } from "./event-reducer"
+import { findSettledCompactionTwin } from "./message-ordering"
 import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
+import { withoutCachedTranscript } from "./transcript-cache"
 
 const STREAMING_PART_FIELDS = ["text", "output"] as const
 const ACTIVE_TOOL_STATUSES = new Set(["pending", "running"])
@@ -32,12 +34,13 @@ export type MaterializeSessionSnapshotsResult = {
 }
 
 export function materializeFetchedSessionPage(
-  state: MaterializedState,
+  held: MaterializedState,
   sessionID: string,
   page: { session: Message[]; partsByMessageID: ReadonlyMap<string, Part[]> },
   optimistic: Map<string, OptimisticItem>,
   mode: "merge" | "prepend" | "replace" | "initial",
 ): MaterializeSessionSnapshotsResult {
+  const state = mode === "prepend" ? held : withoutCachedTranscript(held, sessionID, page)
   for (const messageID of confirmedOptimisticIDs(page, optimistic.values())) optimistic.delete(messageID)
   const pageIDs = new Set(page.session.map((message) => message.id))
   const outstanding = mode === "initial" || mode === "replace"
@@ -329,6 +332,12 @@ function mergeMaterializedParts(
   return [...mergedParts, ...missingLiveParts]
 }
 
+function settledCompactionTwin(existing: Message, incoming: readonly Message[], current: readonly Message[], olderPage: boolean): Message | undefined {
+  if (olderPage && existing.role === "compaction" && existing.status === "failed") return undefined
+  const twin = findSettledCompactionTwin(existing, incoming, current)
+  return twin && !current.some((message) => message.id === twin.id) ? twin : undefined
+}
+
 export function materializeSessionSnapshots(
   state: MaterializedState,
   sessionID: string,
@@ -348,21 +357,25 @@ export function materializeSessionSnapshots(
   const incomingByID = new Map(nextMessages.map((message) => [message.id, message] as const))
   let reconciledCurrentMessages = currentMessages
   const deliveredWhileAway = new Set<string>()
+  const movedIDs = new Set<string>()
   for (let index = 0; index < currentMessages.length; index += 1) {
     const existing = currentMessages[index]
-    const incoming = incomingByID.get(existing.id)
-    const delivered = existing.role === "synthetic" && existing.pending === true && incoming?.role === "synthetic"
+    const incoming = incomingByID.get(existing.id) ?? settledCompactionTwin(existing, nextMessages, currentMessages, options.mode === "prepend")
+    const delivered = incoming?.role === existing.role && isPendingInboxMessage(existing) && !isPendingInboxMessage(incoming)
     const completed = existing.role === "assistant"
       && incoming?.role === "assistant"
       && incoming.time.completed !== undefined
       && (existing.time.completed === undefined || existing.closedLocally === true)
-    if (!incoming || (!delivered && !completed)) continue
-    if (delivered) deliveredWhileAway.add(existing.id)
+    const compacted = existing.role === "compaction" && incoming?.role === "compaction"
+      && (incoming.id !== existing.id || (existing.status === "running" && incoming.status !== "running"))
+    if (!incoming || (!delivered && !completed && !compacted)) continue
+    if (delivered && existing.role === "synthetic") deliveredWhileAway.add(existing.id)
+    if (delivered) movedIDs.add(existing.id)
     if (reconciledCurrentMessages === currentMessages) reconciledCurrentMessages = [...currentMessages]
     reconciledCurrentMessages[index] = incoming
   }
   if (deliveredWhileAway.size > 0) reconciledCurrentMessages = reconciledCurrentMessages.filter((message) => !deliveredWhileAway.has(message.id))
-  const messages = mergeMessages(reconciledCurrentMessages, nextMessages, options.mode === "prepend" ? "older" : options.placement)
+  const messages = mergeMessages(reconciledCurrentMessages, nextMessages, options.mode === "prepend" ? "older" : options.placement, movedIDs)
   const messagesChanged = messages !== currentMessages || (existingMessages === undefined && snapshots.length === 0)
 
   let partsChanged = false

@@ -10,7 +10,7 @@ import type { Session, ToolPart } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSession } from '@/sync/sync-context';
 import { retainedPageReference } from './retainedPage';
-import { useToolContentCompletion } from './useToolContentCompletion';
+import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 
 type RetainedPage =
     | { readonly kind: 'live' }

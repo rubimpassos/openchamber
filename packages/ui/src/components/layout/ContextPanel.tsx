@@ -1,8 +1,7 @@
 import React from 'react';
 import { ReceivedPagesTab } from '@/components/chat/sharePages/received/ReceivedPagesTab';
-import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
+import { formatShortcutForDisplay } from '@/lib/shortcuts';
 
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { DiffViewIcon } from '@/components/icons/DiffIcon';
@@ -23,9 +22,9 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toast } from '@/components/ui';
 
-const GitView = lazyWithChunkRecovery(() => import('@/components/views/GitView').then((m) => ({ default: m.GitView })));
 const BotPanel = lazyWithChunkRecovery(() => import('@/components/bots/BotPanel').then((m) => ({ default: m.BotPanel })));
-import { areTitleMapsEqual, buildSessionTitleMap, EMPTY_SESSION_TITLE_MAP, getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
+import { getSessionIDFromDedupeKey, useSessionTitleMap } from './contextPanelSessionTitles';
+import { ContextPanelOpenChatButton, ContextPanelOpenChatMenuItem } from './ContextPanelChatActions';
 import { ProjectContextPanel } from './RightSidebarTabs';
 import { WorkflowsPanel } from '@/components/chat/workflows/WorkflowsPanel';
 import { SubagentsPanel } from '@/components/chat/subagents/SubagentsPanel';
@@ -47,9 +46,9 @@ import { clampContextEditorTreeWidth, isTrackerBranchTab, useUIStore, type Conte
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { BUILTIN_BROWSER_PROVIDER } from '@/lib/guests/browser-providers';
 import { useServerBrowserAgentTab } from '@/lib/browser/serverBrowser/panelTabs';
+import { useContextFileTabDrafts } from './useContextFileTabDrafts';
 import { useContextZoneCloseAction } from './useContextZoneCloseAction';
 import { useGitStatus } from '@/stores/useGitStore';
-import { useChildStoreManager } from '@/sync/sync-context';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { ContextPanelContent } from './ContextSidebarTab';
@@ -75,9 +74,10 @@ import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { beginZoneDrag, cancelZoneDrag, finishZoneDrag, startZoneDragGesture, updateZoneDrag } from './zoneDrag';
 import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
-import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
+import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { isZoneExposed } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
+import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 
 const CONTEXT_TAB_LABEL_MAX_CHARS = 24;
@@ -281,47 +281,15 @@ const browserFaviconFor = (url: string, faviconByOrigin: Record<string, string>)
   }
 };
 
-const useSessionTitleMap = (sessionIDs: readonly string[]): ReadonlyMap<string, string> => {
-  const childStores = useChildStoreManager();
-  const snapshotRef = React.useRef<ReadonlyMap<string, string>>(EMPTY_SESSION_TITLE_MAP);
-  const sessionIDsRef = React.useRef<readonly string[]>(sessionIDs);
-
-  sessionIDsRef.current = sessionIDs;
-  const wanted = sessionIDs.length > 0;
-
-  return React.useSyncExternalStore(
-    React.useCallback(
-      (notify: () => void) => (wanted ? childStores.subscribeAllSelected((state) => state.session, notify) : () => undefined),
-      [childStores, wanted],
-    ),
-    React.useCallback(() => {
-      const liveStates = Array.from(childStores.children.values(), (store) => store.getState());
-      const next = buildSessionTitleMap(liveStates, sessionIDsRef.current);
-      if (areTitleMapsEqual(snapshotRef.current, next)) {
-        return snapshotRef.current;
-      }
-      snapshotRef.current = next;
-      return next;
-    }, [childStores]),
-    () => EMPTY_SESSION_TITLE_MAP,
-  );
-};
-
-
-const truncateTabLabel = (value: string, maxChars: number): string => {
-  if (value.length <= maxChars) {
-    return value;
-  }
-
-  return `${value.slice(0, maxChars - 3)}...`;
-};
-
+const truncateTabLabel = (value: string, maxChars: number): string => (
+  value.length <= maxChars ? value : `${value.slice(0, maxChars - 3)}...`
+);
 
 const HEADER_DRAG_DISTANCE_PX = 8;
 const HEADER_DRAG_EXCLUDED = 'button, a, input, textarea, select, label, [role="button"], [role="tab"], [role="combobox"], [role="switch"], [role="slider"], [data-sortable-tab-id], [contenteditable="true"]';
 
 const isRemountedSurface = (mode: ContextPanelMode): boolean => (
-  mode === 'context' || mode === 'git' || mode === 'pr' || mode === 'notes' || mode === 'workflows'
+  mode === 'context' || mode === 'pr' || mode === 'notes' || mode === 'workflows'
 );
 
 const BotPanelTabSync: React.FC<{ directory: string }> = ({ directory }) => { useBotPanelTab(directory); return null; };
@@ -336,21 +304,18 @@ const ZONE_GEOMETRY = {
     gutter: 'mb-2 ms-2 me-1.5',
     gutterSize: '0.875rem',
     handle: 'absolute bottom-2 inset-s-1 top-0 z-50 w-2 cursor-col-resize',
-    sizeVariable: '--oc-context-panel-width',
   },
   left: {
     axis: 'x',
     gutter: 'mb-2 ms-1.5 me-2',
     gutterSize: '0.875rem',
     handle: 'absolute bottom-2 inset-e-1 top-0 z-50 w-2 cursor-col-resize',
-    sizeVariable: '--oc-context-panel-width',
   },
   bottom: {
     axis: 'y',
     gutter: 'mb-2 mt-2',
     gutterSize: '1rem',
     handle: 'absolute inset-x-0 top-1 z-50 h-2 cursor-row-resize',
-    sizeVariable: '--oc-context-panel-height',
   },
 } as const;
 
@@ -367,7 +332,7 @@ const maxPanelHeight = (availableHeight: number | null): number => {
   return Math.max(CONTEXT_PANEL_MIN_HEIGHT, availableHeight - CONTEXT_CHAT_MIN_HEIGHT);
 };
 
-export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' }) => {
+export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | 'side' }> = ({ zone = 'right', variant }) => {
   const geometry = ZONE_GEOMETRY[zone];
   const layoutAnimationMs = useLayoutAnimationMs();
   const isVertical = geometry.axis === 'y';
@@ -394,8 +359,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     ui.setBrowserFollowAgent(sessionId, false);
   }, []);
   const agentBrowserTab = useServerBrowserAgentTab((state) => state.agentTab);
-  const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
-  const closeContextPanelTab = useUIStore((state) => state.closeContextPanelTab);
   const pinContextPanelTab = useUIStore((state) => state.pinContextPanelTab);
   const toggleContextPanelExpanded = useUIStore((state) => state.toggleContextPanelExpanded);
   const setContextZoneSize = useUIStore((state) => state.setContextZoneSize);
@@ -436,7 +399,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   );
   const showsEditor = hasOpenEditorFile && (contextEditorVisible || !contextEditorTreeVisible);
   const isTreeOnly = !isVertical && activeTab?.mode === 'file' && !showsEditor;
-  const isExpanded = Boolean(isOpen && zoneView.expanded && !isTreeOnly);
+  const isExpanded = Boolean(isOpen && zoneView.expanded && !isTreeOnly && !variant);
   const manualSize = useUIStore((state) => state.contextZoneSizes[zone]);
   const { ownWidthMode, ownWidth, clampSideWidth } = useContextPanelWidth(isVertical ? null : activeTab?.mode ?? null, isExpanded);
   const desiredSize = isTreeOnly
@@ -629,9 +592,10 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     }
     const panel = panelRef.current;
     const card = cardRef.current;
-    if (panel && card) {
+    if (isOpenRef.current) {
+      writeDragSize(finalSize);
+    } else if (panel && card) {
       const property = isVertical ? 'height' : 'width';
-      panel.style.setProperty(geometry.sizeVariable, `${finalSize}px`);
       panel.style[property] = slotSizeRef.current;
       card.style[property] = cardSizeRef.current;
     }
@@ -653,7 +617,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     activeResizePointerIDRef.current = null;
     releaseResizeHoldRef.current?.();
     releaseResizeHoldRef.current = null;
-  }, [clampSizeForDrag, geometry.sizeVariable, isExpanded, isTreeOnly, isVertical, ownWidthMode, setContextEditorTreeWidth, setContextPanelWidth, setContextZoneExpandedChatSize, setContextZoneSize, size, zone]);
+  }, [clampSizeForDrag, isExpanded, isTreeOnly, isVertical, ownWidthMode, setContextEditorTreeWidth, setContextPanelWidth, setContextZoneExpandedChatSize, setContextZoneSize, size, writeDragSize, zone]);
 
   React.useEffect(() => {
     if (!isResizing) {
@@ -728,6 +692,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const trackerBranch = useGitStatus(activeTab?.mode === 'pr' && directoryKey ? directoryKey : null)?.current ?? null;
 
   const activeTabId = activeTab?.id;
+  const { closeTabsKeepingDrafts, unsavedMark } = useContextFileTabDrafts(directoryKey, tabs);
   const tabItems = React.useMemo(() => {
     const fileFolders = getDisambiguatingFolders(activeModeTabs
       .filter((tab) => tab.mode === 'file')
@@ -757,15 +722,14 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         closeShortcut: tab.id === activeTabId && isDesktopShell() ? formatShortcutForDisplay('mod+w', '') : undefined,
         closable: !branchTab,
         preview: tab.preview,
+        accessory: unsavedMark(tab),
       };
     });
-  }, [activeModeTabs, activeTabId, agentBrowserTab, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch]);
+  }, [activeModeTabs, activeTabId, agentBrowserTab, effectiveDirectory, faviconByOrigin, isOpen, sessionTitleById, t, tabT, trackerBranch, unsavedMark]);
 
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent /></ContextPanelHeaderSlotProvider>
-        : activeTab?.mode === 'git'
-            ? <React.Suspense fallback={null}><ContextPanelHeaderSlotProvider value={headerSlotEl}><GitView isActive={isOpen} /></ContextPanelHeaderSlotProvider></React.Suspense>
-            : activeTab?.mode === 'pr'
+        : activeTab?.mode === 'pr'
                 ? (activeTab.targetPath
                     ? (
                       <TrackerItemView
@@ -794,18 +758,18 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     ? activeTab.id
     : null;
   React.useEffect(() => {
-    if (!directoryKey || !shortcutClosableTabId) return;
-    return registerCloseTabTarget(() => closeContextPanelTab(directoryKey, shortcutClosableTabId), panelRef);
-  }, [closeContextPanelTab, directoryKey, shortcutClosableTabId]);
+    if (!shortcutClosableTabId) return;
+    return registerCloseTabTarget(() => closeTabsKeepingDrafts([shortcutClosableTabId]), panelRef);
+  }, [closeTabsKeepingDrafts, shortcutClosableTabId]);
 
-  const closeContextPanelTabs = useUIStore((state) => state.closeContextPanelTabs);
   const renderTabContextMenu = React.useCallback(
     (args: { id: string; index: number; allIds: string[]; close: () => void }): React.ReactNode => {
       if (!directoryKey) {
         return null;
       }
       const { id, index, allIds, close } = args;
-      const filePath = tabs.find((tab) => tab.id === id && tab.mode === 'file')?.targetPath;
+      const targetTab = tabs.find((tab) => tab.id === id);
+      const filePath = targetTab?.mode === 'file' ? targetTab.targetPath : undefined;
       const copyPath = (value: string, relative: boolean) => {
         void copyTextToClipboard(value).then((result) => {
           if (result.ok) {
@@ -815,17 +779,18 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
           }
         });
       };
-      const closeOthers = () => closeContextPanelTabs(directoryKey, allIds.filter((tabId) => tabId !== id));
+      const closeOthers = () => closeTabsKeepingDrafts(allIds.filter((tabId) => tabId !== id));
       const before = allIds.slice(0, index);
       const after = allIds.slice(index + 1);
-      const closeToLeft = () => closeContextPanelTabs(directoryKey, isRtl ? after : before);
-      const closeToRight = () => closeContextPanelTabs(directoryKey, isRtl ? before : after);
-      const closeAll = () => closeContextPanelTabs(directoryKey, allIds);
+      const closeToLeft = () => closeTabsKeepingDrafts(isRtl ? after : before);
+      const closeToRight = () => closeTabsKeepingDrafts(isRtl ? before : after);
+      const closeAll = () => closeTabsKeepingDrafts(allIds);
       const hasOthers = allIds.length > 1;
       const nothingToLeft = isRtl ? index === allIds.length - 1 : index === 0;
       const nothingToRight = isRtl ? index === 0 : index === allIds.length - 1;
       return (
         <>
+          <ContextPanelOpenChatMenuItem tab={targetTab} directoryKey={directoryKey} effectiveDirectory={effectiveDirectory} hidden={Boolean(variant)} />
           {filePath && (
             <>
               <ContextMenuItem onClick={() => copyPath(filePath, false)}>
@@ -875,7 +840,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         </>
       );
     },
-    [activeTab, closeContextPanelTabs, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs],
+    [activeTab, closeTabsKeepingDrafts, directoryKey, effectiveDirectory, files, isRtl, runtime.platform, t, tabs, variant],
   );
 
   const handleTabDragOut = React.useCallback((tabId: string, isOutside: (point: { x: number; y: number }) => boolean) => {
@@ -943,12 +908,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
             if (tabID !== activeTab?.id && tabs.some((tab) => tab.id === tabID && tab.mode === 'browser')) stopFollowingBrowserAgent();
             setActiveContextPanelTab(directoryKey, tabID);
           }}
-          onClose={(tabID) => {
-            if (!directoryKey) {
-              return;
-            }
-            closeContextPanelTab(directoryKey, tabID);
-          }}
+          onClose={(tabID) => closeTabsKeepingDrafts([tabID])}
           onReorder={(activeTabID, overTabID) => {
             if (!directoryKey) {
               return;
@@ -1024,23 +984,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
             </Tooltip>
           );
         }) : null}
-        {!isTreeOnly ? (
-          <Tooltip>
-          <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleToggleExpanded}
-            className="h-7 w-7 p-0"
-            aria-label={isExpanded ? t('contextPanel.actions.collapsePanel') : t('contextPanel.actions.expandPanel')}
-          >
-            {isExpanded ? <Icon name="fullscreen-exit" className="h-3.5 w-3.5" /> : <Icon name="fullscreen" className="h-3.5 w-3.5" />}
-          </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" sideOffset={6}><TooltipLabelWithShortcut label={isExpanded ? t('contextPanel.actions.collapsePanel') : t('contextPanel.actions.expandPanel')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_context_panel_expanded', shortcutOverrides), '')} /></TooltipContent>
-          </Tooltip>
-        ) : null}
+        <ContextPanelOpenChatButton tab={activeTab} directoryKey={directoryKey} effectiveDirectory={effectiveDirectory} hidden={Boolean(variant)} />
+        <ContextZoneWindowButtons expandable={!isTreeOnly && !variant} expanded={isExpanded} onToggleExpanded={handleToggleExpanded} />
         <Tooltip>
         <TooltipTrigger asChild>
         <Button
@@ -1063,8 +1008,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const slotSize = !isOpen
     ? (workStatusColumn ? `${WORK_STATUS_COLUMN_WIDTH}px` : '0px')
     : cardBesidePanel
-      ? `calc(var(${geometry.sizeVariable}) + ${WORK_STATUS_COLUMN_WIDTH}px)`
-      : `min(var(${geometry.sizeVariable}), 100%)`;
+      ? `${size + WORK_STATUS_COLUMN_WIDTH}px`
+      : `min(${size}px, 100%)`;
   const panelOffset = cardBesidePanel ? `${WORK_STATUS_COLUMN_WIDTH}px` : '0px';
   besidePanelRef.current = cardBesidePanel;
 
@@ -1091,15 +1036,14 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
   const contentShown = useOpenUntilSettled(isOpen);
   const panelStyle: React.CSSProperties = {
-    [geometry.sizeVariable]: `${size}px`,
-    ...(isVertical
+    ...(variant === 'center' ? null : isVertical
       ? { height: slotSize, maxHeight: '100%' }
       : { width: slotSize, maxWidth: '100%' }),
     transitionDuration: coverChanged || isResizing ? '0ms' : `${layoutAnimationMs}ms`,
     transitionTimingFunction: LAYOUT_ANIMATION_EASING,
   };
 
-  const cardSize = `calc(var(${geometry.sizeVariable}) - ${geometry.gutterSize})`;
+  const cardSize = `calc(${size}px - ${geometry.gutterSize})`;
   const slotSizeRef = React.useRef(slotSize);
   slotSizeRef.current = slotSize;
   const cardSizeRef = React.useRef(cardSize);
@@ -1108,18 +1052,19 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   return (
     <aside
       ref={panelRef}
-      data-context-panel="true"
+      data-context-panel="true" data-theme-part="context-panel"
       data-context-zone={zone}
       data-right-slot={zone === 'right' ? '' : undefined}
       data-context-panel-open={isOpen ? 'true' : 'false'}
       data-zone-size={size}
+      data-zone-axis={variant === 'center' ? undefined : isVertical ? 'height' : 'width'}
       tabIndex={-1}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
-        'flex min-h-0 flex-col overflow-clip bg-background',
+        'flex min-h-0 flex-col overflow-clip', variant === 'center' && 'bg-background',
         'isolate',
-        isVertical ? 'relative w-full flex-shrink-0' : 'relative h-full flex-shrink-0',
-        isVertical ? 'transition-[height]' : 'transition-[width]',
+        variant === 'center' ? 'relative min-h-0 w-full flex-1' : isVertical ? 'relative w-full flex-shrink-0' : 'relative h-full flex-shrink-0',
+        variant === 'center' ? null : isVertical ? 'transition-[height]' : 'transition-[width]',
         'motion-reduce:transition-none',
       )}
       style={panelStyle}
@@ -1129,7 +1074,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       {zone === 'right' ? (
         <div ref={setWorkStatusHost} className={cn('absolute inset-y-0 z-0 flex', cardBesidePanel ? 'inset-s-0' : 'inset-e-0', chatCovered && 'invisible')} />
       ) : null}
-      {isOpen && (
+      {isOpen && variant !== 'center' && (
         <div
           className={geometry.handle}
           style={{ marginInlineStart: panelOffset }}
@@ -1144,18 +1089,18 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         data-zone-card=""
         className={cn(
           'relative z-10 flex min-h-0 shrink-0 flex-col motion-reduce:transition-none',
-          geometry.gutter,
+          variant === 'center' ? 'mb-2' : geometry.gutter,
           zone === 'bottom' && (leftZoneShown ? 'ms-0' : 'ms-2'),
           zone === 'bottom' && (rightSlotFilled ? 'me-0' : 'me-1.5'),
           isVertical ? null : 'h-[calc(100%-0.5rem)]',
-          'oc-panel-edge overflow-hidden rounded-[10px] bg-background',
+          'oc-panel-edge overflow-hidden rounded-[calc(10px*var(--oc-corners,1))] bg-background',
           isVertical ? 'transition-[height,opacity]' : 'transition-[width,opacity,margin-inline-start]',
           !isOpen && 'opacity-0',
           contentHidden && 'pointer-events-none select-none'
         )}
         style={{
           ...(isVertical
-            ? { height: cardSize, width: `calc(100% - ${(leftZoneShown ? 0 : 0.5) + (rightSlotFilled ? 0 : 0.375)}rem)` }
+            ? { height: variant === 'center' ? 'calc(100% - 0.5rem)' : cardSize, width: `calc(100% - ${(leftZoneShown ? 0 : 0.5) + (rightSlotFilled ? 0 : 0.375)}rem)` }
             : { width: cardSize }),
           ...(zone === 'right' ? { marginInlineStart: `calc(0.5rem + ${panelOffset})` } : null),
           transitionDuration: isResizing ? '0ms' : `${layoutAnimationMs}ms`,
@@ -1166,8 +1111,8 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       <DockedPanelSurfaceContext.Provider value>
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
-        {activeTab?.mode === 'subagents' ? (contentShown ? <SubagentsPanel directory={effectiveDirectory || null} /> : null)
-          : activeTab?.mode === 'bot' ? (contentShown ? <React.Suspense fallback={null}><ContextPanelHeaderSlotProvider value={headerSlotEl}><BotPanel /></ContextPanelHeaderSlotProvider></React.Suspense> : null)
+        {(activeTab?.mode === 'subagents' || activeTab?.mode === 'workflows' || activeTab?.mode === 'bot') && !contentShown ? null : activeTab?.mode === 'subagents' ? <SubagentsPanel directory={effectiveDirectory || null} />
+          : activeTab?.mode === 'bot' ? <React.Suspense fallback={null}><ContextPanelHeaderSlotProvider value={headerSlotEl}><BotPanel /></ContextPanelHeaderSlotProvider></React.Suspense>
           : activeTab && (isRemountedSurface(activeTab.mode) || (activeTab.mode === 'pages' && !activeTab.targetPath)) ? activeNonChatContent : null}
       </div>
       </DockedPanelSurfaceContext.Provider>

@@ -69,9 +69,11 @@ const readInput = (value: unknown) => {
   const html = fields.html?.trim() ?? '';
   const ui = fields.ui?.trim() ?? '';
   if (Boolean(html) === Boolean(ui)) return null;
+  const field: LaterPageInput['field'] = ui ? 'ui' : 'html';
   return {
     title: fields.title || renderPageTitleFromHtml(html) || 'Page',
-    ...renderPageQuestion(ui ? 'ui' : 'html', ui || html),
+    field,
+    ...renderPageQuestion(field, ui || html),
   };
 };
 

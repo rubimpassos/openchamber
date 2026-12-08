@@ -34,6 +34,13 @@
     "opencodeBinary": {
       "scope": "instance"
     },
+    "outboundProxyUrl": {
+      "scope": "instance"
+    },
+    "outboundProxySupported": {
+      "scope": "instance",
+      "computed": true
+    },
     "useGlobalOpenCodeService": {
       "scope": "instance"
     },
@@ -157,14 +164,6 @@
         "mobile"
       ]
     },
-    "messageSearchReasoningEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
     "agentControlToolEnabled": {
       "scope": "instance"
     },
@@ -187,6 +186,9 @@
       "scope": "instance"
     },
     "agentTerminalToolEnabled": {
+      "scope": "instance"
+    },
+    "agentActionsToolEnabled": {
       "scope": "instance"
     },
     "agentImageToolEnabled": {
@@ -298,6 +300,9 @@
     "sttEndpointPath": {
       "scope": "instance"
     },
+    "sttKeyProvider": {
+      "scope": "instance"
+    },
     "sttModel": {
       "scope": "instance"
     },
@@ -375,6 +380,9 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sessionWorkIncludesPinned": {
+      "scope": "profile"
+    },
     "sidebarSessionBatchSize": {
       "scope": "profile"
     },
@@ -397,6 +405,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sidebarShowSubagentSessions": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "sidebarWorktreeNameByBranch": {
       "scope": "profile"
     },
@@ -409,6 +421,12 @@
     "sidebarHiddenSections": {
       "scope": "profile",
       "perSurface": true
+    },
+    "sidebarPageOrder": {
+      "scope": "profile"
+    },
+    "sidebarHiddenPages": {
+      "scope": "profile"
     },
     "workStatusSectionOrder": {
       "scope": "profile"
@@ -427,10 +445,6 @@
     },
     "showReasoningTraces": {
       "scope": "profile"
-    },
-    "streamingAutoFollowEnabled": {
-      "scope": "profile",
-      "perSurface": true
     },
     "collapsibleThinkingBlocks": {
       "scope": "profile"
@@ -490,6 +504,15 @@
     "selectionApprovalText": {
       "scope": "profile"
     },
+    "keepEarlierReplies": {
+      "scope": "profile"
+    },
+    "keepStepNotes": {
+      "scope": "profile"
+    },
+    "expandAllSteps": {
+      "scope": "profile"
+    },
     "showTurnChangedFiles": {
       "scope": "profile"
     },
@@ -512,6 +535,12 @@
       "scope": "profile"
     },
     "diffHideWhitespace": {
+      "scope": "profile"
+    },
+    "referencePreviewNewestFirst": {
+      "scope": "profile"
+    },
+    "referencePreviewCollapseDescription": {
       "scope": "profile"
     },
     "gitChangesViewMode": {
@@ -639,6 +668,9 @@
       "scope": "profile"
     },
     "savePastedImagesAsFiles": {
+      "scope": "profile"
+    },
+    "keepModelOnAgentSwitch": {
       "scope": "profile"
     },
     "followUpBehavior": {
@@ -797,6 +829,9 @@
     "sessionWorkEnabled": {
       "scope": "profile"
     },
+    "sessionWorkAutoDoneDays": {
+      "scope": "profile"
+    },
     "sessionReviewOfferEnabled": {
       "scope": "profile",
       "surfaces": [
@@ -846,6 +881,15 @@
     "sessionGoalDefaultBudget": {
       "scope": "profile"
     },
+    "sessionCostAlertsEnabled": {
+      "scope": "profile"
+    },
+    "sessionCostWarnThreshold": {
+      "scope": "profile"
+    },
+    "sessionCostCriticalThreshold": {
+      "scope": "profile"
+    },
     "summarizeLastMessage": {
       "scope": "profile"
     },
@@ -875,6 +919,22 @@
     },
     "notifyOnPullRequests": {
       "scope": "profile"
+    },
+    "notifyOnWorkDone": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    "notifyOnWaitingOnYou": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "notifyOnError": {
       "scope": "profile"
@@ -990,6 +1050,10 @@
       "scope": "device",
       "local": true
     },
+    "contextPanelWidths": {
+      "scope": "device",
+      "local": true
+    },
     "contextZoneExpandedChatSizes": {
       "scope": "device",
       "local": true
@@ -1031,6 +1095,18 @@
       "local": true
     },
     "contextEditorTreeWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "gitSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "workflowsSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "lastGitPanelScope": {
       "scope": "device",
       "local": true
     },
@@ -1140,6 +1216,13 @@
       ]
     },
     "desktopInstallId": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopKeepServerRunning": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

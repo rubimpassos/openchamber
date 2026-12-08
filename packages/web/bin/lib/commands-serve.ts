@@ -24,6 +24,7 @@ import {
 } from '../cli-output.js';
 import type { CliOptions } from './cli-args.js';
 import type { CliNotice } from './cli-process.js';
+import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'uiPasswordHash' | 'apiOnly'>> {
@@ -44,7 +45,7 @@ interface GeneratedPasswordResult {
 
 export interface ServeDependencies {
   serverPath: string;
-  checkOpenCodeCLI: (onNotice: (notice: CliNotice) => void) => Promise<string>;
+  checkOpenCodeCLI: (onNotice: (notice: CliNotice) => void) => Promise<string | undefined>;
   getServerRuntimeBinary: () => string;
   setForegroundServerActive: (active: boolean) => void;
   setForegroundShutdown: (handler: ((signal?: string) => Promise<void>) | null) => void;
@@ -312,16 +313,19 @@ async function serveCommand(options: ServeOptions) {
 
     // Exactly one UI credential reaches the server: the hash (never alongside
     // the plaintext) or the resolved plaintext password.
-    const inheritedEnv = withoutInjectedEnv(process.env);
-    delete inheritedEnv.OPENCHAMBER_UI_PASSWORD;
-    delete inheritedEnv.OPENCHAMBER_UI_PASSWORD_HASH;
+    const childBaseEnv = withoutInjectedEnv(process.env);
+    delete childBaseEnv.OPENCHAMBER_UI_PASSWORD;
+    delete childBaseEnv.OPENCHAMBER_UI_PASSWORD_HASH;
     // A front door runs no OpenCode, so it has no binary to pass on.
-    if (opencodeBinary) inheritedEnv.OPENCODE_BINARY = opencodeBinary;
+    if (opencodeBinary) {
+      childBaseEnv.OPENCODE_BINARY = opencodeBinary;
+    }
+
     const child = spawn(runtimeBin, serverArgs, {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd, 'ipc'],
-      env: assignInjectedEnv(inheritedEnv, {
+      env: assignInjectedEnv(childBaseEnv, {
         OPENCHAMBER_PORT: String(targetPort),
         OPENCHAMBER_RUNTIME: 'web',
         OPENCHAMBER_HOST: effectiveHost,
@@ -411,6 +415,7 @@ async function serveCommand(options: ServeOptions) {
       uiPassword: effectiveUiPassword,
       uiPasswordHashConfigured: Boolean(uiPasswordHash),
       apiOnly: options.apiOnly === true,
+      launchEnv: captureLaunchEnv(childBaseEnv),
     }, emitNotice);
 
     const serveResult = {

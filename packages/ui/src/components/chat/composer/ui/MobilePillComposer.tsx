@@ -23,6 +23,7 @@ export interface MobilePillComposerProps {
     hasContent: boolean;
     isVSCode: boolean;
     canAbort: boolean;
+    canQueueFollowUp: boolean;
     footerIconButtonClass: string;
     iconSizeClass: string;
     sendIconSizeClass: string;
@@ -52,6 +53,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         hasContent,
         isVSCode,
         canAbort,
+        canQueueFollowUp,
         footerIconButtonClass,
         iconSizeClass,
         sendIconSizeClass,
@@ -81,15 +83,16 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
             <div
                 className={cn(
                     'flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
+                    topRow || bottomRow ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-full',
                 )}
             >
             <div
                 data-mobile-composer-pill="true"
                 data-composer-box="true"
+                data-theme-part="composer"
                 className={cn(
                     'oc-surface-floating oc-composer-surface oc-glass-floating oc-composer-sheen flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
+                    topRow || bottomRow ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-full',
                 )}
             >
             {topRow}
@@ -177,7 +180,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                         aria-label={sendLabel}
                     >
                         <span className="oc-action-disc size-7">
-                            <Icon name="arrow-up" className={cn(sendIconSizeClass)} />
+                            <Icon name={canQueueFollowUp && queuesFollowUp ? 'time' : 'arrow-up'} className={cn(sendIconSizeClass)} />
                         </span>
                     </button>
                 ) : null}

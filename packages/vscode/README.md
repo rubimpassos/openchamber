@@ -56,6 +56,7 @@ Select code in the editor, right-click, and find the **OpenChamber** submenu:
 |---------|---------|-------------|
 | `openchamber.apiUrl` | _(empty)_ | URL of an external OpenCode API server. Leave empty to auto-start a local instance. Authenticates with `OPENCODE_PASSWORD` (or the legacy `OPENCODE_SERVER_PASSWORD`); when both are unset and the URL points at OpenCode's background service (`opencode service start`), the service's own password is used. |
 | `openchamber.opencodeBinary` | _(empty)_ | Absolute path to the `opencode` CLI binary. Useful when PATH lookup fails. Requires window reload to apply. |
+| `openchamber.openSessionsInEditorTabs` | `false` | Keep the sidebar as a session list. Click a session to open it in the current editor group or reveal its existing tab. New sessions and notification actions open there too. Open tabs return when VS Code restores the window. Reload the window after changing this setting. |
 | `openchamber.lineCommentPlacement` | `editor` | Where the text of a code comment is written: `editor` opens the native comment thread on the selected lines, `chat` files the comment as context in the chat composer and keeps the anchor in the editor. In `chat` placement the gutter `+` is not offered, because VS Code builds that thread itself with no extension hook to place its text in chat. |
 
 `openchamber.apiUrl` and `openchamber.opencodeBinary` belong to one machine. In a Remote-SSH window the extension ignores the values from your local User settings: set them in the Remote or Workspace tab of the Settings editor. With no value on the server, the extension finds `opencode` there on its own.
@@ -82,7 +83,7 @@ Optional overrides:
 - `OPENCHAMBER_VSCODE_BIN=cursor bun run vscode:dev`
 - `OPENCHAMBER_VSCODE_DEV_WORKSPACE=/path/to/workspace bun run vscode:dev`
 - `bun run vscode:dev /path/to/workspace`
-- `OPENCHAMBER_VSCODE_REMOTE_DEBUGGING_PORT=9334 bun run vscode:dev` runs the host as its own VS Code instance in a throwaway profile, with Chrome DevTools Protocol on that port, even while another VS Code is open. The OpenChamber webview is the `vscode-webview://` iframe target; its document is that target's inner `iframe`. Stopping the script closes the instance and removes the profile.
+- `OPENCHAMBER_VSCODE_REMOTE_DEBUGGING_PORT=9334 bun run vscode:dev` runs the host as its own VS Code instance in a throwaway profile, with Chrome DevTools Protocol on that port, even while another VS Code is open. The OpenChamber webview is the `vscode-webview://` iframe target; its document is that target's inner `iframe`. Stopping the script closes the instance and removes the profile. To keep the extension's OpenCode off your own config and sessions, set only `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME`: with a changed `HOME`, VS Code on macOS waits on a keychain prompt at startup and its debugging port never answers.
 
 To package manually:
 
@@ -107,6 +108,22 @@ OPENCHAMBER_DISABLE_WEBVIEW_HMR=1 code --disable-extensions --skip-welcome \
 It checks null and omitted arguments, valid navigation, repeated invocation,
 and rejection of malformed navigation. It is separate from `bun run test`
 because it needs VS Code's extension API and window.
+
+The managed restart check also runs in the extension host. On macOS or Linux,
+use a new test profile with `openchamber.apiUrl` empty and
+`openchamber.opencodeBinary` set to `<scratch>/opencode`. Keep your normal `HOME`.
+Set `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME` and
+`OPENCHAMBER_DATA_DIR` to directories under `<scratch>`. From `packages/vscode`, run:
+
+```bash
+bun x esbuild src/opencode-restart.integration.ts --bundle --platform=node \
+  --format=cjs --main-fields=module,main --external:vscode --outfile=<scratch>/restart.cjs
+```
+
+Use the VS Code launch arguments above with `OPENCHAMBER_RESTART_TEST_DIR` set
+to `<scratch>` and `--extensionTestsPath` pointing to `restart.cjs`. The fixture
+requires `node` on `PATH`. The test checks that a failed startup reports failure
+and that a retry reports success once the server is ready.
 
 </details>
 

@@ -19,6 +19,13 @@ describe('browser host updates', () => {
     expect(await installWebUpdate(async () => Response.json({}))).toEqual({ success: false });
   });
 
+  test('preserves the denied npm directory for localized update guidance', async () => {
+    const error = "Can't write to /usr/local/bin.\nRun the update as root: sudo openchamber update";
+    expect(await installWebUpdate(async () => Response.json({
+      code: 'UPDATE_NPM_PERMISSION_DENIED', directory: '/usr/local/bin', error,
+    }, { status: 409 }))).toEqual({ success: false, error, unwritableDirectory: '/usr/local/bin' });
+  });
+
   test('keeps native polling on the web host route until the target is installed', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'electron', version: '1.22.3' }, '1.22.2', {
@@ -43,6 +50,20 @@ describe('browser host updates', () => {
       }, { status: 503 }),
     });
     expect(result).toEqual({ status: 'failed', error: 'Signature rejected' });
+  });
+
+  test('reports a failed package install with the version the restarted server still runs', async () => {
+    let requests = 0;
+    const result = await waitForUpdateApplied({ owner: 'package-manager' }, '1.22.2', {
+      intervalMs: 1, maxWaitMs: 1000,
+      fetchUpdate: async () => {
+        requests += 1;
+        // The server is down while the install runs, then comes back on the old version.
+        if (requests === 1) throw new TypeError('Failed to fetch');
+        return Response.json({ code: 'UPDATE_INSTALL_FAILED', error: 'Update failed', currentVersion: '1.22.2' }, { status: 503 });
+      },
+    });
+    expect(result).toEqual({ status: 'install-failed', currentVersion: '1.22.2' });
   });
 
   test('does not accept authentication loss as native upgrade completion', async () => {

@@ -13,8 +13,8 @@ Object.assign(globalThis, {
   localStorage: browser.localStorage, sessionStorage: browser.sessionStorage,
   ...Object.fromEntries(([
     'Window', 'Node', 'Text', 'Element', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
-    'HTMLFormElement', 'Range', 'Selection', 'DocumentFragment', 'Event', 'KeyboardEvent',
-    'MouseEvent', 'FocusEvent', 'InputEvent', 'CustomEvent', 'MutationObserver',
+    'HTMLFormElement', 'Range', 'Selection', 'DocumentFragment', 'Event', 'KeyboardEvent', 'CompositionEvent',
+    'MouseEvent', 'PointerEvent', 'FocusEvent', 'InputEvent', 'CustomEvent', 'MutationObserver',
     'ResizeObserver', 'IntersectionObserver', 'HTMLDivElement', 'HTMLSpanElement',
     'SVGElement', 'ShadowRoot', 'CSSStyleSheet', 'DOMParser',
   ] satisfies (keyof Window)[]).map((name) => [name, browser[name]])),
@@ -64,6 +64,7 @@ const responseFor = (input: RequestInfo | URL) => {
     const name = directory === DIRECTORY ? 'root-skill' : 'folder-skill';
     return Response.json({ skills: [{ id: name, name, path: `${directory}/.opencode/skills/${name}/SKILL.md`, scope: 'project' }] });
   }
+  if (path === '/api/config/snippets') return Response.json([{ name: 'greet', content: 'Hello', aliases: [], filePath: `${DIRECTORY}/.opencode/snippets/greet.md`, source: 'project' }]);
   if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
   if (path.endsWith('/location')) return Response.json(location);
   if (path.endsWith('/session/active')) return Response.json({ data: {} });
@@ -80,6 +81,7 @@ const responseFor = (input: RequestInfo | URL) => {
   });
   if (path === '/api/config') return Response.json([]);
   if (path === '/api/project') return Response.json([]);
+  if (path === '/api/plugin') return Response.json({ location, data: [{ source: { type: 'builtin' }, features: {}, state: { status: 'active' } }] });
   if (path.endsWith('/vcs')) return Response.json({ data: { branch: { current: 'main', default: 'main' } } });
   if (path.endsWith('/session-warming')) return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
   return Response.json({ location, data: [] });
@@ -123,6 +125,7 @@ const { useSkillsStore, invalidateSkillsLoadCache } = await import('@/stores/use
 const { ChatColumnSessionContext, ChatColumnActionsContext } = await import('../chatColumnSession');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { rememberEffort } = await import('@/lib/modelEfforts');
+const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useMessageQueueStore, getMessageQueueKey } = await import('@/stores/messageQueueStore');
 const attachmentInput = await import('@/sync/input-store');
@@ -255,9 +258,15 @@ const mountComposer = async (run: (composer: Composer) => Promise<void>, options
 
 afterAll(() => browser.close());
 
+// The client decides the model and agent writes inside its send order; the stub does the same and keeps the result on the call.
+const sendResolvingSelection = async (params: Parameters<typeof opencodeClient.sendMessage>[0]) => {
+  Object.assign(params, await params.resolveSelection?.());
+  return 'msg';
+};
+
 test('a picker choice during attachment preparation survives the composer send', async () => {
   const originalFetch = globalThis.fetch;
-  const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('msg');
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   // FileReader is browser-owned; the mention read and composer submit stay real.
   const prepare = spyOn(attachmentInput, 'prepareLocalAttachments').mockImplementation(async (file) => [{
     id: 'shot', file, filename: file.name, mimeType: 'image/png', size: file.size,
@@ -279,8 +288,10 @@ test('a picker choice during attachment preparation survives the composer send',
       await type('@shot');
       await choose('shot.png');
       await act(async () => {
+        // What the effort picker does: the level is this session's pick.
         useConfigStore.setState({ currentVariant: 'low' });
         rememberEffort('provider', 'model', 'low');
+        useSelectionStore.getState().pickSessionModel(useSessionUIStore.getState().currentSessionId!, 'provider', 'model');
       });
       await act(async () => {
         container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
@@ -301,7 +312,7 @@ test('a picker choice during attachment preparation survives the composer send',
 });
 
 test('the queued row Send preserves the newer remembered effort', async () => {
-  const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('msg');
+  const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(sendResolvingSelection);
   const queued = { id: 'queued-effort', content: 'queued low', text: 'queued low', createdAt: 1, sendConfig: { providerID: 'provider', modelID: 'model', variant: 'low' } };
   const take = spyOn(useMessageQueueStore.getState(), 'takeForSend').mockResolvedValue([queued]);
   try {
@@ -357,6 +368,38 @@ test('Enter completes an agent query before the next frame and later s/k cannot 
   });
 });
 
+test('an agent query typed before the frame after a skill pick keeps its suggestions and its place', async () => {
+  invalidateSkillsLoadCache(DIRECTORY);
+  useSkillsStore.setState({ skills: [], skillsByDirectory: {} });
+  await withComposer(async ({ container, view, type, rows }) => {
+    await type('$root');
+    expect(rows().some((row) => row.textContent?.includes('root-skill'))).toBe(true);
+    // No settle() between the pick and the typing: the clock stands still, so no frame runs between them.
+    await act(async () => view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
+    expect(view.state.doc.toString()).toBe('$root-skill ');
+    await act(async () => view.dispatch({
+      changes: { from: view.state.selection.main.from, insert: '@cod' },
+      selection: { anchor: view.state.selection.main.from + 4 }, userEvent: 'input.type',
+    }));
+    await type('');
+    expect(view.state.doc.toString()).toBe('$root-skill @cod');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(container.querySelector('[title="$root-skill"]')).not.toBeNull();
+    expect(rows().some((row) => row.textContent?.includes('@coder'))).toBe(true);
+  });
+});
+
+test('a picked snippet replaces its typed name and leaves the caret after it', async () => {
+  await withComposer(async ({ view, type, key }) => {
+    await type('say #gre');
+    await key('Enter');
+    expect(view.state.doc.toString()).toBe('say #greet ');
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    await type('now');
+    expect(view.state.doc.toString()).toBe('say #greet now');
+  });
+});
+
 test('click completion survives Escape and ordinary text while fresh @ and reference edits still search', async () => {
   await withComposer(async ({ view, type, key, rows, choose }) => {
     await type('@cod');
@@ -375,6 +418,28 @@ test('click completion survives Escape and ordinary text while fresh @ and refer
     await settle();
     expect(view.state.doc.toString()).toBe('@code sk @cod');
     expect(rows().some((row) => row.textContent?.startsWith('@coder'))).toBe(true);
+  });
+});
+
+// #7000: a keyboard that composes the typed word is still composing when a command row's touch pick runs.
+test('a command tapped while the keyboard still composes the typed word replaces it', async () => {
+  await withComposer(async ({ view, type, rows }) => {
+    await type('/summ');
+    view.focus();
+    await act(async () => view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+    expect(view.compositionStarted).toBe(true);
+    const row = rows().find((row) => row.textContent?.includes('/summary'));
+    for (const name of ['pointerdown', 'pointerup']) {
+      await act(async () => row!.dispatchEvent(new PointerEvent(name, { pointerType: 'touch', bubbles: true, cancelable: true })));
+    }
+    await settle();
+    expect(view.state.doc.toString()).toBe('/summary ');
+    expect(view.state.selection.main.head).toBe('/summary '.length);
+    expect(rows().length).toBe(0);
+    await act(async () => view.contentDOM.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+    await settle();
+    await type('arg');
+    expect(view.state.doc.toString()).toBe('/summary arg');
   });
 });
 

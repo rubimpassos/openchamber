@@ -1,6 +1,7 @@
 import type { PermissionRequest, Session } from "@/lib/opencode/model"
-import { opencodeClient } from "@/lib/opencode/client"
+import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { usePermissionStore } from "@/stores/permissionStore"
+import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore"
 import { getAllSyncSessionMap, getDirectoryState } from "./sync-refs"
 import * as sessionActions from "./session-actions"
 
@@ -59,30 +60,30 @@ export function createVSCodePermissionAutoAcceptRuntime(dependencies: Dependenci
     const existing = inFlight.get(permission.id)
     if (existing) return existing
 
-    const task = (async () => {
+    const task = (async (): Promise<"accepted" | "settled-elsewhere" | false> => {
       if (!(await isEnabled(permission.sessionID, directory))) return false
 
       if (options?.verifyPending !== false) {
         const permissionState = await dependencies.getPermissionState(permission.sessionID, permission.id, directory)
-        if (permissionState === "resolved") return true
+        if (permissionState === "resolved") return "accepted"
       }
 
       for (const delay of RETRY_DELAYS_MS) {
         if (delay > 0) await dependencies.wait(delay)
         try {
           await dependencies.reply(permission.sessionID, permission.id, directory)
-          return true
-        } catch {
-          // A failed reply stays visible after the bounded retries.
+          return "accepted"
+        } catch (error) {
+          if (isOpencodeNotFound(error)) return "settled-elsewhere"
         }
       }
       return false
-    })().then((accepted) => {
-      if (accepted) {
+    })().then((outcome) => {
+      if (outcome === "accepted") {
         recentOutcomes.set(permission.id, true)
         setTimeout(() => recentOutcomes.delete(permission.id), 5000)
       }
-      return accepted
+      return outcome !== false
     }).finally(() => inFlight.delete(permission.id))
 
     inFlight.set(permission.id, task)
@@ -118,9 +119,13 @@ export function createVSCodePermissionAutoAcceptRuntime(dependencies: Dependenci
 }
 
 const runtime = createVSCodePermissionAutoAcceptRuntime({
-  getPolicy: () => Object.fromEntries(
-    Object.entries(usePermissionStore.getState().modes).map(([sessionId, mode]) => [sessionId, mode !== "ask"]),
-  ),
+  getPolicy: () => {
+    const allowed = useEnterprisePolicyStore.getState().permissionModes
+    const acceptsAll = !allowed || allowed.includes("auto")
+    return Object.fromEntries(
+      Object.entries(usePermissionStore.getState().modes).map(([sessionId, mode]) => [sessionId, acceptsAll && mode !== "ask"]),
+    )
+  },
   getSessions: getAllSyncSessionMap,
   getSession: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
   getKnownPendingPermissions: (directory) => Object.values(getDirectoryState(directory)?.permission ?? {}).flat(),

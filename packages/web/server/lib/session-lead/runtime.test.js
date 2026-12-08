@@ -6,7 +6,10 @@ import { createLeadActions } from './actions.js';
 import { createLeadBriefEntry } from './brief-entry.js';
 import { createLeadBriefStore } from './brief-store.js';
 import { createLeadHandover } from './handover.js';
-import { parseDigestInput, withoutDismissed } from './metadata.js';
+import { LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, parseDigestInput, readLead } from './metadata.js';
+import { LEAD_BOT_KEYS as UI_LEAD_BOT_KEYS, LEAD_COLOR_KEYS as UI_LEAD_COLOR_KEYS, LEAD_NO_COLOR as UI_LEAD_NO_COLOR } from '../../../../ui/src/lib/leadAvatar.ts';
+import { isHexColor } from '../../../../ui/src/lib/colorPresets.ts';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLeadRuntime, SLEEP_COMPACTION_MIN_TOKENS } from './runtime.js';
 
 const createError = (message, status) => Object.assign(new Error(message), { status });
@@ -22,30 +25,70 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
+const ABOUT = 'The relay that carries chat traffic between the phone and the desktop app; we are replacing its protocol.';
+const question = (id, extra = {}) => ({
+  id,
+  title: 'Keep the old relay protocol?',
+  about: ABOUT,
+  question: 'Do phones on the old app keep working until 2.5?',
+  options: [{ label: 'Yes, until 2.5', effect: 'Old phones keep connecting' }, { label: 'Drop it now' }],
+  recommended: 'Yes, until 2.5',
+  ...extra,
+});
+
 describe('lead digest input', () => {
-  it('reads lists, JSON-encoded lists and one item per line, and refuses what does not fit', () => {
-    expect(parseDigestInput({ needsYou: ['Keep the old relay protocol? Yes, until 2.5'], now: '["git: 6 of 9 modules"]', news: '- relay landed\n\n- mobile green' }, 5)).toEqual({
-      digest: { needsYou: [{ question: 'Keep the old relay protocol? Yes, until 2.5', options: [] }], now: ['git: 6 of 9 modules'], news: ['relay landed', 'mobile green'], suggestions: [], updatedAt: 5 },
+  it('reads lists, JSON-encoded lists and one item per line', () => {
+    const parsed = parseDigestInput({
+      questions: JSON.stringify([{ ...question('relay'), options: ['Yes, until 2.5', 'Drop it now'], sessionId: 'ses_a' }]),
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
+      news: '- relay landed\n\n- mobile green',
     });
-    expect(parseDigestInput({}, 5)).toEqual({ digest: { needsYou: [], now: [], news: [], suggestions: [], updatedAt: 5 } });
-    expect(parseDigestInput({ needsYou: ['a', 'b', 'c', 'd'] }, 5)).toEqual({ error: expect.stringContaining('at most 3') });
-    expect(parseDigestInput({ now: ['x'.repeat(301)] }, 5)).toEqual({ error: expect.stringContaining('300 characters') });
-    expect(parseDigestInput({ news: '[not json' }, 5)).toEqual({ error: 'news must be a list of strings' });
+    expect(parsed).toEqual({ changes: {
+      questions: [{ ...question('relay'), options: [{ label: 'Yes, until 2.5' }, { label: 'Drop it now' }], sessionId: 'ses_a' }],
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'old', close: true }],
+      news: ['relay landed', 'mobile green'],
+      suggestions: null,
+    } });
+    expect(parseDigestInput({ suggestions: [] })).toMatchObject({ changes: { suggestions: [] } });
+    expect(parseDigestInput({ news: '[not json' })).toEqual({ error: 'news must be a list of strings' });
   });
 
-  it('keeps a question with the answers the user can pick, and only a recommendation among them', () => {
-    const question = { question: 'Keep the old relay protocol?', options: ['Yes, until 2.5', 'Drop it now'], recommended: 'Yes, until 2.5' };
-    expect(parseDigestInput({ needsYou: JSON.stringify([question]) }, 5)).toMatchObject({ digest: { needsYou: [question] } });
-    expect(parseDigestInput({ needsYou: [{ ...question, recommended: 'Maybe' }] }, 5)).toEqual({ error: expect.stringContaining('one of the options') });
-    expect(parseDigestInput({ needsYou: [{ ...question, options: ['a', 'b', 'c', 'd', 'e'] }] }, 5)).toEqual({ error: expect.stringContaining('at most 4 options') });
+  it('refuses a question a reader who was not there could not answer, and says what to fix', () => {
+    const refusal = (extra) => parseDigestInput({ questions: [question('relay', extra)] }).error;
+    expect(refusal({ about: undefined })).toContain('which part of the product');
+    expect(refusal({ about: 'The relay protocol' })).toContain('at least 40');
+    expect(refusal({ options: [{ label: 'Yes' }] })).toContain('at least 2 options');
+    expect(refusal({ options: ['a', 'b', 'c', 'd', 'e', 'f'], recommended: undefined })).toContain('at most 5 options');
+    expect(refusal({ recommended: 'Maybe' })).toContain('one of its option labels');
+    expect(refusal({ title: 'x'.repeat(121) })).toContain('the limit is 120');
+    expect(refusal({ about: 'x'.repeat(801) })).toContain('the limit is 800');
+    expect(refusal({ question: 'x'.repeat(301) })).toContain('the limit is 300');
+    expect(refusal({ options: [{ label: 'x'.repeat(61) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 60');
+    expect(refusal({ options: [{ label: 'a', effect: 'x'.repeat(201) }, { label: 'b' }], recommended: undefined })).toContain('the limit is 200');
+    expect(parseDigestInput({ questions: [question('Relay protocol')] }).error).toContain('is not an id');
+    expect(parseDigestInput({ questions: [question('relay'), { id: 'relay', close: true }] }).error).toContain('named twice');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'x'.repeat(61), line: 'a' }] }).error).toContain('the limit is 60');
+    expect(parseDigestInput({ tracks: [{ id: 'git', title: 'Git panel', line: 'x'.repeat(201) }] }).error).toContain('the limit is 200');
+    expect(parseDigestInput({ tracks: [{ id: 'git', text: 'Git panel: green' }] }).error).toContain('has no title');
+    expect(parseDigestInput({ news: ['x'.repeat(401)] }).error).toContain('the limit is 400');
+    expect(parseDigestInput({ suggestions: ['a', 'b', 'c', 'd'] }).error).toContain('at most 3');
   });
 
-  it('leaves out what the user dismissed from suggestions and says so', () => {
-    const { digest } = parseDigestInput({ suggestions: ['Drop the v1 relay: nobody uses it', 'Speed up CI'] }, 5);
-    expect(withoutDismissed(digest, ['drop the  v1 relay: nobody uses it'])).toMatchObject({
-      digest: { suggestions: ['Speed up CI'] },
-      dropped: ['Drop the v1 relay: nobody uses it'],
+  it('reads a digest stored as lines as questions, tracks and dated news', () => {
+    const stored = { needsYou: ['Keep it? Yes', { question: 'Drop v1?', options: ['Yes', 'No'], recommended: 'No' }], now: ['git: green', 'relay: review'], news: ['relay landed'], suggestions: ['Speed up CI'], updatedAt: 7 };
+    const { digest } = readLead({ openchamber: { lead: { at: 1, digest: stored } } });
+    expect(digest).toEqual({
+      questions: [
+        { id: expect.stringMatching(/^q-[a-z0-9]+$/), title: 'Keep it? Yes', about: '', question: '', options: [], at: 7 },
+        { id: expect.stringMatching(/^q-[a-z0-9]+$/), title: 'Drop v1?', about: '', question: '', options: [{ label: 'Yes' }, { label: 'No' }], recommended: 'No', at: 7 },
+      ],
+      tracks: [{ id: 's-1', title: '', line: 'git: green' }, { id: 's-2', title: '', line: 'relay: review' }],
+      news: [{ text: 'relay landed', at: 7 }],
+      suggestions: ['Speed up CI'],
+      updatedAt: 7,
     });
+    expect(readLead({ openchamber: { lead: { at: 1, digest: stored } } }).digest.questions[0].id).toBe(digest.questions[0].id);
+    expect(digest.questions[0].id).not.toBe(digest.questions[1].id);
   });
 });
 
@@ -53,26 +96,30 @@ describe('lead actions', () => {
   const setup = async (metadata = LEAD, stored = metadata) => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });
     const writes = [];
+    const state = { stored };
     const updateMetadata = vi.fn(async (_id, decide) => {
-      const patch = decide(stored);
-      if (patch) writes.push(patch);
+      const patch = decide(state.stored);
+      if (patch) {
+        writes.push(patch);
+        state.stored = mergeMetadataPatch(state.stored, patch);
+      }
       return { changed: patch !== null };
     });
     const handOver = vi.fn(async (sessionId, leadId) => ({ sessionId, leadId }));
     const actions = createLeadActions({
-      getSession: async (id) => ({ id, directory: '/repo', metadata }),
+      getSession: async (id) => ({ id, directory: '/repo', metadata: state.stored === stored ? metadata : state.stored }),
       updateMetadata,
       briefs,
       handOver,
       createError,
       now: () => 42,
     });
-    return { actions, briefs, updateMetadata, handOver, writes };
+    return { actions, briefs, updateMetadata, handOver, writes, state };
   };
 
   it('refuses a session that is not a lead and writes nothing', async () => {
     const { actions, updateMetadata } = await setup({});
-    await expect(actions.execute('lead.digest', { now: ['x'] }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
+    await expect(actions.execute('lead.digest', { news: ['x'] }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
     await expect(actions.execute('lead.brief', { brief: '# Goal' }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
     expect(updateMetadata).not.toHaveBeenCalled();
   });
@@ -103,6 +150,80 @@ describe('lead actions', () => {
     expect(await briefs.read('ses_lead')).toContain('by Friday');
   });
 
+  it('sets, replaces and closes a strand by its id and leaves the rest of the brief as it is', async () => {
+    const { actions, briefs } = await setup();
+    const legacy = '# Goal\n\nShip it\n\n## Strands\n\n### old heading\n\n- notes\n';
+    await briefs.write('ses_lead', legacy);
+    expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({ brief: legacy, strands: [] });
+    const added = await actions.execute('lead.brief', { strands: [{ id: 'relay', text: 'Land the relay\n(ses_a)' }, { id: 'ci', text: 'Green main' }] }, 'ses_lead');
+    expect(added.strands).toEqual({ added: ['relay', 'ci'], replaced: [], closed: [] });
+    expect(await fs.readFile(added.file, 'utf8')).toContain('### relay\n\nLand the relay\n(ses_a)');
+    const changed = await actions.execute('lead.brief', { edits: [{ find: 'Ship it', replace: 'Ship it whole' }], strands: '[{"id":"ci","text":"Green, waits on the VM"},{"id":"relay","close":true}]' }, 'ses_lead');
+    expect(changed.strands).toEqual({ added: [], replaced: ['ci'], closed: ['relay'] });
+    expect(await actions.execute('lead.brief', {}, 'ses_lead')).toMatchObject({
+      brief: expect.stringContaining(legacy.trim().replace('Ship it', 'Ship it whole')),
+      strands: [{ id: 'ci', text: 'Green, waits on the VM' }],
+    });
+    await actions.execute('lead.brief', { edits: [{ find: '- notes\n', replace: '- no notes\n' }] }, 'ses_lead');
+    await actions.execute('lead.brief', { brief: '# New goal' }, 'ses_lead');
+    expect((await actions.execute('lead.brief', {}, 'ses_lead')).strands).toEqual([{ id: 'ci', text: 'Green, waits on the VM' }]);
+    await actions.execute('lead.brief', { strands: [{ id: 'ci', close: true }] }, 'ses_lead');
+    expect(await briefs.read('ses_lead')).toBe('# New goal\n');
+  });
+
+  it('refuses a strand that is a history, a heading, unknown or named twice, and saves nothing of the call', async () => {
+    const { actions, briefs } = await setup();
+    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'ci', text: 'Green main' }] }, 'ses_lead');
+    const before = await briefs.read('ses_lead');
+    for (const strands of [
+      [{ id: 'ci', text: 'x'.repeat(601) }], [{ id: 'ci', text: 'a\n### other\nb' }], [{ id: 'CI run', text: 'a' }], [{ id: 'ci', text: ' ' }],
+      [{ id: 'new', text: 'a' }, { id: 'typo', close: true }], [{ id: 'ci', text: 'a' }, { id: 'ci', close: true }],
+    ]) {
+      await expect(actions.execute('lead.brief', { strands }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
+    }
+    await expect(actions.execute('lead.brief', { brief: before }, 'ses_lead')).rejects.toThrow('Leave the Strands section out');
+    expect(await briefs.read('ses_lead')).toBe(before);
+  });
+
+  it('keeps what the user wrote by hand into the strands of the file', async () => {
+    const { actions, briefs } = await setup();
+    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'ci', text: 'Green main' }] }, 'ses_lead');
+    const stored = await briefs.read('ses_lead');
+    await briefs.write('ses_lead', stored.replace('## Strands\n', '## Strands\n\nFirst CI\n') + '\n### My note\nby hand\n');
+    await actions.execute('lead.brief', { strands: [{ id: 'relay', text: 'Land it' }] }, 'ses_lead');
+    const read = await actions.execute('lead.brief', {}, 'ses_lead');
+    expect(read.strands).toEqual([{ id: 'ci', text: 'Green main' }, { id: 'relay', text: 'Land it' }]);
+    expect(read.brief).toMatch(/^# Goal\s+First CI\s+### My note\nby hand\s*$/);
+    await actions.execute('lead.brief', { strands: [{ id: 'ci', close: true }] }, 'ses_lead');
+    expect(await briefs.read('ses_lead')).toContain('### My note\nby hand');
+  });
+
+  it('says how full the brief is on every write, and asks to condense well before the limit', async () => {
+    const { actions } = await setup();
+    const small = await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'a', text: 'x' }, { id: 'b', text: 'xxx' }] }, 'ses_lead');
+    expect(small).toMatchObject({ full: '1%', largestStrands: [{ id: 'b', length: 3 }, { id: 'a', length: 1 }] });
+    expect(small).not.toHaveProperty('note');
+    expect((await actions.execute('lead.brief', { brief: 'x'.repeat(9_000) }, 'ses_lead')).note).toContain('Condense it now');
+  });
+
+  it('refuses a field it does not have, names it, and saves nothing', async () => {
+    const { actions, briefs, writes } = await setup();
+    await expect(actions.execute('lead.brief', { text: '# Goal' }, 'ses_lead')).rejects.toThrow('lead.brief has no text; it takes brief, edits, strands.');
+    await expect(actions.execute('lead.brief', { brief: '# Goal', body: 'more' }, 'ses_lead')).rejects.toMatchObject({ status: 400 });
+    expect(await briefs.read('ses_lead')).toBeNull();
+    await actions.execute('lead.brief', { action: 'lead.brief', brief: '# Goal', sessionId: 'ses_lead', directory: '/repo', title: '', all: false, args: {}, carry: [] }, 'ses_lead');
+    await expect(actions.execute('lead.digest', { news: ['x'], summary: 'y' }, 'ses_lead')).rejects.toThrow('lead.digest has no summary; it takes questions, tracks, news, suggestions. Nothing');
+    await expect(actions.execute('lead.digest', { needsYou: ['Keep it?'], now: ['git: green'] }, 'ses_lead')).rejects.toThrow(/has no needsYou, now; .*goes in questions.*goes in tracks.*Nothing was saved\.$/);
+    expect(writes).toEqual([]);
+  });
+
+  it('refuses strands in a digest call and points to tracks', async () => {
+    const { actions, writes } = await setup();
+    await expect(actions.execute('lead.digest', { strands: [{ id: 'ci', title: 'CI', line: 'Green' }] }, 'ses_lead'))
+      .rejects.toThrow(/lead\.digest has no strands; .*Digest rows go in tracks\. strands belongs to lead\.brief\./);
+    expect(writes).toEqual([]);
+  });
+
   it('hands a session to a lead only for the user, never for an agent', async () => {
     const { actions, handOver } = await setup();
     await expect(actions.execute('lead.handover', { sessionId: 'ses_old', leadId: 'ses_lead' }, 'ses_agent')).rejects.toMatchObject({ status: 403 });
@@ -113,15 +234,182 @@ describe('lead actions', () => {
 
   it('refuses a digest until the lead wrote its brief', async () => {
     const { actions, writes } = await setup();
-    await expect(actions.execute('lead.digest', { now: ['git: green'] }, 'ses_lead')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('lead.brief first') });
+    await expect(actions.execute('lead.digest', { news: ['git: green'] }, 'ses_lead')).rejects.toMatchObject({ status: 409, message: expect.stringContaining('lead.brief first') });
     expect(writes).toEqual([]);
   });
 
-  it('replaces the whole digest with the time it was written', async () => {
-    const { actions, briefs, writes } = await setup();
+  const digestOf = (state) => readLead(state.stored).digest;
+
+  it('sets, replaces and closes questions and tracks by id and leaves the rest of the digest as it is', async () => {
+    const { actions, briefs, state, updateMetadata } = await setup();
     await briefs.write('ses_lead', '# Goal\n');
-    await actions.execute('lead.digest', { now: ['git: green'] }, 'ses_lead');
-    expect(writes).toEqual([{ openchamber: { lead: { digest: { needsYou: [], now: ['git: green'], news: [], suggestions: [], updatedAt: 42 } } } }]);
+    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: true, digest: null });
+    const first = await actions.execute('lead.digest', {
+      questions: [question('relay'), question('models', { title: 'Which models do the work?' })],
+      tracks: [{ id: 'git', title: 'Git panel', line: '6 of 9 modules moved', sessionId: 'ses_b' }, { id: 'ci', title: 'CI', line: 'Green on main' }],
+      suggestions: ['Speed up CI'],
+    }, 'ses_lead');
+    expect(first).toEqual({ sessionId: 'ses_lead', saved: true, questions: ['relay', 'models'], tracks: ['git', 'ci'], news: 0 });
+    const second = await actions.execute('lead.digest', {
+      questions: [{ id: 'models', close: true }, question('relay', { title: 'Keep the old relay protocol for old phones?' })],
+      tracks: '[{"id":"ci","close":true},{"id":"git","title":"Git panel","line":"All 9 modules moved"}]',
+    }, 'ses_lead');
+    expect(second).toMatchObject({ questions: ['relay'], tracks: ['git'] });
+    expect(digestOf(state)).toEqual({
+      questions: [{ ...question('relay', { title: 'Keep the old relay protocol for old phones?' }), at: 42 }],
+      tracks: [{ id: 'git', title: 'Git panel', line: 'All 9 modules moved' }],
+      news: [],
+      suggestions: ['Speed up CI'],
+      updatedAt: 42,
+    });
+    const writes = updateMetadata.mock.calls.length;
+    expect(await actions.execute('lead.digest', {}, 'ses_lead')).toEqual({ sessionId: 'ses_lead', empty: false, digest: digestOf(state) });
+    expect(updateMetadata.mock.calls.length).toBe(writes);
+  });
+
+  it('keeps the time a question was first asked when it is replaced', async () => {
+    let clock = 10;
+    const { briefs, state } = await setup();
+    const actions = createLeadActions({
+      getSession: async (id) => ({ id, directory: '/repo', metadata: state.stored }),
+      updateMetadata: async (_id, decide) => {
+        const patch = decide(state.stored);
+        if (patch) state.stored = mergeMetadataPatch(state.stored, patch);
+        return { changed: patch !== null };
+      },
+      briefs,
+      handOver: async () => ({}),
+      createError,
+      now: () => clock,
+    });
+    await briefs.write('ses_lead', '# Goal\n');
+    await actions.execute('lead.digest', { questions: [question('relay')], news: ['Relay landed'] }, 'ses_lead');
+    clock = 20;
+    await actions.execute('lead.digest', { questions: [question('relay'), question('models')], news: ['relay  landed', 'Mobile is green'] }, 'ses_lead');
+    expect(digestOf(state)).toMatchObject({
+      questions: [{ id: 'relay', at: 10 }, { id: 'models', at: 20 }],
+      news: [{ text: 'Relay landed', at: 10 }, { text: 'Mobile is green', at: 20 }],
+      updatedAt: 20,
+    });
+    clock = 30;
+    await actions.execute('lead.digest', { questions: [question('relay', { recommended: 'Drop it now' })] }, 'ses_lead');
+    expect(digestOf(state).questions).toMatchObject([{ id: 'relay', recommended: 'Drop it now', at: 30 }, { id: 'models', at: 20 }]);
+  });
+
+  it('appends news without repeating a stored line and keeps the newest 30', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    await actions.execute('lead.digest', { news: Array.from({ length: 29 }, (_, index) => `Change ${index + 1} landed`) }, 'ses_lead');
+    const result = await actions.execute('lead.digest', { news: ['change 3  LANDED', 'Change 30 landed', 'Change 31 landed', 'Change 31 landed'] }, 'ses_lead');
+    expect(result.news).toBe(30);
+    const texts = digestOf(state).news.map(({ text }) => text);
+    expect(texts[0]).toBe('Change 2 landed');
+    expect(texts.slice(-2)).toEqual(['Change 30 landed', 'Change 31 landed']);
+  });
+
+  it('refuses a close of an unknown id and a queue over its limit, and saves nothing of the call', async () => {
+    const { actions, briefs, state, writes } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    const many = (count, from = 0) => Array.from({ length: count }, (_, index) => `item-${from + index}`);
+    await actions.execute('lead.digest', { questions: many(12).map((id) => question(id)), tracks: many(12).map((id) => ({ id, title: 'Git panel', line: 'Moved' })) }, 'ses_lead');
+    const before = digestOf(state);
+    for (const [input, message] of [
+      [{ news: ['Landed'], questions: [{ id: 'typo', close: true }] }, 'There is no question typo. Open questions: item-0'],
+      [{ news: ['Landed'], tracks: [{ id: 'typo', close: true }] }, 'There is no track typo'],
+      [{ news: ['Landed'], questions: [question('one-more')] }, 'at most 12'],
+      [{ news: ['Landed'], tracks: [{ id: 'one-more', title: 'CI', line: 'Green' }] }, 'at most 12'],
+      [{ news: ['Landed'], questions: [question('item-0', { about: 'short' })] }, 'Nothing was saved'],
+    ]) {
+      await expect(actions.execute('lead.digest', input, 'ses_lead')).rejects.toThrow(message);
+    }
+    expect(writes).toHaveLength(1);
+    expect(digestOf(state)).toEqual(before);
+    await actions.execute('lead.digest', { questions: [{ id: 'item-0', close: true }, question('one-more')] }, 'ses_lead');
+    expect(digestOf(state).questions).toHaveLength(12);
+  });
+
+  it('drops the revision of a question the user answered, and an answer to an older revision hides nothing', async () => {
+    const stored = { questions: ['relay', 'models', 'ci', 'docs'].map((id) => ({ ...question(id), at: 1 })), tracks: [], news: [], suggestions: [], updatedAt: 1 };
+    const { actions, briefs, state } = await setup({ openchamber: { lead: { at: 1, digest: stored } } });
+    await briefs.write('ses_lead', '# Goal\n');
+    state.stored = mergeMetadataPatch(state.stored, { openchamber: { lead: { answered: ['relay@1', 'models@1', 'ci@0', 'gone@1'] } } });
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.questions.map(({ id }) => id)).toEqual(['ci', 'docs']);
+
+    // models was answered and is asked again; docs changes before the answer to its old card lands.
+    const result = await actions.execute('lead.digest', {
+      questions: [question('models', { title: 'Which models now?' }), question('docs', { title: 'Which docs site?' }), question('ci')],
+      news: ['Relay protocol decided'],
+    }, 'ses_lead');
+    expect(result).toMatchObject({ questions: ['models', 'ci', 'docs'], answeredRemoved: ['relay'], note: expect.stringContaining('answered') });
+    expect(readLead(state.stored).answered).toEqual([]);
+    expect(digestOf(state).questions.map(({ id, at }) => [id, at])).toEqual([['models', 42], ['ci', 1], ['docs', 42]]);
+
+    state.stored = mergeMetadataPatch(state.stored, { openchamber: { lead: { answered: ['docs@1'] } } });
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.questions.map(({ id }) => id)).toEqual(['models', 'ci', 'docs']);
+    const later = await actions.execute('lead.digest', { questions: [{ id: 'models', close: true }] }, 'ses_lead');
+    expect(later).not.toHaveProperty('answeredRemoved');
+    expect(later.questions).toEqual(['ci', 'docs']);
+    expect(readLead(state.stored).answered).toEqual([]);
+  });
+
+  it('records answers for the user only, merges them with what is stored, and an unchanged card asked again after an answer shows again', async () => {
+    const stored = { questions: ['relay', 'models', 'ci'].map((id) => ({ ...question(id), at: 1 })), tracks: [], news: [], suggestions: [], updatedAt: 1 };
+    const { actions, briefs, state } = await setup({ openchamber: { lead: { at: 1, digest: stored } } });
+    await briefs.write('ses_lead', '# Goal\n');
+    await expect(actions.execute('lead.answer', { sessionId: 'ses_lead', add: ['relay@1'] }, 'ses_lead')).rejects.toMatchObject({ status: 403 });
+
+    await actions.execute('lead.answer', { sessionId: 'ses_lead', add: ['relay@1', 'gone@1', 'ci@0'] }, null);
+    await actions.execute('lead.answer', { sessionId: 'ses_lead', add: ['models@1'] }, null);
+    expect(readLead(state.stored).answered).toEqual(['relay@1', 'models@1']);
+    await actions.execute('lead.answer', { sessionId: 'ses_lead', remove: ['relay@1'] }, null);
+    expect(readLead(state.stored).answered).toEqual(['models@1']);
+
+    await actions.execute('lead.digest', { questions: [question('models')] }, 'ses_lead');
+    expect(digestOf(state).questions.map(({ id, at }) => [id, at])).toEqual([['relay', 1], ['models', 42], ['ci', 1]]);
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.questions.map(({ id }) => id)).toEqual(['relay', 'models', 'ci']);
+  });
+
+  it('writes the face the user picked whole, for the mark they saw, and keeps no color across a merge', async () => {
+    const { actions, state, updateMetadata } = await setup({ openchamber: { lead: { at: 1, answered: ['relay@1'] } } });
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: 'string' }, 'ses_lead')).rejects.toMatchObject({ status: 403 });
+    for (const input of [{ icon: 'dragon', color: null }, { icon: 'cat', color: 'variable' }, { icon: 'cat', color: '#e548' }, { icon: 'cat' }]) {
+      await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, ...input }, null)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(updateMetadata).not.toHaveBeenCalled();
+
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: 'string' }, null);
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'cat', color: '#E5484D' }, null);
+    expect(state.stored.openchamber.lead.avatar).toEqual({ icon: 'cat', color: '#e5484d' });
+    await actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon: 'bear', color: null }, null);
+    expect(state.stored.openchamber.lead).toEqual({ at: 1, answered: ['relay@1'], avatar: { icon: 'bear', color: 'none' } });
+    expect(readLead(state.stored).avatar).toEqual({ icon: 'bear', color: 'none' });
+
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 2, icon: 'cat', color: 'type' }, null)).rejects.toMatchObject({ status: 409 });
+    expect(state.stored.openchamber.lead.avatar).toEqual({ icon: 'bear', color: 'none' });
+  });
+
+  it('refuses a face for a session that is no lead and writes nothing', async () => {
+    const { actions, updateMetadata } = await setup({});
+    await expect(actions.execute('lead.avatar', { sessionId: 'ses_plain', at: 1, icon: 'cat', color: null }, null)).rejects.toMatchObject({ status: 409 });
+    expect(updateMetadata).not.toHaveBeenCalled();
+  });
+
+  it('offers the same bots and colors as the UI, and stores no color the way the UI reads it', () => {
+    expect([...LEAD_BOT_KEYS]).toEqual([...UI_LEAD_BOT_KEYS]);
+    expect([...LEAD_COLOR_KEYS]).toEqual([...UI_LEAD_COLOR_KEYS]);
+    expect(LEAD_NO_COLOR).toBe(UI_LEAD_NO_COLOR);
+    for (const color of ['#e5484d', '#ABCDEF', '#abc', 'e5484d', 'keyword']) expect(LEAD_HEX_COLOR.test(color)).toBe(isHexColor(color));
+  });
+
+  it('writes a digest stored as lines in the new shape on the next change', async () => {
+    const legacy = { openchamber: { lead: { at: 1, digest: { needsYou: ['Keep it? Yes'], now: ['git: green'], news: ['relay landed'], suggestions: [], updatedAt: 7 } } } };
+    const { actions, briefs, state } = await setup(legacy);
+    await briefs.write('ses_lead', '# Goal\n');
+    const result = await actions.execute('lead.digest', { tracks: [{ id: 's-1', close: true }, { id: 'git', title: 'Git panel', line: 'Green' }] }, 'ses_lead');
+    expect(result).toMatchObject({ questions: [expect.stringMatching(/^q-/)], tracks: ['git'], news: 1 });
+    expect(state.stored.openchamber.lead.digest).not.toHaveProperty('needsYou');
+    expect(state.stored.openchamber.lead.digest).not.toHaveProperty('now');
+    expect(digestOf(state)).toMatchObject({ questions: [{ title: 'Keep it? Yes', at: 7 }], tracks: [{ id: 'git' }], news: [{ text: 'relay landed', at: 7 }] });
   });
 
   it('filters what the user dismissed by the time the digest is written, not when the call began', async () => {
@@ -129,6 +417,7 @@ describe('lead actions', () => {
     await briefs.write('ses_lead', '# Goal\n');
     const result = await actions.execute('lead.digest', { suggestions: ['Speed up CI', 'Drop v1'] }, 'ses_lead');
     expect(writes[0].openchamber.lead.digest.suggestions).toEqual(['Drop v1']);
+    expect(result.note).toContain('dismissed');
     expect(result.droppedFromSuggestions).toEqual(['Speed up CI']);
   });
 
@@ -146,14 +435,14 @@ describe('lead actions', () => {
     for (const stored of [{}, { openchamber: { lead: { at: 2 } } }]) {
       const { actions, briefs, writes } = await setup(LEAD, stored);
       await briefs.write('ses_lead', '# Goal\n');
-      await expect(actions.execute('lead.digest', { now: ['x'] }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
+      await expect(actions.execute('lead.digest', { news: ['x'] }, 'ses_lead')).rejects.toMatchObject({ status: 409 });
       expect(writes).toEqual([]);
     }
   });
 });
 
 describe('sleep compaction', () => {
-  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, brief = '# Goal\n', onContext = () => {} } = {}) => {
+  const setup = ({ metadata = LEAD, tokens = SLEEP_COMPACTION_MIN_TOKENS, busy = false, warm = false, revert = undefined, model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 1_000_000 }, brief = '# Goal\n', onContext = () => {}, turnEndedAt = undefined, trailing = [], failing = {}, listLeads = async () => [{ id: 'ses_lead', directory: '/repo' }] } = {}) => {
     const timers = [];
     const requests = [];
     const fetchImpl = vi.fn(async (url, init = {}) => {
@@ -162,23 +451,27 @@ describe('sleep compaction', () => {
       const json = (data) => new Response(JSON.stringify({ data }), { status: 200 });
       if (route === '/api/session/active') return json(busy ? { ses_lead: {} } : {});
       if (route === '/api/session/ses_lead') return json({ id: 'ses_lead', revert });
+      if (route.endsWith('/context') && failing.context) return new Response('{}', { status: 503 });
       if (route.endsWith('/context')) await onContext();
-      if (route.endsWith('/context')) return json([{ type: 'user' }, { type: 'assistant', tokens: { input: tokens, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }]);
+      if (route.endsWith('/context')) return json([{ type: 'user' }, { type: 'assistant', time: { created: 1, completed: turnEndedAt }, tokens: { input: tokens, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } }, ...trailing]);
       if (route.endsWith('/compact')) return json({ id: 'msg_1' });
       return new Response('{}', { status: 404 });
     });
     const briefs = { read: async () => (brief instanceof Error ? Promise.reject(brief) : brief), remove: vi.fn(async () => undefined) };
     const clearInherited = vi.fn(async () => ({ changed: true }));
+    const quiet = { mark: vi.fn(), unmark: vi.fn() };
     let clock = 1_000;
     let reads = 0;
     const runtime = createSessionLeadRuntime({
       briefs,
-      readSessionMetadata: async () => (reads += 1, { openchamber: { ...metadata.openchamber, lead: metadata.openchamber?.lead && { ...metadata.openchamber.lead, digest: { needsYou: ['Keep it? Yes'], now: ['git: green'], news: [], updatedAt: 1 } } } }),
+      readSessionMetadata: async () => (reads += 1, failing.metadata ? Promise.reject(new Error('503')) : { openchamber: { ...metadata.openchamber, lead: metadata.openchamber?.lead && { ...metadata.openchamber.lead, digest: { needsYou: ['Keep it? Yes'], now: ['git: green'], news: [], updatedAt: 1 } } } }),
       buildOpenCodeUrl: (route) => `http://opencode${route}`,
       getOpenCodeAuthHeaders: () => ({}),
-      readCacheLifetime: async () => 60_000,
+      readModel: async () => (typeof model === 'function' ? model() : model),
       isSessionWarm: () => warm,
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
+      listLeads,
+      quiet,
       clearInherited,
       fetchImpl,
       now: () => clock,
@@ -193,8 +486,101 @@ describe('sleep compaction', () => {
       clock += 90_000;
       await timers.at(-1).run();
     };
-    return { runtime, requests, briefs, timers, idle, fire, clearInherited, metadataReads: () => reads };
+    const resume = async () => {
+      await runtime.resumeSleep();
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
+    };
+    return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, clearInherited, quiet, metadataReads: () => reads };
   };
+
+  it('retries an incomplete inventory without arming compaction from it', async () => {
+    const listLeads = vi.fn()
+      .mockRejectedValueOnce(new Error('second page unavailable'))
+      .mockResolvedValue([{ id: 'ses_lead', directory: '/repo' }]);
+    const { runtime, timers, requests } = setup({ listLeads });
+    await runtime.resumeSleep();
+    expect(requests).toEqual([]);
+    expect(timers).toHaveLength(1);
+    await timers[0].run();
+    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    expect(listLeads).toHaveBeenCalledTimes(2);
+    expect(requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
+  });
+
+  it('discards an inventory that finishes from the previous connection', async () => {
+    const previous = Promise.withResolvers();
+    const listLeads = vi.fn().mockReturnValueOnce(previous.promise).mockResolvedValue([]);
+    const { runtime, timers, metadataReads } = setup({ listLeads });
+    const restoring = runtime.resumeSleep();
+    const [signal] = listLeads.mock.calls[0];
+    runtime.pauseResume();
+    await runtime.resumeSleep();
+    previous.resolve([{ id: 'ses_lead', directory: '/old-repo' }]);
+    await restoring;
+    expect(signal.aborted).toBe(true);
+    expect(metadataReads()).toBe(0);
+    expect(timers).toEqual([]);
+  });
+
+  it('picks up after a restart from when the last turn ended, through the same checks', async () => {
+    const sleeper = setup({ turnEndedAt: 1_000 - 60_000 });
+    await sleeper.resume();
+    expect(sleeper.timers[0].delay).toBe(30_000);
+    await sleeper.fire();
+    expect(sleeper.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+
+    const longAsleep = setup({ turnEndedAt: 1_000 - 24 * 60 * 60_000 });
+    await longAsleep.resume();
+    expect(longAsleep.timers[0].delay).toBe(0);
+
+    for (const options of [{ tokens: SLEEP_COMPACTION_MIN_TOKENS - 1 }, { warm: true }, { busy: true }, { revert: { messageID: 'msg_1' } }]) {
+      const { requests, resume, fire } = setup({ ...options, turnEndedAt: 1 });
+      await resume();
+      await fire();
+      expect(requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    }
+  });
+
+  it('counts from the newest of the idle it saw and the last answer, also one that has no tokens', async () => {
+    const seen = setup({ turnEndedAt: 1 });
+    await seen.idle();
+    seen.tick(30_000);
+    await seen.runtime.resumeSleep();
+    await vi.waitFor(() => expect(seen.timers).toHaveLength(2));
+    expect(seen.timers[1].delay).toBe(60_000);
+
+    const missed = setup({ turnEndedAt: 31_000 });
+    await missed.idle();
+    missed.tick(30_000);
+    await missed.runtime.resumeSleep();
+    await vi.waitFor(() => expect(missed.timers).toHaveLength(2));
+    expect(missed.timers[1].delay).toBe(90_000);
+
+    const failedStep = setup({ turnEndedAt: 1, trailing: [{ type: 'assistant', time: { created: 900, completed: 1_000 } }] });
+    await failedStep.resume();
+    expect(failedStep.timers[0].delay).toBe(90_000);
+  });
+
+  it('keeps a timer it cannot replace, and waits a full cache when the last answer cannot be read', async () => {
+    const failing = {};
+    const run = setup({ turnEndedAt: 1, failing });
+    await run.idle();
+    run.tick(30_000);
+    failing.metadata = true;
+    await run.runtime.resumeSleep();
+    await vi.waitFor(() => expect(run.metadataReads()).toBe(2));
+    failing.metadata = false;
+    expect(run.timers).toHaveLength(1);
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+
+    const unreadable = setup({ turnEndedAt: 1, failing: { context: true } });
+    await unreadable.idle();
+    unreadable.tick(30_000);
+    await unreadable.runtime.resumeSleep();
+    await vi.waitFor(() => expect(unreadable.timers).toHaveLength(2));
+    expect(unreadable.timers[1].delay).toBe(90_000);
+  });
 
   it('asks to clear what a new child copied from its parent, and leaves a session without a parent or linked by metadata alone', async () => {
     const { runtime, clearInherited } = setup();
@@ -208,11 +594,13 @@ describe('sleep compaction', () => {
   });
 
   it('compacts an idle lead past its cache and answers the hook with its own note once', async () => {
-    const { runtime, requests, timers, idle, fire } = setup();
+    const { runtime, requests, timers, idle, fire, quiet } = setup();
     await idle();
     expect(timers[0].delay).toBe(90_000);
     await fire();
     expect(requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+    expect(quiet.mark).toHaveBeenCalledWith('ses_lead');
+    expect(quiet.unmark).not.toHaveBeenCalled();
 
     const summary = await runtime.sleepSummary('ses_lead');
     expect(summary).toContain('session.messages for sessionId ses_lead');
@@ -249,6 +637,61 @@ describe('sleep compaction', () => {
       expect(plain.timers).toEqual([]);
       expect(plain.requests).toEqual([]);
     }
+  });
+
+  it('waits an hour for a cache nobody describes and five minutes for a Claude one', async () => {
+    const minutes = async (model) => {
+      const { timers, idle } = setup({ model });
+      await idle();
+      return timers[0].delay / 60_000;
+    };
+    const unknown = { cacheLifetimeMs: null, window: null };
+    expect(await minutes({ ...unknown, id: 'gpt-6', providerID: 'openai' })).toBe(60.5);
+    expect(await minutes(null)).toBe(60.5);
+    expect(await minutes({ ...unknown, id: 'anthropic/claude-opus', providerID: 'openrouter' })).toBe(5.5);
+    expect(await minutes({ ...unknown, id: 'sonnet', family: 'claude-sonnet', providerID: 'gateway' })).toBe(5.5);
+    expect(await minutes({ ...unknown, id: 'workhorse', modelID: 'claude-sonnet', providerID: 'gateway' })).toBe(5.5);
+    expect(await minutes({ ...unknown, id: 'opus', providerID: 'claude-agent' })).toBe(5.5);
+  });
+
+  it('compacts a model with a small window at three quarters of it', async () => {
+    const model = { id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window: 128_000 };
+    for (const [tokens, compacts] of [[95_999, false], [96_000, true]]) {
+      const { requests, idle, fire } = setup({ model, tokens });
+      await idle();
+      await fire();
+      expect(requests.some((request) => request.route.endsWith('/compact'))).toBe(compacts);
+    }
+  });
+
+  it('measures against the model the lead will wake up on', async () => {
+    const at = (window) => ({ id: 'm', providerID: 'p', cacheLifetimeMs: 60_000, window });
+    let current = at(128_000);
+    const { requests, idle, fire } = setup({ model: () => current, tokens: 150_000 });
+    await idle();
+    current = at(1_000_000);
+    await fire();
+    expect(requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+  });
+
+  it('waits again when the history has a turn it never saw, or the cache turns out longer than it thought', async () => {
+    const otherServer = setup({ turnEndedAt: 1_000, trailing: [{ type: 'user', time: { created: 50_000 } }] });
+    await otherServer.idle();
+    await otherServer.fire();
+    expect(otherServer.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    await vi.waitFor(() => expect(otherServer.timers).toHaveLength(2));
+    expect(otherServer.timers[1].delay).toBe(49_000);
+
+    let model = { id: 'fable', providerID: 'claude-agent', cacheLifetimeMs: null, window: null };
+    const listLoading = setup({ model: () => model });
+    await listLoading.idle();
+    expect(listLoading.timers[0].delay).toBe(330_000);
+    model = { ...model, cacheLifetimeMs: 60 * 60_000 };
+    listLoading.tick(330_000);
+    await listLoading.timers[0].run();
+    expect(listLoading.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
+    await vi.waitFor(() => expect(listLoading.timers).toHaveLength(2));
+    expect(listLoading.timers[1].delay).toBe(60 * 60_000 + 30_000 - 330_000);
   });
 
   it('stands down when a turn starts while it is checking', async () => {
@@ -355,7 +798,7 @@ describe('handing a session to a lead', () => {
     const { handover, calls, metadata } = setup({ busy: true });
     await handover.handOver('ses_old', 'ses_lead');
     expect(metadata.ses_old).toEqual({ openchamber: { kind: 'operator-child', parentID: 'ses_lead' } });
-    expect(calls[0]).toEqual(['update', 'ses_old', ['edit', 'question', 'openchamber_secret']]);
+    expect(calls[0]).toEqual(['update', 'ses_old', ['edit', 'question', 'openchamber_secret', 'openchamber_report']]);
     expect(calls).toContainEqual(['register', 'ses_lead', 'ses_old', 'msg_idle']);
     const wake = calls.find(([kind, id]) => kind === 'synthetic' && id === 'ses_lead');
     expect(wake[2]).toBe(true);
@@ -386,7 +829,7 @@ describe('handing a session to a lead', () => {
   it('gives the session back when the lead cannot be woken, and refuses a lead with an undo waiting', async () => {
     const unreachable = setup({ failWake: true, busy: true });
     await expect(unreachable.handover.handOver('ses_old', 'ses_lead')).rejects.toThrow('lead unreachable');
-    expect(unreachable.metadata.ses_old).toEqual({ openchamber: { kind: null, parentID: null } });
+    expect(unreachable.metadata.ses_old).toEqual({ openchamber: { kind: null, parentID: null, report: null } });
     expect(unreachable.calls.at(-1)).toEqual(['update', 'ses_old', ['edit']]);
     expect(unreachable.calls.some(([kind]) => kind === 'register')).toBe(false);
 
@@ -400,6 +843,6 @@ describe('handing a session to a lead', () => {
     const results = await Promise.allSettled([handover.handOver('ses_old', 'ses_lead'), handover.handOver('ses_old', 'ses_lead2')]);
     expect(results.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
     expect(metadata.ses_old.openchamber.parentID).toBe('ses_lead');
-    expect(calls.filter(([kind]) => kind === 'update')).toEqual([['update', 'ses_old', ['edit', 'question', 'openchamber_secret']]]);
+    expect(calls.filter(([kind]) => kind === 'update')).toEqual([['update', 'ses_old', ['edit', 'question', 'openchamber_secret', 'openchamber_report']]]);
   });
 });

@@ -3,7 +3,11 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import { findReusableHostWindowIndex, normalizeNotificationInput, parseNotificationOpenTarget, readTrimmedString, resolveHostEntryForRuntimeKey, runtimeKeyForHostUrl } from './notification-host-routing.mjs';
+import { createNotificationClicks } from './notification-clicks.mjs';
+import {
+  deepLinkHostForRuntimeKey, findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString,
+  resolveHostEntryForRuntimeKey, runtimeKeyForHostUrl, trackerItemClickArguments, windowRouteEvent, withWindowRoute, workflowRunDeepLink,
+} from './notification-host-routing.mjs';
 
 const main = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8');
 const section = (start, end) => {
@@ -20,35 +24,41 @@ const createDriver = ({ windows = [], focused = false, packaged = false } = {}) 
   const emitted = [];
   const created = [];
   const navigated = [];
+  const opened = [];
   const hosts = [
     { id: 'owner', url: 'https://ui.owner.test', apiUrl: 'https://api.owner.test' },
     { id: 'relay-owner', relay: { id: 'relay-owner' } },
   ];
   class NativeNotification extends EventEmitter {
     static isSupported() { return true; }
+    static remove() {}
     constructor(options) { super(); this.options = options; notifications.push(this); }
     show() { this.shown = true; }
   }
+  const mainWindow = { isDestroyed: () => false };
   return vm.runInNewContext(`
     ${section('const activeNotifications =', 'const mapUpdaterProgressEvent =')}
     ${section('const SESSION_ROUTE_ID_RE =', 'const findConfiguredHostForUrl =')}
-    ${section('const openHostWindow =', 'const createAdditionalWindow =')}
-    ({ notifications, emitted, created, navigated, hosts,
+    ${section('const hostRoutingContext =', 'const clickDependencies =')}
+    ({ notifications, emitted, created, navigated, opened, hosts,
       notify: maybeShowNativeNotification,
-      withRoute: withSessionRoute,
+      withRoute: withWindowRoute,
       fromUrl: sessionRouteFromUrl,
       openHost: openHostWindow,
       openTarget: async (args, browserWindow) => {
         switch ('desktop_open_host_session') {
-          ${section("case 'desktop_open_host_session':", "case 'desktop_focus_main_window':")}
+          ${section("case 'desktop_open_host_session':", "case 'desktop_open_host_tracker_item':")}
         }
       },
     })
   `, {
-    URL, process: { platform: 'linux' }, crypto: globalThis.crypto,
-    Notification: NativeNotification, notifications, emitted, created, navigated, hosts,
-    normalizeNotificationInput, parseNotificationOpenTarget, readTrimmedString,
+    URL, process: { platform: 'linux' }, crypto: globalThis.crypto, app: { isPackaged: false },
+    Notification: NativeNotification, notifications, emitted, created, navigated, opened, hosts,
+    DEEP_LINK_PROTOCOL: 'openchamber', createNotificationClicks,
+    normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments,
+    workflowRunDeepLink, deepLinkHostForRuntimeKey, withWindowRoute, windowRouteEvent,
     findReusableHostWindowIndex, resolveHostEntryForRuntimeKey, runtimeKeyForHostUrl,
+    trackerItemClicks: { openFromNotification: () => false },
     BrowserWindow: { getAllWindows: () => windows },
     isAnyWindowFocused: () => focused,
     focusForegroundWindow: () => {},
@@ -56,7 +66,11 @@ const createDriver = ({ windows = [], focused = false, packaged = false } = {}) 
     showWindow: (window) => window.show(),
     emitToPrimaryWindow: (event, detail) => emitted.push({ event, detail: structuredClone(detail) }),
     emitToWindow: (window, event, detail) => emitted.push({ window, event, detail: structuredClone(detail) }),
-    state: { sidecarUrl: 'http://127.0.0.1:3912', localOrigin: 'http://127.0.0.1:3912' },
+    handleOpenUrl: (url) => opened.push(url),
+    isMainWindowReadyForDeepLink: () => true,
+    mainWindowSessionLinkGate: { isListening: () => true },
+    revealMainWindow: async () => {},
+    state: { sidecarUrl: 'http://127.0.0.1:3912', localOrigin: 'http://127.0.0.1:3912', mainWindow },
     readDesktopHostsConfig: () => ({ hosts }),
     readDesktopLocalClientToken: () => '',
     shouldUsePackagedUi: () => packaged,

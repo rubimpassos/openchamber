@@ -23,6 +23,7 @@ const projectEntrySchema = z.object({
   variables: variablesSchema.optional(),
   command: commandSchema.optional(),
   secrets: variablesSchema.optional(),
+  agents: z.literal(false).optional(),
 });
 
 const storeSchema = z.object({
@@ -40,6 +41,7 @@ const projectPatchSchema = z.object({
   variables: variablesPatchSchema.optional(),
   command: z.union([z.literal(''), z.null(), commandSchema]).optional(),
   secrets: variablesPatchSchema.optional(),
+  agents: z.boolean().optional(),
 }).strict();
 
 type UserPatch = z.infer<typeof userPatchSchema>;
@@ -81,7 +83,9 @@ const hasErrorCode = (value: unknown): value is { code: unknown } => value !== n
 
 export type EnvironmentStore = ReturnType<typeof createEnvironmentStore>;
 
-export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { filePath: string; savesSecrets?: boolean }) => {
+export const createEnvironmentStore = ({ filePath, savesSecrets = true, storageIdOf = (projectId: string) => projectId }: {
+  filePath: string; savesSecrets?: boolean; storageIdOf?: (projectId: string) => string;
+}) => {
   const assertSavesSecrets = (patch: { secrets?: unknown }) => {
     if (!savesSecrets && patch.secrets !== undefined) throw new EnvironmentPatchError(SPACE_SECRETS_MESSAGE);
   };
@@ -136,15 +140,17 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
 
   const userSecrets = () => ({ ...(read().user?.secrets ?? {}) });
 
-  const storedProject = (document: EnvironmentDocument, projectId: string) => (
-    document.projects && Object.hasOwn(document.projects, projectId) ? document.projects[projectId] : undefined
+  const storedEntry = (document: EnvironmentDocument, key: string) => (
+    document.projects && Object.hasOwn(document.projects, key) ? document.projects[key] : undefined
   );
+  const storedProject = (document: EnvironmentDocument, projectId: string) => storedEntry(document, storageIdOf(projectId));
 
   const projectEntry = (projectId: string) => {
     const entry = storedProject(read(), projectId);
     return {
       variables: { ...(entry?.variables ?? {}) },
       command: entry?.command ?? null,
+      agents: entry?.agents !== false,
     };
   };
 
@@ -160,6 +166,7 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     names: describeVariables(entry?.variables),
     command: entry?.command ?? null,
     secrets: describeVariables(entry?.secrets),
+    agents: entry?.agents !== false,
   });
 
   const describeProject = (projectId: string) => describeEntry(storedProject(read(), projectId));
@@ -183,11 +190,35 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     if (Object.keys(variables).length > 0) entry.variables = variables;
     if (command) entry.command = command;
     if (Object.keys(secrets).length > 0) entry.secrets = secrets;
+    if ((patch.agents ?? current.agents !== false) === false) entry.agents = false;
+    return withEntry(document, storageIdOf(projectId), entry);
+  };
+
+  const withEntry = (document: EnvironmentDocument, key: string, entry: StoredProject): EnvironmentDocument => {
     const projects = { ...(document.projects ?? {}) };
-    if (Object.keys(entry).length > 0) projects[projectId] = entry;
-    else delete projects[projectId];
+    if (Object.keys(entry).length > 0) projects[key] = entry;
+    else delete projects[key];
     const { projects: _projects, ...rest } = document;
     return Object.keys(projects).length > 0 ? { ...rest, projects } : rest;
+  };
+
+  const adoptProject = async (sourceKey: string, targetKey: string) => {
+    if (sourceKey === targetKey || !storedEntry(read(), sourceKey)) return;
+    await mutate((document) => {
+      const source = storedEntry(document, sourceKey);
+      if (!source) return document;
+      const target = storedEntry(document, targetKey) ?? {};
+      const entry: StoredProject = {};
+      const variables = { ...source.variables, ...target.variables };
+      const secrets = { ...source.secrets, ...target.secrets };
+      if (Object.keys(variables).length > 0) entry.variables = variables;
+      if (Object.keys(secrets).length > 0) entry.secrets = secrets;
+      const command = target.command ?? source.command;
+      if (command) entry.command = command;
+      if ((target.agents ?? source.agents) === false) entry.agents = false;
+      if (!projectEntrySchema.safeParse(entry).success) throw new EnvironmentPatchError('The joined project variables exceed the limits; they stay under the old project until there is room');
+      return withEntry(withEntry(document, sourceKey, {}), targetKey, entry);
+    });
   };
 
   const updateUser = async (body: z.input<typeof userPatchSchema>) => {
@@ -223,5 +254,5 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     });
   };
 
-  return { userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser, updateProject, removeSecrets };
+  return { userVariables, userSecrets, projectEntry, projectSecrets, hasProjectEntries, describeUser, describeProject, updateUser, updateProject, removeSecrets, adoptProject };
 };

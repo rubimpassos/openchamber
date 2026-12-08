@@ -21,13 +21,13 @@ type Props = {
   project: TimelineRowProject | null;
   projectLabel: string | null;
   title: React.ReactNode;
+  titleMark?: React.ReactNode;
   titleClassName: string;
   branchLabel: string | null;
   spaceMark?: string | null;
   metaLineLead?: React.ReactNode;
   leadToggle?: React.ReactNode;
   leadIconClassName?: string;
-  leadMaskClassName?: string;
   leadIcon?: React.ReactNode;
   statusDot: React.ReactNode;
   pinnedMarker: React.ReactNode;
@@ -38,8 +38,10 @@ type Props = {
   goal?: React.ReactNode;
   marks?: React.ReactNode;
   badges: React.ReactNode;
+  endBadges?: React.ReactNode;
   doneHint?: React.ReactNode;
   metaPaddingClass?: string;
+  metaActionsRoomClass?: string;
   hideMetaOnHoverClass: string;
   actionsReserveClass?: string;
   actionsMaskClass?: string;
@@ -95,13 +97,13 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   project,
   projectLabel,
   title,
+  titleMark = null,
   titleClassName,
   branchLabel,
   spaceMark = null,
   metaLineLead = null,
   leadToggle = null,
   leadIconClassName,
-  leadMaskClassName,
   leadIcon: leadIconOverride = null,
   statusDot,
   pinnedMarker,
@@ -112,13 +114,15 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   goal = null,
   marks = null,
   badges,
+  endBadges = null,
   doneHint = null,
   metaPaddingClass,
+  metaActionsRoomClass,
   hideMetaOnHoverClass,
   actionsReserveClass,
   actionsMaskClass,
 }) => {
-  const meta = (withMarks: boolean) => <span className={cn('ms-auto flex flex-shrink-0 items-center gap-1', metaPaddingClass, hideMetaOnHoverClass)}>
+  const meta = (withMarks: boolean, padded: boolean, actionsRoomClass?: string) => <span className={cn('ms-auto flex flex-shrink-0 items-center gap-1', padded && metaPaddingClass, actionsRoomClass, hideMetaOnHoverClass)}>
     {doneHint}
     {compact ? goal : null}
     {compact ? zombieIndicator ?? prBadge : null}
@@ -136,33 +140,30 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   const leadIcon = project
     ? <TimelineProjectIcon project={project} label={projectNamed ? null : projectLabel} />
     : leadIconOverride ?? (!metaLineLead && branchLabel ? spaceIcon : null);
-  const maskedLead = Boolean(leadToggle && !leadIcon && leadMaskClassName);
-  const branchText = (
-    <span className={cn('min-w-0 truncate typography-micro text-muted-foreground', maskedLead && leadMaskClassName)}>{branchLabel}</span>
-  );
+  const branchText = <span className="min-w-0 truncate typography-micro text-muted-foreground">{branchLabel}</span>;
   const branchLine = metaLineLead ?? (branchLabel ? <>{project ? spaceIcon : null}{branchText}</> : null);
-  const leadSlot = leadToggle && (leadIcon || !maskedLead) ? (
+  const leadSlot = leadToggle ? (
     <span className="relative inline-flex size-3 flex-shrink-0 items-center justify-center">
       {leadIcon ? <span className={cn('inline-flex', leadIconClassName)}>{leadIcon}</span> : null}
       {leadToggle}
     </span>
-  ) : maskedLead ? (
-    <span className="absolute inset-y-0 start-0 z-10 inline-flex w-3 items-center justify-center">{leadToggle}</span>
   ) : leadIcon;
   const titleLine = (
-    <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', actionsMaskClass, titleClassName)}>{title}</div>
+    <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', titleMark && !compact && '[--oc-actions-inset:1rem]', actionsMaskClass, titleClassName)}>{title}</div>
   );
   if (compact) {
     return <div className={cn('@container relative flex w-full min-w-0 items-center gap-1', actionsReserveClass)}>
       {titleLine}
-      {meta(true)}
+      {meta(true, !endBadges, metaActionsRoomClass)}
+      {endBadges ? <span className={cn('flex flex-shrink-0 items-center gap-1', metaPaddingClass)}>{endBadges}</span> : null}
     </div>;
   }
   const secondLine = Boolean(leadToggle || leadIcon || branchLine || goal || zombieIndicator || prBadge || badges);
   return <div className="flex w-full min-w-0 flex-col gap-px">
     <div className={cn('@container relative flex h-5 w-full min-w-0 items-center gap-1', actionsReserveClass)}>
+      {titleMark ? <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{titleMark}</span> : null}
       {titleLine}
-      {meta(!secondLine)}
+      {meta(!secondLine, true)}
     </div>
     {secondLine ? <div className="relative flex h-4 w-full min-w-0 items-center gap-1">
       {leadSlot}

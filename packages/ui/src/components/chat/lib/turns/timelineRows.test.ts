@@ -36,10 +36,9 @@ const turnEntry = (messages: ChatMessageEntry[]): TimelineEntry => {
     return { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
 };
 
-const summary: TimelineRowsOptions = { collapsedActivity: false, keepActivityText: false, expandedTurns: new Map(), showReasoningTraces: true, isActivityOpener: () => false };
-const collapsed: TimelineRowsOptions = { ...summary, collapsedActivity: true };
+const summary: TimelineRowsOptions = { expandedTurns: new Map(), showReasoningTraces: true };
 // The turn's opener is a plugin message an extension claims, drawn as agent activity.
-const claimed: TimelineRowsOptions = { ...collapsed, isActivityOpener: (message) => message.info.id === 'user' };
+const claimed: TimelineRowsOptions = { ...summary, isActivityOpener: (message) => message.info.id === 'user' };
 const expanded = (options: TimelineRowsOptions): TimelineRowsOptions => ({ ...options, expandedTurns: new Map([['user', true]]) });
 const openerUnderFold = (rows: ReturnType<typeof buildTimelineRows>) => rows.map((row) => row.kind !== 'ungrouped' && row.openerUnderFold);
 
@@ -77,9 +76,9 @@ describe('answerChunkCuts', () => {
 });
 
 describe('buildTimelineRows', () => {
-    test('draws a turn as its prompt row and a row per step', () => {
+    test('draws a turn of one work item as its prompt row and a row per step, with no header', () => {
         const rows = buildTimelineRows([turnEntry([
-            assistant('step', [readPart, textPart('note', 'Reading')], 'tool-calls'),
+            assistant('step', [readPart], 'tool-calls'),
             assistant('answer', [textPart('final', 'Done')], 'stop'),
         ])], summary, []);
         expect(rows.map((row) => row.key)).toEqual(['turn:user', 'step:step', 'step:answer']);
@@ -97,11 +96,11 @@ describe('buildTimelineRows', () => {
         expect(slices.at(-1)).toEqual({ from: { partId: 'final', offset: cuts.at(-1)! }, index: cuts.length, count: cuts.length + 1 });
     });
 
-    test('cuts a step that ran dozens of calls into rows of parts, while it still runs', () => {
+    test('cuts a step that ran dozens of calls into rows of parts under its opened group, while it still runs', () => {
         const calls: Part[] = Array.from({ length: 30 }, (_, index) => ({ ...readPart, id: `read-${index}`, callID: `read-${index}` }));
-        const rows = buildTimelineRows([turnEntry([assistant('step', calls)])], summary, []);
-        expect(rows.map((row) => row.key)).toEqual(['turn:user', 'step:step', 'step:step:read-24:0']);
-        expect(rows[1]?.kind === 'turn-message' && rows[1].slice).toEqual({ to: { partId: 'read-24', offset: 0 }, index: 0, count: 2 });
+        const rows = buildTimelineRows([turnEntry([assistant('step', calls)])], { ...summary, working: true, expandedTurns: new Map([['group:read-0', true]]) }, []);
+        expect(rows.map((row) => row.key)).toEqual(['turn:user', 'group:read-0', 'step:step', 'step:step:read-24:0']);
+        expect(rows[2]?.kind === 'turn-message' && rows[2].slice).toEqual({ to: { partId: 'read-24', offset: 0 }, index: 0, count: 2 });
     });
 
     test('keeps an answer still being written in one row', () => {
@@ -109,42 +108,23 @@ describe('buildTimelineRows', () => {
         expect(rows.map((row) => row.key)).toEqual(['turn:user', 'step:answer']);
     });
 
-    test('under a closed fold, the steps are the fold row and the answer follows it', () => {
+    test('an answered turn of several work items is its header and the answer, and its steps once opened', () => {
         const entry = turnEntry([
-            assistant('step', [readPart], 'tool-calls'),
+            assistant('step', [readPart, textPart('note', 'Reading')], 'tool-calls'),
             assistant('answer', [textPart('final', 'Done')], 'stop'),
         ]);
-        const rows = buildTimelineRows([entry], collapsed, []);
+        const rows = buildTimelineRows([entry], summary, []);
         expect(rows.map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:answer']);
-        expect(rows.every((row) => row.kind === 'ungrouped' || row.underFold)).toBe(true);
-        // The fold leaves out the answer these rows name, not one it finds on its own.
-        expect(rows.every((row) => row.kind === 'ungrouped' || row.finalMessageId === 'answer')).toBe(true);
-        expect(rows.at(-1)?.kind === 'turn-message' && rows.at(-1)).toMatchObject({ final: true });
 
-        const opened = buildTimelineRows([entry], { ...collapsed, expandedTurns: new Map([['user', true]]) }, []);
-        expect(opened.map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:step', 'step:answer']);
-    });
-
-    test('Show notes marks a closed fold\'s rows and leaves an opened fold as the steps ran', () => {
-        const entry = turnEntry([
-            assistant('step', [textPart('note', 'Reading first'), readPart], 'tool-calls'),
-            assistant('answer', [textPart('final', 'Done')], 'stop'),
-        ]);
-        const withText = { ...collapsed, keepActivityText: true };
-        const closed = buildTimelineRows([entry], withText, []);
-        expect(closed.every((row) => row.kind === 'ungrouped' || row.keepText)).toBe(true);
-        const opened = buildTimelineRows([entry], { ...withText, expandedTurns: new Map([['user', true]]) }, closed);
-        expect(opened.some((row) => row.kind !== 'ungrouped' && row.keepText)).toBe(false);
-        expect(opened.map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:step', 'step:answer']);
-        const expandedOnly = buildTimelineRows([turnEntry([assistant('answer', [textPart('final', 'Done')], 'stop')])], withText, []);
-        expect(expandedOnly.some((row) => row.kind !== 'ungrouped' && row.keepText)).toBe(false);
+        const opened = buildTimelineRows([entry], { ...summary, expandedTurns: new Map([['user', true]]) }, []);
+        expect(opened.map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:step', 'step:step:note:0', 'step:answer']);
     });
 
     test('keeps the row objects that did not change', () => {
         const entry = turnEntry([assistant('answer', [textPart('final', 'Done')], 'stop')]);
         const first = buildTimelineRows([entry], summary, []);
         expect(buildTimelineRows([entry], summary, first)).toBe(first);
-        const opened = buildTimelineRows([entry], { ...summary, collapsedActivity: true }, first);
+        const opened = buildTimelineRows([entry], { ...summary, expandedTurns: new Map([['user', true]]) }, first);
         expect(opened[0]).toBe(first[0]);
     });
 
@@ -159,25 +139,23 @@ describe('buildTimelineRows', () => {
         expect(buildTimelineRows([entry], expanded(claimed), []).map((row) => row.key))
             .toEqual(['turn:user', 'fold:user', 'step:user', 'step:step', 'step:answer']);
 
-        expect(openerUnderFold(buildTimelineRows([entry], collapsed, []))).toEqual([false, false, false]);
-        expect(buildTimelineRows([entry], expanded(collapsed), []).map((row) => row.key))
+        expect(openerUnderFold(buildTimelineRows([entry], summary, []))).toEqual([false, false, false]);
+        expect(buildTimelineRows([entry], expanded(summary), []).map((row) => row.key))
             .toEqual(['turn:user', 'fold:user', 'step:step', 'step:answer']);
-        // With Activity expanded by default nothing folds, so the opener stays where it is drawn today.
-        const unfolded = buildTimelineRows([entry], { ...claimed, collapsedActivity: false }, []);
-        expect(unfolded.map((row) => row.key)).toEqual(['turn:user', 'step:step', 'step:answer']);
-        expect(openerUnderFold(unfolded)).toEqual([false, false, false]);
     });
 
-    test('an opener drawn as activity is enough for a fold: before a reply without steps, and while no reply exists', () => {
+    test('an opener drawn as activity is enough for a fold: before a reply without steps, and as the live row while no reply exists', () => {
         const answered = turnEntry([assistant('answer', [textPart('final', 'Done')], 'stop')]);
-        expect(buildTimelineRows([answered], collapsed, []).map((row) => row.key)).toEqual(['turn:user', 'step:answer']);
+        expect(buildTimelineRows([answered], summary, []).map((row) => row.key)).toEqual(['turn:user', 'step:answer']);
         expect(buildTimelineRows([answered], claimed, []).map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:answer']);
         expect(buildTimelineRows([answered], expanded(claimed), []).map((row) => row.key))
             .toEqual(['turn:user', 'fold:user', 'step:user', 'step:answer']);
 
         const waiting = turnEntry([]);
-        expect(buildTimelineRows([waiting], collapsed, []).map((row) => row.key)).toEqual(['turn:user']);
-        expect(buildTimelineRows([waiting], claimed, []).map((row) => row.key)).toEqual(['turn:user', 'fold:user']);
+        if (waiting.kind !== 'turn') throw new Error('Expected the opener to create a turn');
+        expect(buildTimelineRows([waiting], summary, []).map((row) => row.key)).toEqual(['turn:user']);
+        expect(buildTimelineRows([waiting], claimed, []).map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:user']);
+        expect(buildTimelineRows([{ ...waiting, isLastTurn: false }], claimed, []).map((row) => row.key)).toEqual(['turn:user', 'fold:user']);
         const open = buildTimelineRows([waiting], expanded(claimed), []);
         expect(open.map((row) => row.key)).toEqual(['turn:user', 'fold:user', 'step:user']);
         expect(open.map((row) => row.kind !== 'ungrouped' && row.gapBelow)).toEqual([false, false, true]);
@@ -196,10 +174,10 @@ describe('buildTimelineRows', () => {
             assistant('step', [readPart], 'tool-calls'),
             assistant('answer', [textPart('final', 'Done')], 'stop'),
         ]);
-        const prompt = buildTimelineRows([entry], collapsed, []);
+        const prompt = buildTimelineRows([entry], summary, []);
         const activity = buildTimelineRows([entry], claimed, prompt);
         expect(activity.map((row, index) => row === prompt[index])).toEqual([false, false, false]);
         expect(buildTimelineRows([entry], claimed, activity)).toBe(activity);
-        expect(openerUnderFold(buildTimelineRows([entry], collapsed, activity))).toEqual([false, false, false]);
+        expect(openerUnderFold(buildTimelineRows([entry], summary, activity))).toEqual([false, false, false]);
     });
 });

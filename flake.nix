@@ -13,7 +13,7 @@
     # compiles, then exits on start with "Export named 'extension' not found
     # in module 'ws'" (its ws workaround, anomalyco/opencode#61518), so keep
     # nixpkgs on Bun 1.4.4 or newer.
-    opencode.url = "github:anomalyco/opencode/v2.3.2";
+    opencode.url = "github:anomalyco/opencode/v2.4.5";
   };
 
   outputs =
@@ -75,10 +75,10 @@
                     # so a nixpkgs update in flake.lock can change it.
                     hash =
                       {
-                        "v2.3.2" = {
-                          "x86_64-linux" = "sha256-TZJtdK3IULtOnbeYjrYZy9U47etQ63V7BplXGVstNPI=";
-                          "aarch64-linux" = "sha256-Wc12QabEi5HW9FUGgItsiJOOp0MddyjC/FlNnExyV5U=";
-                          "aarch64-darwin" = "sha256-5ZAz0jWNhW+7zGfqOLUFFFhMUMxo76djVwixfvcMPhY=";
+                        "v2.4.5" = {
+                          aarch64-darwin = "sha256-diezEWTM2hTkK6dD8Dm9TI384U7fxtklXCvdZTy0p8g=";
+                          aarch64-linux = "sha256-FfhwcxoKF8He0BJwBNVzd5W/FQEi1vZA0O/LTSSm/Os=";
+                          x86_64-linux = "sha256-mdDpx06d+ua9sjCe5WP1Y+e2CiO0ucWsORkNVeZ/+3g=";
                         };
                       }.${opencodeTag}.${system}
                         or (builtins.fromJSON (builtins.readFile "${opencode}/nix/hashes.json")).nodeModules.${system};
@@ -108,6 +108,7 @@
           };
           openchamber-desktop = pkgs.callPackage ./nix/gui.nix {
             inherit self version;
+            notifier = if pkgs.stdenv.hostPlatform.isLinux then pkgs.callPackage ./nix/notifier.nix { inherit self version; } else null;
             opencodeCli = opencode-cli;
             src = openchamber.passthru.src;
             openchamberCore = openchamber.passthru.core;
@@ -115,6 +116,9 @@
           };
           gui = openchamber-desktop;
           default = openchamber;
+        }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          openchamber-notifier = pkgs.callPackage ./nix/notifier.nix { inherit self version; };
         })
         // {
           # The pinned OpenCode CLI that OpenChamber's Nix packages run, exposed

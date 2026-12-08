@@ -23,13 +23,14 @@ export const createBrowserTabActions: UIStoreSlice<
     if (!url.trim()) return;
     get().openContextBrowser(directory, url);
   },
-  openAgentBrowserTab: (directory, url, ownerSessionId) => {
+  openAgentBrowserTab: (directory, url, ownerSessionId, options) => {
     const normalized = normalizeDirectoryPath((directory || '').trim());
     if (!normalized || isVSCodeRuntime()) return null;
     const dedupeKey = createBrowserTabDedupeKey('agent');
     if (url.trim()) noteAddressRequested(get().contextPanelByDirectory, { directory: normalized, dedupeKey, url: url.trim() });
     get().openContextPanelTab(normalized, {
       mode: 'browser', targetPath: url.trim(), dedupeKey, label: null, ownerSessionId,
+      usesUserLogins: options?.usesUserLogins === true,
     }, { reveal: false });
     return buildContextPanelTabID('browser', dedupeKey);
   },

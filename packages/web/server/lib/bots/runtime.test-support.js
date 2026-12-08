@@ -81,6 +81,7 @@ export const createBotDriver = async (root, options = {}) => {
     agent: { async list() { return { data: controls.availableAgents ?? [{ id: 'build', mode: 'primary' }] }; } },
     config: { async get() { return []; } },
     command: { async list() { return { data: [] }; } },
+    plugin: { async list() { return { data: [{ state: { status: 'active' } }] }; } },
   };
   const knowledge = { async sync(...args) { calls.knowledge.push(args); } };
   const sessionService = createOpenChamberSessionService({
@@ -95,7 +96,7 @@ export const createBotDriver = async (root, options = {}) => {
   const stages = createBotStageSessions({ sessionService, clientFor: () => client,
     readSessionDefaults: async () => ({ providerID: 'test', modelID: 'model', agent: options.stageAgent === false ? undefined : 'build' }),
     readTokenSnapshot: async () => controls.stageTokens,
-    permissionAutoAcceptRuntime: { async setSessionPolicy(...args) { calls.modes.push(args); } },
+    permissionAutoAcceptRuntime: { async setSessionMode(...args) { calls.modes.push(args); } },
     sessionKnowledgeRuntime: knowledge, activityProbe: { async fetchActiveSessionStatuses() { return {}; }, async hasWorkingChildren() { return false; } },
     isolated: { create: unavailable, dispatch: unavailable, outcome: unavailable, reconcile: unavailable, stop: unavailable },
   });

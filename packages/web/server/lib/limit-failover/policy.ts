@@ -35,15 +35,17 @@ export const DEFAULT_EXHAUSTION_MS = 60 * 60_000;
 // `provider.budget-limit` / `provider.model-budget-limit` an OpenCode Console
 // spend limit of the workspace or of one model (2.2+), `provider.go-limit`
 // OpenCode Go's own limit and `provider.chatgpt-limit` a ChatGPT subscription
-// sharing limit (both 2.2.5+). They were `provider.quota` before and behave
-// the same.
-const LIMIT_ERROR_TYPES = new Set([
+// sharing limit (both 2.2.5+), `provider.chatgpt-workspace-limit` the same
+// limit for one member of a ChatGPT workspace. They were `provider.quota`
+// before and behave the same.
+export const LIMIT_ERROR_TYPES: ReadonlySet<string> = new Set([
   'provider.quota',
   'provider.free-limit',
   'provider.budget-limit',
   'provider.model-budget-limit',
   'provider.go-limit',
   'provider.chatgpt-limit',
+  'provider.chatgpt-workspace-limit',
   'provider.rate-limit',
 ]);
 
@@ -99,7 +101,10 @@ const limitBodySchema = z
       return z.NEVER;
     }
   })
-  .pipe(hintsSchema.extend({ error: hintsSchema.optional().catch(undefined) }));
+  .pipe(hintsSchema.extend({
+    error: hintsSchema.optional().catch(undefined),
+    response: z.object({ error: hintsSchema.optional().catch(undefined) }).optional().catch(undefined),
+  }));
 
 const resetFromHints = (hints: z.output<typeof hintsSchema>, now: number) => {
   const at = hints.resets_at ?? hints.reset_at ?? hints.resetsAt ?? hints.resetAt;
@@ -129,10 +134,12 @@ const parseResetFromMessage = (message: string | undefined, now: number) => {
 export const parseLimitResetAt = (error: LimitReport['error'] | null | undefined, now: number) => {
   if (error?.retryAfterMs !== undefined && error.retryAfterMs > 0) return now + error.retryAfterMs;
   const body = limitBodySchema.safeParse(error?.body);
-  const fromBody = body.success
-    ? resetFromHints(body.data, now) ?? (body.data.error ? resetFromHints(body.data.error, now) : null)
-    : null;
-  return fromBody ?? parseResetFromMessage(error?.message, now);
+  if (body.success) {
+    const nested = body.data.error ?? body.data.response?.error;
+    const fromBody = resetFromHints(body.data, now) ?? (nested ? resetFromHints(nested, now) : null);
+    if (fromBody !== null) return fromBody;
+  }
+  return parseResetFromMessage(error?.message, now);
 };
 
 /**

@@ -65,6 +65,7 @@ test('keyEventsFor names what it accepts when the key or modifier is unknown', (
 test('keyboard input stops when the browser page loses focus', async () => {
   const commands = [];
   let focused = false;
+  const frame = { url: 'https://example.com/' };
   const debuggerSession = new EventEmitter();
   debuggerSession.isAttached = () => true;
   debuggerSession.sendCommand = async (method, params) => {
@@ -72,7 +73,7 @@ test('keyboard input stops when the browser page loses focus', async () => {
     if (method === 'Input.dispatchKeyEvent' && params.type === 'rawKeyDown') focused = false;
     return {};
   };
-  const contents = { debugger: debuggerSession, isFocused: () => focused };
+  const contents = { debugger: debuggerSession, get focusedFrame() { return focused ? frame : null; } };
   const driver = createBrowserPanelDriver();
 
   await assert.rejects(driver.run(contents, 'insertText', { text: 'private' }), /lost keyboard focus/);
@@ -88,6 +89,30 @@ test('keyboard input stops when the browser page loses focus', async () => {
   assert.deepEqual(events.map(({ params }) => params.type), ['rawKeyDown']);
 });
 
+test('keyboard input follows the window focus, whether or not the app window is the active one', async () => {
+  const commands = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    commands.push({ method, params });
+    return {};
+  };
+  const sent = () => commands.filter(({ method }) => method.startsWith('Input.')).length;
+  const driver = createBrowserPanelDriver();
+
+  // A background window never reports a focused page, while focus inside it is still in this page's frame.
+  const inBackground = { debugger: debuggerSession, isFocused: () => false, focusedFrame: { url: 'https://example.com/form' } };
+  await driver.run(inBackground, 'insertText', { text: 'typed' });
+  await driver.run(inBackground, 'press', { key: 'Enter' });
+  assert.equal(sent(), 3);
+
+  // An active window still reports the page focused right after focus moved to the chat composer.
+  const focusJustLeft = { debugger: debuggerSession, isFocused: () => true, focusedFrame: null };
+  await assert.rejects(driver.run(focusJustLeft, 'insertText', { text: 'private' }), /lost keyboard focus/);
+  await assert.rejects(driver.run(focusJustLeft, 'press', { key: 'Enter' }), /lost keyboard focus/);
+  assert.equal(sent(), 3);
+});
+
 test('a key press that outlives its deadline sends no key release', async (t) => {
   const commands = [];
   let now = 1_000;
@@ -100,10 +125,61 @@ test('a key press that outlives its deadline sends no key release', async (t) =>
     if (method === 'Input.dispatchKeyEvent' && params.type === 'keyDown') now = 2_000;
     return {};
   };
-  const contents = { debugger: debuggerSession, isFocused: () => true };
+  const contents = { debugger: debuggerSession, focusedFrame: { url: 'https://example.com/' } };
   const driver = createBrowserPanelDriver();
 
   await assert.rejects(driver.run(contents, 'press', { key: 'Enter', expiresAt: 1_500 }), /expired/);
   const events = commands.filter(({ method }) => method === 'Input.dispatchKeyEvent');
   assert.deepEqual(events.map(({ params }) => params.type), ['keyDown']);
+});
+
+test('annotation messages cross CDP as data in the overlay context', async () => {
+  const overlayContextId = 41;
+  const overlayStarted = Promise.withResolvers();
+  const overlayClosed = Promise.withResolvers();
+  const declarationFor = [];
+  const received = [];
+  const debuggerSession = new EventEmitter();
+  debuggerSession.isAttached = () => true;
+  debuggerSession.sendCommand = async (method, params) => {
+    switch (method) {
+      case 'Page.getFrameTree':
+        return { frameTree: { frame: { id: 'fixture' } } };
+      case 'Page.createIsolatedWorld':
+        return { executionContextId: overlayContextId };
+      case 'Runtime.evaluate':
+        if (!params.awaitPromise) return { exceptionDetails: {} };
+        overlayStarted.resolve();
+        return overlayClosed.promise;
+      case 'Runtime.callFunctionOn':
+        assert.equal(params.executionContextId, overlayContextId);
+        declarationFor.push(params.functionDeclaration);
+        received.push(params.arguments[0].value);
+        return { result: { value: { 'too late': false, queued: 'submitting' }[params.arguments[0].value.text] } };
+      default:
+        return {};
+    }
+  };
+  const contents = { debugger: debuggerSession };
+  const driver = createBrowserPanelDriver();
+  const overlay = driver.run(contents, 'annotate', { expression: 'null', sessionId: 1 });
+
+  await Promise.race([overlay, overlayStarted.promise]);
+  const messages = [
+    { type: 'insert', text: 'Review the "Daisy" button.' },
+    { type: 'voice', phase: 'idle', note: 'Ready.' },
+  ];
+  try {
+    for (const message of messages) {
+      assert.deepEqual(await driver.run(contents, 'annotationSend', { message }), { delivered: true, submitting: false });
+    }
+    assert.deepEqual(received, messages);
+    assert.deepEqual(await driver.run(contents, 'annotationSend', { message: { type: 'insert', text: 'too late' } }), { delivered: false, submitting: false });
+    assert.deepEqual(await driver.run(contents, 'annotationSend', { message: { type: 'insert', text: 'queued', ends: true } }), { delivered: true, submitting: true });
+    assert.equal(declarationFor[0], declarationFor[1]);
+  } finally {
+    overlayClosed.resolve({ result: { value: null } });
+    await overlay;
+  }
+  assert.deepEqual(await driver.run(contents, 'annotationSend', { message: messages[0] }), { delivered: false, submitting: false });
 });

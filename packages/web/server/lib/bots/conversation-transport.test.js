@@ -94,7 +94,7 @@ it('creates, reconciles, accounts and stops through typed execution without a ch
     clientFor: () => f.client, sessionService: f.sessionService, sessionKnowledgeRuntime: {
       sync: async () => true, collect: async () => ({ notes: [], plans: [], memory: { enabled: false, complete: true, global: [], project: [] } }),
     }, readSessionDefaults: async () => ({ providerID: 'test', modelID: 'model' }),
-    permissionAutoAcceptRuntime: { setSessionPolicy: async () => {} },
+    permissionAutoAcceptRuntime: { setSessionMode: async () => {} },
     activity: { fetchActiveSessionStatuses: async () => ({}), hasWorkingDescendants: async () => false, hasWorkingChildren: async () => false },
     readTokens: async () => f.controls.conversationTokens ?? 0,
     worktrees: { resolveTransferSource: async () => { throw new Error('Conversation touched a checkout'); } },

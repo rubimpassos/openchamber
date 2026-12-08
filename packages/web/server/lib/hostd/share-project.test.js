@@ -28,6 +28,12 @@ async function setup({ mountInfo = null } = {}) {
   await fs.chmod(path.join(base, 'home'), 0o755);
   await fs.chmod(home, 0o750);
   await fs.chmod(path.join(home, 'workspace'), 0o700);
+  // The test runner's own temporary folders may be private; the agent needs a way through them too.
+  const privateAbove = [];
+  for (let current = path.dirname(base); ; current = path.dirname(current)) {
+    if (((await fs.stat(current)).mode & 0o001) === 0) privateAbove.push(current);
+    if (current === path.dirname(current)) break;
+  }
   const calls = [];
   const sharing = createProjectSharing({
     human: { name: 'dev', uid: process.getuid(), gid: process.getgid(), home },
@@ -39,7 +45,7 @@ async function setup({ mountInfo = null } = {}) {
     statePath: path.join(base, 'state', 'shares.json'),
     readMountInfo: async () => mountInfo ?? `22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n`,
   });
-  return { base, home, project, calls, sharing };
+  return { base, home, project, calls, sharing, privateAbove };
 }
 
 /** The paths each setfacl call got, by the ACL it set or removed. */
@@ -47,7 +53,7 @@ const targetsOf = (calls, acl) => calls.filter((call) => call.includes(acl)).fla
 
 describe('sharing a project with the agent', () => {
   it('gives the agent the project tree and a way through the folders above it, and records the share', async () => {
-    const { project, home, calls, sharing } = await setup();
+    const { project, home, calls, sharing, privateAbove } = await setup();
     const result = await sharing.share(project);
     expect(result).toMatchObject({ path: project, status: 'shared', failed: [] });
     // Every call is a physical walk: setfacl never follows or changes a link.
@@ -55,7 +61,7 @@ describe('sharing a project with the agent', () => {
     expect(targetsOf(calls, 'u:dev-agent:rwX,d:u:dev-agent:rwX,d:u:dev:rwX').sort()).toEqual([project, path.join(project, 'src')].sort());
     expect(targetsOf(calls, 'u:dev-agent:rwX').sort()).toEqual([path.join(project, 'README.md'), path.join(project, 'src', 'index.js')].sort());
     // Only the folders others cannot cross get an entry: here the home and the workspace.
-    expect(targetsOf(calls, 'u:dev-agent:--x')).toEqual([path.join(home, 'workspace'), home]);
+    expect(targetsOf(calls, 'u:dev-agent:--x')).toEqual([path.join(home, 'workspace'), home, ...privateAbove]);
     expect((await sharing.list()).map((entry) => entry.path)).toEqual([project]);
   });
 

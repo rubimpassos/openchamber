@@ -8,7 +8,6 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 }
 
 export const isString = (value: unknown): value is string => typeof value === 'string';
-export const isNumber = (value: unknown) => typeof value === 'number';
 export const isFunction = (value: unknown) => typeof value === 'function';
 
 export const asNonEmptyString = (value: unknown): string | null => {
@@ -18,6 +17,12 @@ export const asNonEmptyString = (value: unknown): string | null => {
 };
 
 export const isBoolean = (value: unknown): value is boolean => value === true || value === false;
+
+export const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+export const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 
 export function isRecord<Value extends object>(value: Value): boolean;
 export function isRecord(value: unknown): value is Record<string, unknown>;

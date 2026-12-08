@@ -2,9 +2,11 @@
 
 ## Ownership
 
-What happens when a provider's usage limit stops a session: switching the
+What happens when a provider's usage limit stops a session: moving the
 provider to its next stored account, and moving the session to the fallback
-model. Two settings drive it, both off by default:
+model. An account of the OpenCode Console (the `opencode` integration, which
+serves OpenCode Zen and OpenCode Go) is borrowed until the limit resets, and
+the active account stays; any other provider's next account is made active. Two settings drive it, both off by default:
 
 - `accountSwitchProviders`: provider ids whose account mode on the provider's
   page in Settings → Providers (`ProviderAccountMode.tsx`) is Automatic or
@@ -15,7 +17,9 @@ model. Two settings drive it, both off by default:
   shown when the model has levels; cleared when the model changes).
 
 The module owns the managed OpenCode plugin that reports limit failures
-(`runtime.ts`, `PLUGIN_SOURCE`), the decision (`decide`), and the
+(`runtime.ts`, `PLUGIN_SOURCE`) and sends requests with a borrowed account,
+the decision (`decide`), the queue that orders decisions with every account
+switch the server knows of (`withAccountWrite`), and the
 `openchamber:limit-failover` event the clients turn into a toast
 (`packages/ui/src/hooks/useLimitFailoverNotices.ts`). The managed config layer
 (`../opencode/managed-config-file.js`) lists the plugin; the plugin reaches the
@@ -35,29 +39,51 @@ same token.
 3. For `provider.quota`, `provider.free-limit` (OpenCode's own free tier, a
    separate type since OpenCode 2.1.2), `provider.budget-limit` and
    `provider.model-budget-limit` (an OpenCode Console spend limit of the
-   workspace or of one model, separate types since 2.2), `provider.go-limit`
-   and `provider.chatgpt-limit` (OpenCode Go and ChatGPT subscription sharing,
-   since 2.2.5) and `provider.rate-limit` the plugin
+   workspace or of one model, separate types since 2.2),
+   `provider.go-limit`, `provider.chatgpt-limit` and
+   `provider.chatgpt-workspace-limit` (OpenCode Go and ChatGPT plan limits,
+   separate types since 2.2.2; before that they arrived as quota or rate
+   limits) and `provider.rate-limit` the plugin
    posts the error with OpenCode's `retryAfterMs`, the captured headers,
    OpenCode's proposed decision, the provider's stored accounts and the active
    one to `POST /api/openchamber/limit-failover`.
-4. `decide` answers `activate-credential`, `switch-model`, `retry`, `fail` or
-   `none`. A switch carries a ticket. `fail` is a session pinned to one account
-   that asked not to be moved: the turn ends on the error instead of retrying.
-5. The plugin calls `credential.activate` or `session.switchModel` and sets the
-   decision to retry now. OpenCode repeats the same step, and every attempt
-   resolves the active credential and the session's model again
-   (`core/src/model-resolver.ts`, `session/runner/llm.ts` in OpenCode), so the
-   next attempt runs on the new account or model and no tool call repeats.
+4. `decide` answers `use-credential`, `switch-model`, `retry`, `wait`, `fail`
+   or `none`. Either move carries a ticket and holds the account queue until
+   it settles, at most `ACCOUNT_LEASE_MS`. `fail` is a session pinned to one
+   account that asked not to be moved: the turn ends on the error instead of
+   retrying.
+5. The plugin reads the active account again. If it is no longer the one it
+   reported, someone else switched in between: it changes nothing, settles the
+   ticket as not applied and retries on the new account. Otherwise it applies
+   the answer. For `use-credential` on a Console provider it checks that the
+   named account can be borrowed (`borrowedSecrets`) and remembers it for the
+   provider until `resetAt`, the reset of the limit just reported. For
+   `use-credential` elsewhere it calls `credential.activate`, unless half of
+   `ACCOUNT_LEASE_MS` has passed since it read the accounts. For a model
+   switch it calls `session.switchModel`. Any success sets the decision to
+   retry now. OpenCode repeats the same step, and every attempt resolves the
+   active credential and the session's model and builds its request again
+   (`core/src/model-resolver.ts`, `session/model-request.ts` in OpenCode), so
+   the next attempt runs on the new account or model and no tool call repeats.
    On `wait` the plugin retries after the named reset. On `none` or `fail`,
    or any failure on the way, OpenCode's own decision stands.
-6. The plugin reports the ticket's outcome to `POST .../limit-failover/settle`.
-   An applied switch is broadcast as `openchamber:limit-failover`; a failed one
-   is forgotten, so its account does not count as just switched to.
+6. While an account is borrowed, the plugin's `http.request` hook for that
+   provider puts the borrowed account's secret (a key, or a sign-in's access
+   token) wherever the active account's stands in the request headers, and
+   the borrowed account's workspace in place of the active one's. The
+   borrow ends at `resetAt`, or as soon as another account is active; the next
+   request then goes out as OpenCode built it.
+7. The plugin reports the ticket's outcome, and whether it borrowed, to
+   `POST .../limit-failover/settle`. An applied move is broadcast as
+   `openchamber:limit-failover` with `borrowed`, which picks the toast's
+   wording; a failed one is forgotten, so its account does not count as just
+   moved to.
 
 A session can pin an account (`session-accounts.js`, read and set through the
 UI routes, and from the composer before the session exists). The pin never
 changes the active credential, which every other session runs on. The
+plugin's managed-only hooks live in `managed-account-hooks.ts`, and the
+bodies their routes accept in `account-schemas.ts`. The
 plugin's `http.request` hook asks `POST .../request-account` which account the
 request goes out on and swaps the bearer token for that account's own; the
 Claude sign-in plugin has already signed the request with the active
@@ -81,13 +107,22 @@ limits reported", never the active account's numbers in its place. A session
 following the global settings runs on the active account, so without swept
 usage it keeps the active account's quota.
 
-Verified end to end on OpenCode 2.0.32 with a fake provider: an exhausted
-account switched to the next one and the turn finished there; with only a
-fallback set the session moved to it; with every account out it switched
-accounts first, then moved to the fallback.
+Verified end to end on OpenCode 2.4.4 with a fake Console and Go endpoint
+(two sign-ins out of quota in one workspace and a key of another, the
+endpoint refusing a credential sent with a foreign workspace id): the turn that hit the limit finished on
+the key while the first sign-in stayed active, the next session went out with
+the key at once, requests returned to the active account after the reset, and
+with every account out the session ended in OpenCode's limit error. The
+activating path and the fallback model were verified on 2.0.32 with a fake
+provider: an exhausted account switched to the next one and the turn finished
+there, with only a fallback set the session moved to it, and with every
+account out it switched accounts first.
 
 ## Invariants
 
+- The plugin's error filter is generated from `LIMIT_ERROR_TYPES` in
+  `policy.ts`, the list `classifyLimitFailure` checks. When OpenCode gives a
+  limit its own error type, it goes there, or failover silently stops for it.
 - An account switches only when the user opted that provider in, and a
   session moves to the fallback model only when one is set. A limit that
   names when it lifts waits for that time and retries, even with both off,
@@ -97,17 +132,78 @@ accounts first, then moved to the fallback.
   the body. Short throttles stay
   OpenCode's backoff.
 - An account that hit its limit is skipped until the error's `retryAfterMs`
-  runs out, else until the reset the body or the captured headers name, else
-  for the wait OpenCode proposed, else for `DEFAULT_EXHAUSTION_MS`. A window
-  scoped to one model family marks only that family on the account, so an
-  account out of Fable still serves Opus and Sonnet. The marks live in memory,
-  so a server restart forgets them and the next failure marks the account again.
-- Clients hear about a switch only after the plugin made it.
+  runs out, else until the reset the body (at its root, under `error`, or
+  under `response.error` for a streamed `response.failed` frame) or the
+  captured headers name, else for the wait OpenCode proposed, else for
+  `DEFAULT_EXHAUSTION_MS`. A window scoped to one model family marks only
+  that family on the account, so an account out of Fable still serves Opus
+  and Sonnet. The marks live in memory, so a server restart forgets them and
+  the next failure marks the account again.
+- Clients hear about a move only after the plugin made it.
+- The failover plugin is the only failover writer of the active account, in
+  the managed plugin and the external bridge alike, and it never writes one of
+  a Console provider. An extension switch and any client's switch through the
+  server, the one in Settings → Providers included
+  (`../guests/provider-accounts.ts`, `activate` and `activateForUser`, which
+  answers OpenCode's own `POST /api/credential/:id/activate`), run in
+  `withAccountWrite`, so neither lands between a decision and the plugin's
+  write, and no decision runs while their read, comparison, write and
+  confirmation are in progress.
+- For OpenCode Go served by a Console account, the stored accounts include
+  the Go keys still under Go's own `opencode-go` integration, after the
+  Console's own. OpenCode never reads those keys then, and they open the same
+  gateway, so they are borrowed like any Console account.
+- A borrowed account belongs to the account that was active when it was
+  borrowed. Once another account is active the borrow is dropped, so the
+  user's pick in Settings always wins.
+- The plugin reports the account in use when the hook runs: the borrowed one
+  while a borrow holds, else the active one. A request that went out before
+  the move reports the new account, which the one-retry grace below covers.
+- An account is borrowed only when both it and the active account resolve to
+  a secret and to the same Console server (`metadata.server`, as OpenCode's
+  `console-access.ts` reads it). Otherwise nothing is borrowed or announced
+  and OpenCode's decision stands: the request goes to the active account's
+  Console, and another Console's secret must not.
+- A borrowed account never goes out with the active account's workspace. The
+  Console's config pins the active sign-in's workspace (`metadata.orgID`) in
+  a header on every model request, `x-opencode-org-id`, and the gateway
+  answers 403 "Workspace access denied" to a credential of another workspace
+  sent with it (checked against the real gateway: a key with a sign-in's
+  workspace header is refused, the same key without the header answers). The
+  hook removes any header holding the active account's workspace id, then
+  sets `x-opencode-org-id` to the borrowed account's own when it has one. An
+  account without a workspace, which a key is, sends none. The config's base
+  URL and body carry no workspace (read from a live config on 2.4.4).
+- The secret of a borrowed account is read inside OpenCode at request time
+  (`integration.connection.resolve`) and goes only into that request's
+  headers. It never reaches the OpenChamber server, a log or the plugin's
+  state.
+- The `http.request` hook is registered per provider, on the first borrow,
+  so requests to providers that never borrowed skip OpenCode's HTTP hook path.
+- Borrowed accounts and their hooks live in one plugin instance, and OpenCode
+  runs one per project directory. A session in another directory, or after a
+  plugin reload (a settings change rewrites the managed config), fails once
+  on the active account and borrows on its own; the server names the same
+  account and announces it again only after `SWITCH_GRACE_MS`.
+- A confirmed extension or client switch calls `noteAccountSwitch`, which
+  gives the new account the same one-retry grace as a failover switch.
+- A report whose plugin left before the answer settles its ticket at once, so
+  the queue does not wait out the lease for a write that will never come.
+- A ticket settled as failed forgets only the switch marker it set itself, so
+  a late failure never erases the grace of a newer switch to that account.
+- An extension or client switch that waited `QUEUED_WRITE_GIVE_UP_MS` (15 s)
+  for the queue fails without writing, so it never lands after the SDK call
+  (30 s) has already reported a failure to the extension. A client switch
+  also writes nothing once its client has left. Settings shows a failure as
+  its usual switch-failed toast.
 - With no stored account active (an environment key serves the provider),
   every stored account is a candidate.
 - The fallback model is never chosen for a session already on it, so a limit
   on the fallback ends in OpenCode's own error and not in a loop.
-- Decisions run one at a time.
+- Decisions, extension switches and client switches run one at a time, in
+  one queue. A writer that bypasses this server (OpenCode's own CLI or TUI,
+  or VS Code, which has no failover to race) writes the account directly; the
+  plugin's reread is the only guard against it.
 - A session pinned to an account sends every request on it, and only its own
   requests. Pinned `fixed`, a limit on that account ends the turn (or waits
   out a named reset); pinned `preferred`, the session alone moves to the
@@ -119,21 +215,21 @@ accounts first, then moved to the fallback.
   schemas; stored model selections still use the shared string parser.
 - Optional fallback settings accept explicit `undefined` because the settings
   normalizer writes it when a stored selection is empty.
-- Concurrent failures on the same account share a pending activation decision
-  and produce no second announcement. An unsettled ticket expires silently;
-  a plugin that stops mid-switch cannot claim that a switch happened.
-- Works only with an OpenCode OpenChamber starts: an external OpenCode
-  (`OPENCODE_HOST`, skip-start) and VS Code never load the plugin, the
-  Settings hints say so, and VS Code hides both controls.
+- Concurrent failures on the same account share one move and produce no
+  second announcement: the later decision waits for the first ticket, then
+  names the same account. Its plugin's reread turns that into a plain retry
+  where the account was made active, and into the same borrow again where it
+  was borrowed. An unsettled ticket expires silently; a plugin that stops
+  midway cannot claim that a move happened.
+- Works only while the OpenChamber server runs: the decision state lives
+  there, and a plugin without a callback address, or whose server does not
+  answer, leaves OpenCode's own decision and writes nothing. OpenChamber
+  starts the managed plugin; a local external OpenCode needs the configured
+  external plugin bridge. VS Code loads neither and hides both controls.
 
 ## Decisions
 
-### Why runtime contracts are separate from the retry implementation
-
-`runtime-contracts.ts` owns the decision, announcement, stored-settings and
-dependency shapes, including account and named-reset outcomes. `runtime.ts`
-re-exports them as types to preserve existing consumers without loading another
-runtime module. Parsing and account selection remain in their existing owners.
+### Why the external bridge runs only the retry hook
 
 The external bridge shares the generated retry hook. Per-session account signing
 and usage polling remain managed-only, so the bridge starts neither extra hook.
@@ -149,8 +245,7 @@ report type. The settings reader can return unchecked stored fields, so the
 runtime keeps the array check and narrows string selections before calling the
 model parser. Other selection values still produce no model or variant.
 Ticket announcements and decision results use the
-runtime's exported contracts. The serialized queue holds either a decision or
-the `undefined` returned by its rejection handler.
+runtime's exported contracts.
 
 ### Why the generated plugin has no imports and not shared server dependencies
 
@@ -174,6 +269,56 @@ tools are. The account choice also needs state only the server keeps (which
 accounts ran out and when they reset), so the decision lives there and the
 plugin stays a reporter that executes the answer.
 
+### Why a Console account is borrowed, and not made active
+
+`credential.activate` on the next account leaves it active for good, and for
+a Console provider three things are wrong with that. A person who keeps a
+colleague's key for emergencies goes on spending it after their own limit
+resets. Switching the Console account drops its providers until the new
+account's config loads (`plugin/provider/opencode.ts` binds them to the
+connection), so the retry finds no model and the turn fails with "Model
+unavailable". And the active account changes for everything else it gives:
+Console policies, skills, web search.
+
+OpenCode has no per-request credential, but its `http.request` hook hands a
+plugin the request as it is sent. Swapping the secret there keeps the active
+account, needs no reload of anything, and ends by itself at the reset.
+
+### Why only Console accounts are borrowed
+
+The swap is right only where an account differs from the next by nothing but
+a secret in a header of an HTTP request to the same server. That holds for
+the Console's gateway. It does not hold in general: OpenAI, xAI and Azure
+send over a WebSocket, which the hook never sees; a ChatGPT sign-in adds the
+account's id as its own header; Bedrock signs the request; Copilot and Azure
+accounts can point at different hosts. For those the next account is made
+active as before, which OpenCode resolves in full.
+
+### Why the plugin writes the account under a server lease, and not the server
+
+Failover and an extension can both switch accounts, and OpenCode's
+`credential.activate` takes no expected-current account, so two writers can
+undo each other. The server could make every failover write itself, in one
+queue with extension writes. It cannot for the external bridge: the bridge
+can run in an OpenCode process the server does not talk to, so the server
+would need a second path there, and a write over HTTP after the plugin
+disconnected needs its own cancellation rules. Instead the plugin stays the
+one failover writer everywhere, and the server's queue covers the window
+between a decision and that write: no extension write runs until the ticket
+settles, and the plugin's reread inside that window catches a switch made
+before the decision. The lease expires so a plugin that dies mid-switch blocks
+extension switches for at most `ACCOUNT_LEASE_MS`. The plugin starts its write
+only within the first half of the lease, leaving the other half for the
+in-process write to finish before the queue moves on. A borrow writes nothing
+and takes the same ticket, so one path settles and announces both.
+
+A client's switch, the one in Settings → Providers among them, joins the
+queue for the same reason: written straight to OpenCode it could land after a
+decision and be undone by the plugin's write, or undo the plugin's switch. The
+server takes over OpenCode's activation route for it rather than adding its
+own (`../guests/DOCUMENTATION.md`, *Why the server answers OpenCode's own
+activation route*).
+
 ### Why the plugin loads even when both options are off
 
 A limit that names when it lifts, such as Z.ai's "will reset at" in a quota
@@ -183,6 +328,13 @@ limit error is the cost of not stopping the turn. Both settings stay in
 `MANAGED_PLUGIN_SETTINGS_KEYS` (`../settings/settings-runtime.js`), so turning
 one on still rewrites the watched config. Installs where the user's own
 environment sets `OPENCODE_CONFIG` need a restart, like the agent tools.
+
+### Why a move is for the provider, and not one session
+
+An account's limit belongs to the account, and leaving any session on the
+exhausted account would only fail it again. OpenCode keeps one active
+credential per integration, and a borrow is kept per provider, so the other
+sessions of that plugin instance go out with the new account too.
 
 ### Why a pinned session swaps the token per request, and not the active credential
 
@@ -208,11 +360,15 @@ on the 429 and attaches them to the report. A model-family claim marks only
 that family on the account; marking the whole account would take it out of
 rotation for models whose limit it still has.
 
-### Why a report on an account switched to a minute ago gets one plain retry
+### Why a report on an account moved to a minute ago gets one plain retry
 
-The plugin reads the active account when the hook runs, not the account the
+The plugin reads the account in use when the hook runs, not the account the
 failed request used. Sessions on one account fail together: after the first
-report switches A to B, a second session's request that went out with A reports
-B as active. Marking B as exhausted then would be wrong, so within
-`SWITCH_GRACE_MS` of a switch each session gets one retry on the new account
-without a mark. A second failure from that session on that account is real.
+report moves A to B, a second session's request that went out with A reports
+B as in use. Marking B as exhausted then would be wrong, so within
+`SWITCH_GRACE_MS` of a switch, by failover or an extension, each session gets
+one retry on the new account without a mark. A second failure from that session on that account is real.
+An account already marked out for the failing model gets no grace retry after
+a failover switch: the report is a repeat on a spent window. An account the
+user or an extension picked (`noteAccountSwitch`) still gets its one retry,
+because the pick is newer than the mark.

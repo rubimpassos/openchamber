@@ -77,7 +77,7 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
   const buildHost = () => createBotsHost({ dataDir, projectsDir: path.join(dataDir, 'projects'), projectConfigRuntime, fetchImpl, policyOptions,
     scheduledTasksRuntime: scheduler, listProjects: async () => [project], resolveProject: async () => project,
     sessionService, readOnlySessionService: sessionService, clientFor: () => client,
-    permissionAutoAcceptRuntime: { setSessionPolicy: async (...args) => { calls.modes.push(args); } },
+    permissionAutoAcceptRuntime: { setSessionMode: async (...args) => { calls.modes.push(args); } },
     sessionKnowledgeRuntime: knowledge, readSessionDefaults: async () => ({ providerID: 'fixture', modelID: 'model' }),
     buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}), getSpacesHost, getSpaceArchive, messageQueueRuntime: queue,
     notificationCenter: center, notify: async (payload) => { calls.alerts.push(payload); }, broadcast,

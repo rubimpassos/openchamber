@@ -1,5 +1,20 @@
-import type { UIStoreSlice } from './types';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import type { UIStore, UIStoreSlice } from './types';
+
+export const isChatCoveredByPage = (state: UIStore): boolean => state.runOverviewKey !== null || (!isMobileSurfaceRuntime() && (
+  state.isScheduledTasksDialogOpen
+  || state.isSuggestedTasksPageOpen
+  || state.isBotsPageOpen
+  || state.isArchivePageOpen
+  || state.isIntegrationsCatalogOpen
+  || state.isUsageStatsPageOpen
+  || state.isSourceBoardOpen
+  || state.isOverviewOpen
+  || state.worktreesPageProjectId !== null
+  || (state.isolatedSpacesEnabled && state.spacesPageProjectId !== null)
+  || state.openGuestPageId !== null
+));
 
 export const createNavigationActions: UIStoreSlice<
   | 'toggleExpandedInput'
@@ -7,6 +22,7 @@ export const createNavigationActions: UIStoreSlice<
   | 'setSessionSwitcherOpen'
   | 'setSessionDropdownOpen'
   | 'setPendingDiffFile'
+  | 'setPendingCommentLocation'
   | 'setPendingTurnDiffFile'
   | 'setPendingFileNavigation'
   | 'setPendingFileFocusPath'
@@ -87,6 +103,10 @@ export const createNavigationActions: UIStoreSlice<
       pendingDiffStaged: filePath ? staged : false,
       pendingDiffScope: filePath ? scope : null,
     });
+  },
+
+  setPendingCommentLocation: (location) => {
+    set({ pendingCommentLocation: location });
   },
 
   setPendingTurnDiffFile: (request) => {
@@ -323,9 +343,9 @@ export const createNavigationActions: UIStoreSlice<
       : { runOverviewKey: null });
   },
 
-  requestParallelComposer: (prompt = '') => {
+  requestParallelComposer: (prompt = '', options) => {
     set((state) => ({
-      parallelComposerRequest: { id: (state.parallelComposerRequest?.id ?? 0) + 1, prompt },
+      parallelComposerRequest: { id: (state.parallelComposerRequest?.id ?? 0) + 1, prompt, isolate: options?.isolate === true, plan: options?.plan ?? null },
       isSessionSwitcherOpen: false,
     }));
   },

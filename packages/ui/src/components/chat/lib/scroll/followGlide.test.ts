@@ -24,8 +24,7 @@ const createStand = (max = 10_000) => {
         shouldContinue: () => proceed,
         onSettle: () => { events.settled += 1; },
         onYield: () => { events.yielded += 1; },
-        requestFrame: (callback) => { pending = callback; return 1; },
-        cancelFrame: () => { pending = null; },
+        nextFrame: (callback) => { pending = callback; return () => { pending = null; }; },
         now: () => time,
     });
     // Runs one frame and returns how far the viewport moved in it.
@@ -84,6 +83,29 @@ describe('createFollowGlide', () => {
         }
         // After the first few frames of the start, every frame moves.
         expect(steps.slice(3).every((step) => step > 0.1)).toBe(true);
+    });
+
+    test('keeps a steady pace while a reply lands a block every 400 ms', () => {
+        const stand = createStand();
+        stand.glide.aim(80, 80, false);
+        const steps: number[] = [];
+        for (let block = 1; block <= 8; block++) {
+            for (let i = 0; i < 24; i++) steps.push(stand.frame());
+            stand.glide.aim(80 * (block + 1), 80 * (block + 1), false);
+        }
+        const paced = steps.slice(24 * 4);
+        expect(Math.min(...paced)).toBeGreaterThan(Math.max(...paced) * 0.35);
+    });
+
+    test('finishes the landing once blocks stop arriving', () => {
+        const stand = createStand();
+        stand.glide.aim(80, 80, false);
+        for (let i = 0; i < 24; i++) stand.frame();
+        stand.glide.aim(160, 160, false);
+        let frames = 0;
+        while (stand.running() && frames < 300) { stand.frame(); frames += 1; }
+        expect(stand.node.scrollTop).toBe(160);
+        expect(stand.events.settled).toBeGreaterThan(0);
     });
 
     test('yields to someone else moving the viewport', () => {
@@ -151,12 +173,16 @@ describe('createFollowGlide', () => {
         expect(glide.isHeadingTo(1400, 1000)).toBe(true);
         time = 500;
         expect(glide.isHeadingTo(1400, 1100)).toBe(true);
+        // Asking whether it is aimed at the end leaves the motion sample alone.
+        expect(glide.isAimedAt(1400)).toBe(true);
+        expect(glide.isHeadingTo(1400, 1150)).toBe(true);
         // The end moved on: aim again.
         expect(glide.isHeadingTo(1450, 1200)).toBe(false);
         // Stopped short where it landed: checked against the true end again.
         expect(glide.isHeadingTo(1400, 1200)).toBe(false);
         node.dispatchEvent(new dom.Event('scrollend'));
         expect(settled).toBe(1);
+        expect(glide.isAimedAt(1400)).toBe(false);
         glide.stop();
         node.dispatchEvent(new dom.Event('scrollend'));
         expect(settled).toBe(1);

@@ -7,9 +7,10 @@ import { useGuestActionHostStore } from '@/lib/guests/run-action';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { useAutomaticBackgrounds } from '@/lib/guests/automatic-backgrounds';
 import { useGuestPlanFrameStore } from '@/lib/guests/plans/frames';
+import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
+import { LazyPluginPane } from './LazyPluginPane';
 
-const GuestAttachDialog = React.lazy(() => import('./GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
-const PluginPane = React.lazy(() => import('./PluginPane').then((module) => ({ default: module.PluginPane })));
+const GuestAttachDialog = lazyWithChunkRecovery(() => import('./GuestAttachDialog').then((module) => ({ default: module.GuestAttachDialog })));
 
 const GuestScopeSync: React.FC = () => {
   useGuestScopeSync();
@@ -30,21 +31,21 @@ export const GuestHosts: React.FC = () => {
       {backgrounds.map((background) => (
         <div key={background.key} aria-hidden="true" inert className="pointer-events-none fixed top-0 -inset-s-[9999px] h-px w-px overflow-hidden">
           <React.Suspense fallback={null}>
-            <PluginPane mode={pluginModeFromId(background.guestId)} surface="background" headless />
+            <LazyPluginPane mode={pluginModeFromId(background.guestId)} surface="background" headless />
           </React.Suspense>
         </div>
       ))}
       {Object.values(planFrames).map((frame) => (
         <div key={frame.key} aria-hidden="true" inert className="pointer-events-none fixed top-0 -inset-s-[9999px] h-px w-px overflow-hidden">
           <React.Suspense fallback={null}>
-            <PluginPane mode={pluginModeFromId(frame.guestId)} surface="background" headless planHostDirectory={frame.directory} />
+            <LazyPluginPane mode={pluginModeFromId(frame.guestId)} surface="background" headless planHostDirectory={frame.directory} />
           </React.Suspense>
         </div>
       ))}
       {actionRequests.map((request) => (
         <div key={request.id} aria-hidden="true" inert className="pointer-events-none fixed top-0 -inset-s-[9999px] h-px w-px overflow-hidden">
           <React.Suspense fallback={null}>
-            <PluginPane mode={pluginModeFromId(request.guestId)} surface="background" headless backgroundAction={request} />
+            <LazyPluginPane mode={pluginModeFromId(request.guestId)} surface="background" headless backgroundAction={request} />
           </React.Suspense>
         </div>
       ))}
@@ -62,7 +63,7 @@ export const GuestHosts: React.FC = () => {
       {resolveGuestId ? (
         <div aria-hidden="true" className="pointer-events-none fixed top-0 -inset-s-[9999px] h-px w-px overflow-hidden">
           <React.Suspense fallback={null}>
-            <PluginPane mode={pluginModeFromId(resolveGuestId)} surface="panel" headless />
+            <LazyPluginPane mode={pluginModeFromId(resolveGuestId)} surface="panel" headless />
           </React.Suspense>
         </div>
       ) : null}

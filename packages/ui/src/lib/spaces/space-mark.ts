@@ -4,6 +4,11 @@ import { spaceIdOfDirectory } from './space-route';
 import { useSpacesStore } from './spaces-store';
 import { spacePlaceName } from './space-places';
 
+export const useSpaceNameOf = (directory: string | null | undefined): string | null => {
+  const spaceId = spaceIdOfDirectory(directory);
+  return useSpacesStore((state) => (spaceId ? state.journey?.get(spaceId)?.name ?? null : null));
+};
+
 export const useSpaceMarkLabel = (directory: string | null | undefined): string | null => {
   const { t } = useI18n();
   const spaceId = spaceIdOfDirectory(directory);

@@ -9,7 +9,7 @@ export {
   sourceControlServiceLoginSchema,
 } from './parse.ts';
 export type { ManifestDocument } from './parse.ts';
-export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema } from './workspace-schemas.ts';
+export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 export { guestStatusControlsSchema, guestStatusControlEventSchema, guestStatusSummarySchema } from './status-control-schemas.ts';
 export { guestPopoverClosedEventSchema, guestPopoverRequestSchema, guestTooltipRequestSchema } from './popover-schemas.ts';
 export { guestStatusViewSchema } from './status-view-schemas.ts';
@@ -17,6 +17,15 @@ export { mentionItemSchema, mentionsResolveResultSchema, serviceHostCallSchema }
 export type { ServiceHostCall } from './service-host-schemas.ts';
 export { loopbackContributionSchema, loopbackRequestSchema, loopbackRequestResultSchema, loopbackUrlRequestSchema, loopbackUrlResultSchema } from './loopback-schemas.ts';
 export {
+  decodeServiceTransfer,
+  encodeServiceTransfer,
+  SERVICE_TRANSFER_HEAD_MAX,
+  serviceTransferRequestHeadSchema,
+  serviceTransferResponseHeadSchema,
+} from './service-bytes-schemas.ts';
+export type { ServiceTransferRequestHead } from './service-bytes-schemas.ts';
+export {
+  guestItemSchema,
   guestMessageSchema,
   hostMessageSchema,
   parseGuestMessage,

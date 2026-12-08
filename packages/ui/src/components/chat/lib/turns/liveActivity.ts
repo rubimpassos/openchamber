@@ -31,11 +31,11 @@ export function hasLiveActivity(turn: TurnRecord, showReasoning: boolean): boole
     ));
 }
 
-export type ShownPart = ToolPart | TextPart;
+type ShownPart = ToolPart | TextPart;
 
-const UI_BLOCK_FENCE = /^ {0,3}(`{3,}|~{3,})openui-lang[ \t]*$/m;
+const UI_BLOCK_FENCE = /^[ \t]*(`{3,}|~{3,})[ \t]*openui-lang[ \t]*$/m;
 
-export const isSettledAsk = (part: ToolPart): boolean => (
+const isSettledAsk = (part: ToolPart): boolean => (
     part.state.status !== 'running' && part.state.status !== 'pending'
     && openChamberToolCall(part.tool, part.state.input)?.awaitsAnswer === true
 );
@@ -47,24 +47,17 @@ const continuesShownText = (part: ToolPart, previous: ShownPart | undefined): bo
 
 export const hasUiBlock = (text: string): boolean => UI_BLOCK_FENCE.test(fenceUiBlocks(text));
 
-export function getShownPages(messages: readonly ChatMessageEntry[], finalMessage?: ChatMessageEntry, keepText = false): ShownPart[] {
+export function getShownPages(messages: readonly ChatMessageEntry[], finalMessage?: ChatMessageEntry): ShownPart[] {
     const shown: ShownPart[] = [];
     for (const message of messages) {
         for (const part of message.parts) {
             if (part.type === 'tool') {
                 const inView = isShownInPlace(part.tool, part.state) && !isSettledAsk(part);
                 if (inView || continuesShownText(part, shown.at(-1))) shown.push(part);
-            } else if (part.type === 'text' && message !== finalMessage && (keepText ? !isInvisibleText(part.text) : hasUiBlock(part.text))) {
+            } else if (part.type === 'text' && message !== finalMessage && hasUiBlock(part.text)) {
                 shown.push(part);
             }
         }
     }
     return shown;
-}
-
-export function uiPageMessageId(turn: TurnRecord | undefined, expanded: boolean, messageId: string, partId: string): string {
-    const final = turn ? getLiveFinalMessage(turn.assistantMessages) : undefined;
-    return !expanded && turn && final && getShownPages(turn.assistantMessages, final).some((part) => part.id === partId && part.messageID === messageId)
-        ? final.info.id
-        : messageId;
 }

@@ -231,6 +231,7 @@ const catalogProviderSchema = z.object({
   name: z.string(),
   supported: z.boolean(),
   storedKey: z.boolean(),
+  storedLogin: z.boolean().catch(false),
 });
 
 export type SpaceCatalogProvider = z.infer<typeof catalogProviderSchema>;

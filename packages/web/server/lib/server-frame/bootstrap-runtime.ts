@@ -1,5 +1,7 @@
+import { directoryGate } from '../directory-reachability/gate.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerIntegrationControlRoutes } from '../integration-control/routes.js';
+import { registerFreePortRoute } from './free-port-route.js';
 import { registerHttpResponseDiagnostics } from './core-routes.js';
 import type {
   AuthAndAccessDependencies,
@@ -20,7 +22,7 @@ import type { createUiAuth } from '../ui-auth/ui-auth.js';
 type AgentTool = Pick<ReturnType<typeof createAgentToolRuntime>, 'authorizeRequest' | 'registerRoutes'>;
 type Notifications = Parameters<typeof registerNotificationRoutes>[1];
 type SessionSnapshots = Pick<Notifications, 'getSessionActivitySnapshot' | 'getSessionStateSnapshot' |
-  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot' | 'getSessionState'>;
+  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot'>;
 type SayTtsDependencies = { sayTTSCapability: Promise<SayTtsCapability> };
 
 interface BootstrapDependencies {
@@ -116,6 +118,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getUiNotificationClients,
       writeSseEvent,
       sessionRuntime,
+      isSessionStatusComplete,
       setPushInitialized,
       fs,
       os,
@@ -127,7 +130,6 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       modelsMetadataCacheTtl,
       fetchFreeZenModels,
       getCachedZenModels,
-      setAutoAcceptSession,
       notificationCenter,
       isLocalOnlyPushRequest,
       agentToolRuntime,
@@ -210,10 +212,13 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
     });
+    if (!options.frontDoor) app.use('/api', directoryGate);
 
     options.afterApiAuth?.(uiAuthController);
 
     notificationEmitRoutes.registerApiRoute(requireApiAuth);
+
+    registerFreePortRoute({ app, requireAuth: requireApiAuth });
 
     registerTtsRoutes(app, { sayTTSCapability });
 
@@ -238,9 +243,8 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getSessionStateSnapshot: sessionRuntime.getSessionStateSnapshot,
       getPendingBlockingRequestsSnapshot: sessionRuntime.getPendingBlockingRequestsSnapshot,
       getSessionContextSnapshot: sessionRuntime.getSessionContextSnapshot,
-      getSessionState: sessionRuntime.getSessionState,
+      isSessionStatusComplete,
       setPushInitialized,
-      setAutoAcceptSession,
       notificationCenter,
       isLocalOnlyPushRequest,
     });
@@ -260,6 +264,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
+      gracefulShutdown,
     });
 
     registerExternalBridgeRoutes?.(app);

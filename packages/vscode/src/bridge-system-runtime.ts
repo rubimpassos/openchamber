@@ -4,8 +4,10 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
 import { getProviderSources, getStoredProviderConfig, readConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
+import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
 import { getProviderAuth } from './opencodeAuth';
+import { handleRenewProviderAccountBridge } from './providerRenewBridge';
 import { OpenCode } from '@opencode/client';
 import { asSessionId, asSessionIdList, asSessionMetadata, asTimestamp, parseJson, type JsonValue, type SessionArchiveOnOpenCode, type SessionMetadataOnOpenCode, type SessionStateStore } from './openchamberSessionState';
 import type { OpenCodeManager } from './opencode';
@@ -19,8 +21,16 @@ import { resolveWorkspaceFolders } from './workspaceResolver';
 import { fileSidesFromFullPatch, isFileDeletionPatch, reconstructOriginalContentFromPatch } from './patchReconstruction';
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
+import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
 import { discoverProviderModels } from './model-discovery';
 import { openCodeTrust } from './opencodeTrust';
+import {
+  ALLOWED_VSCODE_COMMANDS,
+  allowedVSCodeCommandSchema,
+  commandEnvelopeSchema,
+  decideExternalUrl,
+  externalUrlPayloadSchema,
+} from './bridge-vscode-policy';
 
 const readStoredProviderBaseURL = (providerID: string): string | undefined => {
   const provider = readConfig().provider;
@@ -44,6 +54,23 @@ const sessionArchiveOnOpenCode = (manager: OpenCodeManager | undefined): Session
   const client = openCodeClientFor(manager);
   return {
     setArchived: (sessionID, archived) => client.session.update({ sessionID, archived }),
+    readArchivedAt: async (sessionID) => {
+      try {
+        return (await client.session.get({ sessionID })).time?.archived ?? null;
+      } catch (error) {
+        if (error instanceof Error && isSessionNotFound(error)) return undefined;
+        throw error;
+      }
+    },
+    remove: async (sessionID, directory) => {
+      try {
+        await openCodeClientFor(manager, directory).session.remove({ sessionID });
+        return 'removed';
+      } catch (error) {
+        if (error instanceof Error && isSessionNotFound(error)) return 'missing';
+        throw error;
+      }
+    },
   };
 };
 
@@ -201,6 +228,11 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:opencode/health': {
+      const healthy = await ctx?.manager?.probeHealth() ?? false;
+      return { id, type, success: true, data: { healthy } };
+    }
+
     case 'api:opencode/version': {
       try {
         const apiUrl = ctx?.manager?.getApiUrl();
@@ -264,7 +296,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:openchamber:enterprise-policy': {
-      return { id, type, success: true, data: publicEnterprisePolicy() };
+      return { id, type, success: true, data: { ...publicEnterprisePolicy(), doNotTrack: isDoNotTrackSet() } };
     }
 
     case 'api:openchamber:update-check': {
@@ -285,7 +317,7 @@ export async function handleSystemBridgeMessage(
         const archRaw = typeof body.arch === 'string' && body.arch.trim().length > 0
           ? body.arch.trim()
           : os.arch();
-        const reportUsage = body.reportUsage !== false && !isEnterpriseMode();
+        const reportUsage = isUsageReportingAllowed(typeof body.reportUsage === 'boolean' ? body.reportUsage : undefined);
 
         const requestBody = {
           appType: 'vscode',
@@ -418,6 +450,21 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:sessions/delete-if-archived': {
+      const body = (payload || {}) as { sessionId?: JsonValue; archivedBefore?: JsonValue; directory?: JsonValue };
+      const sessionId = asSessionId(body.sessionId);
+      if (!sessionId) return { id, type, success: false, error: 'a session id is required' };
+      const archivedBefore = asTimestamp(body.archivedBefore);
+      if (archivedBefore === null) return { id, type, success: false, error: 'archivedBefore must be a positive integer timestamp' };
+      if (body.directory !== undefined && typeof body.directory !== 'string') return { id, type, success: false, error: 'directory must be a string' };
+      const directory = body.directory?.trim() || undefined;
+      try {
+        return { id, type, success: true, data: { outcome: await deps.sessionState.deleteIfArchivedBefore(sessionId, archivedBefore, directory, sessionArchiveOnOpenCode(ctx?.manager)) } };
+      } catch (error) {
+        return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
     case 'api:sessions/metadata:get': {
       const sessionId = asSessionId(((payload || {}) as { sessionId?: JsonValue }).sessionId);
       if (!sessionId) return { id, type, success: false, error: 'a session id is required' };
@@ -530,6 +577,26 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:provider:remove': {
+      const { providerId, directory } = providerRemovePayloadSchema.safeParse(payload).data ?? {};
+      if (!providerId) {
+        return { id, type, success: false, error: 'Provider ID is required' };
+      }
+      if (isEnterpriseMode()) {
+        return { id, type, success: false, error: ENTERPRISE_MODE_ERROR };
+      }
+      try {
+        const workingDirectory = typeof directory === 'string' && directory.trim().length > 0
+          ? directory.trim()
+          : ctx?.manager?.getWorkingDirectory();
+        const removed = removeProviderFromAllLayers(providerId, workingDirectory);
+        if (removed) await ctx?.manager?.restart();
+        return { id, type, success: true, data: { success: true, removed } };
+      } catch (error) {
+        return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
     case 'api:provider:discover-models': {
       if (isEnterpriseMode()) {
         return { id, type, success: false, error: ENTERPRISE_MODE_ERROR };
@@ -548,6 +615,9 @@ export async function handleSystemBridgeMessage(
         return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
       }
     }
+
+    case 'api:provider:renew-account':
+      return handleRenewProviderAccountBridge(id, type, payload);
 
     case 'api:quota:providers': {
       try {
@@ -662,12 +732,19 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'vscode:command': {
-      const { command, args } = (payload || {}) as { command?: string; args?: unknown[] };
-      if (!command) {
+      const envelope = commandEnvelopeSchema.safeParse(payload);
+      if (!envelope.success || envelope.data.command.trim().length === 0) {
         return { id, type, success: false, error: 'Command is required' };
       }
+      if (!ALLOWED_VSCODE_COMMANDS.has(envelope.data.command)) {
+        return { id, type, success: false, error: `Command is not allowed: ${envelope.data.command}` };
+      }
+      const parsed = allowedVSCodeCommandSchema.safeParse(payload);
+      if (!parsed.success) {
+        return { id, type, success: false, error: `Invalid arguments for command: ${envelope.data.command}` };
+      }
       try {
-        const result = await vscode.commands.executeCommand(command, ...(args || []));
+        const result = await vscode.commands.executeCommand(parsed.data.command, ...parsed.data.args);
         return { id, type, success: true, data: { result } };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
@@ -676,13 +753,32 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'vscode:openExternalUrl': {
-      const { url } = (payload || {}) as { url?: string };
-      const target = typeof url === 'string' ? url.trim() : '';
-      if (!target) {
+      const parsedPayload = externalUrlPayloadSchema.safeParse(payload);
+      if (!parsedPayload.success) {
         return { id, type, success: false, error: 'URL is required' };
       }
+      const decision = decideExternalUrl(parsedPayload.data.url, vscode.env.uriScheme);
+      if (decision.action === 'refuse') {
+        return { id, type, success: false, error: decision.error };
+      }
       try {
-        await vscode.env.openExternal(vscode.Uri.parse(target));
+        const uri = vscode.Uri.parse(decision.url, true);
+        if (uri.scheme.toLowerCase() !== decision.scheme) {
+          return { id, type, success: false, error: 'URL scheme cannot be opened externally' };
+        }
+        if (decision.action === 'confirm') {
+          const deliveredUrl = encodeURI(uri.toString(true));
+          const open = vscode.l10n.t('Open');
+          const choice = await vscode.window.showWarningMessage(
+            vscode.l10n.t('Open this link in another app?'),
+            { modal: true, detail: vscode.l10n.t('The link uses {0}:// and opens whichever app handles it.\n\n{1}', decision.scheme, deliveredUrl) },
+            open,
+          );
+          if (choice !== open) {
+            return { id, type, success: true, data: { opened: false } };
+          }
+        }
+        await vscode.env.openExternal(uri);
         return { id, type, success: true, data: { opened: true } };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);

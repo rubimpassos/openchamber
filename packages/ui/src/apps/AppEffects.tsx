@@ -1,10 +1,15 @@
 import React from 'react';
+import { FieldDictationHost } from '@/components/dictation/FieldDictationHost';
+import { ThemeStateAttributes } from '@/lib/theme/ThemeStateAttributes';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
+import { useMouseHistoryButtons } from '@/hooks/useMouseHistoryButtons';
 import { usePwaManifestSync } from '@/hooks/usePwaManifestSync';
 import { useQueuedMessageAutoSend } from '@/hooks/useQueuedMessageAutoSend';
 import { useSessionAutoCleanup } from '@/hooks/useSessionAutoCleanup';
+import { useSettingsFileSync } from '@/hooks/useSettingsFileSync';
 import { useMergedWorktreeCleanup } from '@/hooks/useMergedWorktreeCleanup';
 import { useWindowControlsOverlayLayout } from '@/hooks/useWindowControlsOverlayLayout';
+import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { setOptimisticRefs } from '@/sync/session-actions';
 import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
@@ -25,15 +30,18 @@ const SyncOptimisticBridge: React.FC = () => {
   const addRef = React.useRef(sync.optimistic.add);
   const removeRef = React.useRef(sync.optimistic.remove);
   const confirmRef = React.useRef(sync.optimistic.confirm);
+  const admitRef = React.useRef(sync.optimistic.admit);
   addRef.current = sync.optimistic.add;
   removeRef.current = sync.optimistic.remove;
   confirmRef.current = sync.optimistic.confirm;
+  admitRef.current = sync.optimistic.admit;
 
   React.useEffect(() => {
     setOptimisticRefs(
       (input) => addRef.current(input),
       (input) => removeRef.current(input),
       (input) => confirmRef.current(input),
+      (input) => admitRef.current(input),
     );
   }, []);
 
@@ -68,6 +76,7 @@ export function SyncRuntimeEffects({ backgroundWorkEnabled }: {
   backgroundWorkEnabled: boolean;
 }) {
   useSessionAutoCleanup({ enabled: backgroundWorkEnabled });
+  useSettingsFileSync();
   useQueuedMessageAutoSend(backgroundWorkEnabled && !isServerOwnedMessageQueue());
 
   return <SyncOptimisticBridge />;
@@ -79,12 +88,16 @@ export function SyncAppEffects({ backgroundWorkEnabled }: {
   usePwaManifestSync();
   useWindowControlsOverlayLayout();
   useKeyboardShortcuts();
+  useMouseHistoryButtons();
   useMergedWorktreeCleanup({ enabled: backgroundWorkEnabled });
+  usePartLoadFailedNotice();
 
   return (
     <>
       <SyncRuntimeEffects backgroundWorkEnabled={backgroundWorkEnabled} />
       <MiniChatPresenceBridge />
+      <FieldDictationHost />
+      <ThemeStateAttributes />
     </>
   );
 }

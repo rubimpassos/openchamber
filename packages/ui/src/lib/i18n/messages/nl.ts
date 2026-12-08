@@ -1,3 +1,4 @@
+import type { I18nKey } from './en';
 import { settingsDict } from './nl.settings';
 import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
@@ -23,10 +24,14 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -35,7 +40,9 @@ import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
+import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -46,6 +53,7 @@ import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { limitFailoverI18n } from './limit-failover.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -71,6 +79,7 @@ import { notificationCenterI18n } from './notification-center.i18n';
 import { sessionRestartInterruptionI18n } from './session-restart-interruption.i18n';
 import { gitIdentityEditorI18n } from './git-identity-editor.i18n';
 import { environmentI18n } from './environment.i18n';
+import { projectRepositoryI18n } from './project-repository.i18n';
 import { providersI18n } from './providers.i18n';
 import { mcpGridI18n } from './mcp-grid.i18n';
 import { protectedMcpI18n } from './protected-mcp.i18n';
@@ -78,10 +87,18 @@ import { protectedMcpPageI18n } from './protected-mcp-page.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffReviewedI18n } from './diff-reviewed.i18n';
+import { gitRepositoriesI18n } from './git-repositories.i18n';
+import { contextWindowI18n } from './context-window.i18n';
+import { usageHistoryI18n } from './usage-history.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
+import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -95,7 +112,7 @@ import { tooltipsWorkspaceI18n } from './tooltips-workspace.i18n';
 import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
-export const dict = {
+export const dict: Record<I18nKey, string> = {
   'spaces.root.confirm': 'Bevestigen met passkey',
   'spaces.place.host': 'Deze computer, geïsoleerde gebruiker',
   'spaces.place.hostDescription': 'Elke ruimte draait als een eigen Linux-gebruiker zonder root-rechten, met een eigen netwerk en eigen limieten voor systeembronnen.',
@@ -174,21 +191,24 @@ export const dict = {
   'sessions.aiRename.noSmallModel': 'Vereist een Small Model. Meld u aan bij een modelprovider of kies er een in Instellingen → Sessies.',
   'commitComparison.mode': 'Commit',
   'pullRequestComparison.select': 'Kies een pull request',
+  'pullRequestComparison.searchShort': 'Pull requests zoeken',
   'pullRequestComparison.pickAbove': 'Kies hierboven een pull request',
   'pullRequestComparison.diffUnavailable': "{provider} levert geen diffs van pull requests, dus die kunnen hier niet worden getoond of doorgelopen",
   'pullRequestComparison.partial': 'Sommige pull requests konden niet worden geladen',
   'commitComparison.select': 'Kies een commit',
+  'commitComparison.branchDividerSingle': 'Boven: de commit die alleen in {branch} staat. Onder: al in {base}.',
+  'commitComparison.branchDividerPlural': 'Boven: {count} commits die alleen in {branch} staan. Onder: al in {base}.',
+  'commitComparison.backToList': 'Terug naar commits',
   'commitComparison.search': 'Commits zoeken...',
   'commitComparison.loadError': 'Kan commits niet laden',
   'commitComparison.noCommits': 'Geen commits gevonden',
   'commitComparison.emptyDiff': 'Geen wijzigingen in deze commit',
-  'chat.liveActivity.title': 'Activiteit',
-  'chat.liveActivity.moreRows': '+{count} meer',
   'chat.liveActivity.changedFile': '{count} bestand gewijzigd',
   'chat.liveActivity.changedFiles': '{count} bestanden gewijzigd',
-  'chat.liveActivity.explored': 'Codebase verkend',
+  'chat.liveActivity.working': 'Bezig…',
   'chat.liveActivity.ranCommand': '{count} opdracht uitgevoerd',
   'chat.liveActivity.ranCommands': '{count} opdrachten uitgevoerd',
+  'chat.liveActivity.explored': 'Codebase verkend',
   'chat.liveActivity.researched': 'Web doorzocht',
   'chat.liveActivity.usedSubagent': '{count} subagent gebruikt',
   'chat.liveActivity.usedSubagents': '{count} subagents gebruikt',
@@ -222,7 +242,7 @@ export const dict = {
   'gitView.hydration.identity': 'Identiteit voor deze server',
   'gitView.hydration.authorizationNeeded': 'Sommige submodules of LFS-bestanden staan op servers die OpenChamber nog niet bereikt. Kies voor elk een identiteit en download opnieuw.',
   'gitView.hydration.chooseEndpoint': 'Kies een server',
-  'gitView.hydration.lfsMissing': 'Git LFS is niet geïnstalleerd. Installeer git-lfs en download opnieuw.',
+  'gitView.hydration.lfsMissing': 'Installeer zo nodig Git LFS op de server. Voer git lfs install uit onder het account waarmee OpenChamber draait en download opnieuw.',
   'gitView.hydration.kind.submodule': 'Submodule',
   'gitView.hydration.kind.lfs': 'Git LFS',
   'gitView.hydration.status.succeeded': 'Voltooid',
@@ -230,7 +250,7 @@ export const dict = {
   'gitView.hydration.status.cancelled': 'Geannuleerd',
   'gitView.hydration.status.authorization-required': 'Autorisatie vereist',
   'gitView.hydration.status.invalid': 'Ongeldige configuratie',
-  'gitView.hydration.status.client-missing': 'Git LFS niet geïnstalleerd',
+  'gitView.hydration.status.client-missing': 'Git LFS moet worden ingesteld',
   'gitView.hydration.status.not-needed': 'Niet nodig',
   'gitView.publish.title': 'Publiceren',
   'gitView.publish.pushTo': 'Pushen naar…',
@@ -280,10 +300,14 @@ export const dict = {
   ...fileContentSearchI18n.nl,
   ...fileEditorAidsI18n.nl,
   ...htmlRenderI18n.nl,
+  ...browserAuthI18n.nl,
   ...documentToolbarI18n.nl,
   ...uiBlocksI18n.nl,
-  ...updateDialogCanaryI18n.nl,
+  ...updateDialogCanaryI18n.nl, ...updateIdleI18n.nl,
   ...aboutReleaseNotesI18n.nl,
+  ...themePackageI18n.nl,
+  ...connectionUnavailableI18n.nl,
+  ...partLoadFailedI18n.nl,
   ...updateCheckErrorsI18n.nl,
   ...secretRequestI18n.nl,
   ...questionsInChatI18n.nl,
@@ -292,7 +316,9 @@ export const dict = {
   ...usageStatsI18n.nl,
   ...webSearchI18n.nl,
   ...sessionWarmingI18n.nl,
+  ...sessionCostI18n.nl,
   ...connectionHeartbeatI18n.nl,
+  ...openCodeProxyI18n.nl,
   ...compactionSettingsI18n.nl,
   ...heapSnapshotI18n.nl,
   ...consoleBudgetsI18n.nl,
@@ -303,6 +329,7 @@ export const dict = {
   ...usageToolI18n.nl,
   ...limitFailoverI18n.nl,
   ...externalOpenCodePluginI18n.nl,
+  ...enterpriseAgentPolicyI18n.nl,
   ...openchamberToolsLayoutI18n.nl,
   ...openchamberToolOutputI18n.nl,
   ...opencodeToolOutputI18n.nl,
@@ -327,6 +354,7 @@ export const dict = {
   ...sessionRestartInterruptionI18n.nl,
   ...gitIdentityEditorI18n.nl,
   ...environmentI18n.nl,
+  ...projectRepositoryI18n.nl,
   ...providersI18n.nl,
   ...mcpGridI18n.nl,
   ...protectedMcpI18n.nl,
@@ -334,10 +362,18 @@ export const dict = {
   ...pluginsGridI18n.nl,
   ...integrationsCatalogI18n['nl'],
   ...diffFindI18n['nl'],
+  ...diffReviewedI18n['nl'],
+  ...gitRepositoriesI18n['nl'],
+  ...contextWindowI18n['nl'],
+  ...usageHistoryI18n['nl'],
   ...markdownOutlineI18n['nl'],
   ...markdownGithubI18n['nl'],
   ...autocompleteScopeI18n['nl'],
+  ...chatExchangeI18n['nl'],
+  ...integrateConflictI18n['nl'],
   ...workflowsI18n['nl'],
+  ...workflowsPanelI18n['nl'],
+  ...workflowWebhooksI18n['nl'],
   ...subagentsI18n['nl'],
   ...sessionReferencesI18n['nl'],
   ...guestStatusViewI18n['nl'],
@@ -496,10 +532,6 @@ export const dict = {
   'mobile.menu.update': 'Bijwerken',
   'mobile.menu.settings': 'Instellingen',
   'mobile.sessions.newChatCta': 'Nieuwe chat in {project}',
-  'mobile.sessions.dateGroup.today': 'Vandaag',
-  'mobile.sessions.dateGroup.yesterday': 'Gisteren',
-  'mobile.sessions.dateGroup.thisWeek': 'Eerder deze week',
-  'mobile.sessions.dateGroup.older': 'Ouder',
   'mobile.sessions.section.worktrees': 'Worktrees',
   'mobile.sessions.section.otherProjects': 'Project wisselen',
   'mobile.sessions.section.projects': 'Projecten',
@@ -541,6 +573,7 @@ export const dict = {
   'mobile.sessions.showMore': 'Nog {count} tonen',
   'mobile.sessions.search.section.archived': 'Gearchiveerd',
   'mobile.sessions.clearSearchAria': 'Zoekopdracht wissen',
+  'mobile.sessions.showAllAria': 'Alle sessies tonen',
   'mobile.header.noProject': 'Kies een project',
   'mobile.header.activeSession': 'Actieve sessie',
   'mobile.header.noSession': 'Geen actieve sessie',
@@ -776,6 +809,7 @@ export const dict = {
   'sessions.sidebar.header.displayMode.minimal': 'Minimaal',
   'sessions.sidebar.header.displayMode.showWork': 'Sectie In bewerking tonen',
   'sessions.sidebar.header.displayMode.showPinned': 'Sectie Vastgezet tonen',
+  'sessions.sidebar.header.displayMode.showSubagents': 'Subagent-sessies tonen',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Gedetailleerde rijen',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Worktrees naar branch benoemen',
   'sessions.sidebar.activity.pinnedTitle': 'Vastgezet',
@@ -804,6 +838,7 @@ export const dict = {
   'sessions.sidebar.empty.noMatches.description': 'Probeer een andere titel of branch.',
   'sessions.sidebar.activity.chatsTitle': 'Gesprekken',
   'sessions.sidebar.activity.chatsEmpty': 'Nog geen gesprekken.',
+  'sessions.sidebar.timeline.noSessionsYet': 'Nog geen sessies',
   'chat.chatInput.chooseProject': 'Kies project',
   'sessions.sidebar.header.projectDisplay.label': 'Projecten tonen',
   'sessions.sidebar.header.projectDisplay.all': 'Alle projecten',
@@ -938,6 +973,7 @@ export const dict = {
   'sessions.sidebar.session.export.dialog.confirm': 'Exporteren',
   'sessions.sidebar.session.status.active': 'Sessie actief',
   'sessions.sidebar.session.status.unread': 'Ongelezen updates',
+  'sessions.sidebar.session.status.failed': 'Laatste beurt mislukt',
   'sessions.sidebar.session.status.backgroundSubagent': 'Subagent draait op de achtergrond',
   'sessions.sidebar.session.status.backgroundCommand': 'Opdracht draait op de achtergrond',
   'sessions.sidebar.session.status.backgroundImage': 'Afbeelding wordt op de achtergrond gemaakt',
@@ -947,6 +983,8 @@ export const dict = {
   'sessions.sidebar.session.status.movingToWorktree': 'Sessie wordt verplaatst naar een nieuwe worktree',
   'sessions.sidebar.session.status.permissionRequired': 'Toestemming vereist',
   'sessions.sidebar.session.status.questionPending': 'Openstaande vraag',
+  'sessions.sidebar.session.status.permissionRequiredOpen': 'Toestemming vereist. Opent de sessie die het vraagt',
+  'sessions.sidebar.session.status.questionPendingOpen': 'Openstaande vraag. Opent de sessie die het vraagt',
   'sessions.sidebar.session.status.activeFor': '{duration} actief',
   'sessions.sidebar.session.status.lastTurnDuration': 'Laatste beurt duurde {duration}',
   'sessions.sidebar.session.subsessions.collapse': 'Subsessies inklappen',
@@ -1083,11 +1121,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'Worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktreepad niet beschikbaar.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Niet-gecommitte wijzigingen worden verworpen.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Kon niet controleren op niet-gecommitte wijzigingen. Ze gaan verloren.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Remote branch verwijderen',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informatie over remote branch niet beschikbaar',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Lokale branch verwijderen',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'Verwijderen…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'Worktree verwijderen',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'Toch verwijderen',
   'gitView.branch.branchToMergeInto': 'Branch om in {branch} te mergen',
   'gitView.branch.branchToRebaseOnto': 'Branch om op te rebasen',
   'gitView.branch.create': 'Nieuwe branch maken...',
@@ -1335,7 +1375,7 @@ export const dict = {
   'gitView.stashes.actions.pop': 'Terugzetten',
   'gitView.stashes.actions.stashCurrent': 'Huidige wijzigingen staschen',
   'gitView.stashes.actions.stashCurrentWithCount': '{count} bestanden staschen',
-  'gitView.stashes.confirm.drop': '{ref} weggooien?',
+  'gitView.stashes.confirm.drop': '{name} weggooien?',
   'gitView.stashes.description': 'Bewaar, herstel en ruim Git-stashes voor deze repository op.',
   'gitView.stashes.empty.list': 'Nog geen stashes.',
   'gitView.stashes.empty.search': 'Geen overeenkomende stashes.',
@@ -1399,10 +1439,12 @@ export const dict = {
   'worktree.bootstrap.toast.failed': 'Kan de worktree niet inrichten',
   'worktree.bootstrap.toast.failedDescription': 'De worktree is aangemaakt, maar de achtergrondinrichting is niet voltooid.',
   'worktree.bootstrap.toast.authorizationRequired': 'OpenChamber bereikt de repository of zijn submodules niet. Stel de toegang in bij Repository configureren en probeer het opnieuw.',
-  'worktree.bootstrap.toast.lfsClientMissing': 'Installeer Git LFS op de server en probeer de worktree-installatie opnieuw.',
+  'worktree.bootstrap.toast.lfsClientMissing': 'Installeer zo nodig Git LFS op de server. Voer git lfs install op de server uit onder het account waarmee OpenChamber draait en probeer de worktree-installatie opnieuw.',
   'worktree.bootstrap.toast.invalidConfiguration': 'Controleer de configuratie van de submodules en Git LFS van de repository en probeer het opnieuw.',
   'worktree.bootstrap.toast.repositoryTooManyFiles': 'De repository bevat te veel bestanden.',
   'worktree.bootstrap.toast.branchNameConflict': 'De branchnaam botst met een bestaande branch: dezelfde naam, of de ene genest in de andere. Hernoem de branch en maak de worktree opnieuw aan.',
+  'worktree.bootstrap.toast.submoduleSourceLocal': 'Submodules zijn niet opgehaald: OpenChamber haalt ze alleen op via een netwerkremote, en deze worktree heeft er geen. De remote van de repository is een map op deze computer, er is geen remote, of de branch volgt er geen. Werk in de repositorymap zelf, of maak de worktree vanaf een branch waarvan de upstream een netwerkremote is.',
+  'worktree.bootstrap.toast.lfsSourceLocal': 'Git LFS-bestanden zijn niet opgehaald: OpenChamber haalt ze alleen op via een netwerkremote, en deze worktree heeft er geen. De remote van de repository is een map op deze computer, er is geen remote, of de branch volgt er geen. Werk in de repositorymap zelf, of maak de worktree vanaf een branch waarvan de upstream een netwerkremote is.',
   'worktree.bootstrap.toast.cancelled': 'De worktree-installatie is geannuleerd. Probeer het opnieuw wanneer je klaar bent.',
   'worktree.bootstrap.toast.transportFailed': 'Controleer de toegang tot de repository en de netwerkverbinding en probeer het opnieuw.',
   'worktree.bootstrap.toast.timeoutDescription': 'De worktree is aangemaakt, maar de achtergrondinrichting heeft een time-out gehad.',
@@ -1668,6 +1710,7 @@ export const dict = {
   'walkthrough.blocked.emptyDiff.description': 'Er zijn in dit bereik nog geen wijzigingen.',
   'walkthrough.blocked.contextTooSmall.title': 'Deze diff is te groot voor het huidige model',
   'walkthrough.blocked.contextTooSmall.description': '{model} past ongeveer {available}K tekens en deze diff heeft ongeveer {required}K nodig. Er wordt niets afgekapt — kies in plaats daarvan een model met een grotere context.',
+  'walkthrough.blocked.contextTooSmall.descriptionRefused': '{model} heeft deze diff geweigerd omdat die te lang is. Kies een model met een grotere context of bekijk een smaller bereik.',
   'walkthrough.blocked.structuredOutput.title': 'Dit model kan geen gestructureerde output leveren',
   'walkthrough.blocked.structuredOutput.description': '{model} ondersteunt de gestructureerde antwoorden die een rondleiding nodig heeft.',
   'walkthrough.blocked.chooseModel': 'Kies het kleine model',
@@ -1735,6 +1778,7 @@ export const dict = {
   'contextPanel.browser.crashed': 'Deze pagina reageert niet meer',
   'contextPanel.browser.crashedHint': 'De pagina is meerdere keren vastgelopen. Herlaad om het opnieuw te proberen.',
   'contextPanel.browser.devServers.title': 'Actieve dev servers',
+  'contextPanel.browser.devServers.otherFolders': 'Overig',
   'projectActions.toast.multipleServers': 'Meerdere servers gestart — kies er een in het browserpaneel',
   'contextPanel.browser.devServers.justStarted': 'Net gestart',
   'contextPanel.browser.devServers.unavailable': 'Kan niet controleren welke dev servers actief zijn.',
@@ -1744,6 +1788,7 @@ export const dict = {
   'contextPanel.browser.annotate.intro': 'Dit is een geannoteerde selectie uit de browser in de app.',
   'contextPanel.browser.annotate.attached': 'Annotatie aan de chat toegevoegd',
   'contextPanel.browser.annotate.noSession': 'Open eerst een chatsessie voordat u een annotatie toevoegt',
+  'contextPanel.browser.annotate.readOnly': 'Deze chat is alleen-lezen, dus er kunnen geen annotaties aan worden toegevoegd',
   'contextPanel.browser.annotate.noPage': 'Laad eerst een pagina voordat u annoteert',
   'contextPanel.browser.annotate.failed': 'Kan deze pagina niet annoteren',
   'contextPanel.browser.annotate.tool.element': 'Element',
@@ -1752,6 +1797,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'Beschrijf de wijziging...',
   'contextPanel.browser.annotate.submit': 'Toevoegen',
   'contextPanel.tab.closeTabAria': 'Tabblad {label} sluiten',
+  'contextPanel.tab.menu.openInMainChat': 'Openen in hoofdchat',
   'contextPanel.tab.menu.close': 'Sluiten',
   'contextPanel.tab.menu.closeOthers': 'Andere sluiten',
   'contextPanel.tab.menu.closeToLeft': 'Tabbladen links sluiten',
@@ -1830,6 +1876,7 @@ export const dict = {
   'sidebarFilesTree.toast.revealFailed': 'Kan het pad niet tonen',
   'sidebarFilesTree.toast.filenameRequired': 'Bestandsnaam is verplicht',
   'sidebarFilesTree.toast.writeNotSupported': 'Schrijven niet ondersteund',
+  'sidebarFilesTree.toast.createNotSupported': 'Deze server kan bestanden niet veilig aanmaken. Werk OpenChamber daar bij om Nieuw bestand te gebruiken',
   'sidebarFilesTree.toast.fileCreated': 'Bestand aangemaakt',
   'sidebarFilesTree.toast.operationFailed': 'Kan de bewerking niet uitvoeren',
   'sidebarFilesTree.toast.uploaded': 'Bestanden geépload',
@@ -1996,7 +2043,8 @@ export const dict = {
   'contextSidebar.tokens.cacheRead': 'Cache gelezen',
   'contextSidebar.tokens.cacheWrite': 'Cache geschreven',
   'contextSidebar.tokens.cacheHit': 'Cachehit',
-  'chat.workStatus.replyCacheHit': 'Cachehit (antwoord)',
+  'chat.workStatus.replyCacheHit': 'Promptcache',
+  'chat.workStatus.replyCacheHitDescription': 'Aandeel van de prompt dat bij het laatste antwoord uit de cache is gelezen.',
   'contextSidebar.actions.copyJson': 'JSON kopiëren',
   'contextSidebar.actions.copy': 'Kopiëren',
   'contextSidebar.actions.copied': 'Gekopieerd',
@@ -2012,6 +2060,7 @@ export const dict = {
   'planView.actions.implement': 'Implementeren',
   'planView.actions.sendToNewSession': 'Naar nieuwe sessie sturen',
   'planView.actions.sendToNewWorktreeSession': 'Naar nieuwe worktree-sessie sturen',
+  'planView.actions.runOnSeveralModels': 'Op meerdere modellen uitvoeren',
   'planView.actions.copyPlanContents': 'Inhoud van plan kopiëren',
   'planView.state.loading': 'Laden...',
   'diffView.binary.unavailable': 'De inhoud van dit bestand kan niet worden getoond.',
@@ -2065,6 +2114,8 @@ export const dict = {
   'diffView.state.loadingDiff': 'Diff laden...',
   'diffView.state.loadingChanges': 'Wijzigingen laden...',
   'diffView.state.largeDiff': 'Grote diff ({count} gewijzigde regels)',
+  'diffView.state.largeDiffLongLines': 'Grote diff (zeer lange regels)',
+  'diffView.state.largeFile': 'Groot bestand',
   'diffView.state.largeDiffDescription': 'Weergave kan traag zijn. U kunt de diff alsnog bekijken door hieronder te klikken.',
   'diffView.summary.changedFilesSingle': '{count} bestand gewijzigd',
   'diffView.summary.changedFilesPlural': '{count} bestanden gewijzigd',
@@ -2089,6 +2140,10 @@ export const dict = {
   'diffView.layout.sideBySide': 'Weergave naast elkaar',
   'diffView.actions.wrapLines': 'Regelafbreking',
   'diffView.actions.moreActions': 'Meer acties',
+  'diffView.actions.viewOptions': 'Weergaveopties voor diff',
+  'gitView.sidebar.resizeAria': 'Grootte van Git-zijbalk wijzigen',
+  'gitView.commit.stagedCountSummary': '{count} klaargezet',
+  'gitView.commit.collapseAria': 'Commit-formulier inklappen',
   'diffView.actions.openFileInEditorAtChange': 'Dit bestand in de editor openen op de wijziging',
   'diffView.actions.openFileAtFirstChangedLine': 'Dit bestand openen bij de eerste gewijzigde regel',
   'diffView.actions.reviewAria': 'Wijzigingen reviewen',
@@ -2535,6 +2590,9 @@ export const dict = {
   'session.githubPrPicker.empty.noPullRequestsFound': 'Geen pull requests gevonden',
   'session.githubPrPicker.loading.pullRequests': 'Pull requests laden...',
   'session.githubPrPicker.actions.loadMore': 'Meer laden',
+  'session.githubPrPicker.filter.group.repository': 'Repository',
+  'session.githubPrPicker.filter.group.author': 'Auteur',
+  'session.githubPrPicker.filter.clearAll': 'Filters wissen',
   'session.newWorktree.title': 'Nieuwe worktree',
   'session.newWorktree.mode.newBranch': 'Nieuwe branch',
   'session.newWorktree.mode.existingBranch': 'Bestaande branch',
@@ -2677,6 +2735,8 @@ export const dict = {
   'chat.revert.toast.undo': 'Teruggedraaid naar {preview}',
   'chat.revert.toast.redo': 'Opnieuw uitgevoerd',
   'chat.revert.toast.restored': 'Alle berichten hersteld',
+  'chat.revert.toast.filesUnchanged': 'Chat teruggedraaid. Bestanden zijn niet gewijzigd.',
+  'chat.revert.toast.failed': 'Kan niet terugdraaien naar dat bericht',
   'chat.toast.opencodeRestartInterrupted.title': 'Chat onderbroken',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode is herstart terwijl er nog een antwoord liep. Stuur een bericht om verder te gaan.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode is herstart terwijl er nog een antwoord liep. De chat gaat automatisch verder; stuur een bericht als dat niet gebeurt.',
@@ -2809,6 +2869,7 @@ export const dict = {
   'chat.textSelection.title.saveInsightToNotes': 'Geselecteerde tekst opslaan in notities',
   'chat.messageBody.actions.revertAria': 'Terugdraaien naar dit bericht',
   'chat.messageBody.actions.revert': 'Vanaf hier terugdraaien',
+  'chat.messageBody.status.waitingForAgent': 'Wachten op de agent',
   'chat.messageBody.actions.forkAria': 'Forken vanaf dit bericht',
   'chat.messageBody.actions.fork': 'Vanaf hier forken',
   'chat.messageBody.actions.copyMessageAria': 'Berichttekst kopiëren',
@@ -2915,6 +2976,7 @@ export const dict = {
   'chat.chatInput.toast.sendAttachmentsFailed': 'Kan de bijlagen niet verzenden. Gebruik minder bestanden of kleinere afbeeldingen.',
   'chat.chatInput.toast.messageSendFailed': 'Bericht kon niet worden verzonden. Bijlagen hersteld.',
   'chat.chatInput.toast.agentUnavailable': 'Agent "{agent}" is niet beschikbaar in de map van deze sessie. Kies een andere agent en verstuur opnieuw.',
+  'chat.chatInput.toast.skillLoadFailed': 'Skill "{skill}" kon niet worden geladen van zijn MCP-server. Controleer in Instellingen of de server verbonden is en verstuur opnieuw.',
   'chat.chatInput.toast.noModelSelected': 'Kies een provider en model voor het verzenden.',
   'chat.chatInput.toast.clipboardAttachFailed': 'Kan de afbeelding uit het klembord niet toevoegen',
   'chat.chatInput.toast.clipboardTextAttachFailed': 'Kan de geplakte tekst niet als bestand toevoegen',
@@ -3266,6 +3328,11 @@ export const dict = {
   'openInApp.actions.copyPath': 'Pad kopiëren',
   'openInApp.actions.refreshApps': 'Apps vernieuwen',
   'openInApp.toast.pathCopied': 'Pad naar het klembord gekopieerd',
+  'openInApp.toast.sshOpenFailed': 'Kan {app} niet openen. Controleer of het op deze computer is geïnstalleerd.',
+  'openInApp.toast.sshInstanceChanged': 'Dit venster is naar een andere instantie overgeschakeld voordat {app} openging. Probeer het opnieuw.',
+  'openInApp.toast.sshSettingsMismatch': '{app} zou niet verbinden zoals deze instantie: het SSH-commando stelt {settings} in, en {app} leest die niet. Verplaats ze naar de vermelding van de host in ~/.ssh/config.',
+  'openInApp.toast.sshUnresolved': 'De SSH-instellingen van deze instantie konden niet worden gelezen, dus {app} is niet geopend. Controleer het SSH-commando.',
+  'openInApp.toast.sshUnsupported': '{app} kan dit project niet via SSH openen.',
   'projectActions.actions.addActionAria': 'Actie toevoegen',
   'projectActions.actions.addAction': 'Actie toevoegen',
   'projectActions.actions.addNewAction': 'Nieuwe actie toevoegen',
@@ -3428,6 +3495,7 @@ export const dict = {
   'relayConnection.limitReached.title': "De Relay heeft de verbinding geweigerd",
   'relayConnection.limitReached.description': "Te veel apparaten of herverbindingen voor deze instantie. Sluit OpenChamber op een ander apparaat of wacht een minuut en probeer het dan opnieuw.",
   'relayConnection.limitReached.retry': "Opnieuw proberen",
+  'miniChat.window.title': 'Minichat',
   'miniChat.header.newSession': 'Nieuwe sessie',
   'miniChat.header.session': 'Sessie',
   'miniChat.header.defaultAgent': 'Standaardagent',
@@ -3629,6 +3697,8 @@ export const dict = {
   'updateDialog.status.waitingForServer': 'Wachten op server...',
   'updateDialog.status.autoReloadHint': 'De pagina wordt automatisch herladen zodra de update voltooid is.',
   'updateDialog.fallback.updateViaTerminal': 'Of werk bij via de terminal:',
+  'updateDialog.fallback.runAsRoot': 'Voer op de server uit als root:',
+  'updateDialog.error.npmPermissionDenied': 'Geen schrijfrechten voor {directory}.',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} is beschikbaar. Werk het bij op de computer waarop het draait.',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} heeft OpenCode {required} nodig. Deze server heeft {current}. Werk eerst OpenCode bij.',
   'updateDialog.actions.copyCommand': 'Opdracht kopiëren',
@@ -3641,6 +3711,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'Update openen',
   'updateDialog.status.updating': 'Bijwerken...',
   'updateDialog.error.updateFailed': 'Kan niet bijwerken',
+  'updateDialog.error.installFailed': 'De update is mislukt. OpenChamber {version} draait nog steeds.',
   'updateDialog.error.takingLonger': 'De update duurt langer dan verwacht. Wacht even en vernieuw, of voer uit: openchamber update',
   'updateDialog.error.signatureRejected': 'De gedownloade update is geweigerd: de codesignatuur komt niet overeen met deze installatie. Meestal betekent dit dat de actieve versie niet is geïnstalleerd vanaf een officieel ondertekende release. Installeer OpenChamber vanaf een officiële release en werk daarna opnieuw bij.',
   'updateDialog.error.updaterDisabled': 'De updater is na een mislukte installatie gestopt. Sluit OpenChamber af, open het opnieuw en probeer de update opnieuw.',
@@ -3946,6 +4017,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'Open de link en ga dan verder.',
   'chat.permissionCard.title': 'Toestemming vereist',
   'chat.permissionCard.summary.externalDirectory': "Bestanden buiten het project benaderen",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "Elke map buiten het project",
   'chat.permissionCard.summary.read': "Een bestand lezen",
   'chat.permissionCard.summary.edit': "Bestanden bewerken",
   'chat.permissionCard.summary.shell': "Een opdracht uitvoeren",
@@ -3976,6 +4048,10 @@ export const dict = {
   'chat.dispatchedSession.completedUntitled': 'Sessie voltooid',
   'chat.dispatchedSession.failedUntitled': 'Sessie mislukt',
   'chat.dispatchedSession.cancelledUntitled': 'Sessie gestopt',
+  'chat.dispatchedSession.waiting': 'Sessie wacht: {title}',
+  'chat.dispatchedSession.waitingUntitled': 'Sessie wacht',
+  'chat.dispatchedSession.needsDecision': 'Sessie heeft een beslissing nodig: {title}',
+  'chat.dispatchedSession.needsDecisionUntitled': 'Sessie heeft een beslissing nodig',
   'chat.dispatchedSession.showAnswer': 'Antwoord tonen',
   'chat.dispatchedSession.hideAnswer': 'Antwoord verbergen',
   'chat.dispatchedSession.open': 'Sessie openen',
@@ -4058,6 +4134,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} behouden? De andere uitvoering wordt gearchiveerd en de worktree verwijderd. Het werk blijft terug te halen.',
   'multirun.overview.keep.done': '{name} behouden',
   'multirun.overview.keep.failed': 'Kan de andere uitvoeringen niet opruimen.',
+  'multirun.overview.keep.inUsePlural': '{name} behouden. {count} worktrees blijven: daarin zijn nog chats open.',
+  'multirun.overview.keep.inUseSingle': '{name} behouden. De worktree van {other} blijft: daarin is nog een chat open.',
   'multirun.overview.keep.partialPlural': '{name} behouden. {count} uitvoeringen konden niet worden opgeruimd en zijn gelaten zoals ze waren.',
   'multirun.overview.keep.partialSingle': '{name} behouden. Eén uitvoering kon niet worden opgeruimd en is gelaten zoals die was.',
   'multirun.overview.keep.working': 'Opruimen…',
@@ -4150,6 +4228,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'Elke run neemt bij de start het standaardmodel, denkniveau en de agent uit Instellingen → Sessies (of de eigen standaarden van het project).',
   'sessions.scheduledTasks.editor.worktree.label': 'Elke uitvoering in een verse worktree uitvoeren',
   'sessions.scheduledTasks.editor.worktree.hint': 'Elke uitvoering krijgt een eigen worktree en branch.',
+  'sessions.scheduledTasks.editor.check.label': 'Alleen uitvoeren als',
+  'sessions.scheduledTasks.editor.check.hint': 'Voert deze opdracht vóór elke uitvoering uit in de projectmap. Als die niets uitvoert of eindigt met code 1, wordt de uitvoering overgeslagen. Anders wordt de uitvoer aan de prompt toegevoegd.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Bronbranch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Worktree na de run opruimen',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'De worktree en zijn branch worden verwijderd als de run eindigt.',

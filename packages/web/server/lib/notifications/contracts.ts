@@ -17,7 +17,10 @@ export interface NotificationPayload {
   tag?: string | undefined;
   kind?: string;
   sessionId?: string | null | undefined;
+  messageId?: string | undefined;
   directory?: string | null | undefined;
+  itemUrl?: string | undefined;
+  workflowRunId?: string | undefined;
   requireHidden?: boolean;
   showWhenFocused?: boolean;
   toastOnly?: boolean;

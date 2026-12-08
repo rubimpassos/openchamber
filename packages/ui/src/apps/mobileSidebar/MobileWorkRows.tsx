@@ -16,6 +16,8 @@ import { useWorktreeWork } from '@/components/session/sidebar/works/useWorktreeW
 import { useWorkRowGuestMarks } from '@/components/session/sidebar/sessions/useRowGuestMarks';
 import { MobileGuestMarks } from './MobileGuestMarks';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
+import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
+import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
 import { SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { useSpacesStore } from '@/lib/spaces/spaces-store';
 import { useI18n } from '@/lib/i18n';
@@ -118,6 +120,9 @@ export const MobileWorktreeRow: React.FC<{
       {label}
     </span>
   );
+  const leadMark = work.lead
+    ? <LeadAvatarIcon sessionId={work.lead.session.id} avatar={work.lead.avatar} className="-me-1 size-3 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+    : null;
   const renameForm = (indent: number, className?: string) => (
     <MobileSessionRenameForm
       initialTitle={title ?? ''}
@@ -151,7 +156,7 @@ export const MobileWorktreeRow: React.FC<{
         chevron={toggle ? <MobileRowChevron expanded={expanded} kind="work" label={label} onToggle={toggle} /> : null}
         firstLine={renaming
           ? renameForm(0, 'h-[1lh] pe-0 typography-ui-label [&_button]:size-6 [&_button>svg]:size-3.5')
-          : <>{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
+          : <>{leadMark}{titleText}{missing}{pinMark}{directoryIndicator}{stateMark}{duration}</>}
         secondLine={<>
           {mixedProject ? <MobileProjectIcon project={mixedProject} size="xs" /> : null}
           {mixedProject && projectNamed ? <TimelineProjectName project={mixedProject} separated={false} /> : null}
@@ -174,6 +179,7 @@ export const MobileWorktreeRow: React.FC<{
           aria-label={t('sessions.sidebar.work.openAria', { label })}
           onClick={select}
         >
+          {leadMark}
           {titleText}
           {missing}
           {pinMark}
@@ -214,6 +220,12 @@ export const MobileWorktreeRow: React.FC<{
         <ContextMenuItem onClick={pinWork}>
           <Icon name={work.pinned ? 'unpin' : 'pushpin'} className="me-1 size-4" />
           {work.pinned ? t('sessions.sidebar.work.menu.unpin') : t('sessions.sidebar.work.menu.pin')}
+        </ContextMenuItem>
+      ) : null}
+      {work.lead ? (
+        <ContextMenuItem onClick={() => { if (work.lead) openLeadAppearance(work.lead.session, null); }}>
+          <LeadAvatarIcon sessionId={work.lead.session.id} avatar={work.lead.avatar} className="me-1 size-4" />
+          {t('sessions.sidebar.session.menu.leadAppearance')}
         </ContextMenuItem>
       ) : null}
       {work.canArchive ? (
@@ -428,7 +440,7 @@ export const MobileDraftRow: React.FC<{
   const actions = useMobileSidebarActions();
   const { draft } = row;
   const { revealed } = useMobileRowSwipe(row.key);
-  const { isOpen, firstLine, attachmentCount, label, open, discard } = useSessionDraftRow(draft, actions.close);
+  const { selected, firstLine, attachmentCount, label, open, discard } = useSessionDraftRow(draft, actions.close);
   const projectNamed = useZoneProjectNames();
   const mixedProject = useMixedRowProject(draft.projectId ?? null, row.detailed && row.mixed);
   const branch = useGitBranchLabel(row.detailed ? draft.directory : null);
@@ -444,7 +456,7 @@ export const MobileDraftRow: React.FC<{
   const attachment = firstLine && attachmentCount > 0 ? <Icon name="attachment-2" className="size-3 shrink-0 text-muted-foreground" /> : null;
   const detailed = row.detailed && Boolean(mixedProject || branch || attachment);
   const titleText = (
-    <span dir="auto" className={cn('block min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label italic', isOpen ? MOBILE_ACTIVE_TITLE_CLASS : 'oc-title-rest')}>
+    <span dir="auto" className={cn('block min-w-0 flex-1 truncate oc-ui-start-align typography-ui-label italic', selected ? MOBILE_ACTIVE_TITLE_CLASS : 'oc-title-rest')}>
       {label}
     </span>
   );
@@ -455,8 +467,8 @@ export const MobileDraftRow: React.FC<{
       actionsWidth={ROW_ACTION_SLOT_WIDTH}
       revealed={revealed}
       onRevealedChange={setRevealed}
-      dataActiveSession={isOpen}
-      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', isOpen && MOBILE_ACTIVE_ROW_CLASS)}
+      dataActiveSession={selected}
+      contentClassName={cn('relative flex w-full items-center bg-background transition-colors', selected && MOBILE_ACTIVE_ROW_CLASS)}
       actions={(
         <MobileSwipeAction
           icon="close"

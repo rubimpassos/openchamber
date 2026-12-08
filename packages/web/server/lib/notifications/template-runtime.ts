@@ -1,3 +1,5 @@
+import { directoryReachability } from '../directory-reachability/index.js';
+import { GIT_LAUNCH_DIRECTORY, launchesFrom } from '../git/git-launch.js';
 import path from 'node:path';
 import type {} from './simple-git.js';
 
@@ -95,7 +97,6 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     fetchImpl = (...args) => fetch(...args),
   } = deps;
 
-  const NOTIFICATION_BODY_MAX_CHARS = 1000;
   const GIT_TIMEOUT_MS = 3000;
   const CHATS_PROJECT_LABEL = 'Chats';
 
@@ -174,7 +175,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
       : text;
   };
 
-  const extractTextFromParts = (parts: NotificationTemplateInfo['parts'], maxLength = NOTIFICATION_BODY_MAX_CHARS) => {
+  const extractTextFromParts = (parts: NotificationTemplateInfo['parts'], maxLength = 0) => {
     if (!isPartsArray(parts) || parts.length === 0) return '';
 
     const textParts = parts
@@ -191,7 +192,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return text;
   };
 
-  const extractLastMessageText = (payload: NotificationTemplateEvent | null | undefined, maxLength = NOTIFICATION_BODY_MAX_CHARS) => {
+  const extractLastMessageText = (payload: NotificationTemplateEvent | null | undefined, maxLength = 0) => {
     const info = payload?.properties?.info;
     if (!info) return '';
 
@@ -217,7 +218,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return '';
   };
 
-  const fetchLastAssistantMessageText = async (sessionId: string | undefined, messageId?: JsonValue, maxLength = NOTIFICATION_BODY_MAX_CHARS, source = hostSource) => {
+  const fetchLastAssistantMessageText = async (sessionId: string | undefined, messageId?: JsonValue, maxLength = 0, source = hostSource) => {
     if (!sessionId) return '';
 
     try {
@@ -421,15 +422,15 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
       } catch {
         projectName ||= folderName(worktreeDir);
       }
-    } else if (worktreeDir) {
+    } else if (worktreeDir && !await directoryReachability.isUnreachable(worktreeDir)) {
       try {
-        const { simpleGit } = await import('simple-git');
-        const git = simpleGit({
-          baseDir: worktreeDir,
+        const { simpleGit } = await import('../git/simple-git-loader.js');
+        const git = launchesFrom(simpleGit({
+          baseDir: GIT_LAUNCH_DIRECTORY,
           spawnOptions: { windowsHide: true },
           binary: resolveGitBinaryForSpawn(),
           unsafe: { allowUnsafeCustomBinary: true },
-        });
+        }), worktreeDir);
         branch = await withGitTimeout(git.revparse(['--abbrev-ref', 'HEAD'])).catch(() => '');
       } catch {
         void 0;

@@ -47,6 +47,8 @@ export interface ControlInput {
   targetSessionId?: unknown;
   goal?: unknown;
   goalTokenBudget?: unknown;
+  permissionAutoAccept?: unknown;
+  check?: unknown;
   runInWorktree?: unknown;
   cleanupWorktree?: unknown;
   baseBranch?: unknown;
@@ -55,6 +57,7 @@ export interface ControlInput {
   wait?: unknown;
   returnResult?: unknown;
   ownWork?: unknown;
+  lead?: unknown;
   timeout?: unknown;
   lastAssistant?: unknown;
   pullRequest?: unknown;
@@ -67,13 +70,25 @@ export interface ControlInput {
   inWork?: unknown;
   busy?: unknown;
   mine?: unknown;
+  state?: unknown;
+  summary?: unknown;
+  waitingFor?: unknown;
+  minutes?: unknown;
+  question?: unknown;
+  leads?: unknown;
   brief?: unknown;
   edits?: unknown;
-  needsYou?: unknown;
-  now?: unknown;
+  strands?: unknown;
+  tracks?: unknown;
+  questions?: unknown;
   news?: unknown;
   suggestions?: unknown;
   leadId?: unknown;
+  add?: unknown;
+  at?: unknown;
+  icon?: unknown;
+  color?: unknown;
+  remove?: unknown;
   all?: unknown;
   children?: unknown;
   query?: unknown;
@@ -142,6 +157,8 @@ export interface ControlInput {
   path?: unknown;
   readonly label?: unknown;
   maxBytes?: unknown;
+  folder?: unknown;
+  parentId?: unknown;
 }
 
 export interface ActionContext {

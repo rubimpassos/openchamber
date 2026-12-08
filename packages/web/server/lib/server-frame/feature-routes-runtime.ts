@@ -8,6 +8,7 @@ import { registerWalkthroughRoutes } from '../walkthrough/routes.js';
 import { registerSessionGoalRoutes } from '../session-goal/routes.js';
 import { registerSessionWarmingRoutes } from '../session-warming/routes.js';
 import { registerSessionTodosRoutes } from '../session-todos/routes.js';
+import { registerUsageHistoryRoutes } from '../usage-history/routes.js';
 import { setWarmingDuration, setWarmingEnabled } from '../opencode/websearch-config.js';
 import { registerSourceControlRoutes } from '../source-control/routes.js';
 import { createFixLoopGitServices } from '../source-control/fix-loop-git.js';
@@ -30,6 +31,7 @@ import { createWorktreeInstanceDisposer, registerGitRoutes } from '../git/routes
 import { registerDevServerRoutes } from '../dev-servers/routes.js';
 import { registerMagicPromptRoutes } from '../magic-prompts/routes.js';
 import { registerSessionFoldersRoutes } from '../session-folders/routes.js';
+import type { SessionFoldersStore } from '../session-folders/store.js';
 import { registerSessionDraftRoutes } from '../session-drafts/routes.js';
 import { registerProjectContextRoutes } from '../project-context/routes.js';
 import { registerProjectDirectoryRoutes, registerProjectSetupRoutes } from '../projects/routes.js';
@@ -37,17 +39,18 @@ import { registerAgentMemoryRoutes } from '../agent-memory/routes.js';
 import { registerSessionKnowledgeRoutes } from '../session-knowledge/routes.js';
 import { createFollowedPullStackContext } from '../session-knowledge/pull-stacks.js';
 import { registerMessageSearchRoutes } from '../message-search/routes.js';
-import { registerPermissionAutoAcceptRoutes } from '../permission-auto-accept/runtime.js';
-import { registerMessageQueueRoutes } from '../message-queue/runtime.js';
+import { registerMessageQueueRoutes } from '../message-queue/routes.js';
 import { registerRestackRoutes } from '../pr-stacks/restack.js';
 import { registerAutoReviewRoutes } from '../auto-review/runtime.js';
-import { registerPrWatchRoutes } from '../pr-watch/runtime.js';
-import { registerExtensionWaitsRoutes } from '../extension-waits/runtime.js';
+import { registerPrWatchRoutes } from '../pr-watch/routes.js';
+import { registerExtensionWaitsRoutes } from '../extension-waits/routes.js';
 import { registerWorkflowRoutes } from '../workflows/routes.js';
 import { registerRoutingPromptRewrite, registerRoutingRoutes } from '../routing/routes.js';
 import { registerConfigEntityRoutes } from '../opencode/config-entity-routes.js';
-import { createThemeFolderWatch } from '../appearance/theme-watch.js';
+import { createFeatureFolderWatches } from './feature-folder-watches.js';
 import { registerSettingsUtilityRoutes } from './core-routes.js';
+import { registerThemeRoutes } from '../appearance/theme-routes.js';
+import type { ThemeRoutesRuntime } from '../appearance/theme-routes.js';
 import { registerProjectIconRoutes } from '../appearance/project-icon-routes.js';
 import { registerProviderLogoRoutes } from '../appearance/provider-logo-routes.js';
 import { registerScheduledTaskRoutes } from '../scheduled-tasks/routes.js';
@@ -114,6 +117,7 @@ import { createSshPassphraseStore } from '../git/ssh-passphrases.js';
 import { openCodeCredentialSource } from '../opencode/auth.js';
 import { createContributorProvenanceStore } from '../git/contributor-provenance-storage.js';
 import { createGitNetworkOperationStore } from '../git/network-operation-storage.js';
+import { createWithPlannedRemote, hydrateFollowingPlannedRemotes } from '../git/planned-remotes.js';
 import { readEffectiveGitTransportRevision } from '../git/transport-config.js';
 import { completeWorktreeCheckoutHydration, configureRepositoryTransport, getWorktrees, deleteBranch as deleteBranchService, isGitRepository as isGitRepositoryService, removeWorktree as removeWorktreeService, resolvePrimaryWorktreeRoot, resolveWorktreeTopLevel } from '../git/service.js';
 import { createPrivateRepositoryIdentityResolver, resolveRepositoryId } from '../source-control/repository-identity.js';
@@ -130,6 +134,7 @@ import type { createNotificationEmitterRuntime } from '../notifications/emitter-
 import type { SseWriter } from '../notifications/contracts.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { createSettingsRuntime } from '../settings/settings-runtime.js';
+import type { SettingsFileChange } from '../settings/settings-file-state.js';
 import type { createSettingsHelpers } from '../settings/settings-helpers.js';
 import type { createFixLoopRuntime } from '../pr-fix-loop/runtime.js';
 import type { createProjectDirectoryRuntime } from '../projects/project-directory-runtime.js';
@@ -169,15 +174,16 @@ type RouteDependencies =
   & Pick<IconOptions, 'createFsSearchRuntime' | 'openchamberDataDir'>
   & Required<Pick<SessionOptions, 'validateDirectoryPath' | 'waitForOpenCodeReady' | 'emitSessionCreatedEvent'>>
   & Required<Pick<GuestOptions, 'onGuestDeactivated' | 'surfaceViewerHeaders' | 'openchamberVersion'>>
-  & Pick<SettingsRuntime, 'readSettingsFromDisk' | 'readSettingsFromDiskMigrated' | 'persistSettings' | 'persistResolvedSettings'>
   & Pick<ReturnType<typeof createProjectDirectoryRuntime>, 'resolveProjectDirectory' | 'resolveOptionalProjectDirectory'>
-  & Pick<Parameters<typeof registerSettingsUtilityRoutes>[1], 'readCustomThemesFromDisk' | 'saveImportedTheme' | 'deleteImportedTheme' | 'refreshOpenCodeAfterConfigChange'>
+  & Pick<Parameters<typeof registerSettingsUtilityRoutes>[1], 'refreshOpenCodeAfterConfigChange'>
   & Pick<Parameters<typeof registerOpenCodeRoutes>[1], 'crypto' | 'getOpenCodeResolutionSnapshot' | 'getOpenCodeUpgradeCapability' | 'upgradeOpenCodeCli' | 'getOpenCodeCompatibility' | 'installOpenCodeV2'>
   & Pick<ScheduledTaskOptions, 'projectConfigRuntime' | 'scheduledTasksRuntime' | 'sanitizeProjects'>
   & Required<Pick<ScheduledTaskOptions, 'scheduledTaskService'>>
-  & Pick<Parameters<typeof registerSkillRoutes>[1], 'sanitizeSkillCatalogs' | 'isUnsafeSkillRelativePath' | 'getOpenCodePort'>
+  & Pick<Parameters<typeof registerSkillRoutes>[1], 'sanitizeSkillCatalogs' | 'isUnsafeSkillRelativePath' | 'getOpenCodePort' | 'getManagedOpenCodeProcessEnv'>
   & {
-     agentServer?: boolean;
+    themeRuntime: ThemeRoutesRuntime;
+    settingsRuntime: Pick<SettingsRuntime, 'readSettingsFromDisk' | 'readSettingsFromDiskMigrated' | 'persistSettings' | 'persistResolvedSettings' | 'watchSettingsFiles' | 'reconcileExternalSettings' | 'subscribeTakenInSettings' | 'takeSetAsideSettingsFiles'>;
+    agentServer?: boolean;
     botsServer?: { registerRoutes: (app: Application) => void } | null;
     suggestedTasksRuntime: Parameters<typeof registerSuggestedTaskRoutes>[1]['suggestedTasksRuntime'];
     mcpToolsRuntime: Parameters<typeof registerMcpToolRoutes>[1]['mcpToolsRuntime'];
@@ -194,6 +200,7 @@ type RouteDependencies =
     messageSearchRuntime: Parameters<typeof registerMessageSearchRoutes>[1]['messageSearchRuntime'];
     sessionWarmingRuntime: Parameters<typeof registerSessionWarmingRoutes>[1]['sessionWarmingRuntime'];
     sessionTodosRuntime: Parameters<typeof registerSessionTodosRoutes>[1]['sessionTodosRuntime'];
+    usageHistoryRuntime: Parameters<typeof registerUsageHistoryRoutes>[1]['usageHistoryRuntime'];
     onExtensionSessionEventsChanged?: () => void | Promise<void>;
     onExtensionWaitsChanged?: () => void | Promise<void>;
     extensionNotificationChannels?: ReturnType<typeof createExtensionNotificationChannels> | null;
@@ -213,9 +220,9 @@ type RouteDependencies =
     sessionKnowledgeRuntime: Parameters<typeof registerSessionKnowledgeRoutes>[1]['sessionKnowledgeRuntime'];
     openChamberSessionService: NonNullable<SessionOptions['sessionService']>;
     openChamberControlService: Parameters<typeof registerOpenChamberControlRoutes>[1]['controlService'];
+    sessionFoldersStore?: SessionFoldersStore;
     getOpenChamberEventClients: () => Set<EventClient>;
     writeSseEvent: ReturnType<typeof createNotificationEmitterRuntime>['writeSseEvent'];
-    permissionAutoAcceptRuntime: Parameters<typeof registerPermissionAutoAcceptRoutes>[1];
     worktreeBootstrapStore: ReturnType<typeof createWorktreeBootstrapStore>;
     scheduledWorktreeBridge: Parameters<typeof fillScheduledWorktreeBridge>[0];
     messageQueueRuntime: Parameters<typeof registerMessageQueueRoutes>[1];
@@ -244,7 +251,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     platform: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web',
   });
   let loopbackRuntime: ReturnType<typeof registerGuestRoutes> | undefined;
-  let themeFolderWatch: ReturnType<typeof createThemeFolderWatch> | null = null;
+  const folderWatches = createFeatureFolderWatches();
   let stopGuestPackageWatch: () => void = () => {};
   let quotaProviders: typeof import('../quota/index.js') | null = null;
   const getQuotaProviders = async () => {
@@ -316,16 +323,11 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         code: 'RUNTIME_UNSUPPORTED',
       });
     }
-    const bindingRead = await walkthroughBindingService.get(parentDirectory);
-    const repositoryAuthority = {
-      repositoryId: bindingRead.repository.repositoryId,
-      bindingRevision: bindingRead.revision,
-      configRevision: bindingRead.repository.configRevision,
-    };
-    return networkOperations.hydrateBoundCheckout({
-      directory,
-      parentRemoteName,
-      repositoryAuthority,
+    const { get: readBinding } = walkthroughBindingService;
+    const { hydrateBoundCheckout: hydrate } = networkOperations;
+    return createWithPlannedRemote({
+      directory: parentDirectory, remote: undefined, serialize: false, readBinding,
+      create: (pinned) => hydrateFollowingPlannedRemotes(pinned, (repositoryAuthority) => hydrate({ directory, parentRemoteName, repositoryAuthority })),
     });
   };
 
@@ -358,6 +360,8 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       messageSearchRuntime,
       sessionWarmingRuntime,
       sessionTodosRuntime,
+      usageHistoryRuntime,
+      sessionFoldersStore,
       crypto,
       fs,
       os,
@@ -379,10 +383,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       resolveProjectDirectory,
       resolveOptionalProjectDirectory,
       validateDirectoryPath,
-      customThemesDir = null,
-      readCustomThemesFromDisk,
-      saveImportedTheme,
-      deleteImportedTheme,
+      themeRuntime,
       refreshOpenCodeAfterConfigChange,
       getOpenCodeResolutionSnapshot,
       getOpenCodeUpgradeCapability,
@@ -390,16 +391,13 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenCodeCompatibility,
       installOpenCodeV2,
       formatSettingsResponse,
-      readSettingsFromDisk,
-      readSettingsFromDiskMigrated,
-      persistSettings,
-      persistResolvedSettings,
+      settingsRuntime,
       sanitizeProjects,
       sanitizeSkillCatalogs,
       isUnsafeSkillRelativePath,
       buildOpenCodeUrl,
       getOpenCodeAuthHeaders,
-      getOpenCodePort,
+      getOpenCodePort, getManagedOpenCodeProcessEnv,
       getOwnPorts,
       devServerScanner,
       buildAugmentedPath,
@@ -423,7 +421,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenChamberEventClients,
       writeSseEvent,
       emitSessionCreatedEvent,
-      permissionAutoAcceptRuntime,
       worktreeBootstrapStore,
       messageQueueRuntime,
       prStackRestackRuntime,
@@ -440,16 +437,14 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       isLocalMcpScopeSupported,
       workflowRuntime = null,
     } = routeDependencies;
+    const { readSettingsFromDisk, readSettingsFromDiskMigrated, persistSettings, persistResolvedSettings, takeSetAsideSettingsFiles } = settingsRuntime;
 
+    registerThemeRoutes(app, themeRuntime);
     registerSettingsUtilityRoutes(app, {
-      readCustomThemesFromDisk,
-      saveImportedTheme,
-      deleteImportedTheme,
       refreshOpenCodeAfterConfigChange,
       clientReloadDelayMs,
     });
 
-    registerPermissionAutoAcceptRoutes(app, permissionAutoAcceptRuntime);
     registerMessageQueueRoutes(app, messageQueueRuntime);
     if (prStackRestackRuntime) registerRestackRoutes(app, prStackRestackRuntime);
     registerAutoReviewRoutes(app, autoReviewRuntime);
@@ -467,7 +462,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenCodeCompatibility,
       installOpenCodeV2,
       formatSettingsResponse,
-      readSettingsFromDiskMigrated,
+      readSettingsFromDiskMigrated, takeSetAsideSettingsFiles,
       persistSettings,
       resolveProjectDirectory,
       getProviderSources,
@@ -487,7 +482,6 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       persistSettings,
       persistResolvedSettings,
       createFsSearchRuntime,
-      spawn,
       resolveGitBinaryForSpawn,
     });
 
@@ -601,7 +595,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       refreshPluginSwitches,
     });
 
-    const { getProfiles, getProfile, getGlobalIdentity, resolveRepositoryGitPaths } = await import('../git/index.js');
+    const { getProfiles, getProfile, getGlobalIdentity, resolveRepositoryGitPaths, spawnOutsideProjects } = await import('../git/index.js');
 
     registerQuotaRoutes(app, { getQuotaProviders });
     registerSystemStatsRoutes(app, {
@@ -712,11 +706,10 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         parentEndpoint: TransportAuthority['endpoint'];
         parentRemoteName: string;
       }) => {
-        if (!(networkOperations?.inspectCheckoutHydration instanceof Function)) return null;
-        const inspection = await networkOperations.inspectCheckoutHydration({
-          directory, parentEndpoint, parentRemoteName,
+        if (!(networkOperations?.inspectCheckoutAuxiliary instanceof Function)) return null;
+        return networkOperations.inspectCheckoutAuxiliary({
+          directory, parentEndpoint, parentRemoteName, kind, path: checkoutPath,
         });
-        return inspection.requirements.find((entry) => entry.kind === kind && entry.path === checkoutPath) ?? null;
       },
     });
     projectOpenIssuesReader = createProjectOpenIssuesReader({
@@ -750,20 +743,23 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         }
       },
     });
+    const broadcastToEventClients = <Payload>(payload: Payload) => {
+      const clients = getOpenChamberEventClients();
+      for (const client of clients) {
+        try {
+          writeSseEvent(client, payload);
+        } catch {
+          clients.delete(client);
+        }
+      }
+    };
     const TURN_SETTLE_MS = 3000;
     const settlingDirectories = new Map<string, ReturnType<typeof setTimeout>>();
     const announceTurnFinished = (directory: string) => {
       if (settlingDirectories.has(directory)) return;
       settlingDirectories.set(directory, setTimeout(() => {
         settlingDirectories.delete(directory);
-        const clients = getOpenChamberEventClients();
-        for (const client of clients) {
-          try {
-            writeSseEvent(client, { type: 'openchamber:source-control.activity', properties: { directory } });
-          } catch {
-            clients.delete(client);
-          }
-        }
+        broadcastToEventClients({ type: 'openchamber:source-control.activity', properties: { directory } });
       }, TURN_SETTLE_MS));
     };
     globalEventHub?.subscribeEvent((event) => {
@@ -777,7 +773,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       }
     });
     registerTrackedItemsRoutes(app, { service: trackedItemsService });
-    prWatchRuntime?.attach({ trackedItems: trackedItemsService, readers: trackedItemReaders });
+    prWatchRuntime?.attach({ trackedItems: trackedItemsService, readers: trackedItemReaders, readProviderRemote: walkthroughBindingService?.readProviderRemote });
     if (prFixLoopRuntime) void prFixLoopRuntime.attachTracking(trackedItemsService)
       .catch(() => console.warn('[pr-fix-loop] observation could not restore its saved loops; dispatch remains disabled'));
     void mergeFollowRuntime?.attach(trackedItemsService).catch((error) => console.warn('[merge-follow] attach failed:', error.message));
@@ -819,7 +815,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       clientReloadDelayMs,
       buildOpenCodeUrl,
       getOpenCodeAuthHeaders,
-      getOpenCodePort,
+      getOpenCodePort, getManagedOpenCodeProcessEnv,
       getSkillSources,
       discoverSkills,
       mergeDiscoveredSkills,
@@ -872,7 +868,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         bootstrapStore: worktreeBootstrapStore,
         disposeInstance: createWorktreeInstanceDisposer({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
       }),
-      spawnImpl: spawn,
+      spawnImpl: spawnOutsideProjects(gitBinary),
       fsImpl: fsPromises,
       pathImpl: path,
       gitBinary,
@@ -882,25 +878,10 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     });
     approvalGitServices = createFixLoopGitServices({ bindings: walkthroughBindingService, network: networkOperations, resolveAccount: resolveSourceControlAccount });
     await registerBuiltInGuests({ persistPath: extensionsPersistPath(openchamberDataDir), root: routeDependencies.builtInExtensionsDir });
-    const announceChange = (type: string) => {
-      const clients = getOpenChamberEventClients();
-      for (const client of clients) {
-        try {
-          writeSseEvent(client, { type, properties: {} });
-        } catch {
-          clients.delete(client);
-        }
-      }
+    const announceChange = (type: string, properties: SettingsFileChange | Record<string, never> = {}) => {
+      broadcastToEventClients({ type, properties });
     };
-    themeFolderWatch?.stop();
-    themeFolderWatch = customThemesDir
-      ? createThemeFolderWatch({
-        fsPromises,
-        path,
-        themesDir: customThemesDir,
-        onChange: () => announceChange('openchamber:themes-changed'),
-      })
-      : null;
+    await folderWatches.start(routeDependencies, announceChange);
     const extensionSourceControlProviders = createExtensionProviders({
       listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(openchamberDataDir) }),
       register: walkthroughBindingService.registerExtensionProvider,
@@ -966,7 +947,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       },
       onGuestsChanged: () => announceChange('openchamber:guests-changed'),
       watchFolderInstalls: true,
-      surfaceViewerHeaders, trackers,
+      surfaceViewerHeaders, trackers, gitAccounts: { readAccount: resolveSourceControlAccount, credentialResolver: gitCredentialResolver },
       opencodePlugins: { delivery: getOpenCodePluginDelivery, readGlobalEntries: readGlobalPluginEntries, addGlobalEntry: addGlobalPluginEntry },
       isRequestOriginAllowed: routeDependencies.isRequestOriginAllowed,
       isPlanDirectoryAllowed: createPlanDirectoryAuthorizer({
@@ -1016,17 +997,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       buildOpenCodeUrl,
       getOpenCodeAuthHeaders,
       emitWorktreeChanged: ({ directories, at }) => {
-        const clients = getOpenChamberEventClients();
-        for (const client of clients) {
-          try {
-            writeSseEvent(client, {
-              type: 'openchamber:worktree-changed',
-              properties: { directories, at },
-            });
-          } catch {
-            clients.delete(client);
-          }
-        }
+        broadcastToEventClients({ type: 'openchamber:worktree-changed', properties: { directories, at } });
       },
     });
     registerTrackerRoutes(app, { registry: trackers });
@@ -1065,40 +1036,20 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     registerSessionKnowledgeRoutes(app, { sessionKnowledgeRuntime });
     registerMessageSearchRoutes(app, { messageSearchRuntime });
     registerSessionTodosRoutes(app, { sessionTodosRuntime });
+    registerUsageHistoryRoutes(app, { usageHistoryRuntime });
     registerSessionWarmingRoutes(app, {
       sessionWarmingRuntime,
       setGlobalWarming: setWarmingEnabled,
       setGlobalWarmingDuration: setWarmingDuration,
     });
 
-    registerSessionFoldersRoutes(app, {
-      fsPromises,
-      path,
-      openchamberDataDir,
-      onChanged: (updatedAt) => {
-        const clients = getOpenChamberEventClients();
-        for (const client of clients) {
-          try {
-            writeSseEvent(client, { type: 'openchamber:session-folders-changed', properties: { updatedAt } });
-          } catch {
-            clients.delete(client);
-          }
-        }
-      },
-    });
+    registerSessionFoldersRoutes(app, sessionFoldersStore ? { store: sessionFoldersStore } : { fsPromises, path, openchamberDataDir });
     registerSessionDraftRoutes(app, {
       fsPromises,
       path,
       openchamberDataDir,
       onChanged: (updatedAt) => {
-        const clients = getOpenChamberEventClients();
-        for (const client of clients) {
-          try {
-            writeSseEvent(client, { type: 'openchamber:session-drafts-changed', properties: { updatedAt } });
-          } catch {
-            clients.delete(client);
-          }
-        }
+        broadcastToEventClients({ type: 'openchamber:session-drafts-changed', properties: { updatedAt } });
       },
     });
     const { resolveRipgrepBinary } = createRipgrepResolver({ fs, path, buildSearchPath: buildAugmentedPath });
@@ -1143,8 +1094,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
     publishRepositoryCredentialEndpoint: async () => { await gitRepositoryCredentialRuntime?.publish(); },
     dispose: () => loopbackRuntime?.dispose(),
     stopFolderWatches: () => {
-      themeFolderWatch?.stop();
-      themeFolderWatch = null;
+      folderWatches.stop();
       stopGuestPackageWatch();
       stopGuestPackageWatch = () => {};
     },

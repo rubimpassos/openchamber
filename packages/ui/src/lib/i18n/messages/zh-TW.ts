@@ -24,10 +24,14 @@ import { fileArtifactsI18n } from './file-artifacts.i18n';
 import { fileContentSearchI18n } from './file-content-search.i18n';
 import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
+import { browserAuthI18n } from './browser-auth.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
+import { themePackageI18n } from './theme-package.i18n';
+import { connectionUnavailableI18n } from './connection-unavailable.i18n';
+import { partLoadFailedI18n } from './part-load-failed.i18n';
 import { updateCheckErrorsI18n } from './update-check-errors.i18n';
 import { secretRequestI18n } from './secret-request.i18n';
 import { questionsInChatI18n } from './questions-in-chat.i18n';
@@ -36,7 +40,9 @@ import { settingsHintsI18n } from './settings-hints.i18n';
 import { usageStatsI18n } from './usage-stats.i18n';
 import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
+import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -47,6 +53,7 @@ import { memoryDreamingI18n } from './memory-dreaming.i18n';
 import { usageToolI18n } from './usage-tool.i18n';
 import { limitFailoverI18n } from './limit-failover.i18n';
 import { externalOpenCodePluginI18n } from './external-opencode-plugin.i18n';
+import { enterpriseAgentPolicyI18n } from './enterprise-agent-policy.i18n';
 import { openchamberToolsLayoutI18n } from './openchamber-tools-layout.i18n';
 import { openchamberToolOutputI18n } from './openchamber-tool-output.i18n';
 import { opencodeToolOutputI18n } from './opencode-tool-output.i18n';
@@ -72,6 +79,7 @@ import { notificationCenterI18n } from './notification-center.i18n';
 import { sessionRestartInterruptionI18n } from './session-restart-interruption.i18n';
 import { gitIdentityEditorI18n } from './git-identity-editor.i18n';
 import { environmentI18n } from './environment.i18n';
+import { projectRepositoryI18n } from './project-repository.i18n';
 import { providersI18n } from './providers.i18n';
 import { mcpGridI18n } from './mcp-grid.i18n';
 import { protectedMcpI18n } from './protected-mcp.i18n';
@@ -79,10 +87,18 @@ import { protectedMcpPageI18n } from './protected-mcp-page.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { diffFindI18n } from './diff-find.i18n';
+import { diffReviewedI18n } from './diff-reviewed.i18n';
+import { gitRepositoriesI18n } from './git-repositories.i18n';
+import { contextWindowI18n } from './context-window.i18n';
+import { usageHistoryI18n } from './usage-history.i18n';
 import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
+import { chatExchangeI18n } from './chat-exchange.i18n';
+import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -175,21 +191,24 @@ export const dict: Record<I18nKey, string> = {
   'sessions.aiRename.noSmallModel': '需要 Small Model。請登入模型供應商，或在 設定 → 工作階段 中選擇一個。',
   'commitComparison.mode': '提交',
   'pullRequestComparison.select': '選擇拉取請求',
+  'pullRequestComparison.searchShort': '搜尋拉取請求',
   'pullRequestComparison.pickAbove': '請在上方選擇拉取請求',
   'pullRequestComparison.diffUnavailable': "{provider} 不提供拉取請求的差異，因此無法在此顯示或逐步講解",
   'pullRequestComparison.partial': '部分拉取請求無法載入',
   'commitComparison.select': '選擇提交',
+  'commitComparison.branchDividerSingle': '上方：僅在 {branch} 中的提交。下方：已在 {base} 中。',
+  'commitComparison.branchDividerPlural': '上方：僅在 {branch} 中的 {count} 個提交。下方：已在 {base} 中。',
+  'commitComparison.backToList': '返回提交列表',
   'commitComparison.search': '搜尋提交...',
   'commitComparison.loadError': '無法載入提交',
   'commitComparison.noCommits': '找不到提交',
   'commitComparison.emptyDiff': '此提交沒有變更',
-  'chat.liveActivity.title': '活動',
-  'chat.liveActivity.moreRows': '還有 {count} 項',
   'chat.liveActivity.changedFile': '變更了 {count} 個檔案',
   'chat.liveActivity.changedFiles': '變更了 {count} 個檔案',
-  'chat.liveActivity.explored': '探索了程式碼庫',
+  'chat.liveActivity.working': '工作中…',
   'chat.liveActivity.ranCommand': '執行了 {count} 條命令',
   'chat.liveActivity.ranCommands': '執行了 {count} 條命令',
+  'chat.liveActivity.explored': '探索了程式碼庫',
   'chat.liveActivity.researched': '進行了網路研究',
   'chat.liveActivity.usedSubagent': '使用了 {count} 個子代理',
   'chat.liveActivity.usedSubagents': '使用了 {count} 個子代理',
@@ -230,7 +249,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.identity': '此伺服器的身分',
   'gitView.hydration.authorizationNeeded': '部分子模組或 LFS 檔案位於 OpenChamber 還無法到達的伺服器上。請為每個選擇身分，然後重新下載。',
   'gitView.hydration.chooseEndpoint': '選擇伺服器',
-  'gitView.hydration.lfsMissing': '尚未安裝 Git LFS。請安裝 git-lfs 後重新下載。',
+  'gitView.hydration.lfsMissing': '如有需要，請先在伺服器上安裝 Git LFS。以執行 OpenChamber 的使用者身分執行 git lfs install，然後重新下載。',
   'gitView.hydration.kind.submodule': '子模組',
   'gitView.hydration.kind.lfs': 'Git LFS',
   'gitView.hydration.status.succeeded': '已完成',
@@ -238,7 +257,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.hydration.status.cancelled': '已取消',
   'gitView.hydration.status.authorization-required': '需要授權',
   'gitView.hydration.status.invalid': '設定無效',
-  'gitView.hydration.status.client-missing': '尚未安裝 Git LFS',
+  'gitView.hydration.status.client-missing': '需要設定 Git LFS',
   'gitView.hydration.status.not-needed': '無需處理',
   'gitView.publish.title': '發佈',
   'gitView.publish.pushTo': 'Push 到…',
@@ -281,10 +300,14 @@ export const dict: Record<I18nKey, string> = {
   ...fileContentSearchI18n['zh-TW'],
   ...fileEditorAidsI18n['zh-TW'],
   ...htmlRenderI18n['zh-TW'],
+  ...browserAuthI18n['zh-TW'],
   ...documentToolbarI18n['zh-TW'],
   ...uiBlocksI18n['zh-TW'],
-  ...updateDialogCanaryI18n['zh-TW'],
+  ...updateDialogCanaryI18n['zh-TW'], ...updateIdleI18n['zh-TW'],
   ...aboutReleaseNotesI18n['zh-TW'],
+  ...themePackageI18n['zh-TW'],
+  ...connectionUnavailableI18n['zh-TW'],
+  ...partLoadFailedI18n['zh-TW'],
   ...updateCheckErrorsI18n['zh-TW'],
   ...secretRequestI18n['zh-TW'],
   ...questionsInChatI18n['zh-TW'],
@@ -293,7 +316,9 @@ export const dict: Record<I18nKey, string> = {
   ...usageStatsI18n['zh-TW'],
   ...webSearchI18n['zh-TW'],
   ...sessionWarmingI18n['zh-TW'],
+  ...sessionCostI18n['zh-TW'],
   ...connectionHeartbeatI18n['zh-TW'],
+  ...openCodeProxyI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],
   ...consoleBudgetsI18n['zh-TW'],
@@ -304,6 +329,7 @@ export const dict: Record<I18nKey, string> = {
   ...usageToolI18n['zh-TW'],
   ...limitFailoverI18n['zh-TW'],
   ...externalOpenCodePluginI18n['zh-TW'],
+  ...enterpriseAgentPolicyI18n['zh-TW'],
   ...openchamberToolsLayoutI18n['zh-TW'],
   ...openchamberToolOutputI18n['zh-TW'],
   ...opencodeToolOutputI18n['zh-TW'],
@@ -328,6 +354,7 @@ export const dict: Record<I18nKey, string> = {
   ...sessionRestartInterruptionI18n['zh-TW'],
   ...gitIdentityEditorI18n['zh-TW'],
   ...environmentI18n['zh-TW'],
+  ...projectRepositoryI18n['zh-TW'],
   ...providersI18n['zh-TW'],
   ...mcpGridI18n['zh-TW'],
   ...protectedMcpI18n['zh-TW'],
@@ -335,10 +362,18 @@ export const dict: Record<I18nKey, string> = {
   ...pluginsGridI18n['zh-TW'],
   ...integrationsCatalogI18n['zh-TW'],
   ...diffFindI18n['zh-TW'],
+  ...diffReviewedI18n['zh-TW'],
+  ...gitRepositoriesI18n['zh-TW'],
+  ...contextWindowI18n['zh-TW'],
+  ...usageHistoryI18n['zh-TW'],
   ...markdownOutlineI18n['zh-TW'],
   ...markdownGithubI18n['zh-TW'],
   ...autocompleteScopeI18n['zh-TW'],
+  ...chatExchangeI18n['zh-TW'],
+  ...integrateConflictI18n['zh-TW'],
   ...workflowsI18n['zh-TW'],
+  ...workflowsPanelI18n['zh-TW'],
+  ...workflowWebhooksI18n['zh-TW'],
   ...subagentsI18n['zh-TW'],
   ...sessionReferencesI18n['zh-TW'],
   ...guestStatusViewI18n['zh-TW'],
@@ -497,10 +532,6 @@ export const dict: Record<I18nKey, string> = {
   'mobile.menu.update': '更新',
   'mobile.menu.settings': '設定',
   'mobile.sessions.newChatCta': '在 {project} 中新增聊天',
-  'mobile.sessions.dateGroup.today': '今天',
-  'mobile.sessions.dateGroup.yesterday': '昨天',
-  'mobile.sessions.dateGroup.thisWeek': '本週稍早',
-  'mobile.sessions.dateGroup.older': '更早',
   'mobile.sessions.section.worktrees': '工作樹',
   'mobile.sessions.section.otherProjects': '切換專案',
   'mobile.sessions.section.projects': '專案',
@@ -542,6 +573,7 @@ export const dict: Record<I18nKey, string> = {
   'mobile.sessions.showMore': '再顯示 {count} 個',
   'mobile.sessions.search.section.archived': '已封存',
   'mobile.sessions.clearSearchAria': '清除搜尋',
+  'mobile.sessions.showAllAria': '顯示所有會話',
   'mobile.header.noProject': '選擇專案',
   'mobile.header.activeSession': '作用中會話',
   'mobile.header.noSession': '沒有作用中會話',
@@ -839,6 +871,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.header.displayMode.minimal': '精簡',
   'sessions.sidebar.header.displayMode.showWork': '顯示進行中部分',
   'sessions.sidebar.header.displayMode.showPinned': '顯示已釘選部分',
+  'sessions.sidebar.header.displayMode.showSubagents': '顯示子代理工作階段',
   'sessions.sidebar.header.displayMode.detailedZoneRows': '詳細列',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': '依分支命名 worktree',
   'sessions.sidebar.activity.pinnedTitle': '已釘選',
@@ -867,6 +900,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.empty.noMatches.description': '請嘗試其他標題或分支。',
   'sessions.sidebar.activity.chatsTitle': '聊天',
   'sessions.sidebar.activity.chatsEmpty': '尚無聊天。',
+  'sessions.sidebar.timeline.noSessionsYet': '暫無會話',
   'chat.chatInput.chooseProject': '選擇專案',
   'sessions.sidebar.header.projectDisplay.label': '顯示專案',
   'sessions.sidebar.header.projectDisplay.all': '所有專案',
@@ -1002,6 +1036,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.status.active': '會話活躍中',
   'sessions.sidebar.session.status.subagentsRunning': '{count} 個子代理執行中',
   'sessions.sidebar.session.status.unread': '有未讀更新',
+  'sessions.sidebar.session.status.failed': '上一輪失敗',
   'sessions.sidebar.session.status.backgroundSubagent': '子代理程式正在背景執行',
   'sessions.sidebar.session.status.backgroundCommand': '指令正在背景執行',
   'sessions.sidebar.session.status.backgroundImage': '圖片正在背景產生',
@@ -1011,6 +1046,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.session.status.movingToWorktree': '正在將會話移至新工作樹',
   'sessions.sidebar.session.status.permissionRequired': '需要權限',
   'sessions.sidebar.session.status.questionPending': '待回答問題',
+  'sessions.sidebar.session.status.permissionRequiredOpen': '需要權限。開啟發出請求的工作階段',
+  'sessions.sidebar.session.status.questionPendingOpen': '待回答問題。開啟發出請求的工作階段',
   'sessions.sidebar.session.status.activeFor': '已活動 {duration}',
   'sessions.sidebar.session.status.lastTurnDuration': '上一輪耗時 {duration}',
   'sessions.sidebar.session.subsessions.collapse': '摺疊子會話',
@@ -1147,11 +1184,13 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
   'sessions.sidebar.sessionDialogs.actions.deleting': '刪除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': '刪除 worktree',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': '仍要刪除',
   'gitView.branch.branchToMergeInto': '要合併到 {branch} 的分支',
   'gitView.branch.branchToRebaseOnto': '要 Rebase 到其上的分支',
   'gitView.branch.create': '建立新分支...',
@@ -1398,7 +1437,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.stashes.actions.pop': 'Pop',
   'gitView.stashes.actions.stashCurrent': 'Stash 目前的變更',
   'gitView.stashes.actions.stashCurrentWithCount': 'Stash {count} 個檔案',
-  'gitView.stashes.confirm.drop': 'Drop {ref}？',
+  'gitView.stashes.confirm.drop': 'Drop {name}？',
   'gitView.stashes.description': '儲存、還原與清理此儲存庫的 Git stashes。',
   'gitView.stashes.empty.list': '目前沒有 stashes。',
   'gitView.stashes.empty.search': '沒有符合的 stashes。',
@@ -1462,10 +1501,12 @@ export const dict: Record<I18nKey, string> = {
   'worktree.bootstrap.toast.failed': 'worktree 設定失敗',
   'worktree.bootstrap.toast.failedDescription': 'worktree 已建立，但背景設定未完成。',
   'worktree.bootstrap.toast.authorizationRequired': 'OpenChamber 無法到達該儲存庫或其子模組。請在「設定儲存庫」中設定存取，然後重試。',
-  'worktree.bootstrap.toast.lfsClientMissing': '請在伺服器上安裝 Git LFS，然後重試 worktree 設定。',
+  'worktree.bootstrap.toast.lfsClientMissing': '如有需要，請先在伺服器上安裝 Git LFS。在伺服器上以執行 OpenChamber 的使用者身分執行 git lfs install，然後重試 worktree 設定。',
   'worktree.bootstrap.toast.invalidConfiguration': '請檢查儲存庫的子模組與 Git LFS 設定，然後重試。',
   'worktree.bootstrap.toast.repositoryTooManyFiles': '儲存庫中的檔案太多。',
   'worktree.bootstrap.toast.branchNameConflict': '分支名稱與現有分支衝突：名稱相同，或其中一個巢狀於另一個之下。請重新命名分支，然後重新建立 worktree。',
+  'worktree.bootstrap.toast.submoduleSourceLocal': '未取得子模組：OpenChamber 只會透過網路遠端取得子模組，而這個 worktree 沒有可用的遠端。存放庫的遠端是這台電腦上的資料夾、沒有遠端，或分支沒有追蹤任何遠端。請直接在存放庫資料夾中工作，或從 upstream 為網路遠端的分支建立 worktree。',
+  'worktree.bootstrap.toast.lfsSourceLocal': '未取得 Git LFS 檔案：OpenChamber 只會透過網路遠端取得這些檔案，而這個 worktree 沒有可用的遠端。存放庫的遠端是這台電腦上的資料夾、沒有遠端，或分支沒有追蹤任何遠端。請直接在存放庫資料夾中工作，或從 upstream 為網路遠端的分支建立 worktree。',
   'worktree.bootstrap.toast.cancelled': 'worktree 設定已取消。準備好後請重試。',
   'worktree.bootstrap.toast.transportFailed': '請檢查儲存庫存取權限與網路連線，然後重試。',
   'worktree.bootstrap.toast.timeoutDescription': 'worktree 已建立，但背景設定逾時。',
@@ -1731,6 +1772,7 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.blocked.emptyDiff.description': '此範圍目前沒有變更。',
   'walkthrough.blocked.contextTooSmall.title': '目前模型無法容納這份差異',
   'walkthrough.blocked.contextTooSmall.description': '{model} 大約可容納 {available} 千字元，而這份差異約需 {required} 千字元。我們不會截斷內容，請改選上下文更大的模型。',
+  'walkthrough.blocked.contextTooSmall.descriptionRefused': '這份差異過長，遭到 {model} 拒絕。請選擇上下文更大的模型，或縮小審閱範圍。',
   'walkthrough.blocked.structuredOutput.title': '此模型不支援結構化輸出',
   'walkthrough.blocked.structuredOutput.description': '{model} 不支援導讀所需的結構化回應。',
   'walkthrough.blocked.chooseModel': '選擇小模型',
@@ -1798,6 +1840,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.crashed': '此頁面已停止回應',
   'contextPanel.browser.crashedHint': '頁面反覆當機。請重新載入後再試。',
   'contextPanel.browser.devServers.title': '執行中的開發伺服器',
+  'contextPanel.browser.devServers.otherFolders': '其他',
   'projectActions.toast.multipleServers': '啟動了多個伺服器 — 請在瀏覽器面板中選擇',
   'contextPanel.browser.devServers.justStarted': '剛剛啟動',
   'contextPanel.browser.devServers.unavailable': '無法檢查執行中的開發伺服器。',
@@ -1807,6 +1850,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.intro': '這是來自應用程式內建瀏覽器的標註選取範圍。',
   'contextPanel.browser.annotate.attached': '標註已附加至聊天',
   'contextPanel.browser.annotate.noSession': '附加標註前請先開啟聊天工作階段',
+  'contextPanel.browser.annotate.readOnly': '此聊天為唯讀，無法附加標註',
   'contextPanel.browser.annotate.noPage': '標註前請先載入頁面',
   'contextPanel.browser.annotate.failed': '無法標註此頁面',
   'contextPanel.browser.annotate.tool.element': '元素',
@@ -1815,6 +1859,7 @@ export const dict: Record<I18nKey, string> = {
   'contextPanel.browser.annotate.commentPlaceholder': '描述所需變更...',
   'contextPanel.browser.annotate.submit': '附加',
   'contextPanel.tab.closeTabAria': '關閉 {label} 分頁',
+  'contextPanel.tab.menu.openInMainChat': '在主對話中開啟',
   'contextPanel.tab.menu.close': '關閉',
   'contextPanel.tab.menu.closeOthers': '關閉其他',
   'contextPanel.tab.menu.closeToLeft': '關閉左側分頁',
@@ -1858,6 +1903,7 @@ export const dict: Record<I18nKey, string> = {
   'sidebarFilesTree.toast.revealFailed': '定位路徑失敗',
   'sidebarFilesTree.toast.filenameRequired': '檔案名稱不能為空',
   'sidebarFilesTree.toast.writeNotSupported': '不支援寫入',
+  'sidebarFilesTree.toast.createNotSupported': '此伺服器無法安全地建立檔案。請更新該伺服器上的 OpenChamber 以使用新增檔案',
   'sidebarFilesTree.toast.fileCreated': '檔案已建立',
   'sidebarFilesTree.toast.operationFailed': '操作失敗',
   'sidebarFilesTree.toast.uploaded': '檔案已上傳',
@@ -2022,7 +2068,8 @@ export const dict: Record<I18nKey, string> = {
   'contextSidebar.tokens.cacheRead': '快取讀取',
   'contextSidebar.tokens.cacheWrite': '快取寫入',
   'contextSidebar.tokens.cacheHit': '快取命中',
-  'chat.workStatus.replyCacheHit': '快取命中（回覆）',
+  'chat.workStatus.replyCacheHit': '提示快取',
+  'chat.workStatus.replyCacheHitDescription': '最近一次回覆中從快取讀取的提示比例。',
   'contextSidebar.actions.copyJson': '複製 JSON',
   'contextSidebar.actions.copy': '複製',
   'contextSidebar.actions.copied': '已複製',
@@ -2038,6 +2085,7 @@ export const dict: Record<I18nKey, string> = {
   'planView.actions.implement': '執行',
   'planView.actions.sendToNewSession': '傳送到新會話',
   'planView.actions.sendToNewWorktreeSession': '傳送到新 worktree 會話',
+  'planView.actions.runOnSeveralModels': '在多個模型上執行',
   'planView.actions.copyPlanContents': '複製計畫內容',
   'planView.state.loading': '載入中...',
   'diffView.binary.unavailable': '該檔案內容無法查看。',
@@ -2091,6 +2139,8 @@ export const dict: Record<I18nKey, string> = {
   'diffView.state.loadingDiff': '正在載入差異...',
   'diffView.state.loadingChanges': '正在載入變更...',
   'diffView.state.largeDiff': '大型差異（{count} 行變更）',
+  'diffView.state.largeDiffLongLines': '大型差異（超長行）',
+  'diffView.state.largeFile': '大型檔案',
   'diffView.state.largeDiffDescription': '渲染可能較慢。你仍可點擊下方按鈕查看差異。',
   'diffView.summary.changedFilesSingle': '{count} 個檔案已變更',
   'diffView.summary.changedFilesPlural': '{count} 個檔案已變更',
@@ -2115,6 +2165,10 @@ export const dict: Record<I18nKey, string> = {
   'diffView.layout.sideBySide': '並排檢視',
   'diffView.actions.wrapLines': '自動換行',
   'diffView.actions.moreActions': '更多操作',
+  'diffView.actions.viewOptions': '差異檢視選項',
+  'gitView.sidebar.resizeAria': '調整 Git 側邊欄大小',
+  'gitView.commit.stagedCountSummary': '已暫存 {count} 項',
+  'gitView.commit.collapseAria': '折疊提交表單',
   'diffView.actions.openFileInEditorAtChange': '在編輯器中開啟此檔案並定位變更',
   'diffView.actions.openFileAtFirstChangedLine': '在首個變更行開啟此檔案',
   'diffView.actions.reviewAria': 'Review changes',
@@ -2514,6 +2568,9 @@ export const dict: Record<I18nKey, string> = {
   'session.githubPrPicker.empty.noPullRequestsFound': '找不到 Pull Request',
   'session.githubPrPicker.loading.pullRequests': '正在載入 Pull Request...',
   'session.githubPrPicker.actions.loadMore': '載入更多',
+  'session.githubPrPicker.filter.group.repository': '儲存庫',
+  'session.githubPrPicker.filter.group.author': '作者',
+  'session.githubPrPicker.filter.clearAll': '清除篩選',
   'session.newWorktree.title': '新增 Worktree',
   'session.newWorktree.mode.newBranch': '新分支',
   'session.newWorktree.mode.existingBranch': '現有分支',
@@ -2656,6 +2713,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.revert.toast.undo': '已收回至 {preview}',
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢復全部訊息',
+  'chat.revert.toast.filesUnchanged': '已收回對話。檔案未變更。',
+  'chat.revert.toast.failed': '無法還原至該訊息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中斷',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回覆仍在產生時重新啟動。傳送訊息以繼續。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode 在回覆仍在產生時重新啟動。聊天將自動恢復；如果未恢復，請傳送一條訊息。',
@@ -2790,6 +2849,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.textSelection.title.saveInsightToNotes': '將選取文字儲存到筆記',
   'chat.messageBody.actions.revertAria': '收回到這條訊息',
   'chat.messageBody.actions.revert': '從此處收回',
+  'chat.messageBody.status.waitingForAgent': '正在等待代理',
   'chat.messageBody.actions.forkAria': '從這條訊息分支',
   'chat.messageBody.actions.fork': '從此處分支',
   'chat.messageBody.actions.copyMessageAria': '複製訊息文字',
@@ -2896,6 +2956,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.toast.sendAttachmentsFailed': '傳送附件失敗。請嘗試更少檔案或更小圖片。',
   'chat.chatInput.toast.messageSendFailed': '訊息傳送失敗，附件已恢復。',
   'chat.chatInput.toast.agentUnavailable': '此會話的資料夾中沒有 Agent "{agent}"。請選擇其他 Agent 後重新傳送。',
+  'chat.chatInput.toast.skillLoadFailed': '無法從 MCP 伺服器載入 skill "{skill}"。請在設定中確認伺服器已連線，然後重新傳送。',
   'chat.chatInput.toast.noModelSelected': '傳送前請先選擇提供者與模型。',
   'chat.chatInput.toast.clipboardAttachFailed': '從剪貼簿附加圖片失敗',
   'chat.chatInput.toast.clipboardTextAttachFailed': '無法將貼上的文字附加為檔案',
@@ -3247,6 +3308,11 @@ export const dict: Record<I18nKey, string> = {
   'openInApp.actions.copyPath': '複製路徑',
   'openInApp.actions.refreshApps': '重新整理應用程式',
   'openInApp.toast.pathCopied': '路徑已複製到剪貼簿',
+  'openInApp.toast.sshOpenFailed': '無法開啟 {app}。請確認這台電腦上已安裝它。',
+  'openInApp.toast.sshInstanceChanged': '在 {app} 開啟之前，此視窗已切換到另一個實例。請再試一次。',
+  'openInApp.toast.sshSettingsMismatch': '{app} 無法以此實例的方式連線：它的 SSH 指令設定了 {settings}，而 {app} 不會讀取這些設定。請把它們移到 ~/.ssh/config 中該主機的項目裡。',
+  'openInApp.toast.sshUnresolved': '無法讀取此實例的 SSH 設定，因此未開啟 {app}。請檢查它的 SSH 指令。',
+  'openInApp.toast.sshUnsupported': '{app} 無法透過 SSH 開啟此專案。',
   'projectActions.actions.addActionAria': '新增操作',
   'projectActions.actions.addAction': '新增操作',
   'projectActions.actions.addNewAction': '新增新操作',
@@ -3406,6 +3472,7 @@ export const dict: Record<I18nKey, string> = {
   'relayConnection.limitReached.title': "Relay 拒絕了連線",
   'relayConnection.limitReached.description': "此實例的裝置或重新連線次數過多。請在另一台裝置上關閉 OpenChamber，或等待一分鐘後重試。",
   'relayConnection.limitReached.retry': "重試",
+  'miniChat.window.title': 'Mini Chat',
   'miniChat.header.newSession': '新會話',
   'miniChat.header.session': '會話',
   'miniChat.header.defaultAgent': '預設 Agent',
@@ -3595,6 +3662,8 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.status.waitingForServer': '正在等待伺服器...',
   'updateDialog.status.autoReloadHint': '更新完成後頁面將自動重新載入。',
   'updateDialog.fallback.updateViaTerminal': '或透過終端機更新：',
+  'updateDialog.fallback.runAsRoot': '在伺服器上以 root 身分執行：',
+  'updateDialog.error.npmPermissionDenied': '無法寫入 {directory}。',
   'updateDialog.desktopHostInstall': 'OpenChamber {version} 已可用。請在執行它的電腦上更新。',
   'updateDialog.openCodeTooOld': 'OpenChamber {version} 需要 OpenCode {required}。此伺服器為 {current}。請先更新 OpenCode。',
   'updateDialog.actions.copyCommand': '複製命令',
@@ -3608,6 +3677,7 @@ export const dict: Record<I18nKey, string> = {
   'updateDialog.actions.openMobileUpdate': '開啟更新',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新失敗',
+  'updateDialog.error.installFailed': '更新失敗。OpenChamber {version} 仍在執行。',
   'updateDialog.error.takingLonger': '更新耗時超出預期。請稍等後重新整理，或執行：openchamber update',
   'updateDialog.error.signatureRejected': '下載的更新遭到拒絕：其程式碼簽章與目前的安裝不符。這通常表示執行中的副本不是從官方簽章版本安裝的。請從官方版本安裝 OpenChamber，再重新更新。',
   'updateDialog.error.updaterDisabled': '一次安裝失敗後，更新程式已停止。請結束 OpenChamber，重新開啟後再試一次更新。',
@@ -3969,6 +4039,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.formDock.linkInfo': '開啟連結後再繼續。',
   'chat.permissionCard.title': '需要權限',
   'chat.permissionCard.summary.externalDirectory': "存取專案外的檔案",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "專案外的任何資料夾",
   'chat.permissionCard.summary.read': "讀取檔案",
   'chat.permissionCard.summary.edit': "編輯檔案",
   'chat.permissionCard.summary.shell': "執行命令",
@@ -3999,6 +4070,10 @@ export const dict: Record<I18nKey, string> = {
   'chat.dispatchedSession.completedUntitled': '工作階段已完成',
   'chat.dispatchedSession.failedUntitled': '工作階段失敗',
   'chat.dispatchedSession.cancelledUntitled': '工作階段已停止',
+  'chat.dispatchedSession.waiting': '工作階段等待中：{title}',
+  'chat.dispatchedSession.waitingUntitled': '工作階段等待中',
+  'chat.dispatchedSession.needsDecision': '工作階段需要決定：{title}',
+  'chat.dispatchedSession.needsDecisionUntitled': '工作階段需要決定',
   'chat.dispatchedSession.showAnswer': '顯示回答',
   'chat.dispatchedSession.hideAnswer': '隱藏回答',
   'chat.dispatchedSession.open': '開啟工作階段',
@@ -4062,6 +4137,8 @@ export const dict: Record<I18nKey, string> = {
   'multirun.overview.keep.confirmSingle': '保留 {name}？另一次執行將被封存，其 worktree 將被移除。它的工作仍可復原。',
   'multirun.overview.keep.done': '已保留 {name}',
   'multirun.overview.keep.failed': '無法清理其他執行。',
+  'multirun.overview.keep.inUsePlural': '已保留 {name}。{count} 個 worktree 中仍有開啟的對話，因此保留。',
+  'multirun.overview.keep.inUseSingle': '已保留 {name}。{other} 的 worktree 中仍有開啟的對話，因此保留。',
   'multirun.overview.keep.partialPlural': '已保留 {name}。{count} 次執行無法清理，已保持原樣。',
   'multirun.overview.keep.partialSingle': '已保留 {name}。有一次執行無法清理，已保持原樣。',
   'multirun.overview.keep.working': '正在清理…',
@@ -4154,6 +4231,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '每次執行在開始時都會使用「設定 → 工作階段」（或專案自身預設值）中的預設模型、思考等級與代理。',
   'sessions.scheduledTasks.editor.worktree.label': '在全新 worktree 中執行每次執行',
   'sessions.scheduledTasks.editor.worktree.hint': '每次執行都會建立自己的 worktree 與分支。',
+  'sessions.scheduledTasks.editor.check.label': '僅在以下條件下執行',
+  'sessions.scheduledTasks.editor.check.hint': '每次執行前先在專案資料夾中執行此命令。如果它沒有任何輸出或以結束代碼 1 結束，就略過本次執行；否則會將其輸出附加到提示詞中。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '來源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '執行結束後清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '執行結束後會移除 worktree 及其分支。',

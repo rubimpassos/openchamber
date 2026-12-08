@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNotificationTriggerRuntime } from './runtime.js';
 import { createNotificationTemplateRuntime } from './template-runtime.js';
 import { translateWireEvent } from '../event-stream/translate-v2.js';
+import { sealPushContent } from './push-seal.js';
 
 /**
  * The "ready" push is built from the translated `message.updated` events.
@@ -353,11 +354,11 @@ describe('ready notification while background subagents run', () => {
 });
 
 describe('push content in enterprise mode', () => {
-  const makePushRuntime = () => {
+  const makePushRuntime = ({ readSessionMetadata = async () => ({}), settings = {} } = {}) => {
     const sendPushToAllUiSessions = vi.fn(async () => undefined);
     const sendApnsToAllUiSessions = vi.fn(async () => undefined);
     const runtime = createNotificationTriggerRuntime({
-      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true }),
+      readSettingsFromDisk: async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, ...settings }),
       prepareNotificationLastMessage: async ({ message }) => message,
       buildTemplateVariables: async () => ({ session_name: 'Fix the billing export' }),
       extractLastMessageText: () => 'The customer table is migrated',
@@ -371,10 +372,84 @@ describe('push content in enterprise mode', () => {
       isAnyInteractiveClientVisible: () => false,
       buildOpenCodeUrl: (path) => `http://opencode.test${path}`,
       getOpenCodeAuthHeaders: () => ({}),
-      readSessionMetadata: async () => ({}),
+      readSessionMetadata,
     });
     return { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions };
   };
+
+  it('delivers the opted-in waiting verdict once through web and APNs, even with generic completion on', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makePushRuntime({
+      settings: {
+        notifyOnWaitingOnYou: true, locale: 'uk',
+        notificationTemplates: { waitingOnYou: { title: 'Потрібна відповідь', message: '{last_message}' } },
+      },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    const verdict = Promise.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true });
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'), { verdict });
+    expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(sendPushToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Потрібна відповідь', tag: 'ready-ses_1', data: { messageId: 'msg_1' },
+    });
+    expect(sendApnsToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Агент чекає на тебе', sealed: { body: 'Потрібна відповідь: The customer table is migrated' },
+    });
+  });
+
+  it('drops a classified turn after a disconnected stream, including its generic fallback', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions } = makePushRuntime({ settings: { notifyOnWaitingOnYou: true } });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    const verdict = Promise.withResolvers();
+    const delivery = runtime.maybeSendPushForTrigger(turnEnded('ses_1'), { verdict: verdict.promise });
+    runtime.forgetTurnReplies();
+    verdict.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true });
+    await delivery;
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+  });
+
+  it('keeps a custom verdict template within the sealed push budget', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendApnsToAllUiSessions } = makePushRuntime({
+      settings: {
+        notifyOnWaitingOnYou: true,
+        notificationTemplates: { waitingOnYou: { title: '待'.repeat(1000), message: '{last_message}' } },
+      },
+    });
+    await runtime.maybeSendPushForTrigger(stepStarted('ses_1', 'msg_1'));
+    await runtime.maybeSendPushForTrigger(turnEnded('ses_1'), {
+      verdict: Promise.resolve({ kind: 'waitingOnYou', messageId: 'msg_1', isCurrent: () => true }),
+    });
+    const { title, sealed } = sendApnsToAllUiSessions.mock.calls[0][0];
+    expect(title).toBe('Waiting on you');
+    expect(Buffer.byteLength(sealPushContent(Buffer.alloc(32).toString('base64'), sealed))).toBeLessThan(2_000);
+  });
+
+  it('waits the quiet period for work done and drops it if the user resumes first', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    const { runtime, sendPushToAllUiSessions } = makePushRuntime({
+      settings: { notifyOnWorkDone: true, notifyOnCompletion: false },
+    });
+    const verdict = Promise.resolve({ kind: 'workDone', messageId: 'msg_1', isCurrent: () => true });
+    for (const id of ['ses_done', 'ses_resumed']) {
+      await runtime.maybeSendPushForTrigger(stepStarted(id, 'msg_1'));
+      await runtime.maybeSendPushForTrigger(turnEnded(id), { verdict });
+    }
+    await vi.advanceTimersByTimeAsync(599_999);
+    expect(sendPushToAllUiSessions).not.toHaveBeenCalled();
+    await runtime.maybeSendPushForTrigger({
+      type: 'session.status',
+      properties: { sessionID: 'ses_resumed', status: { type: 'busy' }, turnStartedAt: Date.now() },
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
+    expect(sendPushToAllUiSessions.mock.calls[0][0]).toMatchObject({
+      title: 'Work looks done', data: { sessionId: 'ses_done', messageId: 'msg_1' },
+    });
+    vi.useRealTimers();
+  });
 
   it('sends only the scenario title and the deep link, on both channels', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -393,6 +468,123 @@ describe('push content in enterprise mode', () => {
       expect(JSON.stringify([web, sendApnsToAllUiSessions.mock.calls[0][0]])).not.toMatch(/billing|customer/);
     } finally {
       delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names the reply it announces, so a tap opens at that message', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      const { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makePushRuntime();
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_t', 'msg_t'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_t'));
+
+      const web = sendPushToAllUiSessions.mock.calls[0][0];
+      expect(web.data).toMatchObject({ sessionId: 'ses_t', messageId: 'msg_t' });
+      // The PWA service worker navigates to this url, so it carries the message too.
+      expect(web.data.url).toBe('/?session=ses_t&message=msg_t');
+      // A phone reads the field, not the url: APNs payloads carry no url.
+      expect(sendApnsToAllUiSessions.mock.calls[0][0].data).toMatchObject({ sessionId: 'ses_t', messageId: 'msg_t' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names no reply for a /btw session, so a tap keeps its parent-and-panel landing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The /btw marker sits only in the pending legacy record OpenChamber's metadata
+    // read overlays; the raw OpenCode session does not carry it yet.
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: { id: 'ses_b', metadata: {} } })));
+    const readSessionMetadata = async (id) => (id === 'ses_b' ? { openchamber: { kind: 'btw', originalSessionID: 'ses_parent' } } : {});
+    try {
+      const { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makePushRuntime({ readSessionMetadata });
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_b', 'msg_b'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_b'));
+
+      const web = sendPushToAllUiSessions.mock.calls[0][0];
+      expect(web.data).toMatchObject({ sessionId: 'ses_b', type: 'ready' });
+      expect(web.data.messageId).toBeUndefined();
+      expect(web.data.url).toBe('/?session=ses_b');
+      expect(sendApnsToAllUiSessions.mock.calls[0][0].data.messageId).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names no reply when a new turn fails before its first step', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    // The error comes after the turn start, never in the same millisecond.
+    let clock = Date.now();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 10));
+    try {
+      const { runtime, sendPushToAllUiSessions, sendApnsToAllUiSessions } = makePushRuntime();
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_f', 'msg_prev'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_f'));
+      expect(sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ messageId: 'msg_prev' });
+
+      await runtime.maybeSendPushForTrigger({ type: 'session.status', properties: { sessionID: 'ses_f', status: { type: 'busy' }, turnStartedAt: 20 } });
+      await runtime.maybeSendPushForTrigger({ type: 'session.error', properties: { sessionID: 'ses_f', error: { message: 'Provider rejected the request' } } });
+
+      const web = sendPushToAllUiSessions.mock.calls[1][0];
+      expect(web.data).toMatchObject({ sessionId: 'ses_f', type: 'error' });
+      expect(web.data.messageId).toBeUndefined();
+      expect(web.data.url).toBe('/?session=ses_f');
+      expect(sendApnsToAllUiSessions.mock.calls[1][0].data.messageId).toBeUndefined();
+    } finally {
+      now.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names no reply for a session whose metadata cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      const { runtime, sendPushToAllUiSessions } = makePushRuntime({ readSessionMetadata: async () => { throw new Error('offline'); } });
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_u', 'msg_u'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_u'));
+      expect(sendPushToAllUiSessions.mock.calls[0][0].data.url).toBe('/?session=ses_u');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names a reply seen only through its finished step', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    try {
+      // Joined mid-turn: the step start (with agent and model) was never seen.
+      const { runtime, sendPushToAllUiSessions } = makePushRuntime();
+      await runtime.maybeSendPushForTrigger(stepEnded('ses_j', 'msg_j'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_j'));
+      expect(sendPushToAllUiSessions.mock.calls[0][0].data).toMatchObject({ messageId: 'msg_j' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('names no earlier reply when the next turn start was missed or the stream dropped', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: {} })));
+    let clock = Date.now();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => (clock += 10));
+    try {
+      const { runtime, sendPushToAllUiSessions } = makePushRuntime();
+      // The previous turn ended; the next turn's start never arrived.
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_m', 'msg_prev'));
+      await runtime.maybeSendPushForTrigger(turnEnded('ses_m'));
+      await runtime.maybeSendPushForTrigger({ type: 'session.error', properties: { sessionID: 'ses_m', error: { message: 'Provider rejected the request' } } });
+      expect(sendPushToAllUiSessions.mock.calls[1][0].data.url).toBe('/?session=ses_m');
+
+      // The stream dropped mid-turn, so neither the end nor the next start was seen.
+      await runtime.maybeSendPushForTrigger(stepStarted('ses_g', 'msg_gap'));
+      runtime.forgetTurnReplies();
+      await runtime.maybeSendPushForTrigger({ type: 'session.error', properties: { sessionID: 'ses_g', error: { message: 'Provider rejected the request' } } });
+      expect(sendPushToAllUiSessions.mock.calls[2][0].data.url).toBe('/?session=ses_g');
+    } finally {
+      now.mockRestore();
       vi.unstubAllGlobals();
     }
   });
@@ -430,7 +622,6 @@ describe('phone text for permissions and questions', () => {
       sendPushToAllUiSessions: vi.fn(async () => undefined),
       sendApnsToAllUiSessions,
       isAnyInteractiveClientVisible: () => false,
-      getIsSessionAutoAccepting: async () => false,
     });
     return { runtime, sendApnsToAllUiSessions, emitDesktopNotification };
   };
@@ -458,6 +649,17 @@ describe('phone text for permissions and questions', () => {
       { title: 'Fix login redirect loop', body: 'Wants permission: webfetch: https://example.com' },
     ]);
     expect(emitDesktopNotification.mock.calls[0][0].body).toBe('bash: git push origin bohdan/dev');
+  });
+
+  it('names the command, and not the safety net\'s line, for a request the safety net held', async () => {
+    vi.useFakeTimers();
+    const { runtime, emitDesktopNotification } = makeAskRuntime();
+    const held = permissionAsked('per_held', 'shell', ['git push --force origin main']);
+    held.properties.message = 'Held by safety net · git_history';
+    await runtime.maybeSendPushForTrigger(held);
+    await vi.advanceTimersByTimeAsync(600);
+    vi.useRealTimers();
+    expect(emitDesktopNotification.mock.calls[0][0].body).toBe('shell: git push --force origin main');
   });
 
   it('puts the question on the phone', async () => {
@@ -738,7 +940,7 @@ describe('notifications for a chat of an isolated space', () => {
     return new Response(null, { status: 404 });
   });
 
-  const makeSpaceRuntime = ({ settings = {}, inside = insideAnswers(), isAutoAnswered = vi.fn(async () => false) } = {}) => {
+  const makeSpaceRuntime = ({ settings = {}, inside = insideAnswers() } = {}) => {
     const hostFetch = vi.fn(async () => new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', hostFetch);
     const readSettingsFromDisk = async () => ({ nativeNotificationsEnabled: true, notificationMode: 'always', notifyOnCompletion: true, notifyOnQuestion: true, ...settings });
@@ -772,8 +974,7 @@ describe('notifications for a chat of an isolated space', () => {
       getOpenCodeAuthHeaders: () => ({}),
       getSpacesHost: () => ({ openCodeFetchFor: (spaceId) => (spaceId === SPACE ? inside : null) }),
     });
-    runtime.setGetIsSessionAutoAccepting(isAutoAnswered);
-    return { runtime, hostFetch, inside, emitDesktopNotification, sendApnsToAllUiSessions, isAutoAnswered, readSessionMetadata, awaitTurnVerdict };
+    return { runtime, hostFetch, inside, emitDesktopNotification, sendApnsToAllUiSessions, readSessionMetadata, awaitTurnVerdict };
   };
 
   afterEach(() => {
@@ -832,10 +1033,10 @@ describe('notifications for a chat of an isolated space', () => {
     expect(emitDesktopNotification).not.toHaveBeenCalled();
   });
 
-  it('asks neither the host\'s OpenCode nor its permission policy about a space\'s request', async () => {
+  it('asks the host\'s OpenCode nothing about a space\'s request', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { runtime, hostFetch, isAutoAnswered, emitDesktopNotification, sendApnsToAllUiSessions } = makeSpaceRuntime();
+    const { runtime, hostFetch, emitDesktopNotification, sendApnsToAllUiSessions } = makeSpaceRuntime();
 
     await runtime.maybeSendPushForTrigger({
       type: 'permission.asked',
@@ -845,7 +1046,6 @@ describe('notifications for a chat of an isolated space', () => {
 
     expect(emitDesktopNotification).toHaveBeenCalledTimes(1);
     expect(sendApnsToAllUiSessions.mock.calls[0][0]).toMatchObject({ body: '2+2 answer' });
-    expect(isAutoAnswered).not.toHaveBeenCalled();
     expect(hostFetch).not.toHaveBeenCalled();
   });
 
@@ -873,7 +1073,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
     desktopVisible = false,
     buildTemplateVariables = async () => ({ session_name: 'Login fix' }),
     openPushTagsStore = null,
-    getIsSessionAutoAccepting = async () => false,
     spaceFetchFor,
     spaceIdForSession,
   } = {}) => {
@@ -895,7 +1094,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
       clearApnsNotifications,
       openPushTagsStore,
       isAnyInteractiveClientVisible: typeof desktopVisible === 'function' ? desktopVisible : () => desktopVisible,
-      getIsSessionAutoAccepting,
       getSpacesHost: spaceFetchFor ? () => ({
         openCodeFetchFor: spaceFetchFor,
         index: { claimedBy: spaceIdForSession ?? (() => null) },
@@ -1260,19 +1458,6 @@ describe('clearing a pushed notification once its cause is handled', () => {
     await runtime.maybeSendPushForTrigger(permissionAsked('per_1'));
     await vi.advanceTimersByTimeAsync(100);
     await runtime.clearSessionPushNotifications('ses_1');
-    await vi.advanceTimersByTimeAsync(600);
-    expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
-  });
-
-  it('sends no permission replied to while the auto-accept policy was looked up', async () => {
-    vi.useFakeTimers();
-    let answer;
-    const lookup = new Promise((resolve) => { answer = resolve; });
-    const { runtime, sendApnsToAllUiSessions } = makeClearRuntime({ getIsSessionAutoAccepting: () => lookup });
-    const asked = runtime.maybeSendPushForTrigger(permissionAsked('per_1'));
-    await runtime.maybeSendPushForTrigger({ type: 'permission.replied', properties: { sessionID: 'ses_1', requestID: 'per_1' } });
-    answer(false);
-    await asked;
     await vi.advanceTimersByTimeAsync(600);
     expect(sendApnsToAllUiSessions).not.toHaveBeenCalled();
   });

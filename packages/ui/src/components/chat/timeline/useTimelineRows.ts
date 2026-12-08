@@ -6,10 +6,15 @@ import type { ChatMessageEntry } from '../lib/turns/types';
 import { deriveMessageRole } from '../message/messageRole';
 import { isGuestMessageIn } from '@/lib/guests/message-presentation';
 import { useGuestsStore } from '@/lib/guests/store';
+import { useDeviceInfo } from '@/lib/device';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId } from '../lib/turns/timelineEntries';
+import { useLiveRowEntry } from './useLiveRowEntry';
+import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
+import { withAllStepsOpen } from '../lib/turns/stepExpansion';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
+import { useUIStore } from '@/stores/useUIStore';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
 import type { RenderEntry, RenderRow } from './types';
 
@@ -20,26 +25,25 @@ export const useTimelineRows = (
         showTurnChangedFiles: boolean;
         showReasoningTraces: boolean;
         stickyUserHeader: boolean;
-        defaultActivityExpanded: boolean;
-        keepActivityText: boolean;
+        sessionIsWorking: boolean;
+        directory?: string;
         turnExpansion: Map<string, boolean>;
     },
 ) => {
-    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, defaultActivityExpanded, keepActivityText, turnExpansion } = options;
-    const { projection, staticTurns, streamingTurn } = useTurnRecords(displayMessages, {
+    const { showTurnChangedFiles, showReasoningTraces, stickyUserHeader, sessionIsWorking, directory, turnExpansion } = options;
+    const { projection, staticTurns, streamingTurn, waitingTurns } = useTurnRecords(displayMessages, {
         sessionKey,
         showTurnChangedFiles,
     });
     const hasUngroupedStaticEntries = projection.ungroupedMessageIds.size > 0;
     const tailHasAssistant = Boolean(streamingTurn?.assistantMessages.length);
     const turnsWithLaterAssistant = React.useMemo(() => {
-        if (defaultActivityExpanded) return new Set<string>();
         const retired = getTurnsWithLaterAssistant(staticTurns);
         if (tailHasAssistant) {
             for (const turn of staticTurns) retired.add(turn.turnId);
         }
         return retired;
-    }, [defaultActivityExpanded, staticTurns, tailHasAssistant]);
+    }, [staticTurns, tailHasAssistant]);
     const staticEntryMessages = hasUngroupedStaticEntries ? displayMessages : EMPTY_STATIC_ENTRY_MESSAGES;
     const staticEntryUngroupedIds = hasUngroupedStaticEntries ? projection.ungroupedMessageIds : EMPTY_UNGROUPED_MESSAGE_IDS;
     const trailingStreamingEntry = React.useMemo<RenderEntry | undefined>(() => {
@@ -93,9 +97,34 @@ export const useTimelineRows = (
         return entries;
     }), [hasStreamingTurn, projection.lastTurnId, staticEntryMessages, staticEntryUngroupedIds, staticTurns, trailingEntryFirstMessage, turnsWithLaterAssistant]);
 
+    const liveRowEntry = useLiveRowEntry(trailingStreamingEntry, { enabled: true, directory, showTurnChangedFiles });
+
+    const waitingEntries = React.useMemo(() => waitingTurns.map((turn): RenderEntry => (
+        { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: false }
+    )), [waitingTurns]);
+
+    const displayMessagesRef = React.useRef(displayMessages);
+    displayMessagesRef.current = displayMessages;
     const allEntries = React.useMemo(() => {
-        return trailingStreamingEntry ? [...historyEntries, trailingStreamingEntry] : historyEntries;
-    }, [historyEntries, trailingStreamingEntry]);
+        if (!liveRowEntry) return historyEntries;
+        if (waitingEntries.length === 0 || liveRowEntry.kind !== 'turn') return [...historyEntries, liveRowEntry];
+        const position = new Map(displayMessagesRef.current.map((message, index) => [message.info.id, index] as const));
+        const at = (entry: RenderEntry) => position.get(entry.kind === 'turn' ? entry.turn.userMessageId : entry.message.info.id) ?? 0;
+        const liveAt = at(liveRowEntry);
+        const isAfterLive = (entry: RenderEntry) => entry.kind === 'ungrouped' && at(entry) > liveAt;
+        const after = [...historyEntries.filter(isAfterLive), ...waitingEntries].sort((a, b) => at(a) - at(b));
+        return [...historyEntries.filter((entry) => !isAfterLive(entry)), liveRowEntry, ...after];
+    }, [historyEntries, liveRowEntry, waitingEntries]);
+
+    const superseded = useSupersededTurns(sessionKey, directory, allEntries);
+
+    const keepStepNotes = useUIStore((state) => state.keepStepNotes);
+    const expandAllSteps = useUIStore((state) => state.expandAllSteps);
+    const filledExpansionRef = React.useRef<Map<string, boolean> | null>(null);
+    const expandedTurns = React.useMemo(() => {
+        filledExpansionRef.current = expandAllSteps ? withAllStepsOpen(turnExpansion, allEntries, filledExpansionRef.current) : null;
+        return filledExpansionRef.current ?? turnExpansion;
+    }, [allEntries, expandAllSteps, turnExpansion]);
 
     const guestCatalog = useGuestsStore((state) => state.guests);
     const isActivityOpener = React.useCallback((message: ChatMessageEntry) => (
@@ -105,24 +134,27 @@ export const useTimelineRows = (
     const previousRowsRef = React.useRef<RenderRow[]>([]);
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
-            collapsedActivity: !defaultActivityExpanded,
-            keepActivityText,
-            expandedTurns: turnExpansion,
+            isTurnHeld,
+            working: sessionIsWorking,
+            superseded,
+            expandedTurns,
             showReasoningTraces,
             isActivityOpener,
+            keepNotes: keepStepNotes,
         }, previousRowsRef.current);
         previousRowsRef.current = next;
         return next;
-    }), [allEntries, defaultActivityExpanded, isActivityOpener, keepActivityText, showReasoningTraces, turnExpansion]);
+    }), [allEntries, expandedTurns, isActivityOpener, keepStepNotes, sessionIsWorking, showReasoningTraces, superseded]);
 
+    const { isMobile } = useDeviceInfo();
     const stickyRowIndices = React.useMemo(() => {
-        if (!stickyUserHeader) return undefined;
+        if (!stickyUserHeader || isMobile) return undefined;
         const indices: number[] = [];
         rows.forEach((row, index) => {
-            if (row.kind === 'turn-head' && !row.openerUnderFold && turnHeaderCanStick(row.entry.turn.userMessage)) indices.push(index);
+            if (row.kind === 'turn-head' && !row.sessionPrompt && !row.openerUnderFold && turnHeaderCanStick(row.entry.turn.userMessage)) indices.push(index);
         });
         return indices.length > 0 ? indices : undefined;
-    }, [rows, stickyUserHeader]);
+    }, [isMobile, rows, stickyUserHeader]);
 
-    return { projection, allEntries, trailingStreamingEntry, rows, stickyRowIndices };
+    return { allEntries, trailingStreamingEntry, rows, stickyRowIndices, unreadSince: superseded.unreadSince, expandedTurns };
 };

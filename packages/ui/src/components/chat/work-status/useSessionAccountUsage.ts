@@ -32,7 +32,7 @@ export const useSessionAccountUsage = (
   React.useEffect(() => {
     if (!enabled) return undefined;
     const reload = () => setRevision((value) => value + 1);
-    const unsubscribeCredentials = subscribeCredentialChanges(reload);
+    const unsubscribeCredentials = subscribeCredentialChanges(reload, null);
     const unsubscribeEvents = subscribeOpenchamberEvents((event) => {
       if (event.type === 'limit-failover') reload();
     });

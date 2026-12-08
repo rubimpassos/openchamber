@@ -4,7 +4,6 @@ import type { JsonValue } from '@/lib/opencode/model';
 import { runtimeFetch } from './runtime-fetch';
 
 const errorSchema = z.object({ error: z.string().min(1) }).catch({ error: '' });
-
 export async function answerRenderedPage(input: {
     sessionId: string;
     callId: string;

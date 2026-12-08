@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import type { AssistantMessage, Metadata, Part, ReasoningPart, TextPart, ToolPart } from '@/lib/opencode/model';
 import { projectTurnRecords } from './projectTurnRecords';
 import { estimateTimelineRowSize, type RowSizeMetrics } from './rowSizeEstimate';
-import { buildTimelineRows, type TimelineRow } from './timelineRows';
+import { buildTimelineRows, deepExpansionKey, type TimelineRow } from './timelineRows';
 import type { TimelineEntry } from './timelineEntries';
 import type { ChatMessageEntry } from './types';
 
-const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true };
+const metrics: RowSizeMetrics = { columnWidth: 360, lineHeight: 36, showReasoningTraces: true, collapsibleThinkingBlocks: true, collapsibleUserMessages: true };
 
 const text = (id: string, value: string): TextPart => ({ type: 'text', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
 const reasoning = (id: string, value: string): ReasoningPart => ({ type: 'reasoning', id, text: value, sessionID: 'session', messageID: 'message', time: { start: 1, end: 2 } });
@@ -30,7 +30,7 @@ const rowsOf = (messages: ChatMessageEntry[], prompt = 'Explain'): TimelineRow[]
         ...messages,
     ]).turns[0]!;
     const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
-    return buildTimelineRows([entry], { collapsedActivity: false, keepActivityText: false, expandedTurns: new Map(), showReasoningTraces: true, isActivityOpener: () => false }, []);
+    return buildTimelineRows([entry], { expandedTurns: new Map([[turn.turnId, true], [deepExpansionKey(turn.turnId), true]]), showReasoningTraces: true }, []);
 };
 
 const messageRow = (rows: TimelineRow[], messageId: string) => rows.find((row) => row.kind === 'turn-message' && row.messageId === messageId)!;
@@ -72,6 +72,14 @@ test('text grows with its length at the column width', () => {
     expect(long - short).toBeLessThan(1400);
 });
 
+test('a long prompt is as tall as its collapsed text while prompts collapse', () => {
+    const [head] = rowsOf([assistant('answer', [text('done', 'Done.')])], 'A line of a long prompt that wraps on a phone. '.repeat(40));
+    const collapsed = estimateTimelineRowSize(head, metrics)!;
+    const open = estimateTimelineRowSize(head, { ...metrics, collapsibleUserMessages: false })!;
+    expect(collapsed).toBeLessThan(200);
+    expect(open).toBeGreaterThan(collapsed * 3);
+});
+
 test('a prompt with nothing of its own is a thin row', () => {
     const rows = rowsOf([assistant('answer', [text('done', 'Done.')])], '');
     expect(estimateTimelineRowSize(rows[0]!, metrics)).toBe(40);
@@ -93,24 +101,6 @@ test('reasoning drawn as text when thinking blocks do not fold', () => {
     expect(open).toBeGreaterThan(400);
 });
 
-test('Show notes adds the kept lines to the answer row, or to the fold row of a turn without an answer', () => {
-    const line = 'A line the agent wrote between its steps.';
-    const build = (messages: ChatMessageEntry[], keepActivityText: boolean): TimelineRow[] => {
-        const turn = projectTurnRecords([
-            { info: { id: 'user', sessionID: 'session', role: 'user', time: { created: 1 } }, parts: [text('prompt', 'Explain')] },
-            ...messages,
-        ]).turns[0]!;
-        const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true, hasLaterAssistant: true };
-        return buildTimelineRows([entry], { collapsedActivity: true, keepActivityText, expandedTurns: new Map(), showReasoningTraces: true, isActivityOpener: () => false }, []);
-    };
-    const size = (rows: TimelineRow[], kind: TimelineRow['kind']) => estimateTimelineRowSize(rows.find((row) => row.kind === kind)!, metrics) ?? 0;
-    const step = { ...assistant('step', [text('note', line), tool('read', 'read')]), info: { ...assistant('step', []).info, finish: 'tool-calls' as const } };
-    const answered = [step, assistant('answer', [text('done', 'Done.')])];
-    expect(size(build(answered, true), 'turn-message')).toBeGreaterThan(size(build(answered, false), 'turn-message'));
-    expect(size(build(answered, true), 'turn-fold')).toBe(size(build(answered, false), 'turn-fold'));
-    expect(size(build([step], true), 'turn-fold')).toBeGreaterThan(size(build([step], false), 'turn-fold'));
-});
-
 test('an opener drawn in the fold leaves its prompt row empty and takes one line once the fold opens', () => {
     const turn = projectTurnRecords([
         { info: { id: 'user', sessionID: 'session', role: 'user', time: { created: 1 } }, parts: [text('notice', 'A plugin notice. '.repeat(60))] },
@@ -118,9 +108,9 @@ test('an opener drawn in the fold leaves its prompt row empty and takes one line
     ]).turns[0]!;
     const entry: TimelineEntry = { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: true };
     const build = (claimed: boolean) => buildTimelineRows([entry], {
-        collapsedActivity: true, keepActivityText: false, expandedTurns: new Map([[turn.turnId, true]]), showReasoningTraces: true, isActivityOpener: () => claimed,
+        expandedTurns: new Map([[turn.turnId, true]]), showReasoningTraces: true, isActivityOpener: () => claimed,
     }, []);
-    expect(estimateTimelineRowSize(build(false)[0]!, metrics)).toBeGreaterThan(400);
+    expect(estimateTimelineRowSize(build(false)[0]!, { ...metrics, collapsibleUserMessages: false })).toBeGreaterThan(400);
     expect(estimateTimelineRowSize(build(true)[0]!, metrics)).toBe(0);
     expect(estimateTimelineRowSize(messageRow(build(true), 'user'), metrics)).toBe(36);
 });

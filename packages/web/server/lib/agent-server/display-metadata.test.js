@@ -12,11 +12,11 @@ afterEach(() => {
   for (const folder of folders.splice(0)) fs.rmSync(folder, { recursive: true, force: true });
 });
 
-// The agent's git: it records the folder and arguments of each run, then prints the chosen branch
-// or fails when none is chosen.
+// The agent's git: it records the folder (from `-C` when given) and arguments of each run, then
+// prints the chosen branch or fails when none is chosen.
 const fakeGit = (root) => {
   const binary = path.join(root, 'git');
-  fs.writeFileSync(binary, '#!/bin/sh\nprintf \'%s|%s\\n\' "$(pwd -P)" "$*" >> "$0.log"\n[ -f "$0.branch" ] || exit 1\ncat "$0.branch"\n', { mode: 0o755 });
+  fs.writeFileSync(binary, '#!/bin/sh\nif [ "$1" = -C ]; then cd "$2" || exit 128; shift 2; fi\nprintf \'%s|%s\\n\' "$(pwd -P)" "$*" >> "$0.log"\n[ -f "$0.branch" ] || exit 1\ncat "$0.branch"\n', { mode: 0o755 });
   return {
     binary,
     setBranch: (branch) => fs.writeFileSync(`${binary}.branch`, `${branch}\n`),

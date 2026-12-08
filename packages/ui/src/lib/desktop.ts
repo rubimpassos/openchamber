@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import { getInjectedBootOutcome } from '@/lib/desktopBoot';
 import { getRuntimeBearerTokenSync } from '@/lib/runtime-auth';
-import { getRuntimeApiBaseUrl, getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeApiBaseUrl, getRuntimeKey, isSshForwardedRuntime } from '@/lib/runtime-switch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import type { BotsRouteTarget } from '@/lib/router/types';
@@ -10,6 +10,7 @@ import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
 
 export type UpdateInfo = {
   available: boolean;
+  downloaded?: boolean;
   version?: string;
   currentVersion: string;
   body?: string;
@@ -70,7 +71,7 @@ const getElectronRuntime = (): ElectronRuntimeGlobal | null => {
   return (window as unknown as { __OPENCHAMBER_ELECTRON__?: ElectronRuntimeGlobal }).__OPENCHAMBER_ELECTRON__ ?? null;
 };
 
-const getDesktopBridge = (): DesktopBridgeGlobal | null => {
+export const getDesktopBridge = (): DesktopBridgeGlobal | null => {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__ ?? null;
 };
@@ -144,7 +145,7 @@ export const createDesktopThemeFileAPI = (): RuntimeAPIs['themeFiles'] => {
     async pick() {
       const pick = getDesktopBridge()?.pickThemeFile;
       if (!pick) return { status: 'unsupported' };
-      const file = z.object({ name: z.string(), size: z.number().nonnegative(), text: z.string() }).nullable().parse(await pick());
+      const file = z.object({ name: z.string(), size: z.number().nonnegative(), text: z.string().optional(), bytes: z.instanceof(Uint8Array).optional() }).nullable().parse(await pick());
       return { status: 'picked', file };
     },
   };
@@ -557,15 +558,6 @@ const pendingSessionLinksSchema = z.array(z.object({
 
 type PendingDesktopSessionLink = { sessionId: string; messageId: string | null; runtimeKey: string | null; requireKnownSession: boolean };
 
-export const takePendingDesktopExtensionInstalls = async (): Promise<string[]> => {
-  if (!isDesktopShell()) return [];
-  try {
-    const parsed = z.array(z.string()).safeParse(await invokeDesktop('desktop_take_pending_extension_installs'));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
-  }
-};
 
 export const takePendingDesktopSessionLinks = async (): Promise<PendingDesktopSessionLink[]> => {
   if (!isDesktopShell() || !isDesktopLocalOriginActive()) return [];
@@ -754,8 +746,7 @@ export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
     return null;
   }
 
-  const info = await invokeDesktop<UpdateInfo>('desktop_check_for_updates');
-  return info as UpdateInfo;
+  return invokeDesktop<UpdateInfo>('desktop_check_for_updates');
 };
 
 export const downloadDesktopUpdate = async (
@@ -999,7 +990,7 @@ export const fetchDesktopInstalledApps = async (
   apps: string[],
   force?: boolean
 ): Promise<FetchDesktopInstalledAppsResult> => {
-  if (!hasDesktopInvoke() || !isDesktopLocalOriginActive()) {
+  if (!hasDesktopInvoke() || (!isDesktopLocalOriginActive() && !isSshForwardedRuntime())) {
     return { apps: [], success: false, hasCache: false, isCacheStale: false };
   }
 

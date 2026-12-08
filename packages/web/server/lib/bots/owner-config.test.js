@@ -125,7 +125,7 @@ async function scheduler(mode) {
   const loopDirectory = path.join(root, '.agents', 'loops');
   await fs.mkdir(loopDirectory, { recursive: true });
   await fs.writeFile(path.join(loopDirectory, 'project.md'), '---\nname: Project loop\nschedule: "0 9 * * *"\nmodel: controlled/model\n---\nRun project loop\n');
-  const exists = vi.spyOn(fsSync, 'existsSync');
+  const listed = vi.spyOn(fsSync, 'readdirSync');
   const tasks = [row(), { ...row('normal'), botId: undefined, botManaged: undefined },
     { ...row('scan'), botId: undefined, botManaged: undefined, suggestedScan: true },
     { ...row('target'), botId: undefined, botManaged: undefined, targetSessionId: 'ses_a' }];
@@ -145,17 +145,17 @@ async function scheduler(mode) {
     waitForOpenCodeReady: vi.fn(async () => {}), logger: { info() {}, warn() {} },
   };
   const runtime = createScheduledTasksRuntime(deps); runtimes.push(runtime);
-  return { deps, runtime, tasks, root, loopDirectory, exists };
+  return { deps, runtime, tasks, root, loopDirectory, listed };
 }
 
 it('bots-only start, refresh and manual runs never discover loops, scan, reuse sessions or recover ordinary cleanups', async () => {
-  const { deps, runtime, root, loopDirectory, exists } = await scheduler('bots-only');
+  const { deps, runtime, root, loopDirectory, listed } = await scheduler('bots-only');
   await runtime.start();
   expect((await runtime.syncProject('p')).map((task) => task.id)).toEqual(['bot-b']);
   for (const id of ['normal', 'scan', 'target']) expect(await runtime.runNow('p', id)).toEqual({ ok: false, skipped: true });
   expect(await runtime.runNow('p', 'bot-b')).toMatchObject({ ok: true });
   expect(deps.runBot).toHaveBeenCalledWith('p', 'b', expect.stringMatching(/^manual:/));
-  expect(exists.mock.calls.some(([file]) => file === loopDirectory)).toBe(false);
+  expect(listed.mock.calls.some(([file]) => file === loopDirectory)).toBe(false);
   expect(deps.projectConfigRuntime.reconcileLoopTasks).not.toHaveBeenCalled();
   expect(deps.projectConfigRuntime.listScheduledWorktreeCleanups).not.toHaveBeenCalled();
   expect(deps.waitForOpenCodeReady).not.toHaveBeenCalled();
@@ -164,7 +164,7 @@ it('bots-only start, refresh and manual runs never discover loops, scan, reuse s
   // Real discovery is the positive control for both the fixture and observation.
   expect(discoverLoops(root)).toEqual(expect.arrayContaining([expect.objectContaining({ scope: 'project',
     definition: expect.objectContaining({ name: 'Project loop' }) })]));
-  expect(exists.mock.calls.some(([file]) => file === loopDirectory)).toBe(true);
+  expect(listed.mock.calls.some(([file]) => file === loopDirectory)).toBe(true);
 });
 
 it('exclude-bots filters before refresh and manual state writes, including stale ownership changed on disk', async () => {
@@ -191,12 +191,12 @@ it('bots-only scheduled dispatch retains the claimed occurrence key and never cl
 });
 
 it('default single-account mode still discovers loops, recovers cleanup and dispatches both scans and Bots', async () => {
-  const { deps, runtime, loopDirectory, exists } = await scheduler(undefined);
+  const { deps, runtime, loopDirectory, listed } = await scheduler(undefined);
   await runtime.start();
   expect((await runtime.syncProject('p')).map((task) => task.id)).toEqual(['bot-b', 'normal', 'scan', 'target']);
   expect(await runtime.runNow('p', 'bot-b')).toMatchObject({ ok: true });
   expect(await runtime.runNow('p', 'scan')).toMatchObject({ ok: true, status: 'skipped' });
-  expect(exists.mock.calls.some(([file]) => file === loopDirectory)).toBe(true);
+  expect(listed.mock.calls.some(([file]) => file === loopDirectory)).toBe(true);
   expect(deps.projectConfigRuntime.reconcileLoopTasks).toHaveBeenCalledWith('p', expect.arrayContaining([
     expect.objectContaining({ scope: 'project', definition: expect.objectContaining({ name: 'Project loop' }) }),
   ]));

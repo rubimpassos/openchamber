@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { BotsRuntime } from './runtime.js';
 import { runtimeError } from './runtime/errors.js';
-import { registerMessageQueueRoutes } from '../message-queue/runtime.js';
+import { registerMessageQueueRoutes } from '../message-queue/routes.js';
 import type { createMessageQueueRuntime } from '../message-queue/runtime.js';
 
 const fields = z.object({ id: z.string().optional(), text: z.string().optional() }).passthrough();

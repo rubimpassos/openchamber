@@ -32,6 +32,7 @@ const scheduledTaskSchema = z.object({
   }),
   execution: z.object({
     prompt: z.string(),
+    check: z.string().optional(),
     /** Absent on a task that follows the session defaults and was never pinned. */
     providerID: z.string().optional(),
     modelID: z.string().optional(),
@@ -193,8 +194,7 @@ const RunNowResponseSchema = z.object({
   sessionId: z.string().min(1).optional().catch(undefined),
   directory: z.string().min(1).optional().catch(undefined),
   persistError: z.string().trim().min(1).optional().catch(undefined),
-  // The task after the run. A Suggested tasks scan with nothing to do records `skipped`.
-  task: z.object({ state: z.object({ lastStatus: z.string() }) }).optional().catch(undefined),
+  skipped: z.string().trim().min(1).optional().catch(undefined),
 });
 
 const BusyResponseSchema = z.object({ busy: z.enum(['running', 'queued']) });
@@ -209,7 +209,7 @@ export class ScheduledTaskBusyError extends Error {
 export const runScheduledTaskNow = async (
   projectID: string,
   taskID: string,
-): Promise<{ sessionId?: string; directory?: string; persistError?: string; skipped?: boolean }> => {
+): Promise<{ sessionId?: string; directory?: string; persistError?: string; skipped?: string }> => {
   const safeProjectID = ensureProjectID(projectID);
   const safeTaskID = ensureProjectID(taskID);
   const response = await runtimeFetch(`/api/projects/${encodeURIComponent(safeProjectID)}/scheduled-tasks/${encodeURIComponent(safeTaskID)}/run`, {
@@ -229,7 +229,5 @@ export const runScheduledTaskNow = async (
     throw new Error(await parseErrorMessage(response, 'Failed to run scheduled task'));
   }
   const parsed = RunNowResponseSchema.safeParse(await response.json().catch(() => null));
-  if (!parsed.success) return {};
-  const { task, ...result } = parsed.data;
-  return { ...result, skipped: task?.state.lastStatus === 'skipped' };
+  return parsed.success ? parsed.data : {};
 };

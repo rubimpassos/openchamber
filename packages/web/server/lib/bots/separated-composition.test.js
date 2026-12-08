@@ -128,7 +128,7 @@ async function fixture(isolated, loseOpen = false, enableIsolationWhileFixing = 
     readSettings: async () => ({ projects: [project] }), listProjects, clientFor, sessionService, sessionKnowledgeRuntime: knowledge,
     readSessionDefaults: async () => ({ providerID: 'controlled', modelID: 'model' }),
     readTokens: async () => 2, activity: { fetchActiveSessionStatuses: async () => ({}), hasWorkingChildren: async () => false, hasWorkingDescendants: async () => false },
-    permissionAutoAcceptRuntime: { setSessionPolicy: async () => {} }, services, worktrees, identities: { list: async () => [identity] },
+    permissionAutoAcceptRuntime: { setSessionMode: async () => {} }, services, worktrees, identities: { list: async () => [identity] },
     context: { repository: async () => ({ target, remote: 'origin' }), github: async () => ({ binding }), serviceContext: async () => ({ github: binding }) },
     proof: { run: async (input) => { calls.proof.push(input); return proofResult(input); } },
     pullRequests: { botWatch: { getOctokit: async () => ({}), authorizeApp: async () => false },

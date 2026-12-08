@@ -216,7 +216,11 @@ var createServiceHost = ({ env }) => {
     emit: (topic, data) => call("panels.emit", { topic, data }),
     readSettings: () => call("settings.read", {}).then(({ settings }) => settings),
     needsConfiguration: (message) => call("status.set", { needsConfiguration: message }),
-    setMark: (target, mark) => call("marks.set", { target, mark })
+    setMark: (target, mark) => call("marks.set", { target, mark }),
+    providerAccounts: {
+      list: () => call("providerAccounts.list", {}).then(({ providers }) => providers),
+      activate: (input) => call("providerAccounts.activate", input)
+    }
   };
 };
 // packages/sdk/src/file-editor.ts
@@ -226,6 +230,9 @@ var GUEST_PLAN_STATUS_TONES = ["neutral", "info", "success", "warning", "error"]
 var GUEST_PLAN_PLACEHOLDERS = ["plan.path", "plan.name"];
 var PLACEHOLDER_NAMES = new Set(GUEST_PLAN_PLACEHOLDERS);
 var STATUS_TONES = new Set(GUEST_PLAN_STATUS_TONES);
+// packages/sdk/src/model-picker.ts
+var GUEST_MODEL_PICK_TIMEOUT_MS = 30 * 60000;
+var GUEST_OPENCODE_RESTART_TIMEOUT_MS = 2 * 60000;
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",

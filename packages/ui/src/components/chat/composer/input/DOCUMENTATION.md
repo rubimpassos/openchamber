@@ -26,22 +26,39 @@ preferences are inputs to these owners.
 - `useComposerSending` creates and publishes both outgoing handler refs. Queue
   and submission mechanics receive those refs, and external submit requests
   follow draft restoration. Dictation handles only recorded transcripts.
+- A send or queue that resumes through a handler ref after a wait (files still
+  being read, held files being saved, a space starting, open permissions or
+  forms being dismissed before a send turns into a queue) passes the draft key
+  it started in (`startedInDraft`). The ref then holds the handler of the draft
+  on screen, and a handler for another draft drops the call, so opening another
+  session during the wait never sends that session's unfinished draft. The
+  first draft keeps its text; nothing is sent until the user presses Enter
+  again (#8013).
 - Abort prompt ownership follows the session being left. Abort acknowledgement
   and shortcut reach belong to controls; file-drop eligibility belongs to drop.
 
 - New Chat text keys on its Chats bucket while its prepared directory changes,
   so the first keystroke's directory preparation cannot clear or strand text.
-  VS Code keeps per-folder drafts because it has no shared draft list.
+  VS Code's sidebar chat keeps per-folder drafts. Native editor drafts use the
+  tab's own id for text and comments, so two draft tabs in one folder stay
+  independent when VS Code restores them.
 - Draft restoration precedes pending-input consumption. Deferred focus is
   replaceable and cancelled when history search opens, so an old frame cannot
   steal search focus; pinned chats focus only when already being worked in.
 - Input handlers read the live document even before React renders the previous
   key. IME composition bypasses autocomplete interception, including WebKit's
   keyCode 229 fallback.
+- A picked command goes into the editor directly. Command rows select on the
+  touch `pointerup` and keep editor focus, so a keyboard that composes the typed
+  word is still composing then, and the controlled writeback skips every write
+  during composition.
 - Shell-mode entry consumes its trigger in the same transaction, including
   mobile keyboard and paste paths, so a later caret write cannot use stale text.
-- Empty-composer history recall edits the newest queued message when present;
-  recalling a copy would queue it twice. Local and extension action commands
+- In normal mode, empty-composer history recall edits the newest queued message
+  when present; recalling a copy would queue it twice. Shell mode leaves the
+  queue alone and recalls the session's shell commands, and a shell submission
+  sends only the typed command without taking queued prompts, so Enter never
+  runs a queued prompt as a command. Local and extension action commands
   execute before attached context or queue items are consumed.
 - A new worktree stays pinned while its list refreshes so target validation
   cannot reset the draft to the project root. Target dialogs retain the project
@@ -73,6 +90,7 @@ preferences are inputs to these owners.
 - Editing a queued message removes it from the queue and restores its complete
   content from the owner, including attachments and armed goal. Scheduled or
   already-delivering items stay outside manual delivery to prevent duplicates.
+- Send and Edit waiting for a queued row's server ID belong to the composer that started them. Leaving that session or runtime cancels the wait quietly. The phone's collapsed and expanded composer share the same scope. Send captures the pending receipt and model at the click, because the optimistic row may be replaced while Send prepares.
 - A queued goal travels with its captured message. A queued-only send leaves
   the normal composer's armed goal and remembered effort unchanged.
 - A question that still holds a turn requires inbox delivery because waiting
@@ -83,7 +101,9 @@ preferences are inputs to these owners.
   recording cannot deliver a transcript to the normal draft.
 - Dictation belongs to its starting draft. Its composed text reaches draft state
   before submission so failure recovery retains it; an absent mobile editor
-  cannot stand in for the pending draft. All dictation exits release submit holds.
+  cannot stand in for the pending draft. A draft moved
+  after Insert and send was confirmed keeps the text unsent. All dictation exits
+  release submit holds.
 - Mobile panel state publishes before blur so keyboard dismissal cannot collapse
   the editor beneath the sheet. Native picker handoffs avoid briefly restoring
   the keyboard between overlays, and iOS focus restoration stays inside the tap.
@@ -99,6 +119,14 @@ preferences are inputs to these owners.
 - Programmatic text restoration does not open typed-token pickers. Completion
   marks its occurrence before the synchronous edit callback resolves another
   trigger, and caret edits place text and selection in one transaction.
+- A picked skill, snippet, emoji or session replaces its typed token, places
+  the caret and resolves the next trigger in that one editor change. Nothing
+  about a pick is left for a later frame, so text typed right after it keeps
+  its place and its own picker. These picks, and agent, file and extension
+  picks, focus the editor before they edit: a click on a row blurs the editor,
+  and a blurred editor takes an edit without moving the browser's caret.
+  Command rows keep the editor focused through the click, so a command pick
+  has no blur to undo.
 - A native first-message request waits for the target project's defaults. Existing
   draft content receives its text without auto-send, and a request for a different
   draft is dropped so a shortcut cannot clear or send user-owned content.
@@ -146,6 +174,25 @@ rebuilding an editor inside the expansion tap before the browser can paint.
 Queue acceptance creates no user row for an anchor to claim. Direct sends arm
 their anchor before the optimistic row can commit, while queued sends explicitly
 return the viewport to the live edge.
+
+### Why a pick edits the editor and not the draft text with a caret fix a frame later
+
+Skill, snippet, emoji and session picks used to write the whole draft through
+`setMessage` and, on the next animation frame, set the caret and resolve the
+trigger again from the text as it was at the pick. Text that arrived before
+that frame was already in the editor: the frame moved the caret back in front
+of it and closed the picker that text had opened, so `@name` typed right after
+a Tab on a skill showed no suggestions. The verify stand hit this in 5 of 30
+plays of `chat.prompt-parts.send-and-preview`. `replaceTypedToken` makes the
+same edit as one `replaceRange`, as agent, file and command picks already did,
+and the editor's change callback resolves the trigger from the live text.
+
+The old frame also hid a second fault that agent, file and extension picks
+had in the open: they edited first and focused after. A clicked row had blurred the
+editor, the browser put its caret at the start of the prompt on focus, and
+text typed before the editor's next update landed there
+(`composer.autocomplete.click-then-type`). Focus now comes before the edit in
+every pick whose row takes the click.
 
 ### Why stable callbacks are event-only and not render helpers
 

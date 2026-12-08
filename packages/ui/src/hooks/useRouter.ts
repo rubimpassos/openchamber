@@ -5,13 +5,18 @@ import { parseRoute, updateBrowserURL, hasRouteParams } from '@/lib/router';
 import { pushRouteEntry } from '@/lib/router/backGuard';
 import { isSessionOpenRedirect, openSession } from '@/lib/router/openSessionFromRoute';
 import { openGuestPanelFromRoute } from '@/lib/router/openGuestPanelFromRoute';
-import { listenForNotificationNavigation } from '@/lib/router/notificationNavigation';
+import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/router/notificationNavigation';
 import { openBotsFromRoute } from '@/lib/router/openBotsFromRoute';
 import { getBotsRuntime } from '@/lib/botsRuntime';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import type { RouteState, AppRouteState } from '@/lib/router';
 import { resolveSettingsSlug } from '@/lib/settings/metadata';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
+import { isContextWindow } from '@/lib/contextWindow/role';
+import { openWorkflowRunFromLink } from '@/lib/workflows/panel';
+import { openTriggeredRunFromLink } from '@/lib/workflows/triggered';
+import { useDesktopWorkflowRunClicks } from './useDesktopWorkflowRunClicks';
+import { requestTrackerItemOpen } from '@/lib/trackerItemRequests';
 
 function isVSCodeContext(): boolean {
   if (typeof window === 'undefined') {
@@ -22,11 +27,12 @@ function isVSCodeContext(): boolean {
 }
 
 export function useRouter(openMobileBots?: () => void): void {
-  const isVSCode = React.useMemo(() => isVSCodeContext(), []);
+  const isVSCode = React.useMemo(() => isVSCodeContext() || isContextWindow(), []);
+  useDesktopWorkflowRunClicks();
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
-  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean } | null>(null);
+  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined } | null>(null);
   const routeGenerationRef = React.useRef(0);
   const routeAbortRef = React.useRef<AbortController | null>(null);
   const routeLoopRef = React.useRef(0);
@@ -41,12 +47,13 @@ export function useRouter(openMobileBots?: () => void): void {
     routeAbortRef.current?.abort();
     routeLoopRef.current += 1;
     isApplyingRouteRef.current = false;
+    pendingRouteRef.current?.handoff?.release();
     pendingRouteRef.current = null;
     useUIStore.getState().setBotsPageOpen(false);
   }), []);
 
   const applyRouteState = React.useCallback(
-    async (route: RouteState) => {
+    async (route: RouteState, handoff?: BrowserHandoff, initial = false) => {
       const generation = routeGenerationRef.current;
       const runtime = getBotsRuntime();
       const controller = new AbortController();
@@ -58,6 +65,17 @@ export function useRouter(openMobileBots?: () => void): void {
       if (route.sessionId) {
         await openSession(route.sessionId, { messageId: route.messageId, signal: controller.signal });
         if (runtime.signal.aborted || generation !== routeGenerationRef.current) return false;
+        if (route.workflowRunId) openWorkflowRunFromLink(route.sessionId, route.workflowRunId);
+      } else if (route.workflowRunId && route.workflowRunDirectory) {
+        openTriggeredRunFromLink(route.workflowRunDirectory, route.workflowRunId);
+      }
+
+      if (route.trackerItem) {
+        requestTrackerItemOpen({
+          url: route.trackerItem.url,
+          directory: route.trackerItem.directory,
+          loadedTab: initial && route.trackerItem.newTab,
+        }, handoff);
       }
 
       if (route.settingsPath) {
@@ -97,21 +115,23 @@ export function useRouter(openMobileBots?: () => void): void {
     };
   }, []);
 
-  const applyRoute = React.useCallback(async (route: RouteState, initial = false) => {
+  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff) => {
     routeGenerationRef.current += 1;
     routeAbortRef.current?.abort();
+    pendingRouteRef.current?.handoff?.release();
     // Item navigation has no session dependency and supersedes a session load.
     if (route.botsTarget) {
       routeLoopRef.current += 1;
       isApplyingRouteRef.current = false;
       pendingRouteRef.current = null;
+      handoff?.release();
       if (!isVSCode) {
         openBotsFromRoute(route.botsTarget, openMobileBots);
         if (hasRouteParams()) updateBrowserURL(getCurrentAppState(), { replace: true, force: initial });
       }
       return;
     }
-    pendingRouteRef.current = { route, initial, normalize: hasRouteParams() };
+    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff };
     if (isApplyingRouteRef.current) return;
     const loop = ++routeLoopRef.current;
     isApplyingRouteRef.current = true;
@@ -119,9 +139,12 @@ export function useRouter(openMobileBots?: () => void): void {
       while (pendingRouteRef.current) {
         const request = pendingRouteRef.current;
         pendingRouteRef.current = null;
-        const applied = await applyRouteState(request.route);
+        const applied = await applyRouteState(request.route, request.handoff, request.initial);
         if (loop !== routeLoopRef.current) return;
-        if (!applied) continue;
+        if (!applied) {
+          request.handoff?.release();
+          continue;
+        }
         if (!isVSCode && request.normalize && !request.route.messageId && !pendingRouteRef.current) {
           const state = getCurrentAppState();
           updateBrowserURL(request.initial ? {
@@ -167,11 +190,11 @@ export function useRouter(openMobileBots?: () => void): void {
   React.useEffect(() => {
     if (isVSCode) return;
 
-    return listenForNotificationNavigation((target) => {
+    return listenForNotificationNavigation((target, handoff) => {
       if (isApplyingRouteRef.current) return false;
       const route = parseRoute(target.searchParams);
       pushRouteEntry({}, target.href);
-      void applyRoute(route).catch((error) => {
+      void applyRoute(route, false, handoff).catch((error) => {
         console.error('[PWA] notification navigation failed:', error);
       });
       return true;

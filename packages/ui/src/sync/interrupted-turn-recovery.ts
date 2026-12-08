@@ -3,6 +3,7 @@ import { getLastConversationMessage, type Message, type Part, type SessionOutcom
 import { getRestartCutTurn } from "@/lib/sessionRestartInterruption"
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
 import { type DirectoryStore } from "./child-store"
+import { isPendingInboxMessage } from "./optimistic"
 
 // external: https://github.com/anomalyco/opencode/issues/19023 Explicit turn-end evidence repairs assistant messages and tools that OpenCode leaves unfinished.
 export function interruptedTurnToolParts(
@@ -21,6 +22,7 @@ export function interruptedTurnToolParts(
   let messageIndex = -1
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const candidate = messages[index]
+    if (isPendingInboxMessage(candidate)) continue
     if (candidate.role === "user") return null
     if (candidate.role !== "assistant") continue
     messageIndex = index

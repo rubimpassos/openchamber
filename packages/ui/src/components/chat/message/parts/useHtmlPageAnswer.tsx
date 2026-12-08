@@ -40,15 +40,26 @@ export function useHtmlPageAnswer({ sessionId, callId, ask, readOnly = false }: 
         }
     }, [callId, sessionId, t]);
     const answeredSummary = ask.kind === 'answered' ? ask.summary : sent?.summary;
-    const waiting = open && answeredSummary === undefined && decline !== 'declined';
+    const [notDrawnReport, setNotDrawnReport] = React.useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
+    const notDrawnSent = notDrawnReport === 'sent';
+    const waiting = open && answeredSummary === undefined && decline !== 'declined' && !notDrawnSent;
+    const reportNotDrawn = React.useCallback((errors: string[]) => {
+        if (!waiting || decline !== 'idle' || notDrawnReport !== 'idle') return;
+        setNotDrawnReport('sending');
+        answerRenderedPage({ sessionId, callId, notDrawn: errors })
+            .then(() => setNotDrawnReport('sent'), () => setNotDrawnReport('failed'));
+    }, [callId, decline, notDrawnReport, sessionId, waiting]);
     const declineButton = waiting && declineInPage === false
-        ? <DeclinePageButton onDecline={sendDecline} disabled={submitting || decline === 'sending'} />
+        ? <DeclinePageButton onDecline={sendDecline} disabled={submitting || decline === 'sending' || notDrawnReport === 'sending'} />
         : null;
     const status = (
         <PageAskStatus
-            ask={decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
+            ask={notDrawnSent && ask.kind !== 'not-drawn' ? { kind: 'not-drawn' } : decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
             answeredSummary={answeredSummary}
         />
     );
-    return { answerState, submit, sendDecline, setDeclineInPage, waiting, declineButton, status };
+    return {
+        answerState, submit, sendDecline, setDeclineInPage, waiting, declineButton, status,
+        submitting, decline, notDrawnSent, notDrawnReport, reportNotDrawn,
+    };
 }

@@ -11,6 +11,7 @@ import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js
 import {
   classifySpacePath,
   describeFailure,
+  directoryHeaderFailure,
   forwardRequestHeaders,
   isDirectoryOfSpace,
   requestedDirectories,
@@ -296,6 +297,8 @@ export function createSpaceWebSocketForwarder({ dispatcher, connect, target = nu
       req.url = `/api/spaces/${encodeURIComponent(route.spaceId)}${url.pathname.slice('/api'.length)}${url.search}`;
     }
     socket.on('error', () => {});
+    const failure = directoryHeaderFailure(req);
+    if (failure) { refuse(socket, failure.status, failure.code, failure.message); return; }
     if (!target && !isSpaceId(route.spaceId)) { refuse(socket, 404, 'space_not_found', 'There is no such space.'); return; }
     const rule = target ? null : classifySpacePath(route.path);
     if (rule === 'host_only') { refuse(socket, 403, 'host_only_route', 'This route exists on the host only and is not forwarded to a space.'); return; }

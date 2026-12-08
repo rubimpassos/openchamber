@@ -66,11 +66,21 @@ export const runtimeKeyForDeepLinkHost = (rawHostId) => {
   return hostId === LOCAL_HOST_ENTRY_ID ? LOCAL_HOST_ENTRY_ID : `${HOST_RUNTIME_KEY_PREFIX}${hostId}`;
 };
 
+export const deepLinkHostForRuntimeKey = (rawKey) => {
+  const key = readTrimmedString(rawKey);
+  if (key === LOCAL_HOST_ENTRY_ID) return LOCAL_HOST_ENTRY_ID;
+  return key.startsWith(HOST_RUNTIME_KEY_PREFIX) ? key.slice(HOST_RUNTIME_KEY_PREFIX.length) : '';
+};
+
 export const resolveSenderHostId = ({ runtimeKey, hostWindowId }, { hosts, localUrl, localClientToken }) => {
   const reported = readTrimmedString(runtimeKey);
   if (!reported) return readTrimmedString(hostWindowId) || null;
   return resolveHostEntryForRuntimeKey(reported, { hosts, localUrl, localClientToken })?.id || null;
 };
+
+export const resolveWindowHostId = (window, context) => (window && !window.isDestroyed()
+  ? resolveSenderHostId({ runtimeKey: window.__ocRuntimeKey, hostWindowId: window.__ocHostWindowId }, context)
+  : null);
 
 export const resolveForwardedNotificationRuntimeKey = ({ runtimeKey, hostWindowId }) => {
   const hostId = readTrimmedString(hostWindowId);
@@ -86,21 +96,74 @@ export const normalizeNotificationInput = (raw) => {
 
 const linkId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const notificationOpenTargetSchema = z.object({
-  sessionId: optionalString, directory: optionalString, guestId: optionalString, runtimeKey: optionalString,
+  sessionId: optionalString, directory: optionalString, guestId: optionalString, runtimeKey: optionalString, messageId: optionalString,
   botTarget: z.object({ projectId: linkId, itemId: linkId }).strict().optional(),
 });
 
-/** Only structured navigation fields cross to a renderer or saved-host window. */
-export const parseNotificationOpenTarget = (raw) => {
-  const result = notificationOpenTargetSchema.safeParse(raw);
+/**
+ * Only structured navigation fields cross to a renderer or saved-host window:
+ * a session (with its directory, guest, runtime and message anchor) or a Bots
+ * item. A malformed Bots target opens nothing rather than falling back to the
+ * session.
+ */
+export const notificationOpenSessionPayload = (payload) => {
+  const result = notificationOpenTargetSchema.safeParse(payload ?? {});
   if (!result.success) return null;
-  const { sessionId, directory, guestId, runtimeKey, botTarget } = result.data;
+  const { sessionId, directory, guestId, runtimeKey, messageId, botTarget } = result.data;
   if (!sessionId && !botTarget) return null;
   const target = {};
-  if (sessionId) Object.assign(target, { sessionId, directory: directory || null, guestId: guestId || null });
+  if (sessionId) Object.assign(target, { sessionId, directory: directory || null });
+  if (sessionId && guestId) target.guestId = guestId;
   if (runtimeKey) target.runtimeKey = runtimeKey;
+  if (sessionId && messageId) target.messageId = messageId;
   if (botTarget) target.botTarget = botTarget;
   return target;
+};
+
+export const readDeepLinkQueryParam = (raw, name) => {
+  if (typeof raw !== 'string') return null;
+  try {
+    const value = new URL(raw).searchParams.get(name);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+export const sessionDeepLinkTarget = (link) => {
+  const target = { sessionId: link.value };
+  if (readDeepLinkQueryParam(link.raw, 'source') === 'jump-list') target.requireKnownSession = true;
+  const messageId = readDeepLinkQueryParam(link.raw, 'message');
+  if (messageId) target.messageId = messageId;
+  const runtimeKey = runtimeKeyForDeepLinkHost(readDeepLinkQueryParam(link.raw, 'host'));
+  if (runtimeKey) target.runtimeKey = runtimeKey;
+  return target;
+};
+
+export const workflowRunLinkTarget = (link) => {
+  const runId = readTrimmedString(link?.value);
+  const directory = readDeepLinkQueryParam(link?.raw, 'dir');
+  if (!runId || !directory) return null;
+  const target = { runId, directory };
+  const runtimeKey = runtimeKeyForDeepLinkHost(readDeepLinkQueryParam(link.raw, 'host'));
+  if (runtimeKey) target.runtimeKey = runtimeKey;
+  return target;
+};
+
+export const workflowRunHostRoute = (args, context) => {
+  const host = resolveHostEntryForRuntimeKey(readTrimmedString(args?.runtimeKey), context);
+  const runId = readTrimmedString(args?.runId);
+  const directory = readTrimmedString(args?.directory);
+  return host && runId && directory ? { host, route: { workflowRun: { runId, directory } } } : null;
+};
+
+export const workflowRunDeepLink = (payload, protocol, hostId = '') => {
+  const runId = readTrimmedString(payload?.workflowRunId);
+  const directory = readTrimmedString(payload?.directory);
+  if (readTrimmedString(payload?.sessionId) || !runId || !directory) return null;
+  const query = new URLSearchParams({ dir: directory });
+  if (hostId) query.set('host', hostId);
+  return `${protocol}://workflow-run/${encodeURIComponent(runId)}?${query}`;
 };
 
 // Builds the notification input for a renderer-forwarded desktop_notify:
@@ -117,4 +180,66 @@ export const stampForwardedNotification = (rawInput, hostWindowId) => {
       hostWindowId,
     }),
   };
+};
+
+export const readTrackerItemTarget = ({ itemUrl, directory, runtimeKey } = {}) => {
+  const raw = readTrimmedString(itemUrl);
+  if (!raw) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password) return null;
+  const target = { url: url.href };
+  const folder = readTrimmedString(directory);
+  if (folder) target.directory = folder;
+  const key = readTrimmedString(runtimeKey);
+  if (key) target.runtimeKey = key;
+  return target;
+};
+
+export const trackerItemClickArguments = (payload, runtimeKey) => ({
+  itemUrl: payload?.itemUrl,
+  directory: readTrimmedString(payload?.directory) || null,
+  runtimeKey,
+});
+
+// Window URLs carry a session/message, a tracker item, a workflow run, or a
+// Bots project/item; the renderer's router opens it once the instance answers.
+export const withWindowRoute = (windowUrl, route) => {
+  if (!route) return windowUrl;
+  try {
+    const url = new URL(windowUrl);
+    if (route.workflowRun) {
+      url.searchParams.set('workflowRun', route.workflowRun.runId);
+      url.searchParams.set('workflowDir', route.workflowRun.directory);
+      return url.toString();
+    }
+    if (route.botTarget) {
+      url.searchParams.delete('session');
+      url.searchParams.delete('message');
+      url.searchParams.set('botsProject', route.botTarget.projectId);
+      url.searchParams.set('botItem', route.botTarget.itemId);
+      return url.toString();
+    }
+    if (route.trackerItem) {
+      url.searchParams.set('item', route.trackerItem.url);
+      if (route.trackerItem.directory) url.searchParams.set('itemDir', route.trackerItem.directory);
+      return url.toString();
+    }
+    url.searchParams.delete('botsProject');
+    url.searchParams.delete('botItem');
+    url.searchParams.set('session', route.sessionId);
+    if (route.messageId) url.searchParams.set('message', route.messageId);
+    return url.toString();
+  } catch {
+    return windowUrl;
+  }
+};
+
+export const windowRouteEvent = (route) => {
+  if (route.workflowRun) return ['openchamber:open-workflow-run', route.workflowRun];
+  return route.trackerItem ? ['openchamber:open-tracker-item', route.trackerItem] : ['openchamber:open-session', route];
 };

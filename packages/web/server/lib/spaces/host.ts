@@ -7,6 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { getProviderAuth, getStoredLogin, renewStoredLogin } from '../opencode/auth.js';
+import { watchEnterprisePolicy } from '../enterprise-mode.js';
 import { readOpenCodeCatalog } from '../small-model/client.js';
 import { createCodeIn } from './code-in.js';
 import { createCodeOut } from './code-out.js';
@@ -34,6 +35,7 @@ import { createHostdClient, DEFAULT_SOCKET } from '../hostd/client.js';
 import { removeSubject, setSubject } from '../protected-mcp/service-client.js';
 import type { AdminResult } from '../protected-mcp/service-client.js';
 import { createPlaceRegistry } from './places/registry.js';
+import { createSshConnections } from './places/ssh-connections.js';
 import { openCommandStream as openCommandStreamProcess, runCommand as runCommandProcess } from './run-command.js';
 import { createSpaceServerChannel } from './space-server.js';
 import { createRegistryToolsSource, readHostToolVersions } from './tools.js';
@@ -251,7 +253,16 @@ export function createSpacesHost({
   const owner = readOrCreateOwner(dataDir);
   const toolsSource = createRegistryToolsSource(readHostToolVersions());
   const dockerPlace = place ?? createDockerPlace({ runCommand, openCommandStream, dockerPath, colimaPath, owner, toolsSource });
-  const sshPlace = sshDockerHost === null ? null : createDockerPlace({ runCommand, openCommandStream, dockerPath, dockerHost: sshDockerHost, id: DOCKER_SSH_PLACE_ID, owner, toolsSource });
+  const sshPlace = sshDockerHost === null ? null : createDockerPlace({
+    runCommand,
+    openCommandStream,
+    dockerPath,
+    dockerHost: sshDockerHost,
+    connections: createSshConnections({ dockerHost: sshDockerHost, directory: path.join(dataDir, 'spaces', 'ssh') }),
+    id: DOCKER_SSH_PLACE_ID,
+    owner,
+    toolsSource,
+  });
   const dockerSetup = createDockerSetup({ runCommand, findProgram, dockerPath, environment: hostEnvironment, check: () => dockerPlace.check(), logger });
   const hostd = platform === 'linux' && place === null ? createHostdClient({ socketPath: hostdSocketPath }) : null;
   const registry = createPlaceRegistry([
@@ -295,9 +306,11 @@ export function createSpacesHost({
   };
   const dispatcher = createSpaceDispatcher({
     logger,
+    now,
     transport: {
       listSpaceIds: async () => {
         const { spaces, unavailable } = await manager.listAllSpaces();
+        await remember(spaces);
         const failure = unavailable.find(({ placeId }) => registry.get(placeId))?.failure ?? null;
         return { ids: spaces.map((space) => space.id), failure };
       },
@@ -332,26 +345,28 @@ export function createSpacesHost({
     return new Map(spaces.map((space) => [space.id, byHash.get(space.project) ?? null]));
   };
 
+  const remember = async (spaces: Awaited<ReturnType<typeof listSpaces>>) => {
+    const projects = await resolveProjects(spaces);
+    known = {
+      spaces: spaces.map((space) => {
+        const projectDirectory = projects.get(space.id) ?? null;
+        return {
+          id: space.id,
+          name: space.name,
+          state: space.state,
+          projectDirectory,
+          directory: projectDirectory === null ? null : spaceProjectPath(space.id, projectDirectory),
+        };
+      }),
+      readAt: now(),
+    };
+  };
+
   const knownSpaces = async () => {
     if (now() - known.readAt < LIST_TTL_MS) return known.spaces;
     if (!listing) {
       listing = listSpaces()
-        .then(async (spaces) => {
-          const projects = await resolveProjects(spaces);
-          known = {
-            spaces: spaces.map((space) => {
-              const projectDirectory = projects.get(space.id) ?? null;
-              return {
-                id: space.id,
-                name: space.name,
-                state: space.state,
-                projectDirectory,
-                directory: projectDirectory === null ? null : spaceProjectPath(space.id, projectDirectory),
-              };
-            }),
-            readAt: now(),
-          };
-        })
+        .then(remember)
         .catch((error) => { logger.warn?.(`[spaces] could not list the spaces: ${errorSummary(error)}`); })
         .finally(() => { listing = null; });
     }
@@ -423,7 +438,11 @@ export function createSpacesHost({
       const entry = await getProviderAuth(providerId);
       return (entry !== null && 'key' in entry ? entry.key : undefined) ?? null;
     }, hostEnvironment })),
-    hostCatalog: createHostCatalog({ readCatalog: readHostCatalog, readStoredKey: async (integration) => storedApiKeySchema.safeParse(await getProviderAuth(integration)).data?.key ?? null }),
+    hostCatalog: createHostCatalog({
+      readCatalog: readHostCatalog,
+      readStoredKey: async (integration) => storedApiKeySchema.safeParse(await getProviderAuth(integration)).data?.key ?? null,
+      hasStoredLogin: async (integration) => (await getStoredLogin(integration)) !== null,
+    }),
     readIdleStop,
     saveIdleStop,
     readPermissionDefault,
@@ -481,6 +500,7 @@ export function createSpacesHost({
   };
 
   let sockets: SpaceSockets | null = null;
+  let stopPolicyWatch: (() => void) | null = null;
 
   return {
     manager,
@@ -496,9 +516,9 @@ export function createSpacesHost({
       sockets = createSpaceWebSocketForwarder({ dispatcher, connect: connectReachable, uiAuthController, isRequestOriginAllowed, logger });
     },
     upgradeHandler: (...args: Parameters<SpaceSockets['upgradeHandler']>) => sockets?.upgradeHandler(...args),
-    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null, broadcastGlobalUiEvent = null }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent' | 'broadcastGlobalUiEvent'> = {}) => {
+    startEvents: (globalEventHub: GlobalEventHub, { broadcastUiEvent = null }: Pick<SpaceEventSourcesOptions, 'broadcastUiEvent'> = {}) => {
       hub = globalEventHub;
-      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, broadcastGlobalUiEvent, logger, now,
+      events = createSpaceEventSources({ requestInside: dispatcher.requestInside, index, hub: globalEventHub, broadcastUiEvent, logger, now,
         onTaskTitle: (spaceId, title) => {
           try {
             const result = records.setTaskTitle(spaceId, { title, by: 'agent' });
@@ -513,6 +533,14 @@ export function createSpacesHost({
       followTimer?.unref?.();
       keepTimer = setTimer(() => { void keeper.tick(); }, KEEP_INTERVAL_MS);
       keepTimer?.unref?.();
+      const pushPermissionDefault = () => {
+        if (!readPermissionDefault) return;
+        void readPermissionDefault()
+          .then((setting) => journey.changePermissionDefault(setting.mode))
+          .catch((error) => logger.warn?.(`[spaces] the policy's permission modes did not reach the running spaces: ${errorSummary(error)}`));
+      };
+      pushPermissionDefault();
+      stopPolicyWatch = watchEnterprisePolicy({ onChange: pushPermissionDefault });
       void journey.restoreLostGrants();
       return follow();
     },
@@ -529,9 +557,12 @@ export function createSpacesHost({
       keepTimer = null;
       unsubscribeHostEvents?.();
       unsubscribeHostEvents = null;
+      stopPolicyWatch?.();
+      stopPolicyWatch = null;
       events?.close();
       sockets?.close();
       dispatcher.close();
+      sshPlace?.close();
     },
   };
 }

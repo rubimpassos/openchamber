@@ -20,6 +20,7 @@ export const LINEAR_TRACKER_DESCRIPTOR: TrackerDescriptor = Object.freeze({
     children: true,
     labels: true,
     priority: true,
+    fields: false,
     filters: Object.freeze({ people: true, priority: true }),
     projectMapping: true,
     sessionComments: true,
@@ -107,7 +108,7 @@ export function matchLinearUrl(value: Parameters<typeof readTrimmedString>[0]) {
 
 const personOf = (value: { displayName: string | null; name: string | null; avatarUrl: string | null } | null) => {
   if (!isPlainObject(value)) return null;
-  const name = value?.displayName || value?.name || null;
+  const name = value?.name || value?.displayName || null;
   const avatarUrl = value?.avatarUrl || null;
   return name || avatarUrl ? { name, avatarUrl } : null;
 };
@@ -182,8 +183,8 @@ export function toTrackerAuthStatus(status: Awaited<ReturnType<typeof readLinear
 }
 
 const linearAccountLabel = (auth: LinearAuth | null) => (
-  readTrimmedString(auth?.user?.displayName)
-  || readTrimmedString(auth?.user?.name)
+  readTrimmedString(auth?.user?.name)
+  || readTrimmedString(auth?.user?.displayName)
   || readTrimmedString(auth?.organization?.name)
 );
 
@@ -332,7 +333,7 @@ export function createLinearTracker(libraries: TrackerLibraries): TrackerImpleme
 
     preferences: {
       get: async () => ({ sessionComments: getLinearSessionCommentsEnabled() }),
-      set: async ({ sessionComments }) => ({ sessionComments: setLinearSessionCommentsEnabled(sessionComments) }),
+      set: async ({ sessionComments }) => ({ sessionComments: await setLinearSessionCommentsEnabled(sessionComments) }),
     },
 
     sessionStatus: {

@@ -12,6 +12,7 @@ import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
+import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import {
   SettingsSection,
   SettingsTwoColumn,
@@ -38,6 +39,14 @@ const DEFAULT_NOTIFICATION_TEMPLATES = {
     titleKey: 'settings.notifications.page.template.defaults.subtask.title',
     messageKey: 'settings.notifications.page.template.defaults.subtask.message',
   },
+  workDone: {
+    titleKey: 'settings.notifications.workDone.label',
+    messageKey: 'settings.notifications.page.template.defaults.question.message',
+  },
+  waitingOnYou: {
+    titleKey: 'settings.notifications.waitingOnYou.label',
+    messageKey: 'settings.notifications.page.template.defaults.question.message',
+  },
 } as const;
 type NotificationTemplateEvent = keyof typeof DEFAULT_NOTIFICATION_TEMPLATES;
 const TEMPLATE_EVENT_LABEL_KEYS = {
@@ -45,6 +54,8 @@ const TEMPLATE_EVENT_LABEL_KEYS = {
   subtask: 'settings.notifications.page.template.event.subtask',
   error: 'settings.notifications.page.template.event.error',
   question: 'settings.notifications.page.template.event.question',
+  workDone: 'settings.notifications.workDone.label',
+  waitingOnYou: 'settings.notifications.waitingOnYou.label',
 } as const satisfies Record<NotificationTemplateEvent, string>;
 
 export const NotificationSettings: React.FC = () => {
@@ -65,6 +76,11 @@ export const NotificationSettings: React.FC = () => {
   const setNotifyOnSubtasks = useUIStore(state => state.setNotifyOnSubtasks);
   const notifyOnCompletion = useUIStore(state => state.notifyOnCompletion);
   const setNotifyOnCompletion = useUIStore(state => state.setNotifyOnCompletion);
+  const notifyOnWorkDone = useUIStore(state => state.notifyOnWorkDone);
+  const setNotifyOnWorkDone = useUIStore(state => state.setNotifyOnWorkDone);
+  const notifyOnWaitingOnYou = useUIStore(state => state.notifyOnWaitingOnYou);
+  const setNotifyOnWaitingOnYou = useUIStore(state => state.setNotifyOnWaitingOnYou);
+  const jevBlocked = useJevBlockedByEnterprise();
   const notifyOnPullRequests = useUIStore(state => state.notifyOnPullRequests);
   const setNotifyOnPullRequests = useUIStore(state => state.setNotifyOnPullRequests);
   const notifyOnError = useUIStore(state => state.notifyOnError);
@@ -161,7 +177,7 @@ export const NotificationSettings: React.FC = () => {
   const canShowNotifications = isDesktop || isVSCode || (isNativeApp && !localOnlyDevice) || (isBrowser && typeof Notification !== 'undefined' && Notification.permission === 'granted');
 
   const updateTemplate = (
-    event: 'completion' | 'error' | 'question' | 'subtask',
+    event: NotificationTemplateEvent,
     field: 'title' | 'message',
     value: string,
   ) => {
@@ -489,7 +505,7 @@ export const NotificationSettings: React.FC = () => {
               }
               ariaLabel={t('settings.notifications.page.delivery.enableAria')}
               labelAccessory={(nativeNotificationsEnabled && canShowNotifications) || localOnlyDevice ? undefined : (
-                <SettingsNewBadge items={['notifications.events', ...(isVSCode ? [] : ['notifications.pullRequests'])]} />
+                <SettingsNewBadge items={['notifications.events', ...(isVSCode ? [] : ['notifications.pullRequests', 'notifications.workDone', 'notifications.waitingOnYou'])]} />
               )}
             />
 
@@ -544,6 +560,26 @@ export const NotificationSettings: React.FC = () => {
                 label={t('settings.notifications.page.events.completionLabel')}
                 ariaLabel={t('settings.notifications.page.events.completionAria')}
               />
+              {!isVSCode && (
+                <>
+                  <SettingsCheckboxRow
+                    settingsItem="notifications.workDone"
+                    checked={notifyOnWorkDone && !jevBlocked}
+                    disabled={jevBlocked}
+                    onChange={setNotifyOnWorkDone}
+                    label={t('settings.notifications.workDone.label')}
+                    info={t('settings.notifications.workDone.info')}
+                  />
+                  <SettingsCheckboxRow
+                    settingsItem="notifications.waitingOnYou"
+                    checked={notifyOnWaitingOnYou && !jevBlocked}
+                    disabled={jevBlocked}
+                    onChange={setNotifyOnWaitingOnYou}
+                    label={t('settings.notifications.waitingOnYou.label')}
+                    footer={<JevAccessNote />}
+                  />
+                </>
+              )}
               {!isVSCode && (
                 <SettingsCheckboxRow
                   settingsItem="notifications.pullRequests"
@@ -637,7 +673,10 @@ export const NotificationSettings: React.FC = () => {
           )}
         >
           <SettingsTwoColumn className="gap-2 md:grid-cols-2 md:gap-3 lg:gap-3">
-            {(['completion', 'subtask', 'error', 'question'] as const).map((event: NotificationTemplateEvent) => (
+            {(isVSCode
+              ? ['completion', 'subtask', 'error', 'question'] as const
+              : ['completion', 'workDone', 'waitingOnYou', 'subtask', 'error', 'question'] as const
+            ).map((event) => (
               <section key={event} className="p-2">
                 <SettingsGroupTitle className="capitalize">
                   {t(TEMPLATE_EVENT_LABEL_KEYS[event])}
@@ -646,7 +685,7 @@ export const NotificationSettings: React.FC = () => {
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.title')}</label>
                     <Input
-                      value={notificationTemplates[event].title}
+                      value={notificationTemplates[event]?.title ?? ''}
                       onChange={(e) => updateTemplate(event, 'title', e.target.value)}
                       className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
@@ -655,7 +694,7 @@ export const NotificationSettings: React.FC = () => {
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.message')}</label>
                     <Input
-                      value={notificationTemplates[event].message}
+                      value={notificationTemplates[event]?.message ?? ''}
                       onChange={(e) => updateTemplate(event, 'message', e.target.value)}
                       className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}

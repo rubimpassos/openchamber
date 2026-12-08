@@ -16,8 +16,7 @@ import { StatusHeaderControls } from './StatusHeaderControls';
 import { GuestStatusViewBody } from './WorkStatusGuestView';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { extensionSectionId } from './sections';
-
-const PluginPane = React.lazy(() => import('@/components/layout/PluginPane').then((module) => ({ default: module.PluginPane })));
+import { LazyPluginPaneWithOwnFallback } from '@/components/layout/LazyPluginPane';
 
 const rememberedHeights = new Map<string, number>();
 
@@ -55,7 +54,8 @@ const sameSummary = (left: GuestStatusSummaryItem[], right: GuestStatusSummaryIt
 export const WorkStatusExtensionSection: React.FC<{
   guest: InstalledGuest;
   directory: string | null;
-}> = ({ guest, directory }) => {
+  sessionId: string | null;
+}> = ({ guest, directory, sessionId }) => {
   const { t } = useI18n();
   const sectionId = extensionSectionId(guest.id);
   const expanded = useUIStore(React.useCallback(
@@ -95,10 +95,10 @@ export const WorkStatusExtensionSection: React.FC<{
         <div data-guest-status-body={guest.id}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <GuestStatusViewBody
-              key={`${guest.id}:${directory ?? ''}`}
               guestId={guest.id}
               source={guest.statusSource}
               directory={directory}
+              sessionId={sessionId}
               onStatusControls={setStatusControls}
             />
           </ErrorBoundary>
@@ -107,7 +107,7 @@ export const WorkStatusExtensionSection: React.FC<{
         <div data-guest-status-body={guest.id} className="mx-1 overflow-hidden rounded-md" style={{ height }}>
           <ErrorBoundary fallback={<div className="px-1 text-xs text-muted-foreground">{t('contextPanel.plugin.loadFailed')}</div>}>
             <React.Suspense fallback={null}>
-              <PluginPane
+              <LazyPluginPaneWithOwnFallback
                 mode={pluginModeFromId(guest.id)}
                 surface="status"
                 item={null}

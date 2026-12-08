@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { MessagePage } from "@/lib/opencode/client"
+import { translateWireEvent } from "@/lib/opencode/events"
 import { projectInboxMessage, type InboxMessageItem } from "@/lib/opencode/projection"
-import type { Message, Part, Session, UserMessage } from "@/lib/opencode/model"
+import { isWaitingSteer, type Message, type Part, type Session, type UserMessage } from "@/lib/opencode/model"
 import { ChildStoreManager } from "./child-store"
+import { applyDirectoryEvent } from "./event-reducer"
 import { SessionMessageLoader, type SessionMessagePageSource } from "./session-message-loader"
+import { clearSessionPrefetch, setSessionPrefetch } from "./session-prefetch-cache"
 import { olderMessagesCursor } from "@/lib/opencode/messageCursor"
 import {
   createFirstVisibleSessionPerformanceTracker,
@@ -116,6 +119,33 @@ describe("SessionMessageLoader", () => {
     childStores.disposeAll()
   })
 
+  for (const cursor of [undefined, "older"]) {
+    test(`a ${cursor ? "partial" : "complete"} refresh confirms an inbox prompt without moving it past its live reply`, async () => {
+      const target = { directory: "/first-delivery", sessionID: `session-first-delivery-${cursor ?? "complete"}` }
+      const prompt = createRecord(target.sessionID, "prompt", 2)
+      const queued = projectInboxMessage({ type: "user", payload: { text: "hello" } }, {
+        sessionID: target.sessionID, messageID: prompt.info.id, created: 1,
+      })!
+      const reply = createRecord(target.sessionID, "reply", 3, "assistant")
+      const older = cursor ? [createRecord(target.sessionID, "older-reply", 0, "assistant").info] : []
+      const page = deferred<MessagePage>()
+      const { childStores, loader } = createLoader(() => page.promise)
+      try {
+        const store = childStores.ensureChild(target.directory, { bootstrap: false })
+        store.setState({ message: { [target.sessionID]: [...older, queued.info] } })
+        const refreshing = loader.refreshTail(target, 100)
+        store.setState({ message: { [target.sessionID]: [...older, queued.info, reply.info] }, part: { reply: reply.parts } })
+        page.resolve(response([prompt], cursor))
+        await refreshing
+
+        expect(store.getState().message[target.sessionID]).toEqual([...older, prompt.info, reply.info])
+      } finally {
+        loader.dispose()
+        childStores.disposeAll()
+      }
+    })
+  }
+
   test("initial history goes above a prompt sent while it loaded, even when an event already placed a fetched row", async () => {
     const target = { directory: "/initial-optimistic", sessionID: "session-initial-optimistic" }
     const history = [createRecord(target.sessionID, "first", 1), createRecord(target.sessionID, "reply", 2, "assistant")]
@@ -216,6 +246,45 @@ describe("SessionMessageLoader", () => {
     expect(loader.getSnapshot(target).status).toBe("ready")
     expect(loader.coversHistory(target)).toBe(true)
     expect(store.getState().message[target.sessionID]).toEqual([prompt.info, notice])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("coverage recorded by a previous run does not hide a transcript rebuilt from one live event", async () => {
+    const target = { directory: "/stale-coverage", sessionID: "session-stale-coverage" }
+    const history = [
+      createRecord(target.sessionID, "prompt", 1),
+      createRecord(target.sessionID, "answer", 2, "assistant"),
+    ]
+    let calls = 0
+    const { childStores, loader } = createLoader(async () => {
+      calls += 1
+      return response(history)
+    })
+    // A previous run recorded coverage, but its messages did not survive the store reset.
+    setSessionPrefetch({
+      directory: target.directory,
+      sessionID: target.sessionID,
+      limit: history.length,
+      complete: true,
+      runtimeKey: "runtime-a",
+    })
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    const liveStep: Message = {
+      id: "live-step", sessionID: target.sessionID, role: "assistant",
+      time: { created: 3 }, agent: "build", providerID: "test", modelID: "test",
+    }
+    store.setState({ message: { [target.sessionID]: [liveStep] } })
+
+    expect(loader.coversHistory(target)).toBe(false)
+    await loader.ensure(target, { reason: "navigation" })
+
+    expect(calls).toBe(1)
+    expect(store.getState().message[target.sessionID].map((message) => message.id)).toEqual([
+      "prompt", "answer", "live-step",
+    ])
+    expect(loader.coversHistory(target)).toBe(true)
+    clearSessionPrefetch(target.directory, [target.sessionID], "runtime-a")
     loader.dispose()
     childStores.disposeAll()
   })
@@ -497,7 +566,8 @@ describe("SessionMessageLoader", () => {
     await loading
     await Promise.resolve()
     expect(calls).toBe(2)
-    expect(limits).toEqual([100, 80])
+    // A cold open asks for the whole cold window in its first page.
+    expect(limits).toEqual([200, 80])
 
     refresh.resolve(response([createRecord(target.sessionID, "msg_2")]))
     await Promise.all([refreshing, duplicateRefresh])
@@ -545,6 +615,57 @@ describe("SessionMessageLoader", () => {
     expect(store.getState().message[target.sessionID]).toEqual([live])
     loader.dispose()
     childStores.disposeAll()
+  })
+
+  for (const { name, moved, pending } of [
+    { name: "a same-time delivery survives enqueue replay and gains its skills from history", moved: false },
+    { name: "a moved prompt stays settled above a reply received during the history read", moved: true },
+    { name: "history places a moved steer after replies that preceded its delivery", moved: true, pending: true },
+  ]) test(name, async () => {
+    const target = { directory: "/repo/app", sessionID: "ses_1" }
+    const { sessionID } = target
+    const delivered: UserMessage = { id: "msg_u", role: "user", sessionID, time: { created: 30 } }
+    const local: UserMessage = pending ? { ...delivered, time: { created: 10 }, pending: true, steer: true } : { ...delivered }
+    const prior = createRecord(sessionID, "msg_prior", 20, "assistant")
+    const reply = createRecord(sessionID, "msg_a", 50, "assistant")
+    const skills = [{ id: "demo", name: "Demo" }]
+    const page = deferred<MessagePage>()
+    const started = deferred<void>()
+    const { childStores, loader } = createLoader(async () => { started.resolve(); return page.promise })
+    const source = moved ? { ...target, directory: "/repo" } : target
+    loader.optimisticAdd({ ...source, message: local, parts: [] })
+    loader.initializeCreatedSession(target)
+    const store = childStores.getChild(target.directory)!
+    if (moved) {
+      loader.invalidateSession(source)
+      store.setState({ message: { [sessionID]: pending ? [local, prior.info, reply.info] : [local] } })
+    } else {
+      applyDirectoryEvent(store.getState(), { type: "message.patched", properties: { sessionID, messageID: local.id, patch: { time: { created: 30 } } } })
+    }
+
+    const replayEnqueue = () => {
+      for (const event of translateWireEvent({
+        id: "evt_enqueue", type: "session.inbox.enqueued", created: 20, location: { directory: target.directory },
+        durable: { aggregateID: sessionID, seq: 1, version: 1 },
+        data: { sessionID, inboxID: local.id, item: { type: "user", delivery: "queue", payload: { text: "hello", skills } } },
+      })) applyDirectoryEvent(store.getState(), event)
+    }
+
+    const loading = loader.refreshTail(target, 30)
+    await started.promise
+    if (!pending) applyDirectoryEvent(store.getState(), { type: "message.updated", properties: { info: reply.info } })
+    if (!moved) replayEnqueue()
+    const duringRead = [...store.getState().message[sessionID]]
+    const record = { info: pending ? delivered : { ...delivered, skills }, parts: [] }
+    page.resolve(response(!moved || pending ? [record, reply] : [record]))
+    await loading
+
+    if (moved && !pending) replayEnqueue()
+    const visible = store.getState().message[sessionID]
+    loader.dispose()
+    childStores.disposeAll()
+    if (!moved) expect(duringRead).toEqual([delivered, reply.info])
+    expect(visible).toEqual([...(pending ? [prior.info] : []), record.info, reply.info])
   })
 
   test("preserves complete history coverage across a tail refresh", async () => {
@@ -726,7 +847,7 @@ describe("SessionMessageLoader", () => {
       const pageEvents = events.filter((event) => event.operation === "session-messages.page")
       expect(calls).toBe(3)
       // The first page holds no prompt: one maximal page reads back to it.
-      expect(pageEvents.map((event) => event.requestLimit)).toEqual([100, 200])
+      expect(pageEvents.map((event) => event.requestLimit)).toEqual([200, 200])
       expect(pageEvents.map((event) => event.cursorPresent)).toEqual([false, true])
       expect(pageEvents.map((event) => event.recordCount)).toEqual([1, 1])
       expect(initialEvent?.outcome).toBe("complete")
@@ -759,9 +880,16 @@ const createHistoryServer = (sessionID: string) => {
       records.push(record)
     }
   }
+  // Numeric cursors are this fixture's own; a cut window's cursor is OpenCode's
+  // shape (`olderMessagesCursor`), naming the oldest record the client keeps.
+  const cursorEnd = (cursor: string): number => {
+    if (/^\d+$/.test(cursor)) return Number(cursor)
+    const id = String(JSON.parse(atob(cursor.replace(/-/g, "+").replace(/_/g, "/"))).id)
+    return records.findIndex((record) => record.info.id === id)
+  }
   const getPage = async ({ limit, cursor }: PageRequest): Promise<MessagePage> => {
     if (limit === undefined || limit > 200) return failure(400, "limit out of range")
-    const end = cursor === undefined ? records.length : Number(cursor)
+    const end = cursor === undefined ? records.length : cursorEnd(cursor)
     const start = Math.max(0, end - limit)
     const items = records.slice(start, end)
     requests.push({ limit, cursor, records: items.length })
@@ -905,6 +1033,63 @@ describe("cached transcripts after a stream gap", () => {
     const snapshot = loader.getSnapshot(target)
     expect(snapshot.complete).toBe(false)
     expect(snapshot.cursor).toBe(String(server.records.length - ids.length))
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  // A prompt sent from this client long before the gap: OpenCode answered the
+  // send, and 400 records later the window no longer reaches it.
+  const sendThenOutgrowWindow = async (inbox: () => Promise<readonly InboxFixture[]>) => {
+    const target = { directory: "/repo", sessionID: "session-sent" }
+    const server = createHistoryServer(target.sessionID)
+    server.append(40, 4)
+    const { childStores, loader } = createLoader(server.getPage, inbox)
+    await loader.ensure(target)
+    const prompt = createRecord(target.sessionID, "msg_prompt", 50)
+    loader.optimisticAdd({ ...target, message: prompt.info, parts: prompt.parts })
+    loader.optimisticAdmit({ ...target, messageID: "msg_prompt" })
+    server.append(400, 10)
+    loader.markHistoryStale()
+    await loader.refreshTail(target, 30)
+    const ids = messageIDs(childStores, target)
+    loader.dispose()
+    childStores.disposeAll()
+    return { ids, window: server.records.slice(-(ids.length - 1)).map((record) => record.info.id) }
+  }
+
+  test("a delivered prompt does not return below a replacing window that no longer reaches it", async () => {
+    const { ids } = await sendThenOutgrowWindow(async () => [])
+    expect(ids).not.toContain("msg_prompt")
+  })
+
+  test("a prompt still queued in the inbox stays below a replacing window", async () => {
+    const { ids, window } = await sendThenOutgrowWindow(async () => [{
+      id: "msg_prompt", sessionID: "session-sent", time: { created: 50 }, delivery: "queue", type: "user", payload: { text: "hello" },
+    }])
+    expect(ids).toEqual([...window, "msg_prompt"])
+  })
+
+  test("a failed inbox read keeps the prompt, since it proves no delivery", async () => {
+    const { ids, window } = await sendThenOutgrowWindow(() => Promise.reject(new Error("inbox unavailable")))
+    expect(ids).toEqual([...window, "msg_prompt"])
+  })
+
+  test("loading older history keeps the shadow of a visible prompt whose echo was lost, so the tail still reconciles it", async () => {
+    const target = { directory: "/repo", sessionID: "session-lost-echo" }
+    const server = createHistoryServer(target.sessionID)
+    server.append(400, 10)
+    const { childStores, loader } = createLoader(server.getPage, async () => [])
+    await loader.ensure(target)
+    const prompt = createRecord(target.sessionID, "msg_prompt", 10_000)
+    loader.optimisticAdd({ ...target, message: prompt.info, parts: prompt.parts })
+    loader.optimisticAdmit({ ...target, messageID: "msg_prompt" })
+    server.records.push(createRecord(target.sessionID, "msg_prompt", 1_000))
+
+    await loader.loadOlder(target)
+    await loader.refreshTail(target, 30)
+
+    const messages = childStores.getChild(target.directory)?.getState().message[target.sessionID] ?? []
+    expect(messages.at(-1)).toMatchObject({ id: "msg_prompt", time: { created: 1_000 } })
     loader.dispose()
     childStores.disposeAll()
   })
@@ -1060,31 +1245,51 @@ describe("cold history window", () => {
     return { requests: server.requests, held: held.length, turns }
   }
 
-  // Before: 100-record pages one at a time.
+  // Before: 100-record pages one at a time, then a 100-record first page.
   test("sizes the extension from turn density instead of reading 100 records at a time", async () => {
-    // Before: [100, 100, 100], 3 serial requests for the same 300 records.
+    // Before: [100, 100, 100], then [100, 200]. Eight prompts in the first
+    // page size the extension; the window keeps back to the tenth prompt.
     const sparse = await coldOpen(600, 25)
-    expect(sparse.requests.map((request) => request.limit)).toEqual([100, 200])
-    expect(sparse.held).toBe(300)
-    expect(sparse.turns).toBeGreaterThanOrEqual(10)
-
-    // Before: [100, 100], 200 records. Eight prompts in the first page size
-    // the extension to the two turns still missing.
-    const medium = await coldOpen(600, 12)
-    expect(medium.requests.map((request) => request.limit)).toEqual([100, 50])
-    expect(medium.held).toBe(150)
-    expect(medium.turns).toBeGreaterThanOrEqual(10)
+    expect(sparse.requests.map((request) => request.limit)).toEqual([200, 100])
+    expect(sparse.held).toBe(250)
+    expect(sparse.turns).toBe(10)
   })
 
-  test("a dense session still needs one request", async () => {
+  test("ten turns within 200 records open after one request", async () => {
+    // Before: [100, 50]. The page is cut back to the tenth prompt.
+    const medium = await coldOpen(600, 12)
+    expect(medium.requests.map((request) => request.limit)).toEqual([200])
+    expect(medium.held).toBe(120)
+    expect(medium.turns).toBe(10)
+  })
+
+  test("a pressed row loads the window in one request, a hovered one keeps the small first page", async () => {
+    const prefetch = async (opening: boolean) => {
+      const target = { directory: "/repo", sessionID: `session-press-${opening}` }
+      const server = createHistoryServer(target.sessionID)
+      server.append(600, 12)
+      const { childStores, loader } = createLoader(server.getPage)
+      await loader.prefetch(target, { opening })
+      const held = messageIDs(childStores, target).length
+      loader.dispose()
+      childStores.disposeAll()
+      return { limits: server.requests.map((request) => request.limit), held }
+    }
+    expect(await prefetch(true)).toEqual({ limits: [200], held: 120 })
+    expect(await prefetch(false)).toEqual({ limits: [100, 50], held: 150 })
+  })
+
+  test("a dense session keeps the newest 100 records of its one page", async () => {
     const dense = await coldOpen(600, 5)
-    expect(dense.requests.map((request) => request.limit)).toEqual([100])
+    expect(dense.requests.map((request) => request.limit)).toEqual([200])
+    expect(dense.held).toBe(100)
+    expect(dense.turns).toBe(20)
   })
 
   test("a last turn with no prompt in the first page reads one maximal page", async () => {
-    // Before: [100, 100, 100] to reach the prompt 250 records back.
+    // Before: [100, 100, 100], then [100, 200], to reach the prompt 250 records back.
     const long = await coldOpen(600, 350)
-    expect(long.requests.map((request) => request.limit)).toEqual([100, 200])
+    expect(long.requests.map((request) => request.limit)).toEqual([200, 200])
     expect(long.turns).toBeGreaterThanOrEqual(1)
   })
 
@@ -1358,6 +1563,69 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
       childStores.disposeAll()
     })
 
+    test("a limited refresh leaves a trimmed, delivered prompt out of the tail", async () => {
+      const target = { directory: "/trim-delivered", sessionID: "session-trim-delivered" }
+      const server = createHistoryServer(target.sessionID)
+      const { childStores, loader } = createLoader(server.getPage, async () => [])
+      try {
+        await loader.ensure(target)
+        server.append(112, 2)
+        const first = server.records[0]
+        loader.optimisticAdd({ ...target, message: { ...first.info, time: { created: 0 } }, parts: first.parts })
+        const store = childStores.getChild(target.directory)!
+        store.setState({
+          message: { [target.sessionID]: server.records.map(({ info }) => info) },
+          part: Object.fromEntries(server.records.map(({ info, parts }) => [info.id, parts])),
+        })
+
+        expect(loader.trimHistory(target)).toBe(true)
+        expect(messageIDs(childStores, target)).not.toContain("msg_00000")
+        await loader.refreshTail(target, 100)
+
+        expect(loader.getSnapshot(target).status).toBe("ready")
+        expect(messageIDs(childStores, target).at(-1)).toBe("msg_00111")
+        expect(store.getState().part.msg_00000).toBeUndefined()
+      } finally {
+        loader.dispose()
+        childStores.disposeAll()
+      }
+    })
+
+    for (const enqueued of [false, true]) {
+      test(`a trim and a refresh keep a prompt ${enqueued ? "still in the inbox" : "not yet acknowledged"}`, async () => {
+        const target = { directory: "/trim-pending", sessionID: `session-trim-pending-${enqueued}` }
+        const server = createHistoryServer(target.sessionID)
+        const prompt = createRecord(target.sessionID, "msg_waiting", 0)
+        const pending: InboxFixture = {
+          id: prompt.info.id, sessionID: target.sessionID, type: "user", delivery: "queue",
+          time: { created: 1 }, payload: { text: "hello" },
+        }
+        const { childStores, loader } = createLoader(server.getPage, async () => failure(503, "inbox unavailable"))
+        try {
+          await loader.ensure(target)
+          loader.optimisticAdd({ ...target, message: prompt.info, parts: prompt.parts })
+          const queued = enqueued ? projectInboxMessage(pending, { sessionID: target.sessionID, messageID: pending.id, created: pending.time.created }) : null
+          server.append(112, 2)
+          const store = childStores.getChild(target.directory)!
+          store.setState({
+            message: { [target.sessionID]: [queued?.info ?? prompt.info, ...server.records.map(({ info }) => info)] },
+            part: { ...store.getState().part, msg_waiting: queued?.parts ?? prompt.parts },
+          })
+
+          expect(loader.trimHistory(target)).toBe(true)
+          expect(messageIDs(childStores, target)).toEqual(["msg_waiting", ...server.records.slice(-20).map(({ info }) => info.id)])
+          await loader.refreshTail(target, 100)
+
+          expect(loader.getSnapshot(target).status).toBe("ready")
+          expect(messageIDs(childStores, target).filter((id) => id === "msg_waiting")).toEqual(["msg_waiting"])
+          expect(store.getState().part.msg_waiting).toEqual(queued?.parts ?? prompt.parts)
+        } finally {
+          loader.dispose()
+          childStores.disposeAll()
+        }
+      })
+    }
+
     test("leaves a transcript within the cold window alone", async () => {
       const { childStores, loader, target, ids } = await openWith(10)
 
@@ -1415,6 +1683,59 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
       expect(loader.getSnapshot(target).cursor).toBe(olderMessagesCursor("msg_0015_c"))
       loader.dispose()
       childStores.disposeAll()
+    })
+
+    // A prompt sent from this client, answered live, then ten turns later cut by the trim.
+    const sendThenTrim = async (inbox: readonly InboxFixture[]) => {
+      const records = conversation("session-a", 15)
+      let served = records.slice(0, 4)
+      const { childStores, loader } = createLoader(
+        async ({ cursor }) => cursor ? response(records.slice(6, 10)) : response(served, served.length > 4 ? "older" : undefined),
+        async () => inbox,
+      )
+      const target = { directory: `/repo-sent-${inbox.length}`, sessionID: "session-a" }
+      await loader.ensure(target, { reason: "navigation" })
+      const prompt = records[4]
+      loader.optimisticAdd({ ...target, message: prompt.info, parts: prompt.parts })
+      loader.optimisticAdmit({ ...target, messageID: prompt.info.id })
+      const store = childStores.getChild(target.directory)!
+      const live = records.slice(4).map((record) => ({ ...record, info: { ...record.info } }))
+      store.setState({
+        message: {
+          ...store.getState().message,
+          [target.sessionID]: [...records.slice(0, 4).map((record) => record.info), ...live.map((record) => record.info)],
+        },
+        part: { ...store.getState().part, ...Object.fromEntries(live.map((record) => [record.info.id, record.parts])) },
+      })
+      const ids = () => store.getState().message[target.sessionID].map((message) => message.id)
+      expect(loader.trimHistory(target)).toBe(true)
+      expect(ids()).not.toContain(prompt.info.id)
+      served = records.slice(-10)
+      const done = () => { loader.dispose(); childStores.disposeAll() }
+      return { loader, target, records, prompt: prompt.info.id, ids, done }
+    }
+
+    test("a trimmed prompt that was delivered does not return with the next tail refresh", async () => {
+      const { loader, target, records, ids, done } = await sendThenTrim([])
+      await loader.refreshTail(target, 30)
+      expect(ids()).toEqual(records.slice(10).map((record) => record.info.id))
+      done()
+    })
+
+    test("a trimmed prompt that was delivered does not return below an older page that stops short of it", async () => {
+      const { loader, target, records, ids, done } = await sendThenTrim([])
+      await loader.loadOlder(target)
+      expect(ids()).toEqual(records.slice(6).map((record) => record.info.id))
+      done()
+    })
+
+    test("a trimmed prompt still queued in the inbox comes back", async () => {
+      const { loader, target, prompt, ids, done } = await sendThenTrim([{
+        id: "msg_0002_u", sessionID: "session-a", time: { created: 5 }, delivery: "queue", type: "user", payload: { text: "hello" },
+      }])
+      await loader.refreshTail(target, 30)
+      expect(ids()).toContain(prompt)
+      done()
     })
 
     test("cuts nothing after a stream gap the transcript was not confirmed since", async () => {
@@ -1555,6 +1876,118 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
     childStores.disposeAll()
   })
 
+  test("a prefetch holding a pending record reads history without the inbox, and the real open reconciles it", async () => {
+    const target = { directory: "/inbox-prefetch-pending", sessionID: "session-prefetch-pending" }
+    const record = createRecord(target.sessionID, "msg_history", 1)
+    const steer: InboxFixture = {
+      id: "msg_steer",
+      sessionID: target.sessionID,
+      time: { created: 2 },
+      type: "user",
+      payload: { text: "steered", files: [], agents: [] },
+      delivery: "steer",
+    }
+    const pendingRow = projectInboxMessage(steer, { sessionID: target.sessionID, messageID: steer.id, created: 2 })!
+    let inboxReads = 0
+    let pageReads = 0
+    const { childStores, loader } = createLoader(
+      async () => {
+        pageReads += 1
+        return response([record])
+      },
+      async () => {
+        inboxReads += 1
+        return [steer]
+      },
+    )
+    // A live enqueue reached the store before any history was loaded.
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    store.setState({
+      message: { ...store.getState().message, [target.sessionID]: [pendingRow.info] },
+      part: { ...store.getState().part, [steer.id]: pendingRow.parts ?? [] },
+    })
+
+    await loader.ensure(target, { reason: "prefetch" })
+    expect(pageReads).toBe(1)
+    expect(inboxReads).toBe(0)
+
+    await loader.ensure(target, { reason: "navigation" })
+    expect(inboxReads).toBeGreaterThan(0)
+    const held = store.getState().message[target.sessionID] ?? []
+    expect(held.map((message) => message.id)).toEqual(["msg_history", "msg_steer"])
+    expect(isWaitingSteer(held[1]!)).toBe(true)
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  for (const { inbox, kept } of [
+    { inbox: "empty", kept: false },
+    { inbox: "failed", kept: true },
+  ] as const) test(`the real open after a prefetch settles a held steer the inbox no longer has (${inbox} inbox read)`, async () => {
+    const target = { directory: `/inbox-prefetch-cancelled-${inbox}`, sessionID: "session-prefetch-cancelled" }
+    const record = createRecord(target.sessionID, "msg_history", 1)
+    const steer: InboxFixture = {
+      id: "msg_steer",
+      sessionID: target.sessionID,
+      time: { created: 2 },
+      type: "user",
+      payload: { text: "steered", files: [], agents: [] },
+      delivery: "steer",
+    }
+    const pendingRow = projectInboxMessage(steer, { sessionID: target.sessionID, messageID: steer.id, created: 2 })!
+    let inboxReads = 0
+    const { childStores, loader } = createLoader(
+      async () => response([record]),
+      async () => {
+        inboxReads += 1
+        if (inbox === "failed") throw new Error("inbox unavailable")
+        return []
+      },
+    )
+    // The steer was cancelled in OpenCode and the cancel event was missed.
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    store.setState({
+      message: { ...store.getState().message, [target.sessionID]: [pendingRow.info] },
+      part: { ...store.getState().part, [steer.id]: pendingRow.parts ?? [] },
+    })
+
+    await loader.ensure(target, { reason: "prefetch" })
+    expect(inboxReads).toBe(0)
+    expect(store.getState().message[target.sessionID]?.map((message) => message.id)).toEqual(["msg_history", "msg_steer"])
+
+    await loader.ensure(target, { reason: "navigation" })
+    expect(inboxReads).toBeGreaterThan(0)
+    expect(store.getState().message[target.sessionID]?.map((message) => message.id))
+      .toEqual(kept ? ["msg_history", "msg_steer"] : ["msg_history"])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("a reload repaints a steer as waiting and an ordinary queued send as plain pending", async () => {
+    const target = { directory: "/inbox-reload", sessionID: "session-inbox-reload" }
+    const record = createRecord(target.sessionID, "msg_history", 1)
+    const item = (id: string, delivery: "steer" | "queue", created: number): InboxFixture => ({
+      id,
+      sessionID: target.sessionID,
+      time: { created },
+      type: "user",
+      payload: { text: id, files: [], agents: [] },
+      delivery,
+    })
+    const { childStores, loader } = createLoader(
+      async () => response([record]),
+      async () => [item("msg_steer", "steer", 2), item("msg_send", "queue", 3)],
+    )
+    await loader.ensure(target, { reason: "navigation" })
+    const held = childStores.getChild(target.directory)?.getState().message[target.sessionID] ?? []
+    const byID = new Map(held.map((message) => [message.id, message]))
+    expect(isWaitingSteer(byID.get("msg_steer")!)).toBe(true)
+    expect(byID.get("msg_send")).toMatchObject({ pending: true })
+    expect(isWaitingSteer(byID.get("msg_send")!)).toBe(false)
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
   test("does not repaint an inbox item a live event already added", async () => {
     const record = createRecord("session-inbox-dedupe", "msg_history", 1)
     const pending: InboxFixture = {
@@ -1581,35 +2014,21 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
     childStores.disposeAll()
   })
 
-  test("re-reads the inbox after a stream gap", async () => {
+  test("shows an inbox item enqueued during a stream gap", async () => {
     const record = createRecord("session-inbox-refresh", "msg_history", 1)
-    let inboxReads = 0
-    const { childStores, loader } = createLoader(
-      async () => response([record]),
-      async () => {
-        inboxReads += 1
-        return [
-          {
-            id: "inbox_refresh",
-            sessionID: "session-inbox-refresh",
-            time: { created: 2 },
-            type: "user",
-            payload: { text: "steered", files: [], agents: [] },
-            delivery: "steer",
-          },
-        ]
-      },
-    )
+    let inbox: InboxFixture[] = []
+    const { childStores, loader } = createLoader(async () => response([record]), async () => inbox)
     const target = { directory: "/inbox-refresh", sessionID: "session-inbox-refresh" }
 
     await loader.ensure(target, { reason: "navigation" })
-    expect(inboxReads).toBe(1)
-
+    inbox = [{
+      id: "inbox_refresh", sessionID: target.sessionID, time: { created: 2 }, type: "user",
+      payload: { text: "steered", files: [], agents: [] }, delivery: "steer",
+    }]
+    loader.markHistoryStale()
     await loader.refreshTail(target, 100)
 
-    expect(inboxReads).toBe(2)
-    const ids = childStores.getChild(target.directory)?.getState().message[target.sessionID]?.map((message) => message.id) ?? []
-    expect(ids).toContain("inbox_refresh")
+    expect(childStores.getChild(target.directory)?.getState().message[target.sessionID]?.map((message) => message.id)).toEqual(["msg_history", "inbox_refresh"])
     loader.dispose()
     childStores.disposeAll()
   })
@@ -1644,6 +2063,121 @@ describe("SessionMessageLoader before OpenCode is ready", () => {
     expect(inboxReads).toBe(1)
     const ids = childStores.getChild(target.directory)?.getState().message[target.sessionID]?.map((message) => message.id) ?? []
     expect(ids).toContain("inbox_promoted")
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("upgrades an un-echoed non-pending optimistic message to pending when the inbox still holds it, without re-marking a delivered one", async () => {
+    const record = createRecord("session-inbox-upgrade", "msg_history", 1)
+    const pending: InboxFixture = {
+      id: "msg_upgrade",
+      sessionID: "session-inbox-upgrade",
+      time: { created: 5 },
+      type: "user",
+      payload: { text: "raced", files: [], agents: [] },
+      delivery: "steer",
+    }
+    const { childStores, loader } = createLoader(async () => response([record]), async () => [pending])
+    const target = { directory: "/inbox-upgrade", sessionID: "session-inbox-upgrade" }
+
+    loader.optimisticAdd({
+      ...target,
+      message: { id: pending.id, sessionID: target.sessionID, role: "user", time: { created: 5 } } satisfies UserMessage,
+      parts: [],
+    })
+    await loader.ensure(target, { reason: "navigation" })
+
+    const upgraded = childStores.getChild(target.directory)?.getState().message[target.sessionID]?.find((m) => m.id === pending.id)
+    expect(upgraded).toMatchObject({ id: pending.id, role: "user", pending: true })
+
+    // If a live delivery event clears pending before a stale inbox read completes, seeding does not re-mark it pending.
+    const store = childStores.getChild(target.directory)!
+    const delivered: UserMessage = { id: pending.id, sessionID: target.sessionID, role: "user", time: { created: 10 } }
+    store.setState({
+      message: {
+        ...store.getState().message,
+        [target.sessionID]: [record.info, delivered],
+      },
+    })
+    loader.markHistoryStale()
+    await loader.refreshTail(target, 30)
+
+    const afterRefresh = store.getState().message[target.sessionID]?.find((m) => m.id === pending.id)
+    expect(afterRefresh).toEqual(delivered)
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("drops a pending user message whose cancel was missed on reconnect while keeping an in-flight un-admitted steered send", async () => {
+    const history = createRecord("session-cancel-reconnect", "msg_history", 1)
+    const cancelledPending: UserMessage = {
+      id: "msg_cancelled",
+      sessionID: "session-cancel-reconnect",
+      role: "user",
+      time: { created: 2 },
+      pending: true,
+    }
+    const inflightSteer: UserMessage = {
+      id: "msg_inflight",
+      sessionID: "session-cancel-reconnect",
+      role: "user",
+      time: { created: 3 },
+      pending: true,
+    }
+    let inbox: InboxFixture[] = []
+    let failInbox = false
+    const { childStores, loader } = createLoader(
+      async () => response([history]),
+      async () => {
+        if (failInbox) throw new Error("inbox offline")
+        return inbox
+      },
+    )
+    const target = { directory: "/cancel-reconnect", sessionID: "session-cancel-reconnect" }
+
+    await loader.ensure(target, { reason: "navigation" })
+    const store = childStores.getChild(target.directory)!
+    store.setState({
+      message: {
+        ...store.getState().message,
+        [target.sessionID]: [history.info, cancelledPending],
+      },
+      part: {
+        ...store.getState().part,
+        [cancelledPending.id]: [{ id: "prt_cancelled", sessionID: target.sessionID, messageID: cancelledPending.id, type: "text", text: "cancelled" }],
+      },
+    })
+    loader.optimisticAdd({
+      ...target,
+      message: inflightSteer,
+      parts: [{ id: "prt_inflight", sessionID: target.sessionID, messageID: inflightSteer.id, type: "text", text: "still sending" }],
+    })
+
+    // A failed inbox read proves nothing and keeps both pending prompts.
+    failInbox = true
+    loader.markHistoryStale()
+    await loader.refreshTail(target, 30)
+    expect(messageIDs(childStores, target)).toEqual(["msg_history", "msg_cancelled", "msg_inflight"])
+
+    // An authoritative empty inbox read drops the cancelled pending message and its parts, while keeping the un-admitted optimistic steer.
+    failInbox = false
+    inbox = []
+    loader.markHistoryStale()
+    await loader.refreshTail(target, 30)
+    expect(messageIDs(childStores, target)).toEqual(["msg_history", "msg_inflight"])
+    expect(store.getState().part[cancelledPending.id]).toBeUndefined()
+    expect(store.getState().message[target.sessionID]?.find((m) => m.id === inflightSteer.id)).toMatchObject({ pending: true })
+
+    // Initial/forced load also reconciles a missed cancel for a pre-existing live pending message.
+    store.setState({
+      message: {
+        ...store.getState().message,
+        [target.sessionID]: [history.info, cancelledPending, inflightSteer],
+      },
+    })
+    await loader.ensure(target, { force: true, reason: "navigation" })
+    expect(messageIDs(childStores, target)).toEqual(["msg_history", "msg_inflight"])
+
     loader.dispose()
     childStores.disposeAll()
   })

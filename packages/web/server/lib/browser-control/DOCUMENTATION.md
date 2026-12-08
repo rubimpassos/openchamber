@@ -243,13 +243,25 @@ itself; it can only ask and wait.
   shell rejects expired input, a key release included, even if a later action
   has focused the page. Focus returns before waiting out any load the action
   started.
-   A tab an agent opened browses in `persist:openchamber-agent-browser`,
-   without the user's logins. The control client refuses a tab in the user's
-   profile even when it carries agent ownership metadata. A link an agent's
-   page opens in a new tab becomes another tab of the same agent, in the same
-   isolated partition. The user's own tabs stay in the user's profile and
-   cannot be driven through this channel. The shell hardens, keeps and flushes
-   both profiles alike.
+  A tab an agent opened browses in a profile of its own,
+  `persist:openchamber-browser-agent`, without the user's logins: a page can
+  steer the agent, and with the user's sessions it would act as the user on
+  every site. What is signed in to there stays for later agent tabs. The
+  setting `agentBrowserSharesLogins` (Settings, OpenChamber Web) puts agent
+  tabs in the user's profile instead; an open agent tab remounts at its
+  current address when it changes, since a view keeps the partition it was
+  created with. A link an agent's page opens in a new tab becomes another tab
+  of the same agent. A scripted popup a page opens in answer to a session's
+  input (click, hover, typing, a dialog answer), or shortly after, becomes a
+  background tab of that session, in the user's tab too
+  (`packages/electron/DOCUMENTATION.md`); a popup from the user's tab keeps
+  the user's profile and its sign-ins (the tab's `usesUserLogins`); with no calling session it becomes
+  a background tab of whoever owns the tab it came from. The control client
+  drives only a tab an agent session owns, in the agent profile or, while
+  `agentBrowserSharesLogins` is on, in the user's profile (`isAgentTab` in
+  `packages/ui/src/lib/browser/controlClient.ts`); the user's own tabs stay in
+  the user's profile and cannot be driven through this channel. The shell
+  hardens, keeps and flushes both profiles alike.
   A guest view is transparent, so a page with no background of its own used
   to show the app behind it and capture as black. Every panel page gets a
   white base background through its debugger session before its first paint

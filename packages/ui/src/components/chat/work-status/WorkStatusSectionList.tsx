@@ -7,12 +7,12 @@ import { WorkStatusTelemetrySection } from './WorkStatusTelemetrySection';
 import { WorkStatusSubagentsSection } from './WorkStatusSubagentsSection';
 import { WorkStatusWorkflowsSection } from './WorkStatusWorkflowsSection';
 import { WorkStatusTasksSection } from './WorkStatusTasksSection';
-import { useLoadSessionTodos } from './useLoadSessionTodos';
 import { ServerBrowsersSection } from './ServerBrowsersSection';
 import { WorkStatusMcpSection } from './WorkStatusMcpSection';
 import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
+import { useSessionRecordDemand } from '@/sync/use-sync';
 import { isExtensionSectionId, isWorkStatusSectionVisible, type WorkStatusSectionId } from './sections';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
 
@@ -25,7 +25,7 @@ export const WorkStatusSectionList: React.FC<{
 }> = ({ sessionId, directory, repositoryEnabled, layout, visible = true }) => {
   const { extensionSections, sectionOrder, hiddenSections } = layout;
   const sectionVisible = (id: Parameters<typeof isWorkStatusSectionVisible>[1]) => isWorkStatusSectionVisible(hiddenSections, id);
-  useLoadSessionTodos(sessionId, directory);
+  useSessionRecordDemand(sessionId, visible && sectionVisible('contextSources'));
 
   const secondarySections = {
     usage: <WorkStatusUsageSection visible={visible} sessionId={sessionId} />,
@@ -51,7 +51,9 @@ export const WorkStatusSectionList: React.FC<{
         if (!sectionVisible(id)) return null;
         if (isExtensionSectionId(id)) {
           const guest = extensionSections.byId.get(id);
-          return guest ? <WorkStatusExtensionSection key={id} guest={guest} directory={directory} /> : null;
+          if (!guest) return null;
+          const key = guest.statusSource ? JSON.stringify([id, directory, sessionId]) : id;
+          return <WorkStatusExtensionSection key={key} guest={guest} directory={directory} sessionId={sessionId} />;
         }
         return <React.Fragment key={id}>{id === 'session' || id === 'repository' ? primary[id] : secondarySections[id]}</React.Fragment>;
       })}

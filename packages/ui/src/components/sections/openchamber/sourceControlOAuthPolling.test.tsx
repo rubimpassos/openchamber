@@ -394,6 +394,7 @@ mock.module('@/lib/runtime-switch', () => ({
   getRuntimeKey: () => runtimeKey,
   getRuntimeApiBaseUrl: () => `https://${runtimeKey}.test`,
   isTransientRuntimeKey: () => false,
+  isSshForwardedRuntime: () => false,
   subscribeRuntimeEndpointWillChange: (listener: () => void) => {
     runtimeWillChange = listener;
     return () => {

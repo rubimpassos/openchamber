@@ -1,5 +1,7 @@
 import type { Session } from '@/lib/opencode/model';
+import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import { isReviewSession } from '@/lib/sessionReviewMetadata';
+import { isLeadSession } from '@/lib/sessionLead';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { markOverviewSessionsDone } from '@/components/overview/overviewActions';
 import { readWorktreeUse, sessionsInWorktree } from '@/lib/worktrees/worktreeUse';
@@ -50,8 +52,12 @@ export const collectWorkSessions = (nodes: readonly SessionNode[]): Session[] =>
 
 const isOffshoot = (session: Session): boolean => isReviewSession(session) || Boolean(session.fork?.sessionID);
 
-export const pickWorkSessionToOpen = (nodes: readonly SessionNode[]): Session | null => (
+export const pickLatestWorkSession = (nodes: readonly SessionNode[]): Session | null => (
   nodes.find((node) => !isOffshoot(node.session))?.session ?? nodes[0]?.session ?? null
+);
+
+export const findWorkLead = (nodes: readonly SessionNode[]): Session | null => (
+  collectWorkSessions(nodes).find(isLeadSession) ?? null
 );
 
 export const isWorkInWork = (sessions: readonly Session[]): boolean => sessions.some(isSessionInWork);
@@ -116,12 +122,18 @@ export async function finishWorktreeWork(input: {
   const use = await readWorktreeUse(input.worktree.path);
   if (use === 'unknown') return { kind: 'unknown' };
   if (use !== 'free') return { kind: 'busy' };
+  const release = await holdChildrenInDirectory(input.worktree.path);
+  if (!release) return { kind: 'unknown' };
   try {
+    const held = await readWorktreeUse(input.worktree.path);
+    if (held !== 'free') return { kind: held === 'unknown' ? 'unknown' : 'busy' };
     const sessions = sessionsInWorktree(useGlobalSessionsStore.getState().activeSessions, input.worktree.path);
     await archiveWorktreeWork({ project: input.project, worktree: input.worktree, sessions, title: input.title });
     return { kind: 'archived' };
   } catch (error) {
     return { kind: 'failed', error: error instanceof Error ? error : new Error(String(error)), doneFailed: 0 };
+  } finally {
+    release();
   }
 }
 

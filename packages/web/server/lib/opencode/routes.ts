@@ -9,10 +9,13 @@ import {
   buildAppliedResponse,
 } from './config-mutation-response.js';
 import { getClaudeCliAuthStatus } from './claude-cli-auth.js';
+import { outboundProxyUrlSchema, supportsOutboundProxySetting } from '../outbound-proxy.js';
 import { OPENCODE_CONFIG_DIR, readConfigLayers } from './config-files.js';
 import { settingsSurfaceOf } from '../settings/settings-files.js';
 import { compactionUpdateSchema, parseWebSearchSelection, readSectionEntry, toProviderEntity } from './config-v2.js';
-import { getWebSearchSource, setCompactionSettings, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
+import { getWebSearchSource, setCompactionSettings, setMcpSkillsEnabled, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
+import { createSkillClientFactory } from './skill-body.js';
+import { applyMcpSkillsFlag } from './mcp-skills-apply.js';
 import {
   CREDENTIAL_LIST_ERROR,
   ENTERPRISE_MODE_ERROR,
@@ -21,6 +24,7 @@ import {
   isProviderConnectRequest,
 } from '../enterprise-mode.js';
 import { discoverProviderModels } from './model-discovery.js';
+import { renewProviderAccount } from './login-exchange.js';
 import { readDisabledProviders, setProviderDisabled } from './providers.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
 import { isString, isBoolean } from '../shared/object-guards.js';
@@ -38,6 +42,7 @@ export interface SettingsRouteDependencies<Settings, SettingsResponse> {
   readonly agentServer?: boolean | undefined;
   readonly formatSettingsResponse: (settings: Settings) => SettingsResponse;
   readonly readSettingsFromDiskMigrated: (options?: { surface?: SettingsSurface | null }) => Promise<Settings>;
+  readonly takeSetAsideSettingsFiles?: () => string[];
   readonly persistSettings: (update: JsonObject, options?: { surface?: SettingsSurface | null; replaceKeys?: readonly string[] }) => Promise<SettingsResponse>;
 }
 
@@ -48,6 +53,7 @@ export interface OpenCodeRouteDependencies<Settings extends { opencodeBinary?: u
   upgradeOpenCodeCli: () => Promise<void>;
   getOpenCodeCompatibility: () => Promise<OpenCodeCompatibility>;
   installOpenCodeV2: () => Promise<void>;
+  takeSetAsideSettingsFiles: () => string[];
   resolveProjectDirectory: ReturnType<typeof createProjectDirectoryRuntime>['resolveProjectDirectory'];
   getProviderSources: typeof getProviderSources;
   removeProviderConfig: typeof removeProviderConfig;
@@ -90,21 +96,46 @@ const errorFields = <Value>(value: Value, property: 'message' | 'stack' = 'messa
 
 const OPENCODE_INFO_TIMEOUT_MS = 3_000;
 
-export function registerSettingsRoutes<Settings, SettingsResponse>(app: Application, { readSettingsFromDiskMigrated, formatSettingsResponse, persistSettings, agentServer = false }: SettingsRouteDependencies<Settings, SettingsResponse>) {
+export function registerSettingsRoutes<Settings, SettingsResponse>(app: Application, { readSettingsFromDiskMigrated, formatSettingsResponse, takeSetAsideSettingsFiles = () => [], persistSettings, agentServer = false }: SettingsRouteDependencies<Settings, SettingsResponse>) {
   app.get('/api/config/settings', async (req, res) => {
     try {
-      const settings = await readSettingsFromDiskMigrated({ surface: settingsSurfaceOf(req) });
-      res.json(formatSettingsResponse(settings));
+      const surface = settingsSurfaceOf(req);
+      const settings = await readSettingsFromDiskMigrated({ surface });
+      const setAside = takeSetAsideSettingsFiles();
+      const response = {
+        ...formatSettingsResponse(settings),
+        outboundProxySupported: supportsOutboundProxySetting() && surface !== 'mobile' && surface !== 'vscode',
+      };
+      res.json(setAside.length > 0 ? { ...response, settingsFilesSetAside: setAside } : response);
     } catch (error) {
       console.error('Failed to read settings:', error);
       res.status(500).json({ error: 'Failed to read settings' });
     }
   });
   app.put<JsonObject | null | undefined>('/api/config/settings', async (req, res) => {
+    const surface = settingsSurfaceOf(req);
+    if (req.body && Object.hasOwn(req.body, 'outboundProxyUrl')) {
+      if (isEnterpriseMode()) {
+        res.status(403).json({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' });
+        return;
+      }
+      if (!outboundProxyUrlSchema.safeParse(req.body.outboundProxyUrl).success) {
+        res.status(400).json({ error: 'Enter an HTTP or HTTPS proxy URL without credentials or a path.' });
+        return;
+      }
+      if (surface === 'mobile' || surface === 'vscode') {
+        res.status(403).json({ error: 'The outbound proxy cannot be changed from this client.' });
+        return;
+      }
+      if (!supportsOutboundProxySetting()) {
+        res.status(501).json({ error: 'This server runtime cannot apply a saved outbound proxy. Configure the launch environment instead.' });
+        return;
+      }
+    }
     try {
       const mirrored = agentServer && req.get('x-openchamber-settings-mirror') === String(AGENT_SETTINGS_MIRROR_VERSION);
       res.json(await persistSettings(req.body ?? {}, {
-        surface: settingsSurfaceOf(req),
+        surface,
         replaceKeys: mirrored ? AGENT_SETTINGS_MIRROR_KEYS_V1 : [],
       }));
     }
@@ -130,6 +161,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     installOpenCodeV2,
     formatSettingsResponse,
     readSettingsFromDiskMigrated,
+    takeSetAsideSettingsFiles,
     persistSettings,
     resolveProjectDirectory,
     getProviderSources,
@@ -186,7 +218,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     return version;
   };
 
-  registerSettingsRoutes(app, { readSettingsFromDiskMigrated, formatSettingsResponse, persistSettings, agentServer: dependencies.agentServer });
+  registerSettingsRoutes(app, { readSettingsFromDiskMigrated, formatSettingsResponse, takeSetAsideSettingsFiles, persistSettings, agentServer: dependencies.agentServer });
 
   app.get('/api/config/opencode-resolution', async (_req, res) => {
     try {
@@ -435,8 +467,8 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       : next()
   ));
 
-  app.use((req, res, next) => {
-    const refusal = vcsInitRefusal(req.method ?? '', req.originalUrl, req.headers);
+  app.use(async (req, res, next) => {
+    const refusal = await vcsInitRefusal(req.method ?? '', req.originalUrl, req.headers);
     return refusal ? res.status(400).json(vcsInitRefusalBody(refusal)) : next();
   });
 
@@ -496,6 +528,20 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
       console.error('Failed to upsert provider config:', error);
       return res.status(status).json({ error: errorFields(error).message || 'Failed to save provider config' });
+    }
+  });
+
+  app.post<unknown, { credentialId: string }>('/api/provider/accounts/:credentialId/renew', refuseInEnterpriseMode, async (req, res) => {
+    const credentialId = isString(req.params?.credentialId) ? req.params.credentialId.trim() : '';
+    if (!credentialId) {
+      return res.status(400).json({ error: 'Credential ID is required' });
+    }
+    try {
+      const result = await renewProviderAccount(credentialId);
+      return res.json(result);
+    } catch (error) {
+      console.error('Failed to renew provider account:', error);
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to renew provider account' });
     }
   });
 
@@ -570,6 +616,21 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
+  app.put('/api/config/skill-mcp', async (req, res) => {
+    const enabled = routeInputFields(req.body)?.enabled;
+    if (!isBoolean(enabled)) {
+      return res.status(400).json({ error: 'enabled must be a boolean' });
+    }
+    try {
+      const { changed, path: configPath } = setMcpSkillsEnabled(enabled);
+      if (changed) await applyMcpSkillsFlag(createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl), configPath, enabled).catch((error) => console.warn('MCP skills apply on the next OpenCode start:', error));
+      return res.json({ success: true, changed });
+    } catch (error) {
+      console.error('Failed to save MCP skills:', error);
+      return res.status(500).json({ error: errorFields(error).message || 'Failed to save MCP skills' });
+    }
+  });
+
   app.put('/api/config/compaction', (req, res) => {
     const parsed = compactionUpdateSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -584,7 +645,15 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  app.delete('/api/provider/:providerId/auth', async (req, res) => {
+  const removeProviderFromAllLayers = (providerId: string, directory: string | null) => {
+    let removed = false;
+    while (removeProviderConfig(providerId, directory, 'user')) removed = true;
+    if (directory && removeProviderConfig(providerId, directory, 'project')) removed = true;
+    if (removeProviderConfig(providerId, directory, 'custom')) removed = true;
+    return removed;
+  };
+
+  app.delete('/api/provider/:providerId/auth', refuseInEnterpriseMode, async (req, res) => {
     try {
       const { providerId } = req.params;
       if (!providerId) {
@@ -621,10 +690,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       } else if (scope === 'user' || scope === 'project' || scope === 'custom') {
         removed = removeProviderConfig(providerId, directory, scope);
       } else if (scope === 'all') {
-        const userRemoved = removeProviderConfig(providerId, directory, 'user');
-        const projectRemoved = directory ? removeProviderConfig(providerId, directory, 'project') : false;
-        const customRemoved = removeProviderConfig(providerId, directory, 'custom');
-        removed = userRemoved || projectRemoved || customRemoved;
+        removed = removeProviderFromAllLayers(providerId, directory);
       } else {
         return res.status(400).json({ error: 'Invalid scope' });
       }

@@ -14,6 +14,29 @@ const isClientFocused = (): boolean => {
   return document.visibilityState === 'visible' && document.hasFocus();
 };
 
+const buildSessionTargetUrl = (sessionId?: string, messageId?: string): string | null => {
+  if (typeof sessionId !== 'string') return null;
+  const trimmed = sessionId.trim();
+  if (!trimmed) return null;
+  const session = `/?session=${encodeURIComponent(trimmed)}`;
+  return messageId ? `${session}&message=${encodeURIComponent(messageId)}` : session;
+};
+
+const buildTrackerItemTargetUrl = (itemUrl?: string, directory?: string): string | null => {
+  const url = itemUrl?.trim() ?? '';
+  if (!url) return null;
+  const params = new URLSearchParams({ item: url });
+  const folder = directory?.trim() ?? '';
+  if (folder) params.set('itemDir', folder);
+  return `/?${params.toString()}`;
+};
+
+const buildWorkflowRunTargetUrl = (runId?: string, directory?: string): string | null => {
+  const run = runId?.trim() ?? '';
+  const folder = directory?.trim() ?? '';
+  return run && folder ? `/?${new URLSearchParams({ workflowRun: run, workflowDir: folder }).toString()}` : null;
+};
+
 type NotificationTarget = {
   url: string;
   sessionId?: string;
@@ -32,8 +55,13 @@ const getNotificationTarget = (payload: NotificationPayload | undefined, runtime
     return { url: `/?${params}`, botTarget: parsed.data };
   }
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
-  if (!sessionId) return undefined;
-  return { url: `/?session=${encodeURIComponent(sessionId)}`, sessionId };
+  if (!sessionId) {
+    const url = buildWorkflowRunTargetUrl(payload?.workflowRunId, payload?.directory) ?? buildTrackerItemTargetUrl(payload?.itemUrl, payload?.directory);
+    return url ? { url } : undefined;
+  }
+  const url = buildSessionTargetUrl(sessionId, payload?.messageId);
+  if (!url) return undefined;
+  return { url, sessionId };
 };
 
 type NotificationOptionsWithTarget = NotificationOptions & {
@@ -269,7 +297,10 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         tag: payload?.tag,
         kind: payload?.kind,
         sessionId: payload?.sessionId,
+        messageId: payload?.messageId,
         directory: payload?.directory,
+        itemUrl: payload?.itemUrl,
+        workflowRunId: payload?.workflowRunId,
         runtimeKey: payload?.runtimeKey,
         requireHidden: payload?.requireHidden,
         showWhenFocused: payload?.showWhenFocused,

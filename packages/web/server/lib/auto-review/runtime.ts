@@ -6,6 +6,7 @@ import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId, readDispatchOutcome } from '../dispatch-results/runtime.js';
 import { createAutomationAdmission, reviewOwner, sessionKey } from '../session-automation/runtime.js';
+import { awaitedTurn, readRecordType } from './awaited-turn.js';
 
 const FILE_NAME = 'auto-review.json';
 const FILE_VERSION = 1;
@@ -92,7 +93,6 @@ const runSchema = z.object({
 
 const storedFileSchema = z.object({ revision: z.number().int().nonnegative().optional(), runs: z.array(z.unknown()) });
 const runIdentitySchema = z.object({ originalSessionID: sessionIdSchema, reviewSessionID: sessionIdSchema, directory: z.string().min(1) });
-const recordTypeSchema = z.object({ type: z.string(), id: z.string().optional() });
 const messagePageSchema = z.object({ data: z.array(z.unknown()) });
 const sessionRecordSchema = z.object({ revert: z.object({}).nullish() });
 const statusEventSchema = z.object({
@@ -406,7 +406,7 @@ export function createAutoReviewRuntime({
   };
 
   const newestIdleID = (records: unknown[]) => {
-    const idle = records.map((record) => parsedValue(recordTypeSchema.safeParse(record))).find((record) => record?.type === 'idle');
+    const idle = records.map(readRecordType).find((record) => record?.type === 'idle');
     return idle?.id ?? null;
   };
 
@@ -602,19 +602,15 @@ export function createAutoReviewRuntime({
 
       if (!run.awaiting) throw new TypeError("Cannot read properties of null (reading 'afterIdleID')");
       const awaiting = run.awaiting;
-      const promptIndex = watched.records.findIndex((record) => parsedValue(recordTypeSchema.safeParse(record))?.id === awaiting.messageID);
-      const laterRecords = watched.records.slice(0, promptIndex < 0 ? undefined : promptIndex).map((record) => parsedValue(recordTypeSchema.safeParse(record)));
-      const foreignTurn = laterRecords.some((record) => record?.type === 'user' || record?.type === 'synthetic')
-        || laterRecords.filter((record) => record?.type === 'idle').length > 1;
-      if (!awaiting.messageID || foreignTurn) return settle(run, 'failed', 'The awaited review turn could not be attributed to its saved prompt.');
-      const turnRecords = promptIndex < 0 ? [] : watched.records.slice(0, promptIndex + 1);
-      const outcome = readDispatchOutcome(turnRecords, 0, awaiting.afterIdleID, { withText: true });
+      const turn = awaitedTurn(watched.records, awaiting.messageID);
+      if (!turn.attributed) return settle(run, 'failed', 'The awaited review turn could not be attributed to its saved prompt.');
+      const outcome = readDispatchOutcome(turn.records, 0, awaiting.afterIdleID, { withText: true });
       if (!outcome) {
         const spent = settleChecks.get(originalSessionID) ?? 0;
         if (spent < SETTLE_RECHECKS) {
           settleChecks.set(originalSessionID, spent + 1);
           arm(originalSessionID, settleRecheckMs);
-        } else if (promptIndex < 0) {
+        } else if (!turn.promptFound) {
           await settle(run, 'failed', 'The saved review prompt could not be found in the bounded history window.');
         }
         return;
@@ -775,6 +771,7 @@ export function createAutoReviewRuntime({
     ownershipClaims,
     holdsDelivery: (sessionID: string) => !startupLoadSettled || [...runs.values()].some((run) => run.status === 'running'
       && (run.originalSessionID === sessionID || run.reviewSessionID === sessionID)),
+    hasLiveWork: () => ticksInFlight.size > 0 || Array.from(runs.values()).some((run) => run.status === 'running'),
     startupLoad,
     processPayload,
     start: startRuntime,

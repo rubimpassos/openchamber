@@ -1,7 +1,8 @@
 
 import { OpenCode } from '@opencode/client';
-import type { CredentialCreateInput, CredentialEntry, CredentialOAuth, CredentialValue, IntegrationInfo, JsonValue, UsageLimitsInfo } from '@opencode/client';
+import type { CredentialCreateInput, CredentialEntry, CredentialOAuth, CredentialValue, IntegrationInfo, JsonValue, ProviderInfo, UsageLimitsInfo } from '@opencode/client';
 import { z } from 'zod';
+import { LOCATION_PLUGINS_NOT_READY, waitForLocationPlugins } from './location-plugins.js';
 
 export type LegacyAuthEntry =
   | { type: 'api'; key: string; label?: string; metadata?: { [key: string]: JsonValue } }
@@ -22,6 +23,8 @@ export interface CredentialSource {
   create?: CreateCredential;
   remove?: (credentialID: string) => Promise<void>;
   listEnvironmentKeys?: () => Promise<Record<string, string>>;
+  launchEnvironment?: () => NodeJS.ProcessEnv | null;
+  listProviders?: () => Promise<ProviderInfo[]>;
   readUsageLimits?: () => Promise<UsageLimitsInfo | null>;
 }
 
@@ -29,7 +32,7 @@ interface CredentialConnection {
   buildOpenCodeUrl: (path: string, prefix?: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   getLaunchEnvironment?: () => NodeJS.ProcessEnv | null;
-  getDefaultDirectory?: () => string | null;
+  getDefaultDirectory?: () => string | null | Promise<string | null>;
   fetch?: Parameters<typeof OpenCode.make>[0]['fetch'];
 }
 
@@ -75,13 +78,19 @@ export const openCodeCredentialSource = ({
     list: () => client().credential.list(),
     create,
     remove: (credentialID: string) => client().credential.remove({ credentialID }),
+    launchEnvironment: getLaunchEnvironment,
     listEnvironmentKeys: async () => {
       const environment = getLaunchEnvironment();
       if (!environment) return {};
-      const { data } = await client(getDefaultDirectory()).integration.list();
+      const { data } = await client(await getDefaultDirectory()).integration.list();
       return projectEnvironmentKeys(data, environment);
     },
-    readUsageLimits: async () => (await client(getDefaultDirectory()).experimental.usage.limits()).data,
+    listProviders: async () => {
+      const location = client(await getDefaultDirectory());
+      if (!(await waitForLocationPlugins(location))) throw new Error(LOCATION_PLUGINS_NOT_READY);
+      return (await location.provider.list()).data;
+    },
+    readUsageLimits: async () => (await client(await getDefaultDirectory()).experimental.usage.limits()).data,
   };
 };
 
@@ -132,6 +141,27 @@ const readWithEnvironment = async (current: CredentialSource) => {
   return { ...result, ...stored };
 };
 
+export interface KeyCredential {
+  key: string;
+  credentialID?: string;
+}
+
+const readKeyCredentialsFrom = async (current: CredentialSource) => {
+  const noEnvironment: Record<string, string> = {};
+  const [entries, environmentKeys] = await Promise.all([
+    current.list(),
+    current.listEnvironmentKeys ? current.listEnvironmentKeys() : noEnvironment,
+  ]);
+  const result: Record<string, KeyCredential> = {};
+  for (const [integrationID, key] of Object.entries(environmentKeys)) result[integrationID] = { key };
+  for (const entry of entries) {
+    if (!entry.active) continue;
+    if (entry.value.type === 'key') result[entry.integrationID] = { key: entry.value.key, credentialID: entry.id };
+    else delete result[entry.integrationID];
+  }
+  return result;
+};
+
 const coalesce = <Result>() => {
   let pending: Promise<Result> | null = null;
   return (read: (current: CredentialSource) => Promise<Result>) => {
@@ -149,12 +179,27 @@ const coalesce = <Result>() => {
 const sharedRead = coalesce<LegacyAuthFile>();
 const sharedStoredRead = coalesce<LegacyAuthFile>();
 const sharedLoginRead = coalesce<Record<string, StoredLogin>>();
+const sharedKeyRead = coalesce<Record<string, KeyCredential>>();
 
 export interface StoredLogin {
   methodID: string;
   access: string;
   expires: number;
   metadata: Metadata;
+}
+export interface StoredCredential {
+  id: string;
+  integrationID: string;
+  label: string;
+  active: boolean;
+  methodID: string;
+  refresh: string;
+  expires: number;
+  metadata: Metadata;
+}
+export interface RenewedCredential {
+  credentialID: string;
+  login: StoredLogin;
 }
 export interface ExchangedLogin {
   access: string;
@@ -164,6 +209,16 @@ export interface ExchangedLogin {
 }
 
 const projectLogin = ({ methodID, access, expires, metadata }: CredentialOAuth): StoredLogin => ({ methodID, access, expires, metadata: metadata ?? {} });
+const projectStoredCredential = (entry: OAuthEntry): StoredCredential => ({
+  id: entry.id,
+  integrationID: entry.integrationID,
+  label: entry.label,
+  active: entry.active,
+  methodID: entry.value.methodID,
+  refresh: entry.value.refresh,
+  expires: entry.value.expires,
+  metadata: entry.value.metadata ?? {},
+});
 const readLogins = async (current: CredentialSource) => {
   const result: Record<string, StoredLogin> = {};
   for (const entry of await current.list()) {
@@ -174,9 +229,25 @@ const readLogins = async (current: CredentialSource) => {
 const selectedLogin = (entries: CredentialEntry[], integrationID: string) => entries.find(
   (entry): entry is OAuthEntry => entry.integrationID === integrationID && entry.active && entry.value.type === 'oauth',
 ) ?? null;
+const selectedCredential = (entries: CredentialEntry[], credentialID: string) => entries.find(
+  (entry): entry is OAuthEntry => entry.id === credentialID && entry.value.type === 'oauth',
+) ?? null;
 
 export function readOpenCodeCredentials() {
   return sharedRead(readWithEnvironment);
+}
+
+export function readKeyCredentials() {
+  return sharedKeyRead(readKeyCredentialsFrom);
+}
+
+export function readLaunchEnvironment() {
+  return source?.launchEnvironment?.() ?? null;
+}
+
+export async function readOpenCodeProviders() {
+  if (!source?.listProviders) throw new Error('OpenCode is not connected yet');
+  return source.listProviders();
 }
 
 export async function readOpenCodeUsageLimits() {
@@ -194,6 +265,64 @@ export async function getStoredLogin(integrationID: string) {
   return logins[integrationID] || null;
 }
 
+export async function getStoredCredential(credentialID: string): Promise<StoredCredential | null> {
+  const current = source;
+  if (!current) throw new Error('OpenCode is not connected yet');
+  const entry = selectedCredential(await current.list(), credentialID);
+  return entry ? projectStoredCredential(entry) : null;
+}
+
+const pendingCredentialRenewals = new Map<string, Promise<RenewedCredential | null>>();
+
+const runCredentialRenewal = (
+  current: CredentialSource,
+  before: OAuthEntry,
+  exchange: (login: { methodID: string; refresh: string; metadata: Metadata }) => Promise<ExchangedLogin>,
+  preserveActive: boolean,
+): Promise<RenewedCredential | null> => {
+  const existing = pendingCredentialRenewals.get(before.id);
+  if (existing) return existing;
+
+  const task = (async (): Promise<RenewedCredential | null> => {
+    if (!current.create || !current.remove) throw new Error('This OpenCode connection cannot write a login');
+    const { methodID, refresh, metadata } = before.value;
+    const exchanged = await exchange({ methodID, refresh, metadata: metadata ?? {} });
+    const entries = await current.list();
+    const meanwhile = preserveActive
+      ? selectedCredential(entries, before.id)
+      : selectedLogin(entries, before.integrationID);
+    if (!meanwhile) return null;
+    if (meanwhile.id !== before.id || meanwhile.value.expires !== before.value.expires || meanwhile.value.access !== before.value.access) {
+      return { credentialID: meanwhile.id, login: projectLogin(meanwhile.value) };
+    }
+    const created = await current.create({
+      integrationID: before.integrationID,
+      label: meanwhile.label,
+      value: { type: 'oauth', methodID, access: exchanged.access, refresh: exchanged.refresh, expires: exchanged.expires, metadata: exchanged.metadata },
+      activate: preserveActive ? meanwhile.active : true,
+    });
+    await current.remove(before.id);
+    return { credentialID: created.id, login: projectLogin(created.value) };
+  })().finally(() => {
+    pendingCredentialRenewals.delete(before.id);
+  });
+
+  pendingCredentialRenewals.set(before.id, task);
+  return task;
+};
+
+export async function renewStoredCredential(
+  credentialID: string,
+  exchange: (login: { methodID: string; refresh: string; metadata: Metadata }) => Promise<ExchangedLogin>,
+): Promise<RenewedCredential | null> {
+  const current = source;
+  if (!current) throw new Error('OpenCode is not connected yet');
+  if (!current.create || !current.remove) throw new Error('This OpenCode connection cannot write a login');
+  const before = selectedCredential(await current.list(), credentialID);
+  if (!before) return null;
+  return runCredentialRenewal(current, before, exchange, true);
+}
+
 export async function renewStoredLogin(
   integrationID: string,
   exchange: (login: { methodID: string; refresh: string; metadata: Metadata }) => Promise<ExchangedLogin>,
@@ -203,17 +332,6 @@ export async function renewStoredLogin(
   if (!current.create || !current.remove) throw new Error('This OpenCode connection cannot write a login');
   const before = selectedLogin(await current.list(), integrationID);
   if (!before) return null;
-  const { methodID, refresh, metadata } = before.value;
-  const exchanged = await exchange({ methodID, refresh, metadata: metadata ?? {} });
-  const meanwhile = selectedLogin(await current.list(), integrationID);
-  if (!meanwhile) return null;
-  if (meanwhile.id !== before.id || meanwhile.value.expires !== before.value.expires || meanwhile.value.access !== before.value.access) return projectLogin(meanwhile.value);
-  const created = await current.create({
-    integrationID,
-    label: before.label,
-    value: { type: 'oauth', methodID, access: exchanged.access, refresh: exchanged.refresh, expires: exchanged.expires, metadata: exchanged.metadata },
-    activate: true,
-  });
-  await current.remove(before.id);
-  return projectLogin(created.value);
+  const renewed = await runCredentialRenewal(current, before, exchange, false);
+  return renewed ? renewed.login : null;
 }

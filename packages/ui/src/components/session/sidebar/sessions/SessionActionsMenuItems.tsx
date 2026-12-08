@@ -7,6 +7,7 @@ import { SessionAiRenameMenuItem } from '@/components/session/SessionAiRenameMen
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
 import { SessionPriorityMenuItem } from '@/components/session/SessionPriorityMenuItem';
 import { openSessionInSidePanel } from '@/components/session/sessionSidePanel';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
@@ -19,13 +20,14 @@ import { useMultiRunMemberIds } from '@/lib/multirun/useMultiRuns';
 import type { Session } from '@/lib/opencode/model';
 import { getSessionPinList } from '@/lib/sessionPins';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
-import { isLeadSession } from '@/lib/sessionLead';
+import { getLeadAvatar } from '@/lib/sessionLead';
 import { setSessionLead } from '@/sync/session-lead';
 import { takeOverSession } from '@/sync/session-take-over';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { DEFAULT_PIN_LIST } from '@/lib/sidebarSections';
 import { isSpaceDirectory } from '@/lib/spaces/space-route';
 import { formatDirectoryName } from '@/lib/utils';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import {
   buildSessionTreeMoveMessages,
   requestSessionTreeMove,
@@ -54,12 +56,13 @@ import { normalizePath } from '../utils';
 import { getWorkFolderScope } from './sessionFolderIdentity';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
-import { HandToLeadMenu } from './HandToLeadMenu';
+import { HandToLeadMenu, LeadAppearanceMenuItem } from './HandToLeadMenu';
+import { TrackBlockedByPinItem } from './TrackBlockedByPinItem';
 
 type SessionMenuWork = {
   inWork: boolean;
   toggle: () => void;
-};
+} | 'blocked-by-pin';
 
 export type SessionMenuFolders = {
   ownerKey: string | null;
@@ -112,6 +115,7 @@ export function SessionActionsMenuItems({
 }: SessionActionsMenuItemsProps): React.ReactNode {
   const { Item, Separator, Sub, SubTrigger, SubContent } = slots;
   const { t } = useI18n();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   const isElectron = React.useMemo(() => canUseElectronDesktopIPC(), []);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
@@ -142,7 +146,8 @@ export function SessionActionsMenuItems({
     void takeOverSession(session.id, directory).catch(() => toast.error(t('sessions.sidebar.session.takeOver.failed')));
   };
 
-  const isLead = isLeadSession(session);
+  const leadAvatar = getLeadAvatar(session);
+  const isLead = leadAvatar !== null;
   const canLead = !isVSCode && !archived && !isSubtaskSession && !isOperatorChildSession(session);
   const toggleLead = () => {
     void setSessionLead(session.id, directory, !isLead).catch(() => toast.error(t('sessions.sidebar.session.lead.failed')));
@@ -452,7 +457,13 @@ export function SessionActionsMenuItems({
       targetLabel: t('sessions.sidebar.session.menu.openInRunOverviewTarget'),
       hint: t('sessions.sidebar.session.menuHint.openRunOverview'),
       disabled: false,
-      run: () => useUIStore.getState().setRunOverviewKey(multiRunKey),
+      run: () => {
+        if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+          void vscodeApi.executeCommand('openchamber.openSessionInEditor', session.id, sessionTitle, { runKey: multiRunKey });
+        } else {
+          useUIStore.getState().setRunOverviewKey(multiRunKey);
+        }
+      },
     } : null,
   ].filter((target) => target !== null);
   const renderOpenTarget = (target: (typeof openTargets)[number], inSubmenu: boolean) => (
@@ -498,7 +509,7 @@ export function SessionActionsMenuItems({
       <SessionAiRenameMenuItem sessionID={session.id} directory={directory} open={open} Item={Item} />
       <Separator />
 
-      {work ? (
+      {work === 'blocked-by-pin' ? <TrackBlockedByPinItem Item={Item} touch={touch} /> : work ? (
         <SessionMenuItemHint hint={work.inWork ? t('sessions.sidebar.session.menuHint.markDone') : t('sessions.sidebar.session.menuHint.track')}>
           <Item onClick={work.toggle} className="[&>svg]:me-1">
             <Icon name={work.inWork ? 'check' : 'eye'} className="me-1 h-4 w-4" />
@@ -522,6 +533,7 @@ export function SessionActionsMenuItems({
           </Item>
         </SessionMenuItemHint>
       ) : null}
+      {canLead && leadAvatar ? <LeadAppearanceMenuItem session={session} avatar={leadAvatar} Item={Item} /> : null}
       {open && canLead && !isLead ? <HandToLeadMenu session={session} projectId={projectId} slots={slots} /> : null}
       <PinToMenu
         slots={slots}

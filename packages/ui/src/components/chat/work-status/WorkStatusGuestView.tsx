@@ -86,12 +86,12 @@ type ViewState = { view: GuestStatusView | null; failure: GuestStatusViewFailure
 
 const EMPTY_STATE: ViewState = { view: null, failure: null };
 
-const useGuestStatusView = (guestId: string, path: string, interval: number, directory: string | null, locale: string) => {
+const useGuestStatusView = (guestId: string, path: string, interval: number, directory: string | null, sessionId: string | null, locale: string) => {
   const [state, setState] = React.useState<ViewState>(EMPTY_STATE);
   const pollerRef = React.useRef<StatusViewPoller | null>(null);
   React.useEffect(() => {
     const poller = startStatusViewPolling({
-      read: createGuestStatusViewReader(guestId, path, { directory, locale }),
+      read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }),
       interval,
       onRead: (result) => setState((current) => {
         if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
@@ -103,7 +103,7 @@ const useGuestStatusView = (guestId: string, path: string, interval: number, dir
       poller.stop();
       pollerRef.current = null;
     };
-  }, [directory, guestId, interval, locale, path]);
+  }, [directory, guestId, interval, locale, path, sessionId]);
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
   return { ...state, refresh };
 };
@@ -388,7 +388,7 @@ const Line: React.FC<{ row: Extract<GuestStatusRow, { kind: 'line' }> }> = ({ ro
     <span dir="auto" tabIndex={labelTooltip ? 0 : undefined} className={cn('min-w-0 truncate', row.content ? 'w-24 shrink-0' : 'flex-1')}>{row.label}</span>
   );
   const body = (
-    <div className={cn('flex w-full items-center gap-2 rounded-md text-start text-[13px] text-muted-foreground', touch ? 'min-h-7 px-2.5' : 'h-7 px-1')} tabIndex={rowTooltip ? 0 : undefined}>
+    <div className={cn('flex min-h-7 w-full items-center gap-2 rounded-md text-start text-[13px] text-muted-foreground', touch ? 'px-2.5' : 'px-1')} tabIndex={rowTooltip ? 0 : undefined}>
       {row.dot ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: strokeColor(row.dot) }} /> : null}
       {icon ? <Icon name={icon} className="size-[13px] shrink-0 text-muted-foreground" /> : null}
       {labelTooltip ? <RowTooltip text={labelTooltip}>{label}</RowTooltip> : label}
@@ -414,10 +414,11 @@ export const GuestStatusViewBody: React.FC<{
   guestId: string;
   source: { path: string; interval: number };
   directory: string | null;
+  sessionId: string | null;
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
-}> = ({ guestId, source, directory, onStatusControls }) => {
+}> = ({ guestId, source, directory, sessionId, onStatusControls }) => {
   const { t, locale } = useI18n();
-  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, locale);
+  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
 
@@ -433,7 +434,7 @@ export const GuestStatusViewBody: React.FC<{
       next.delete(event.id);
       return next;
     });
-    void postGuestStatusAction(guestId, source.path, { directory, locale }, event).then(async (result) => {
+    void postGuestStatusAction(guestId, source.path, { directory, sessionId, locale }, event).then(async (result) => {
       setBusy((current) => {
         const next = new Set(current);
         next.delete(event.id);
@@ -448,7 +449,7 @@ export const GuestStatusViewBody: React.FC<{
       await refresh();
       forget();
     });
-  }, [directory, guestId, locale, refresh, source.path, t]);
+  }, [directory, guestId, locale, refresh, sessionId, source.path, t]);
 
   const openUrl = React.useCallback((url: string) => {
     void openGuestUrl(url, directory, true);

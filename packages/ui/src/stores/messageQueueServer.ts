@@ -1,0 +1,108 @@
+import { z } from 'zod';
+import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
+import { contextPartMetadataSchema } from '@/lib/messages/contextParts';
+import { serverAttachmentSchema } from './messageQueueAttachments';
+import { serverMentionFields } from './messageQueueMentions';
+import { CONVERSATION_QUEUE_OWNER, ownerSnapshotDirectory } from './messageQueueOwners';
+import { waitForFirstSessionSubmission, waitForSessionCreation } from '@/sync/pending-session-creation';
+
+export const serverSendConfigSchema = z.object({
+    providerID: z.string().min(1),
+    modelID: z.string().min(1),
+    agent: z.string().optional(),
+    variant: z.string().optional(),
+    keepSessionModel: z.boolean().optional(),
+    keepSessionAgent: z.boolean().optional(),
+});
+
+const serverGoalSchema = z.object({
+    objective: z.string().min(1).optional(),
+    tokenBudget: z.number().int().positive().nullable(),
+});
+
+const serverContextPartSchema = z.discriminatedUnion('kind', [
+    z.object({
+        kind: z.literal('context'),
+        text: z.string(),
+        metadata: contextPartMetadataSchema,
+        instructions: z.string().optional(),
+    }),
+    z.object({ kind: z.literal('instruction'), text: z.string() }),
+    z.object({ kind: z.literal('synthetic'), text: z.string() }),
+]);
+
+const serverItemBaseSchema = z.object({
+    id: z.string().min(1),
+    clientKey: z.string().optional(),
+    createdAt: z.number(),
+    content: z.string(),
+    text: z.string(),
+    ...serverMentionFields,
+    attachments: z.array(serverAttachmentSchema),
+    context: z.array(serverContextPartSchema).optional(),
+    contextPreview: z.string().optional(),
+    sendConfig: serverSendConfigSchema,
+    goal: serverGoalSchema.optional(),
+});
+
+const scheduledTaskSchema = z.object({
+    projectId: z.string().min(1), taskId: z.string().min(1),
+});
+const serverOriginSchema = z.object({ kind: z.enum(['pr-fix-loop', 'pr-stack', 'bot']), id: z.string().min(1) });
+const serverItemSchema = z.union([
+    serverItemBaseSchema.extend({ scheduledTask: scheduledTaskSchema, sendConfig: serverSendConfigSchema.partial() }),
+    serverItemBaseSchema.extend({ origin: serverOriginSchema, sendConfig: serverSendConfigSchema.partial() }),
+    serverItemBaseSchema,
+]);
+
+export const serverSessionSchema = z.object({
+    queueOwner: z.literal(CONVERSATION_QUEUE_OWNER).optional(),
+    sessionId: z.string().min(1),
+    directory: z.string(),
+    items: z.array(serverItemSchema),
+    sendingId: z.string().nullable(),
+});
+
+const ownerSnapshotSchema = z.object({
+    revision: z.number(),
+    sessions: z.array(serverSessionSchema),
+});
+const serverSnapshotSchema = ownerSnapshotSchema.extend({ conversation: ownerSnapshotSchema.optional() });
+
+export const serverSessionResponseSchema = z.object({
+    revision: z.number(),
+    session: serverSessionSchema,
+});
+
+export const serverEnqueueResponseSchema = serverSessionResponseSchema.extend({ itemId: z.string().min(1).nullable() });
+export const serverTakeResponseSchema = serverSessionResponseSchema.extend({ item: serverItemSchema });
+export const serverTakeAllResponseSchema = serverSessionResponseSchema.extend({ items: z.array(serverItemSchema) });
+
+export type ScheduledQueueTask = z.infer<typeof scheduledTaskSchema>;
+export type ServerQueueOrigin = z.infer<typeof serverOriginSchema>;
+export type ServerQueueSession = z.infer<typeof serverSessionSchema>;
+export type ServerQueueItem = z.infer<typeof serverItemSchema>;
+export type ServerQueueSnapshot = z.infer<typeof serverSnapshotSchema>;
+
+export const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?: RuntimeFetchOptions): Promise<T> => {
+    const id = path.match(/^\/api\/message-queue\/sessions\/([^/]+)/)?.[1];
+    const creation = id ? waitForFirstSessionSubmission(decodeURIComponent(id)) ?? waitForSessionCreation(decodeURIComponent(id)) : undefined;
+    if (creation) await creation;
+    const response = await runtimeFetch(path, init);
+    if (!response.ok) {
+        const error: Error & { status?: number } = new Error(`Message queue request failed (${response.status})`);
+        error.status = response.status;
+        throw error;
+    }
+    const parsed = schema.safeParse(await response.json());
+    if (!parsed.success) throw new Error('Invalid message queue response');
+    return parsed.data;
+};
+
+export const sessionPath = (sessionId: string) => `/api/message-queue/sessions/${encodeURIComponent(sessionId)}`;
+
+export const readOwnerSnapshot = (owner: string, signal?: AbortSignal) => requestJson(
+    serverSnapshotSchema,
+    '/api/message-queue',
+    { directory: ownerSnapshotDirectory(owner), signal },
+);

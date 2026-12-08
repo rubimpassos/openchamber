@@ -6,9 +6,11 @@ import {
   buildActiveSessionNode,
   buildSidebarSessionProjection,
   getDescendantIds,
+  listedAsRoot,
   partitionSidebarSessions,
   projectSidebarActiveSessions,
   projectSidebarCollection,
+  withArchivedChildren,
 } from './sessionCollection';
 
 const session = (id: string, directory: string | null): Session => {
@@ -88,6 +90,33 @@ describe('projectSidebarActiveSessions', () => {
       isVSCode: false,
     }).map((entry) => entry.id)).toEqual([]);
     expect(restored.id).toBe('restored');
+  });
+
+  test('admits only the exact active top-level session at its recorded associated directory', () => {
+    const sessions = [
+      session('associated', '/linked/repository'),
+      session('wrong-directory', '/linked/other'),
+      { ...session('archived', '/linked/repository'), time: { created: 1, updated: 1, archived: 2 } },
+      { ...session('child', '/linked/repository'), parentID: 'associated' },
+    ];
+    const nestedSessionOwners = new Map([['associated', {
+      directory: '/linked/repository', projectId: 'project', projectRoot: '/workspace/project',
+    }]]);
+
+    expect(projectSidebarActiveSessions({
+      globalActiveSessions: sessions,
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/project']),
+      isVSCode: false,
+      nestedSessionOwners,
+    }).map((entry) => entry.id)).toEqual(['associated', 'child']);
+    expect(projectSidebarActiveSessions({
+      globalActiveSessions: [sessions[0]!],
+      liveSessions: [],
+      knownDirectories: new Set(['/workspace/project']),
+      isVSCode: true,
+      nestedSessionOwners,
+    })).toEqual([]);
   });
 
   test('keeps a subsession in an unknown folder under a parent it shows, and only there', () => {
@@ -232,6 +261,12 @@ describe('projectSidebarCollection', () => {
     expect(partitionSidebarSessions([promoted], false).chatSessions.map((entry) => entry.id)).toEqual(['fork']);
   });
 
+  test('leaves out the agents of a run that has no session, which open from the run instead', () => {
+    const runAgent = { ...session('run-agent', '/workspace/a'), metadata: { openchamber: { kind: 'workflow-agent', parentID: 'wf_run1', parentKind: 'run' } } };
+    const project = session('project', '/workspace/a');
+    expect(partitionSidebarSessions([runAgent, project], false).projectSessions.map((entry) => entry.id)).toEqual(['project']);
+  });
+
   test('keeps workflow agents in the hierarchy, where their requests count for the parent', () => {
     const parent = { ...session('parent', '/workspace/a'), time: { created: 1, updated: 1 } };
     const subagent = { ...session('subagent', '/workspace/a'), parentID: 'parent', time: { created: 2, updated: 2 } };
@@ -310,6 +345,24 @@ describe('getDescendantIds', () => {
   });
 });
 
+describe('withArchivedChildren', () => {
+  const child = (id: string, parentID: string): Session => ({ ...session(id, '/workspace'), parentID });
+
+  test('lists each archived child once however often the archived list changes', () => {
+    const live = child('live', 'root');
+    const activeChildren = new Map([['root', [live]], ['other', [child('other-live', 'other')]]]);
+    const archived = [child('archived-a', 'root'), child('archived-b', 'root'), child('orphan', 'gone')];
+
+    withArchivedChildren(activeChildren, archived);
+    const children = withArchivedChildren(activeChildren, [...archived]);
+
+    expect(children.get('root')?.map((entry) => entry.id)).toEqual(['live', 'archived-a', 'archived-b']);
+    expect(children.get('gone')?.map((entry) => entry.id)).toEqual(['orphan']);
+    expect(activeChildren.get('root')).toEqual([live]);
+    expect(children.get('other')).toBe(activeChildren.get('other'));
+  });
+});
+
 describe('buildActiveSessionNode', () => {
   const archived = (id: string): Session => ({ ...session(id, '/workspace'), time: { created: 1, updated: 1, archived: 2 } });
 
@@ -367,3 +420,39 @@ opencodeClient.getFilesystemHomeInfo = async () => ({
 });
 await ensureChatsRootDirectory();
 opencodeClient.getFilesystemHomeInfo = originalHomeInfo;
+
+describe('listedAsRoot', () => {
+  const noneNested = new Set<string>();
+
+  test('a managed-chat subagent whose parent is missing reaches Chats as a root only while subagent sessions are shown', () => {
+    const orphan = { ...session('sub', '/home/.config/openchamber/chats/2026-08-24/session-sub'), parentID: 'missing-parent' };
+    const projection = buildSidebarSessionProjection({
+      globalActiveSessions: [orphan], liveSessions: [], knownDirectories: new Set(), isVSCode: false,
+      pinnedSessionIds: new Set(), sessionOrderRanks: new Map(),
+    });
+    const chatRoots = (show: boolean) => projection.chatSessions
+      .filter((entry) => listedAsRoot(entry, noneNested, show))
+      .map((entry) => entry.id);
+
+    expect(projection.chatSessions.map((entry) => entry.id)).toEqual(['sub']);
+    expect(chatRoots(true)).toEqual(['sub']);
+    expect(chatRoots(false)).toEqual([]);
+  });
+
+  test('a session nested under a known parent never becomes a root', () => {
+    const nested = { ...session('sub', '/repo'), parentID: 'parent' };
+
+    expect(listedAsRoot(nested, new Set(['sub']), true)).toBe(false);
+  });
+
+  test('plain sessions and reviews stay roots while subagent sessions are hidden', () => {
+    const review = {
+      ...session('review', '/repo'),
+      parentID: 'missing-parent',
+      metadata: { openchamber: { kind: 'review', originalSessionID: 'missing-parent' } },
+    };
+
+    expect(listedAsRoot(session('chat', '/chats/one'), noneNested, false)).toBe(true);
+    expect(listedAsRoot(review, noneNested, false)).toBe(true);
+  });
+});

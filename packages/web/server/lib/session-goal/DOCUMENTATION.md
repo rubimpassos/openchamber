@@ -231,6 +231,16 @@ before touching the filesystem). Rationale: metadata rides every
      stop), with a tick-side safety net. Messages sent while paused leave
      the goal alone; Resume re-arms the loop, and resuming over an aborted
      tail skips the audit and goes straight to a continuation nudge;
+   - archiving pauses the goal the same way (`paused after archive`): OpenCode's
+     `session.archived` event clears the timer, invalidates an in-flight tick
+     and pauses, and a tick that reads `time.archived` on the session record
+     pauses instead of continuing, for an archive whose event arrived while a
+     timer was armed but was not delivered. A running turn is not stopped; it
+     ends and no continuation follows. Resume on an archived session continues
+     the goal, and its continuation restores the session as any message does.
+     An archive made while the server was down is not seen: restart recovery
+     lists only unarchived sessions, so that goal stays active and idle until
+     the next message;
     - terminal checks, cheapest first: assistant turn error → `blocked`;
       `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;
@@ -255,8 +265,8 @@ before touching the filesystem). Rationale: metadata rides every
      only — no conversation history and no continuation prompts (`audit.js`).
      Three yes/no questions: does the report say all requested work is done
      (`all_done`), does it name requested work the agent still has to do
-     (`remaining`), and is the agent stopped by something only the user can
-     provide (`needs_user`). `decideProgress` combines them in code:
+     (`remaining`), and is the agent unable to do any more until the user
+     provides something (`needs_user`). `decideProgress` combines them in code:
      `needs_user >= 0.5` → blocked, `all_done >= 0.5 && remaining < 0.5` →
      complete, anything else → continue. Jev answers with probabilities; the
      small model answers the same questions as JSON booleans read as 1/0, so
@@ -433,6 +443,20 @@ ordering used by create and scheduled goals.
 
 ## Decisions
 
+### Why `needs_user` covers all unfinished work and does not yield to `remaining`
+
+`needs_user` is true only when every unfinished part waits on the user, so a
+key needed at a later step, or by one part among several, keeps the goal going.
+Letting `remaining` override a "some part needs the user" answer was rejected:
+a blocked agent still lists its blocked steps as remaining, and checkers answer
+`remaining: true` for them. With that override 9 to 12 of 12 truly blocked
+reports, depending on the model, kept being nudged until the turn cap.
+
+Measured for this wording on 33 hand-written reports (17 continue or complete,
+16 blocked). Three small models, each report run twice: 64 to 66 of 66 right.
+Jev (`jev-latest`, one run through the goal loop): 33 of 33, `needs_user` at
+0.66 or higher on blocked reports and 0.26 or lower on the rest.
+
 ### Why objective content includes JSON values
 
 The HTTP route passes JSON `content` through to objective storage. Storage keeps
@@ -505,6 +529,14 @@ while the session was busy marks the stop as in flight; a Resume before
 settlement supersedes it, and the late interruption is dropped. Any execution
 started after Resume clears the mark, so a newer Stop always pauses. Matching
 by time instead fails because the event carries only its settlement time.
+
+### Why archiving pauses the goal and does not only skip the archived session
+
+A continuation is an ordinary prompt, and a prompt takes a session out of the
+Archive, so the loop must not prompt an archived session. Skipping it while
+archived was rejected: the goal would stay active, and the first idle event
+after a restore would continue it without the user asking. A pause keeps the
+goal and its counters, shows as paused after a restore, and Resume continues it.
 
 ### Why failed session and activity reads retry before blocking
 

@@ -57,7 +57,11 @@ import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { themedLogoSvg } from '../appearance/provider-logo-routes.js';
 import { guestUploadMaxBytes, readGuestUploadBody } from './upload.js';
-import { checkAllGuestUpdates, updateGuest, withGuestUpdate } from './updates.js';
+import { withGuestUpdate } from './updates.js';
+import { registerGuestUpdateRoutes } from './update-routes.js';
+import { registerGuestServiceTransferRoute, sendServiceRequestFailure } from './service-transfer-routes.js';
+import type { GuestUpdateErrorResponse } from './update-routes.js';
+import type { GuestGitAccounts } from './clone.js';
 import { extensionsPersistPath, readExtensionStore, setCapabilityGrants } from './persist.js';
 import { guestGrantScope, sameCredentialTarget } from './grant-scope.js';
 import { dropGuestTokens, forgetGuestAuth, getGuestAuth, guestAuthPersistPath, patchGuestAuth, readGuestAuthStore } from './auth-store.js';
@@ -158,17 +162,12 @@ const socketOverrideBodySchema = z.object({
   ]).optional(),
 });
 
-const updateCheckBodySchema = z.object({
-  force: z.boolean().optional(),
-});
-
 const queryValue = (req: Request, key: string) => {
   const raw = req.query?.[key];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return isString(value) ? value.trim() : '';
 };
 
-type GuestUpdateErrorResponse = { error: string; required?: string };
 type GuestInstallErrorResponse = GuestUpdateErrorResponse & { capabilities?: string[] | undefined; id?: string; reason?: string };
 
 const sendInstallResult = (res: Response, result: Awaited<ReturnType<typeof installGuest>>) => {
@@ -214,6 +213,7 @@ export type GuestRoutesOptions = {
   openchamberDataDir: string;
   openchamberVersion?: string;
   resolveGitBinaryForSpawn: () => string;
+  gitAccounts?: GuestGitAccounts;
   resolveOptionalProjectDirectory: (req: Request) => Promise<{ directory: string | null; error?: unknown }> | { directory: string | null; error?: unknown };
   getSmallModelService: () => Promise<{
     generateSmallModelText: (input: z.infer<typeof generateBodySchema> & {
@@ -243,6 +243,7 @@ export const registerGuestRoutes = (app: Application, {
   openchamberDataDir,
   openchamberVersion,
   resolveGitBinaryForSpawn,
+  gitAccounts,
   resolveOptionalProjectDirectory,
   getSmallModelService,
   onGuestDeactivated = async () => false,
@@ -268,7 +269,7 @@ export const registerGuestRoutes = (app: Application, {
   const persistPath = extensionsPersistPath(openchamberDataDir);
   const authPath = guestAuthPersistPath(openchamberDataDir);
   const frameGrants = createGuestFrameGrants();
-  const installOptions = () => ({ openchamberVersion, gitBinary: resolveGitBinaryForSpawn() });
+  const installOptions = () => ({ openchamberVersion, gitBinary: resolveGitBinaryForSpawn(), gitAccounts });
 
   const announce = () => {
     try {
@@ -511,54 +512,7 @@ export const registerGuestRoutes = (app: Application, {
     }
   });
 
-  app.post('/api/guests/updates/check', json16, async (req, res) => {
-    try {
-      const parsed = updateCheckBodySchema.safeParse(req.body ?? {});
-      if (!parsed.success) {
-        return res.status(400).json({ error: 'invalid-request' });
-      }
-      const updates = await checkAllGuestUpdates({
-        persistPath,
-        force: Boolean(parsed.data.force),
-        gitBinary: resolveGitBinaryForSpawn(),
-      });
-      res.json({ updates });
-    } catch (error) {
-      console.error('Failed to check guest updates:', error);
-      res.status(500).json({ error: 'Failed to check guest updates' });
-    }
-  });
-
-  app.post('/api/guests/:id/update', async (req, res) => {
-    try {
-      const guest = await loadGuest(req.params.id);
-      if (!guest) {
-        return res.status(404).json({ error: 'not-found' });
-      }
-      const result = await updateGuest({
-        guest,
-        origin: guest.gitOrigin,
-        persistPath,
-        ...installOptions(),
-      });
-      if (!result.ok) {
-        const body: GuestUpdateErrorResponse = { error: result.code };
-        if (result.code === 'host-too-old' && result.required) {
-          body.required = result.required;
-        }
-        return res.status(400).json(body);
-      }
-      await packageChanged(guest.id);
-      const next = await loadGuest(guest.id);
-      if (!next) {
-        return res.status(404).json({ error: 'not-found' });
-      }
-      res.json({ guest: toPublicGuest(withGuestUpdate(next, persistPath)) });
-    } catch (error) {
-      console.error('Failed to update guest:', error);
-      res.status(500).json({ error: 'Failed to update guest' });
-    }
-  });
+  registerGuestUpdateRoutes(app, { persistPath, openchamberVersion, resolveGitBinaryForSpawn, gitAccounts, loadGuest, packageChanged });
 
   app.delete('/api/guests/:id', async (req, res) => {
     try {
@@ -831,14 +785,12 @@ export const registerGuestRoutes = (app: Application, {
       });
       res.json(result);
     } catch (error) {
-      if (error instanceof GuestServiceError) {
-        const status = ['SERVICE_FAILED', 'REQUEST_FAILED', 'RESPONSE_TOO_LARGE'].includes(error.code) ? 502 : 400;
-        return res.status(status).json({ error: error.code, message: error.message });
-      }
+      if (error instanceof GuestServiceError) return sendServiceRequestFailure(res, error);
       console.error('Failed to proxy guest service request:', error);
       res.status(500).json({ error: 'Failed to proxy guest service request' });
     }
   });
+  registerGuestServiceTransferRoute(app, { persistPath, panelIdleStopMs: PANEL_SERVICE_IDLE_MS, loadGuest, surfaceViewerHeaders });
 
   app.post('/api/guests/:id/storage', json80, async (req, res) => {
     const parsed = guestStorageRequestSchema.safeParse(req.body);
@@ -1156,7 +1108,7 @@ export const registerGuestRoutes = (app: Application, {
   });
 
   const loopbackRuntime = registerLoopbackRoutes(app, { persistPath, isRequestOriginAllowed });
-  const sendGuestFile = async (res: Response, guest: InstalledGuest, rawPath: string | string[] | undefined, { token = '', connectSource, theme }: { token?: string; connectSource: string | null; theme?: QueryValue | undefined }) => {
+  const sendGuestFile = async (res: Response, guest: InstalledGuest, rawPath: string | string[] | undefined, { token = '', packageSource, theme }: { token?: string; packageSource: string | null; theme?: QueryValue | undefined }) => {
     let relativePath;
     try {
       relativePath = decodeURIComponent(Array.isArray(rawPath) ? rawPath.join('/') : (rawPath || ''));
@@ -1184,16 +1136,16 @@ export const registerGuestRoutes = (app: Application, {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     const origins = guest.capabilityGrants?.includes('origins') && Array.isArray(guest.origins) ? guest.origins : [];
-    res.setHeader('Content-Security-Policy', `sandbox allow-scripts; ${guestFramePolicy(connectSource, origins)}`);
+    res.setHeader('Content-Security-Policy', `sandbox allow-scripts; ${guestFramePolicy(packageSource, origins)}`);
     if (!res.getHeader('Access-Control-Allow-Origin')) {
       res.setHeader('Access-Control-Allow-Origin', 'null');
     }
     return res.send(body);
   };
 
-  const connectSourceFor = (req: Request, packagePath: string) => {
+  const packageSourceFor = (req: Request, packagePath: string) => {
     const hostHeader = guestHostSchema.safeParse(req.headers.host);
-    return hostHeader.success ? `${hostHeader.data}${packagePath}` : null;
+    return hostHeader.success ? `${req.protocol === 'https' ? 'https' : 'http'}://${hostHeader.data}${packagePath}` : null;
   };
 
   app.post('/api/guests/:id/frame-grant', async (req, res) => {
@@ -1221,7 +1173,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).end();
       }
       return await sendGuestFile(res, guest, req.params.filePath, {
-        connectSource: connectSourceFor(req, `/api/guest-files/${req.params.grant}/`),
+        packageSource: packageSourceFor(req, `/api/guest-files/${req.params.grant}/`),
       });
     } catch (error) {
       console.error('Failed to serve guest asset:', error);
@@ -1237,7 +1189,7 @@ export const registerGuestRoutes = (app: Application, {
       }
       return await sendGuestFile(res, guest, req.params.filePath, {
         token: parseGuestUrlToken(req.query.oc_url_token),
-        connectSource: connectSourceFor(req, `/api/guests/${guest.id}/`),
+        packageSource: packageSourceFor(req, `/api/guests/${guest.id}/`),
         theme: req.query.theme,
       });
     } catch (error) {

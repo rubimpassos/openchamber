@@ -16,7 +16,7 @@ import {
 import { isGuestPackageUnloaded } from './catalog.js';
 import { hostCallbackUrl } from './host-callback.js';
 import { readExtensionStore, updateExtensionStore } from './persist.js';
-import { readBoundedResponseText } from './response-body.js';
+import { readBoundedResponseBytes } from './response-body.js';
 import {
   SERVICE_TOKEN_ENV,
   reapOrphanedGuestServices,
@@ -29,6 +29,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { ServiceContribution } from '@openchamber/sdk';
 import type { createGuestOpenCodeProvider } from './opencode-provider/index.js';
 import { hasErrorMessage, isString } from './input-guards.js';
+import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const SERVICE_READY_TIMEOUT_MS = 15_000;
@@ -74,7 +75,7 @@ export type GuestServiceRequest = {
   method: string;
   path: string;
   query?: Record<string, string> | undefined;
-  body?: string | undefined;
+  body?: string | Uint8Array<ArrayBuffer> | undefined;
   accept?: string;
   headers?: Record<string, string> | undefined;
   timeoutMs?: number;
@@ -495,7 +496,7 @@ const startGuestService = async ({
     openCodeProvider?.revokeGuest(guestId);
     throw stoppedError();
   }
-  const child = spawn(process.execPath, [absoluteEntry], {
+  const child = spawn(titledExecutable(PROCESS_TITLES.extension), [...processTitleArgs(`${PROCESS_TITLES.extension} ${guestId}`), absoluteEntry], {
     cwd: packageRoot,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -677,7 +678,7 @@ export const openGuestServiceRequest = async ({
     [OPENCHAMBER_SERVICE_AUTH_HEADER]: `Bearer ${runtime.token}`,
   };
   if (body !== undefined && method !== 'GET') {
-    headers['Content-Type'] = 'application/json';
+    headers['Content-Type'] = isString(body) ? 'application/json' : 'application/octet-stream';
   }
 
   if (idleStopMs) {
@@ -714,11 +715,11 @@ export const openGuestServiceRequest = async ({
   };
 };
 
-export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RESPONSE_MAX, ...params }: GuestServiceRequest & { responseMax?: number }) => {
+export const proxyGuestServiceBytes = async ({ responseMax, ...params }: GuestServiceRequest & { responseMax: number }) => {
   const { response, finished } = await openGuestServiceRequest(params);
   let body;
   try {
-    body = await readBoundedResponseText(response, responseMax);
+    body = await readBoundedResponseBytes(response, responseMax);
   } catch {
     finished();
     if (params.signal?.aborted) {
@@ -737,6 +738,11 @@ export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RES
   }
   return {
     status: response.status,
-    body: body.text,
+    bytes: body.bytes,
   };
+};
+
+export const proxyGuestServiceRequest = async ({ responseMax = GUEST_REQUEST_RESPONSE_MAX, ...params }: GuestServiceRequest & { responseMax?: number }) => {
+  const { status, bytes } = await proxyGuestServiceBytes({ ...params, responseMax });
+  return { status, body: bytes.toString('utf8') };
 };

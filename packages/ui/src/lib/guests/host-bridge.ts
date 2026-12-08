@@ -12,6 +12,7 @@ import {
   type GuestWorkspaceQuery,
   type GuestWorkspaceSnapshot,
   type GuestWorkspaceSubscription,
+  type GuestProjectIcon,
   type GuestShellsSubscription,
   type GuestShellOutputRequest,
   type GuestShellOutputResult,
@@ -28,17 +29,21 @@ import {
   type PromptResult,
   type SessionLifecycleEvent,
   type SessionLifecyclePhase,
+  type SessionLinkRequest,
+  type SessionUnlinkRequest,
   type StartSessionRequest,
   type GenerateRequest,
   type GuestConnection,
   type GuestMessage,
   type GuestRequest,
+  type GuestServiceRequest,
   type GuestSettings,
   type HostMessage,
   type HostReadyContext,
   type HostRequestErrorCode,
   type HostResultPayload,
   type LateGenerateResult,
+  type OpenSurfaceOptions,
   type ResolveResultPayload,
   type PlanReadRequest,
   type PlanReadResult,
@@ -56,6 +61,7 @@ import type { GuestOpenSurfaceResult } from '@/lib/guests/open-surface';
 import type { GuestOpenWalkthroughResult } from '@/lib/guests/open-walkthrough';
 import type { GuestRequestProxyResult } from '@/lib/guests/oauth';
 import type { createGuestLoopback } from '@/lib/guests/loopback';
+import type { GuestServiceProxyResult } from '@/lib/guests/service';
 
 import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes';
 
@@ -65,6 +71,7 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   pickModel: (request: ModelPickRequest) => Promise<ModelPickResult>;
   restartOpenCode: () => Promise<void>;
   workspaceRead: (query: GuestWorkspaceQuery) => GuestWorkspaceSnapshot;
+  getProjectIcon: (projectId: string) => Promise<GuestProjectIcon>;
   workspaceSubscribe: (subscription: GuestWorkspaceSubscription) => void;
   workspaceUnsubscribe: (subscriptionId: string) => void;
   shellsSubscribe: (subscription: GuestShellsSubscription) => void;
@@ -78,10 +85,10 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
   setStatusSummary: (items: GuestStatusSummaryItem[]) => void;
-  openSession: (sessionId: string) => void;
+  openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
   openUrl: (url: string) => Promise<boolean>;
-  openSurface: (mode: ContextPanelMode) => GuestOpenSurfaceResult;
+  openSurface: (mode: ContextPanelMode, options?: OpenSurfaceOptions) => GuestOpenSurfaceResult | Promise<GuestOpenSurfaceResult>;
   writeClipboard: (text: string) => Promise<boolean>;
   compose: (text: string, mode: 'replace' | 'append') => void;
   attach: (issue: AttachIssueRequest) => void;
@@ -94,15 +101,13 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
     | { ok: true; result: PromptResult }
     | { ok: false; code: HostRequestErrorCode; message: string }
   >;
-  sessionLink: (issue: AttachIssueRequest) => Promise<
-    | { ok: true }
-    | { ok: false; code: HostRequestErrorCode; message: string }
-  >;
+  sessionLink: (issue: SessionLinkRequest) => Promise<void>;
+  sessionUnlink: (request: SessionUnlinkRequest) => Promise<void>;
   close: () => void;
   oauthStart: () => Promise<boolean>;
   oauthDisconnect: () => Promise<boolean>;
   request: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
-  serviceRequest: (request: GuestRequest) => Promise<GuestRequestProxyResult>;
+  serviceRequest: (request: GuestServiceRequest) => Promise<GuestServiceProxyResult>;
   serviceStatus: () => Promise<
     | { ok: true; result: { status: import('@openchamber/sdk').ServiceStatus } }
     | { ok: false; code: HostRequestErrorCode; message: string }
@@ -131,14 +136,14 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   setTooltip?: (request: GuestTooltipRequest | null) => void;
 };
 
-export const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
+const buildReadyMessage = (payload: HostReadyContext): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'ready',
   payload,
 });
 
-export const buildDirectoryMessage = (directory: string | null): HostMessage => ({
+const buildDirectoryMessage = (directory: string | null): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'directory',
@@ -152,14 +157,14 @@ export const buildSessionMessage = (session: SessionSnapshot | null): HostMessag
   payload: { session },
 });
 
-export const buildConnectionMessage = (connection: GuestConnection): HostMessage => ({
+const buildConnectionMessage = (connection: GuestConnection): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'connection',
   payload: { connection },
 });
 
-export const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
+const buildSettingsMessage = (settings: GuestSettings): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
   v: OPENCHAMBER_SDK_API_VERSION,
   type: 'settings',
@@ -172,6 +177,14 @@ export const buildItemMessage = (item: GuestItem | null): HostMessage => ({
   type: 'item',
   payload: { item },
 });
+
+export const pushGuestHostState = (post: (message: HostMessage) => void, ready: HostReadyContext, directory: string | null): void => {
+  post(buildReadyMessage(ready));
+  post(buildDirectoryMessage(directory));
+  post(buildSessionMessage(ready.session));
+  post(buildConnectionMessage(ready.connection));
+  post(buildSettingsMessage(ready.settings));
+};
 
 export const buildResolveMessage = (id: string, command: string, args: string): HostMessage => ({
   channel: OPENCHAMBER_SDK_CHANNEL,
@@ -305,6 +318,7 @@ export const answerGuestMessage = async (
     case 'model-pick': return okResult(message.id, await effects.pickModel(message.payload));
     case 'opencode-restart': await effects.restartOpenCode(); return okResult(message.id);
     case 'workspace-read': return okResult(message.id, effects.workspaceRead(message.payload));
+    case 'project-icon': return okResult(message.id, await effects.getProjectIcon(message.payload.projectId));
     case 'workspace-subscribe': effects.workspaceSubscribe(message.payload); return okResult(message.id);
     case 'workspace-unsubscribe': effects.workspaceUnsubscribe(message.payload.subscriptionId); return okResult(message.id);
     case 'shells-subscribe': effects.shellsSubscribe(message.payload); return okResult(message.id);
@@ -320,7 +334,7 @@ export const answerGuestMessage = async (
     case 'status-summary': effects.setStatusSummary(message.payload.items); return okResult(message.id);
     case 'loopback-url': return okResult(message.id, await effects.loopbackUrl(message.payload));
     case 'loopback-request': return okResult(message.id, await effects.loopbackRequest(message.payload));
-    case 'open-session': effects.openSession(message.payload.sessionId); return okResult(message.id);
+    case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);
     case 'hello':
     case 'action-result':
     case 'file-snapshot-result':
@@ -345,10 +359,17 @@ export const answerGuestMessage = async (
         (error: Error) => errorResult(message.id, error.message, 'HOST_REJECTED'),
       );
     case 'open-surface': {
-      if (!isContextPanelMode(message.payload.surfaceId)) {
+      const { surfaceId, options } = message.payload;
+      if (!isContextPanelMode(surfaceId)) {
         return errorResult(message.id, 'Unknown surface.');
       }
-      const opened = effects.openSurface(message.payload.surfaceId);
+      if (options === null) {
+        return errorResult(message.id, 'Expected a Project Knowledge tab or an extension item.');
+      }
+      if (options?.tab !== undefined && surfaceId !== 'notes') {
+        return errorResult(message.id, 'A tab can only be selected in Project Knowledge.');
+      }
+      const opened = await effects.openSurface(surfaceId, options);
       return opened.ok ? okResult(message.id) : errorResult(message.id, opened.message, opened.code);
     }
     case 'clipboard-write': {
@@ -389,10 +410,14 @@ export const answerGuestMessage = async (
       if (!isHttpUrl(message.payload.url)) {
         return errorResult(message.id, 'URL must be http or https.');
       }
-      const linked = await effects.sessionLink(message.payload);
-      if (!linked.ok) {
-        return errorResult(message.id, linked.message, linked.code);
+      await effects.sessionLink(message.payload);
+      return okResult(message.id);
+    }
+    case 'session-unlink': {
+      if (!isHttpUrl(message.payload.url)) {
+        return errorResult(message.id, 'URL must be http or https.');
       }
+      await effects.sessionUnlink(message.payload);
       return okResult(message.id);
     }
     case 'close':

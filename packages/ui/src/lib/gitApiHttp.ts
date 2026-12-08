@@ -1,5 +1,5 @@
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
-import { readGitStatus } from './git-status/batch';
+import { parseGitStatus, readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
   GitStatus,
@@ -67,7 +67,6 @@ import {
   gitIdentityProfilesSchema,
   gitIdentitySummarySchema,
 } from './api/git-identity';
-import { normalizePath } from './pathNormalization';
 import { runtimeFetch } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { getRuntimeKey } from './runtime-switch';
@@ -212,7 +211,7 @@ const networkOperationTracking = new Map<string, NetworkOperationTracking>();
 
 const isSafeDisplayEndpoint = (value: string): boolean => {
   if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
+    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
     return Boolean(match && !/[?#]/.test(value) && !match[1].startsWith('-')
       && match[1].split('/').every((part) => part && part !== '.' && part !== '..'));
   }
@@ -222,7 +221,7 @@ const isSafeDisplayEndpoint = (value: string): boolean => {
     return (url.protocol === 'https:' || url.protocol === 'ssh:')
       && !url.username && !url.password && !url.search && !url.hash
       && Boolean(url.hostname && url.pathname && url.pathname !== '/')
-      && !/[\0-\x20\x7f\\]/.test(pathname)
+      && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
       && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
   } catch {
     return false;
@@ -387,7 +386,7 @@ const operationErrorCodeSchema = z.enum([
     'GIT_LFS_CLIENT_MISSING',
     'CHECKOUT_TOO_LARGE',
     'PATH_LENGTH_LIMIT',
-    'BRANCH_NAME_CONFLICT',
+    'BRANCH_NAME_CONFLICT', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
     'UNKNOWN',
   ]);
 const operationErrorSchema = <const Code extends readonly [string, ...string[]]>(codes: Code) => z.object({
@@ -995,32 +994,6 @@ export async function checkIsGitRepository(directory: string): Promise<boolean> 
   }
 }
 
-export class GitDirectoriesUnsupportedError extends Error {
-  constructor() {
-    super('Nested git repository discovery is not supported by this runtime');
-    this.name = 'GitDirectoriesUnsupportedError';
-  }
-}
-
-export async function listGitDirectories(root: string): Promise<string[]> {
-  const response = await runtimeFetch('/api/fs/git-dirs', { query: { path: root, directory: root } });
-  if (response.status === 501) {
-    throw new GitDirectoriesUnsupportedError();
-  }
-  if (!response.ok) {
-    throw new Error(`Failed to list git directories: ${response.statusText}`);
-  }
-  // SAFETY: the route is ours (`GET /api/fs/git-dirs`) and answers this exact
-  // shape on every 2xx; a malformed body fails the array check below.
-  const data = await response.json() as { repositories?: Array<{ path?: string | null }> };
-  if (!Array.isArray(data?.repositories)) {
-    throw new Error('Unexpected git directories response');
-  }
-  return data.repositories
-    .map((entry) => normalizePath(entry?.path ?? null))
-    .filter((path): path is string => path !== null);
-}
-
 export async function getGitStatus(directory: string, options?: { mode?: 'light'; fresh?: boolean }): Promise<GitStatus> {
   const mode = options?.mode;
   const runtimeKey = getRuntimeKey();
@@ -1048,8 +1021,7 @@ export async function getGitStatus(directory: string, options?: { mode?: 'light'
         if (unreadable.success) throw new GitRepositoryUnreadableError(unreadable.data.error);
         throw new Error(`Failed to get git status: ${response.statusText}`);
       }
-      // SAFETY: `/api/git/status` is this app's own route; its body is a GitStatus.
-      return await response.json() as GitStatus;
+      return parseGitStatus(await response.json());
     });
     const payload = result.status;
     if (getStatusCacheVersion(runtimeKey, directory) === cacheVersion) {
@@ -1276,7 +1248,7 @@ export async function getGitFileDiff(directory: string, options: GetGitFileDiffO
 export async function revertGitFile(
   directory: string,
   filePath: string,
-  options?: { scope?: 'all' | 'working' }
+  options?: { scope?: 'all' | 'working' | 'unstaged' }
 ): Promise<void> {
   if (!filePath) {
     throw new Error('path is required to revert git changes');
@@ -1660,11 +1632,11 @@ const throwWorktreeTeardownAwareError = async (response: Response, fallback: str
 
 const worktreeTitleResultSchema = z.object({ title: z.string(), branch: z.string() });
 
-export async function setGitWorktreeTitle(directory: string, title: string, by: 'user' | 'agent' = 'user'): Promise<GitWorktreeTitleResult> {
+export async function setGitWorktreeTitle(directory: string, title: string, by: 'user' | 'agent' = 'user', session?: string): Promise<GitWorktreeTitleResult> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/title`, directory), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, by }),
+    body: JSON.stringify({ title, by, session }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) {

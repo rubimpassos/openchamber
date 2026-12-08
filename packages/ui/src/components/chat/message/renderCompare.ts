@@ -1,5 +1,5 @@
-import type { Message, Part } from '@/lib/opencode/model';
-import type { TurnActivityRecord, TurnChangedFile, TurnGroupingContext } from '../lib/turns/types';
+import { isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
+import type { TurnChangedFile, TurnGroupingContext } from '../lib/turns/types';
 
 type MessageRecord = {
   info: Message;
@@ -113,6 +113,9 @@ export const areRenderRelevantPartsEqual = (left: Part[], right: Part[]): boolea
   return true;
 };
 
+const isPendingMessage = (message: Message): boolean =>
+  (message.role === 'user' || message.role === 'synthetic') && message.pending === true;
+
 const areRenderRelevantMessageInfoEqual = (left: Message, right: Message): boolean => {
   if (left === right) return true;
 
@@ -132,6 +135,8 @@ const areRenderRelevantMessageInfoEqual = (left: Message, right: Message): boole
     && (left as { variant?: unknown }).variant === (right as { variant?: unknown }).variant
     && (left as { clientRole?: unknown }).clientRole === (right as { clientRole?: unknown }).clientRole
     && (left as { userMessageMarker?: unknown }).userMessageMarker === (right as { userMessageMarker?: unknown }).userMessageMarker
+    && isPendingMessage(left) === isPendingMessage(right)
+    && isWaitingSteer(left) === isWaitingSteer(right)
     && ((left as { time?: { created?: unknown; completed?: unknown } }).time?.created ?? null) === ((right as { time?: { created?: unknown; completed?: unknown } }).time?.created ?? null)
     && ((left as { time?: { created?: unknown; completed?: unknown } }).time?.completed ?? null) === ((right as { time?: { created?: unknown; completed?: unknown } }).time?.completed ?? null);
 };
@@ -164,47 +169,6 @@ const areTurnChangedFilesEqual = (left?: TurnChangedFile[], right?: TurnChangedF
     }
   }
   return true;
-};
-
-const areTurnActivityRecordsEqual = (left: TurnActivityRecord, right: TurnActivityRecord): boolean => {
-  return left.id === right.id
-    && left.messageId === right.messageId
-    && left.kind === right.kind
-    && left.partIndex === right.partIndex
-    && left.endedAt === right.endedAt
-    && areRenderRelevantPartsEqual([left.part], [right.part]);
-};
-
-const areRelevantActivityPartsEqual = (
-  left: TurnActivityRecord[] | undefined,
-  right: TurnActivityRecord[] | undefined,
-  messageId: string,
-): boolean => {
-  let leftIndex = 0;
-  let rightIndex = 0;
-
-  while (true) {
-    while (leftIndex < (left?.length ?? 0) && left?.[leftIndex]?.messageId !== messageId) {
-      leftIndex += 1;
-    }
-    while (rightIndex < (right?.length ?? 0) && right?.[rightIndex]?.messageId !== messageId) {
-      rightIndex += 1;
-    }
-
-    const leftRecord = left?.[leftIndex];
-    const rightRecord = right?.[rightIndex];
-
-    if (!leftRecord || !rightRecord) {
-      return leftRecord === rightRecord;
-    }
-
-    if (!areTurnActivityRecordsEqual(leftRecord, rightRecord)) {
-      return false;
-    }
-
-    leftIndex += 1;
-    rightIndex += 1;
-  }
 };
 
 const areStringListsEqual = (left: string[] | undefined, right: string[] | undefined): boolean => {
@@ -246,10 +210,6 @@ export const areRelevantTurnGroupingContextsEqual = (
 
   const headerRelevant = left.headerMessageId === messageId || right.headerMessageId === messageId;
   if (headerRelevant && left.headerMessageId !== right.headerMessageId) {
-    return false;
-  }
-
-  if (!areRelevantActivityPartsEqual(left.activityParts, right.activityParts, messageId)) {
     return false;
   }
 
