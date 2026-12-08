@@ -10,7 +10,7 @@ import type { Metadata, Session } from '@/lib/opencode/model';
  * reads. The record stays until the user sends the next message in the
  * session or dismisses the notice.
  */
-const causeSchema = z.enum(['memory-pressure', 'health-timeout', 'process-exited', 'unknown']);
+const causeSchema = z.enum(['memory-pressure', 'health-timeout', 'process-exited', 'server-restart', 'unknown']);
 
 export type RestartInterruptionCause = z.infer<typeof causeSchema>;
 

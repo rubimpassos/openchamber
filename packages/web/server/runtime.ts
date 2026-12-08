@@ -2,7 +2,6 @@ import { installOpenCodeV2, supportsOpenCodeV2Install } from './lib/opencode/v2-
 import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpenCodeVersion } from './lib/opencode/compatibility.js';
 import 'reflect-metadata';
 import express from 'express';
-import { buildRestartNotification } from './lib/notifications/restart-notification.js';
 import compression from 'compression';
 import path from 'path';
 import { spawn } from 'child_process';
@@ -196,9 +195,10 @@ import { createRoutingRuntime } from './lib/routing/runtime.js';
 import { createJevClient } from './lib/routing/jev.js';
 import { createSessionWorkRuntime } from './lib/session-work/runtime.js';
 import { createSessionInterruptionRuntime } from './lib/session-interruption/runtime.js';
-import { restartInterruptedNotification } from './lib/session-interruption/restart.js';
+import { createRestartAnnouncer } from './lib/session-interruption/announce.js';
 import { OpenCode } from '@opencode/client';
 import { createAutoResumeRuntime } from './lib/session-interruption/auto-resume.js';
+import { createShutdownInterruptions } from './lib/opencode/shutdown-interruptions.js';
 import { readCgroupMemory } from './lib/opencode/cgroup-memory.js';
 import { createSessionLineage } from './lib/session-lineage.js';
 import { createGracefulShutdownRuntime } from './lib/server-frame/shutdown-runtime.js';
@@ -1441,6 +1441,8 @@ const sessionInterruptionRuntime = FRONT_DOOR ? null : createSessionInterruption
     sessionId, directory, sessionName: sessionTitle,
   }),
 });
+const announceRestartInterruptions = createRestartAnnouncer({ interruptions: sessionInterruptionRuntime, notify: (notice) => broadcastUiNotification(notice), recordCenter: recordCenterNotification });
+const shutdownInterruptions = FRONT_DOOR ? null : createShutdownInterruptions({ dataDir: OPENCHAMBER_DATA_DIR, sessionRuntime, announce: announceRestartInterruptions });
 const automationAdmission: ReturnType<typeof createAutomationAdmission> | null = FRONT_DOOR ? null : createAutomationAdmission({
   restore: async (): Promise<readonly AutomationClaim[]> => {
     if (!autoReviewRuntime) throw new Error('Session automation cannot restore review ownership');
@@ -1796,7 +1798,7 @@ const chatDirectoryCleanupRuntime = createChatDirectoryCleanupRuntime({
 const desktopUpdateSessions = createDesktopUpdateActiveSessionReadiness({
   readStatuses: () => createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders }).fetchActiveSessionStatuses(),
   isConnected: () => globalMessageStreamHub.isConnected(),
-  adoptRunning: (ids, readAt) => sessionRuntime.adoptRunningSessions(ids.filter((id) => !quietCompaction.isQuiet(id)), readAt),
+  adoptRunning: (ids, readAt) => { sessionRuntime.adoptRunningSessions(ids.filter((id) => !quietCompaction.isQuiet(id)), readAt); shutdownInterruptions?.restore(ids, readAt); },
   onReconciled: () => broadcastOpenChamberUiEvent({ type: 'openchamber:session-statuses-ready', properties: {} }),
 });
 const openCodeWatcherRuntime = createOpenCodeWatcherRuntime({
@@ -2260,23 +2262,7 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
       console.warn('Failed to reconcile sessions after OpenCode restart:', isRecord(error) ? error.message ?? error : error);
       return;
     }
-    if (!sessionInterruptionRuntime || recovery.sessionIds.length === 0) return;
-    void sessionInterruptionRuntime.recordRestartInterruptions({ ...recovery, cause })
-      .then((recordedSessions) => {
-        const details = new Map(recordedSessions.map((session) => [session.sessionId, session]));
-        const sessions = recovery.sessionIds.map((sessionId) => details.get(sessionId) ?? { sessionId, directory: null, title: null });
-        const notice = { ...restartInterruptedNotification(sessions), ...buildRestartNotification(recovery) };
-        broadcastUiNotification(notice);
-        const single = sessions.length === 1 ? sessions[0] : null;
-        recordCenterNotification({
-          kind: 'restart', priority: 'high', delivery: 'delivered', title: notice.title, body: notice.body,
-          sessionId: single?.sessionId, directory: single?.directory, sessionName: single?.title,
-          action: { type: 'sessions', sessions: sessions.slice(0, 50).map(({ sessionId, directory, title }) => ({
-            sessionId, directory: directory || null, title: title || null,
-          })) },
-        });
-      })
-      .catch((error) => console.warn('Failed to announce sessions interrupted by the OpenCode restart:', error?.message ?? error));
+    announceRestartInterruptions(recovery, cause);
   },
   getManagedOpenCodeEnv: async () => (retireClaudePlugin({ buildOpenCodeUrl, getOpenCodeAuthHeaders, directory: await openCodeLifecycleRuntime.getDefaultOpenCodeDirectory(), notify: (payload) => broadcastUiNotification(payload) }), Object.assign({ OPENCHAMBER_CHATS_DIR }, managedConfigRuntime ? await managedConfigRuntime.buildManagedChildEnv() : undefined)),
   getUserEnvironment: () => environmentRuntime?.forOpenCode() ?? {},
@@ -2924,6 +2910,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getSpacesHost: () => spacesHost,
   getBotsHost: () => botsHost ?? botExecutionServices ?? botChildServer,
   getNotificationCenter: () => notificationCenter,
+  saveSessionsCutByShutdown: () => shutdownInterruptions?.save(),
   stopFolderWatches: async () => {
     stopEnterprisePolicyWatch();
     featureRoutesRuntime.stopFolderWatches();

@@ -262,6 +262,21 @@ describe('graceful shutdown runtime', () => {
     await vi.waitFor(() => expect(isAlive(grandchild)).toBe(false));
   });
 
+  it.each([
+    ['closes the managed OpenCode', { shouldSkipOpenCodeStop: () => false, getOpenCodeProcess: () => ({ close: vi.fn() }) }, 1],
+    ['leaves an external OpenCode running', { shouldSkipOpenCodeStop: () => true, getOpenCodeProcess: () => null }, 0],
+    ['has no managed process', { shouldSkipOpenCodeStop: () => false, getOpenCodeProcess: () => null }, 0],
+  ])('saves the cut-off sessions before disposing them only when the shutdown %s', async (_case, overrides, saves) => {
+    const order = [];
+    const runtime = createRuntime({ close: (done) => done() }, {
+      ...overrides,
+      saveSessionsCutByShutdown: () => { order.push('save'); },
+      sessionRuntime: { dispose: () => { order.push('dispose'); } },
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(order).toEqual([...Array(saves).fill('save'), 'dispose']);
+  });
+
   it('stops guest services during shutdown', async () => {
     const server = {
       close: vi.fn((callback) => {

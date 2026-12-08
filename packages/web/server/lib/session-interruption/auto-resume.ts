@@ -36,6 +36,7 @@ const CAUSE_TEXT: CauseDescriptions = {
   'memory-pressure': 'the server ran out of memory',
   'health-timeout': 'OpenCode stopped responding',
   'process-exited': 'the OpenCode process stopped',
+  'server-restart': 'OpenChamber restarted, for example to install an update',
 };
 
 export const buildResumeMessage = ({ at, cause, tool }: RestartDetails) => {

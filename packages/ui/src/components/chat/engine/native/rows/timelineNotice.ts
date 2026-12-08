@@ -38,6 +38,7 @@ const RESTART_CAUSE_KEYS = {
     'memory-pressure': 'chat.restartInterruption.cause.memoryPressure',
     'health-timeout': 'chat.restartInterruption.cause.healthTimeout',
     'process-exited': 'chat.restartInterruption.cause.processExited',
+    'server-restart': 'chat.restartInterruption.cause.serverRestart',
     unknown: null,
 } as const satisfies Record<Extract<OpenChamberResume, { kind: 'restart-resume' }>['cause'], I18nKey | null>;
 

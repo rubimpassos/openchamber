@@ -33,8 +33,10 @@ stores `interrupted` and nothing more.
 `metadata.openchamber.interruption`: `{ reason, at, cause, tool }`, written
 for every interruption that reaches the hub as `session.idle` with
 `aborted: true` (`user`, `superseded`, `inactivity`; `cause` and `tool` are
-null there, so the write replaces a restart record whole). `shutdown` never does, because OpenCode
-resumes that turn. `at` is the arrival time, so it is at least the session's
+null there, so the write replaces a restart record whole). A turn cut by
+`shutdown` never arrives that way: OpenCode keeps its claim for a boot sweep,
+which a managed `opencode serve` without `--service` does not run, so the
+restart records below cover it. `at` is the arrival time, so it is at least the session's
 `time.idle` for that turn; a later turn moves `time.idle` past it and the
 record stops counting. The UI parser is `inactivityInterruptionAt` in
 `packages/ui/src/lib/questions/orphanedQuestions.ts`.
@@ -46,11 +48,15 @@ A restart of the managed OpenCode kills every running turn with reason
 restart, `session-runtime.js` schedules bounded automatic recovery and returns
 `autoResumeSessionIds` beside all interrupted `sessionIds`.
 `recordRestartInterruptions({ sessionIds, cause })` writes recovery details for
-every interrupted session, including those with automatic recovery pending:
+every interrupted session, including those with automatic recovery pending.
+A stop of OpenChamber, an update included, stops the managed OpenCode too; the
+next process records those turns the same way, with cause `server-restart`
+(`../opencode/DOCUMENTATION.md`, *Why a stop of OpenChamber saves the turns it
+cuts off*):
 
 ```jsonc
 { "reason": "opencode-restart", "at": 1760649461000,
-  "cause": "memory-pressure",          // memory-pressure | health-timeout | process-exited | unknown
+  "cause": "memory-pressure",          // memory-pressure | health-timeout | process-exited | server-restart | unknown
   "tool": { "name": "shell", "input": "sleep 600", "callID": "toolu_…" },   // or null
   "resume": null }                     // a cut-off question: { "state": "manual", "reason": "question-pending" }
 ```
@@ -184,7 +190,8 @@ message yet: that needs the execution queue (stage 2).
   interrupted turn and an answer to a cut-off question work there too: they
   read session metadata and use only OpenCode's own API.
 - A turn interrupted while this server was not running has no record and is
-  left as an error.
+  left as an error. A stop of this server is not such a case: it saves the
+  turns it cuts off (below).
 
 ## Testing
 

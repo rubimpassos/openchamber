@@ -896,6 +896,8 @@ out. Callers retain their own policy for unknown activity.
   - `getSessionStateSnapshot()`
   - `resetAllSessionActivityToIdle()`
   - `interruptBusySessionsAfterRestart()`: settles busy/retry sessions, broadcasts idle status and an OpenCode-shaped `session.error`, clears pending requests and turn starts, and resets activity. Returns `{ sessionIds, autoResumeSessionIds }` in stable order; only host sessions with an unused recovery budget and injected OpenCode access enter `autoResumeSessionIds`.
+  - `listSessionsCutByShutdown()`: the host sessions a stop of this server cuts off with its managed OpenCode, busy/retry ones and ones still waiting for their restart continuation (`announced: true`, their restart was already announced), each with its continuation ID and whether that was already sent.
+  - `interruptSessionsCutByShutdown(sessions, readAt)`: the next process's half. Skips a session that reported a status since `readAt` or got a user message in this process, restores the others' continuation IDs and budgets, then settles and schedules them as `interruptBusySessionsAfterRestart()` does, without touching other sessions' state. Same return shape.
   - `dispose()`
 
 ### Why restart recovery has one continuation per user turn
@@ -911,6 +913,37 @@ deletion or disposal cancels this pending recovery through the same timer owner.
 The interruption module persists recovery details for all interrupted sessions.
 Failed sends leave manual Continue and pending questions available after reload;
 an authoritative busy status settles those details without renewing this budget.
+
+### Why a stop of OpenChamber saves the turns it cuts off
+
+Stopping OpenChamber, which an update does, stops its managed OpenCode, and the
+new process starts with empty session maps. OpenCode keeps a durable claim for
+every cut-off turn, but only `serve --service` sweeps those claims at boot, and
+no route exposes them. Inferring a cut-off turn from an unfinished message is
+refused (#4156): a turn another OpenCode process runs on the same database looks
+the same. So the evidence comes from this server: just before a shutdown that
+closes the managed process, `shutdown-interruptions.ts` writes
+`<dataDir>/sessions-cut-by-shutdown.json` from `listSessionsCutByShutdown()`.
+On the first `/api/session/active` read after the next start, the entries
+OpenCode does not run are interrupted with `interruptSessionsCutByShutdown()`
+and announced with cause `server-restart`; automatic recovery then runs as after
+a managed restart, with the continuation ID and budget the old process left.
+
+- The file is read once and removed before anything resumes, so a crash during
+  recovery does not resume the same turns again. An unreadable file is logged
+  and dropped.
+- A session that ran or got a user message in the new process before the
+  first read returned has moved on, so its saved turn is not continued.
+- A session whose continuation was still pending from an OpenCode restart keeps
+  that restart's record and notice: it is rescheduled, not announced again.
+- A file older than 24 hours is dropped: a turn from a server that stayed down
+  that long is not resumed unasked.
+- An external OpenCode, a shared service and a front door keep running or own no
+  process, so their shutdowns save nothing.
+- A hard kill or crash skips shutdown and saves nothing; those turns stay as
+  OpenCode left them.
+- Subagents are sessions like any other: a busy child is saved and resumed, and
+  its next idle sends its report to the parent and wakes it.
 
 `../notifications/restart-notification.js` builds the notification from the recovery result. All sessions eligible uses `opencode-restart-resuming`; a batch containing any manual-only session keeps `opencode-restart-interrupted` and manual guidance. CLI and Electron servers own recovery. Web, hosted mobile, and Capacitor clients receive it from their connected server; VS Code's separate OpenCode and external OpenCode do not use this managed-restart callback.
 

@@ -206,6 +206,68 @@ describe('restart auto-resume fallback', () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it('resumes, in the next process, the turns a stop of the server cut off', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = createRuntime(vi.fn());
+    markBusy(stopping, 'running');
+    markBusy(stopping, 'waiting');
+    stopping.interruptBusySessionsAfterRestart();
+    markBusy(stopping, 'running');
+    const cut = stopping.listSessionsCutByShutdown();
+    const waiting = cut.find(({ sessionId }) => sessionId === 'waiting');
+    expect(waiting.announced).toBe(true);
+    expect(cut.find(({ sessionId }) => sessionId === 'running').announced).toBeUndefined();
+
+    const bodies = new Map();
+    const fetchImpl = vi.fn(async (url, init) => {
+      bodies.set(url.split('/')[5], JSON.parse(init.body));
+      return jsonResponse(200);
+    });
+    const started = createRuntime(fetchImpl);
+    expect(started.interruptSessionsCutByShutdown(cut, Date.now()).autoResumeSessionIds.sort()).toEqual(['running', 'waiting']);
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(bodies.get('waiting').id).toBe(waiting.resumeId);
+  });
+
+  it('does not resume again in the next process a turn whose continuation was sent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = createRuntime(vi.fn(async () => jsonResponse(200)));
+    markBusy(stopping, 'session-1');
+    stopping.interruptBusySessionsAfterRestart();
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS);
+    markBusy(stopping, 'session-1');
+
+    const fetchImpl = vi.fn(async () => jsonResponse(200));
+    const started = createRuntime(fetchImpl);
+    const recovery = started.interruptSessionsCutByShutdown(stopping.listSessionsCutByShutdown(), Date.now());
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS);
+
+    expect(recovery).toEqual({ sessionIds: ['session-1'], autoResumeSessionIds: [] });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('leaves a saved session alone once it ran or got a user message in the next process', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stopping = createRuntime(vi.fn());
+    markBusy(stopping, 'ran');
+    markBusy(stopping, 'messaged');
+    const cut = stopping.listSessionsCutByShutdown();
+
+    const fetchImpl = vi.fn(async () => jsonResponse(200));
+    const started = createRuntime(fetchImpl);
+    const readAt = Date.now();
+    markBusy(started, 'ran');
+    started.processOpenCodeSsePayload({
+      type: 'message.updated',
+      properties: { info: { id: 'msg_user', sessionID: 'messaged', role: 'user' } },
+    });
+    expect(started.interruptSessionsCutByShutdown(cut, readAt)).toEqual({ sessionIds: [], autoResumeSessionIds: [] });
+    await vi.advanceTimersByTimeAsync(RESTART_RESUME_GRACE_MS);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('never sends an isolated space continuation to the host OpenCode', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const fetchImpl = vi.fn(async () => jsonResponse(200));

@@ -24,6 +24,7 @@ const CAUSE_KEYS = {
   'memory-pressure': 'chat.restartInterruption.cause.memoryPressure',
   'health-timeout': 'chat.restartInterruption.cause.healthTimeout',
   'process-exited': 'chat.restartInterruption.cause.processExited',
+  'server-restart': 'chat.restartInterruption.cause.serverRestart',
   unknown: null,
 } as const satisfies Record<RestartInterruptionCause, I18nKey | null>;
 

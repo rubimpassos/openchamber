@@ -84,6 +84,12 @@ interface ResumeCheck {
   attempt: number;
   resume: Resume;
 }
+export interface CutSession {
+  sessionId: string;
+  resumeId?: string;
+  resumeAttempted?: boolean;
+  announced?: boolean;
+}
 export interface PendingRequests {
   permissions: EventFields[];
   forms: EventFields[];
@@ -546,25 +552,23 @@ export const createSessionRuntime = <Client>({
     return true;
   };
 
-  const interruptBusySessionsAfterRestart = () => {
-    const interruptedSessionIds = new Set<string>();
+  const busySessionIds = () => {
+    const ids = new Set<string>();
     for (const [sessionId, state] of sessionStates) {
-      if (state.status === 'busy' || state.status === 'retry') {
-        interruptedSessionIds.add(sessionId);
-      }
+      if (state.status === 'busy' || state.status === 'retry') ids.add(sessionId);
     }
     for (const [sessionId, activity] of sessionActivityPhases) {
-      if (activity.phase === 'busy') {
-        interruptedSessionIds.add(sessionId);
-      }
+      if (activity.phase === 'busy') ids.add(sessionId);
     }
+    return ids;
+  };
 
-    pendingRequestsBySession.clear();
-    turnStarts.clear();
-    turnStartReads.clear();
+  const interruptSessions = (sessionIds: Iterable<string>) => {
     const eventId = `opencode-restart-${Date.now()}`;
-    const autoResumeSessionIds = [];
-    for (const sessionId of interruptedSessionIds) {
+    const interrupted: string[] = [];
+    const autoResumeSessionIds: string[] = [];
+    for (const sessionId of sessionIds) {
+      interrupted.push(sessionId);
       updateSessionState(sessionId, 'idle', eventId, {
         message: 'Interrupted by OpenCode restart',
         reason: 'opencode-restart',
@@ -581,9 +585,42 @@ export const createSessionRuntime = <Client>({
       });
       if (scheduleRestartResume(sessionId)) autoResumeSessionIds.push(sessionId);
     }
+    return { sessionIds: interrupted, autoResumeSessionIds };
+  };
 
+  const interruptBusySessionsAfterRestart = () => {
+    const interruptedSessionIds = busySessionIds();
+    pendingRequestsBySession.clear();
+    turnStarts.clear();
+    turnStartReads.clear();
+    const recovery = interruptSessions(interruptedSessionIds);
     resetAllSessionActivityToIdle();
-    return { sessionIds: [...interruptedSessionIds], autoResumeSessionIds };
+    return recovery;
+  };
+
+  const listSessionsCutByShutdown = (): CutSession[] => {
+    const busy = busySessionIds();
+    const ids = new Set([...busy, ...restartResumeTimers.keys()]);
+    return [...ids]
+      .filter((sessionId) => !isolatedSessionIds.has(sessionId))
+      .map((sessionId) => {
+        const resume = restartResumes.get(sessionId);
+        const cut: CutSession = { sessionId };
+        if (resume) Object.assign(cut, { resumeId: resume.id, resumeAttempted: resume.attempted });
+        if (!busy.has(sessionId)) cut.announced = true;
+        return cut;
+      });
+  };
+
+  const interruptSessionsCutByShutdown = (sessions: readonly CutSession[], readAt: number) => {
+    const cut = sessions.filter(({ sessionId }) => {
+      const state = sessionStates.get(sessionId);
+      return !latestUserMessages.has(sessionId) && !(state && state.lastEventAt >= readAt);
+    });
+    for (const { sessionId, resumeId, resumeAttempted } of cut) {
+      if (resumeId) restartResumes.set(sessionId, { id: resumeId, attempted: resumeAttempted === true });
+    }
+    return interruptSessions(cut.map(({ sessionId }) => sessionId));
   };
 
   const cleanupOldSessionStates = () => {
@@ -713,6 +750,8 @@ export const createSessionRuntime = <Client>({
     trackWaitingPage,
     resetAllSessionActivityToIdle,
     interruptBusySessionsAfterRestart,
+    listSessionsCutByShutdown,
+    interruptSessionsCutByShutdown,
     dispose,
   };
 };

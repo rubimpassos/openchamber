@@ -31,7 +31,7 @@ const restartResumeSchema = z.object({
   kind: z.literal("restart-resume"),
   trigger: z.enum(["auto", "continue"]).catch("auto"),
   at: z.number(),
-  cause: z.enum(["memory-pressure", "health-timeout", "process-exited", "unknown"]).catch("unknown"),
+  cause: z.enum(["memory-pressure", "health-timeout", "process-exited", "server-restart", "unknown"]).catch("unknown"),
   tool: toolSchema.nullish().catch(null),
 })
 

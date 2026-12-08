@@ -75,6 +75,7 @@ interface ShutdownDependencies {
   disposeFeatureRoutes?: Cleanup;
   closeAgentTransport?: Cleanup;
   stopFolderWatches?: Cleanup;
+  saveSessionsCutByShutdown?: Cleanup;
   stopExecCommands?: Cleanup;
 }
 
@@ -141,6 +142,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getNotificationCenter = () => null,
     closeAgentTransport = () => undefined,
     stopFolderWatches = () => {},
+    saveSessionsCutByShutdown = () => {},
     stopExecCommands = stopActiveCommands,
   } = dependencies;
 
@@ -177,8 +179,10 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     console.log('Starting graceful shutdown...');
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();
     let botCleanupFailure: unknown = null;
+    const stopsManagedOpenCode = !shouldSkipOpenCodeStop() && getOpenCodeProcess() !== null;
 
     const cleanupOperations = [
+      () => (stopsManagedOpenCode ? saveSessionsCutByShutdown() : undefined),
       stopExecCommands,
       () => clearInterval(getRelayReconcileTimer() ?? undefined),
       () => getGuestSurfaceRuntime()?.stop(),
