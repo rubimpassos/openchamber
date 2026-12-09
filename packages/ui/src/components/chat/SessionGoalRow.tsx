@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { useSessionStatus } from '@/sync/sync-context';
+import { hasActiveSubagent, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGoalObjectiveContent, useSessionGoal } from '@/hooks/useSessionGoal';
 import { formatGoalTokens } from '@/lib/sessionGoalMetadata';
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
@@ -25,6 +26,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
   const [busy, setBusy] = React.useState(false);
   const driverName = useGoalDriverName(goal?.driver);
   const evaluating = Boolean(sessionId && enabled && goal?.status === 'active' && !goal.driver && (!sessionStatus || sessionStatus.type === 'idle'));
+  const waitingForSubagents = useGlobalSessionStatusStore((state) => evaluating && hasActiveSubagent(sessionId ?? '', state.activeSessionIds));
 
   const handleToggleStatus = React.useCallback(async (nextStatus: 'active' | 'paused') => {
     if (!sessionId || busy) return;
@@ -51,6 +53,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
     : (goal.tokensUsed > 0 ? t('chat.goal.usage.tokens', { used: formatGoalTokens(goal.tokensUsed) }) : null);
 
   const paused = goal.status === 'paused';
+  const waitingLabel = t(waitingForSubagents ? 'chat.goal.status.waitingForSubagents' : 'chat.goal.status.evaluating');
   const pauseResume = goal.status === 'active'
     ? { icon: 'pause' as const, labelKey: 'chat.goal.action.pause' as const, tooltipKey: 'contextTooltips.chat.goalPause' as const, next: 'paused' as const }
     : (goal.status === 'paused' || goal.status === 'blocked' || goal.status === 'budgetLimited'
@@ -64,14 +67,14 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
       aria-label={t('chat.goal.row.aria')}
     >
       <Icon name="target" className="size-3.5 flex-shrink-0" style={{ color: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-      <span dir="auto" className={`${paused ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align text-sm text-foreground`} title={objectiveContent ?? undefined}>
+      <span dir="auto" className={`${paused || evaluating ? 'min-w-6' : 'min-w-0'} flex-1 truncate oc-ui-start-align text-sm text-foreground`} title={objectiveContent ?? undefined}>
         {objectiveContent || t('chat.goal.dialog.titleManage')}
       </span>
       {driverName ? <span className="shrink-0 typography-meta text-muted-foreground" title={t('chat.goal.driver.title', { name: driverName })}>{driverName}</span> : null}
       {evaluating ? (
-        <span className="flex flex-shrink-0 items-center gap-1 typography-meta text-muted-foreground">
-          <Spinner className="h-3 w-3" aria-hidden="true" />
-          {t('chat.goal.status.evaluating')}
+        <span className="flex min-w-0 items-center gap-1 typography-meta text-muted-foreground">
+          <Spinner className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span className="truncate" title={waitingLabel}>{waitingLabel}</span>
         </span>
       ) : paused ? (
         <span className="shrink-0 whitespace-nowrap typography-meta text-muted-foreground">

@@ -160,7 +160,7 @@ const AUDIT_FAIL_LIMIT = 2;
 const GOAL_STATUSES = ['active', 'paused', 'blocked', 'budgetLimited', 'complete'] as const;
 const isGoalStatus = (value: unknown): value is GoalStatus => GOAL_STATUSES.some((status) => status === value);
 
-const parseGoalMetadata = (session: { metadata?: unknown } | undefined) => {
+export const parseGoalMetadata = (session: { metadata?: unknown } | undefined) => {
   const metadata = session?.metadata;
   if (!isRecord(metadata)) return null;
   const namespace = metadata.openchamber;
@@ -619,8 +619,8 @@ export const createSessionGoalRuntime = ({
       });
     };
 
-    const awaitContinuationReply = async () => {
-      if (!(goal.auditFailStreak > 0 || goal.statusReason === 'resumed') || !isCurrent()) return;
+    const awaitReply = async (tailIsNote: boolean) => {
+      if ((tailIsNote && !(goal.auditFailStreak > 0 || goal.statusReason === 'resumed')) || !isCurrent()) return;
       attempt.replyWaits += 1;
       if (attempt.replyWaits <= SESSION_READ_RETRIES) {
         armTimer(sessionId, directory, recheckMs * (2 ** (attempt.replyWaits - 1)));
@@ -628,7 +628,7 @@ export const createSessionGoalRuntime = ({
       }
       await settleGoal({
         sessionId, directory, goal, status: 'blocked',
-        statusReason: 'The continuation produced no reply to check. Send a message, or Resume to check again.',
+        statusReason: 'The last turn left no reply to check. Send a message, or Resume to check again.',
         isCurrent,
       });
     };
@@ -681,7 +681,7 @@ export const createSessionGoalRuntime = ({
     const messages = await fetchRecentMessages(sessionId, directory);
     if (!isCurrent()) return;
     if (!messages) {
-      if (goal.auditFailStreak > 0) await retryActivity();
+      await retryActivity();
       return;
     }
 
@@ -709,7 +709,7 @@ export const createSessionGoalRuntime = ({
       lastMessageInfo?.role === 'user'
       || (lastAssistantInfo && !(Number(lastAssistantInfo.time.completed) > 0) && !lastAssistantInfo.error)
     ) {
-      await awaitContinuationReply();
+      await awaitReply(lastMessageInfo?.role === 'user' && lastMessageInfo.synthetic);
       return;
     }
 

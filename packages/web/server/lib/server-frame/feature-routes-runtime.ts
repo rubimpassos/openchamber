@@ -604,7 +604,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       isOpenCodeRunning,
     });
     registerSmallModelRoutes(app, { getSmallModelService });
-    registerSessionGoalRoutes(app);
+    registerSessionGoalRoutes(app, openChamberSessionService);
     const gitBinary = resolveGitBinaryForSpawn();
     const sourceControlAuthStore = createSourceControlAuthStore({
       filePath: path.join(openchamberDataDir, 'source-control-auth.json'),

@@ -2243,6 +2243,7 @@ export const dict: I18nDictionary = {
   'chat.goal.status.active': 'פעיל',
   'chat.goal.status.evaluating': 'מעריך…',
   'chat.goal.driver.title': 'מופעל על ידי {name}',
+  'chat.goal.status.waitingForSubagents': 'ממתין לסוכני המשנה…',
   'chat.goal.status.paused': 'מושהה',
   'chat.goal.status.blocked': 'חסום',
   'chat.goal.status.budgetLimited': 'התקציב נוצל',

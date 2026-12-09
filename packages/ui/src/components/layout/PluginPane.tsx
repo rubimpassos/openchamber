@@ -53,7 +53,8 @@ import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { guestNavigationEffects } from '@/lib/guests/navigation';
 import { openGuestFrameSurface } from './openGuestFrameSurface';
-import { openGuestUrl } from '@/lib/guests/open-url';
+import { openGuestLink } from '@/lib/guests/open-url';
+import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { registerGuestResolver, type GuestResolveOutcome } from '@/lib/guests/resolve';
@@ -106,7 +107,7 @@ import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from
 import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from '@/lib/guests/session-usage';
 import { GuestPopover } from './GuestPopover';
 import { GuestPopoverSheet } from './GuestPopoverSheet';
-import { GuestModelPicker } from './GuestModelPicker';
+import { GuestAnchoredModelPicker } from './GuestAnchoredModelPicker';
 import { useGuestModelPicker } from '@/hooks/useGuestModelPicker';
 import type { PluginPaneProps } from './PluginPane.types';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
@@ -163,6 +164,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const { currentTheme } = useThemeSystem();
   const effectiveDirectory = useEffectiveDirectory();
   const showChat = useMobileAppActions()?.showChat;
+  const showTrackerItem = useShowTrackerItem();
   const { sessionId: selectedSessionId } = useChatSessionSelection();
   const directory = popoverHost?.directory ?? pinnedDirectory ?? (backgroundAction ? backgroundAction.item.directory ?? ''
     : surface === 'status' && statusDirectory !== undefined ? statusDirectory ?? '' : effectiveDirectory);
@@ -175,7 +177,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const contextLimit = useConfigStore((state) => frameContextLimit(contextReading, selectProvidersForDirectory(state, directory || undefined)));
   const context = React.useMemo(() => frameContext(contextReading, contextLimit), [contextReading, contextLimit]);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
-  const { opening: modelPicker, open: pickModel, finish: finishModelPick, dismiss: dismissModelPicker } = useGuestModelPicker({ directory, panelOpen });
+  const { opening: modelPicker, open: pickModelAt, finish: finishModelPick, dismiss: dismissModelPicker } = useGuestModelPicker({ directory, panelOpen });
+  const anchoredModelPickerSurface = surface === 'page' || surface === 'panel' || surface === 'status';
   const [activePopover, setActivePopover] = React.useState<{ request: GuestPopoverRequest; position: GuestPopoverPosition; entry: string; directory: string; activation: GuestPopoverActivation } | null>(null);
   const activePopoverRef = React.useRef<typeof activePopover>(null);
   const [guestTooltip, setGuestTooltip] = React.useState<GuestFrameTooltipState | null>(null);
@@ -238,7 +241,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     if (!isVSCodeRuntime()) {
       features.restartOpenCode = true;
       features.sessionLinks = true;
-      if (!headless && (surface === 'page' || surface === 'panel' || surface === 'status')) features.modelPicker = true;
+      if (!headless && ((!popoverHost && !popover) || anchoredModelPickerSurface)) features.modelPicker = true;
     }
     return {
     theme: {
@@ -327,6 +330,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   themeRef.current = currentTheme;
   const effectiveDirectoryRef = React.useRef(effectiveDirectory);
   effectiveDirectoryRef.current = effectiveDirectory;
+  const showTrackerItemRef = React.useRef(showTrackerItem);
+  showTrackerItemRef.current = showTrackerItem;
   const sessionIdRef = React.useRef(currentSessionId);
   sessionIdRef.current = currentSessionId;
   const sessionBusyRef = React.useRef(sessionBusy);
@@ -682,10 +687,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestMay(currentGuest(), 'model')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
           return readGuestModels(directoryRef.current || undefined);
         },
-        pickModel: (request) => {
+        pickModelAt: (request) => {
           if (!guestMay(currentGuest(), 'model')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
-          if (!readyRef.current.features?.modelPicker) throw new HostRequestError('UNSUPPORTED', 'This frame cannot open the model picker.');
-          return pickModel(request, { frame, directory: directoryRef.current });
+          if (headless || !anchoredModelPickerSurface || isVSCodeRuntime()) throw new HostRequestError('UNSUPPORTED', 'This frame cannot open the model picker.');
+          return pickModelAt(request, { frame, directory: directoryRef.current });
         },
         restartOpenCode: () => {
           if (isVSCodeRuntime()) throw new HostRequestError('UNSUPPORTED', 'This runtime cannot restart OpenCode.');
@@ -817,11 +822,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (request.action && isVSCodeRuntime()) throw new HostRequestError('UNSUPPORTED', 'This runtime cannot restart OpenCode.');
           showGuestToast(request, guestIdRef.current);
         },
-        openUrl: (url) => openGuestUrl(
-          url,
-          directoryRef.current || effectiveDirectoryRef.current || null,
-          !isVSCodeRuntime() && !isMobileSurfaceRuntime(),
-        ),
+        openUrl: (url) => openGuestLink(url, directoryRef.current || effectiveDirectoryRef.current || null, !isVSCodeRuntime() && !isMobileSurfaceRuntime(), showTrackerItemRef.current),
         openSurface: (mode, options) => openGuestFrameSurface(mode, directoryRef.current || effectiveDirectoryRef.current || null, activeGuest, options),
         writeClipboard: async (text) => {
           const result = await copyTextToClipboard(text);
@@ -989,7 +990,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);
         },
-        ...guestNavigationEffects(() => directoryRef.current || null),
+        ...guestNavigationEffects(() => directoryRef.current || null, { guestId: requestingGuestId, holds: subscriptions, supported: () => !childPopover && !popover && !headless && !isVSCodeRuntime(), clicked: () => (!navigator.userActivation || navigator.userActivation.isActive) && document.activeElement === iframeRef.current }),
         resize: (height) => {
           // The guest measures in its own CSS pixels; the host sizes the zoomed frame.
           onResizeRef.current?.(Math.ceil(height * frameZoomRef.current));
@@ -1133,7 +1134,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, dismissModelPicker, frameKey, guestEnabled, guestEntry, headless, pickModel, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface]);
+  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, dismissModelPicker, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface]);
   React.useLayoutEffect(() => {
     statusControlsRef.current?.retire();
     onStatusSummaryRef.current?.([]);
@@ -1323,7 +1324,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       }}
       />
       {popoverOverlay}
-      {modelPicker ? <GuestModelPicker key={modelPicker.id} opening={modelPicker} onResult={finishModelPick} /> : null}
+      {modelPicker ? <GuestAnchoredModelPicker key={modelPicker.id} opening={modelPicker} onResult={finishModelPick} /> : null}
       {guestTooltip ? <GuestFrameTooltip tooltip={guestTooltip} /> : null}
     </>
   );

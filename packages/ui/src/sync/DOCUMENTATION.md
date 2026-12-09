@@ -93,7 +93,7 @@ Ordinary sessions archive together per directory with one request and one reconc
 
 Metadata updates send a recursive merge patch, including explicit nulls for deleted keys, so another feature's nested siblings survive. Link changes send the operation to the server's write queue, where a fresh read determines the list; a display-only record read happens before the write so its failure cannot report a link that already landed.
 
-Pin edits and fork pin repair are the only conditional metadata writes: they send the record the edit was computed from and retry against the current record after a conflict, because a pin list is replaced whole. Every other edit stays on the plain merge route, whose server side effects (such as starting a goal) the conditional route does not run. When an older server lacks the conditional route, a pin edit falls back to the plain merge; fork repair does not, because its replacement list could erase a concurrent pin. Pin edits carry the runtime they started on and stop, without retry or fallback, once the user switches servers. A UI fork is selected only after inheritance, including pin repair, has finished.
+Pin edits, fork pin repair and goal edits are the only conditional metadata writes: they send the record the edit was computed from and retry against the current record after a conflict. A pin list is replaced whole, and a goal edit applies only to the goal the dialog showed, so a goal that completed or was replaced meanwhile refuses the edit at the write. A goal edit takes the conditional route only when the server confirmed the goal on the objective write, because the same server version makes that route tell the goal loop about the goal it wrote, as the plain merge route does. After an unconfirmed write (an older server, a failed objective write, VS Code without the objective route) the edit decides on its read and takes the plain merge. Every other edit stays on the plain merge route. When an older server lacks the conditional route, a pin edit falls back to the plain merge; fork repair does not, because its replacement list could erase a concurrent pin. Pin edits carry the runtime they started on and stop, without retry or fallback, once the user switches servers. A UI fork is selected only after inheritance, including pin repair, has finished.
 
 ### Why workbook decompression uses a Bun-specific path and not Blob workers everywhere
 
@@ -755,7 +755,16 @@ nearest admitted ancestor's folder (`resolveAdmittedLineageDirectory` in
 `session-admission-rule.ts`): the sidebar lists it under that parent, opening
 it from the sidebar or Work Status selects it with the ancestor's folder,
 `gateSelection` keeps it, a pinned column reads it there, and `useSync` reads
-its transcript there. Its own folder is never registered and no OpenCode
+its transcript there. `handleEvent` writes its live state (status, messages,
+requests) to that folder's store as well, whichever folder the event names, so a
+reader of that state resolves the folder with `sessionReadDirectory`. The global
+status and request indexes keep it under its own folder: a snapshot of the
+ancestor's folder settles the entries indexed under that folder, and it does not
+cover the child. OpenCode lists pending requests per folder, so a refresh of the
+ancestor's store asks the child's own folder for the child's requests, and only
+while the child runs or waits: listing a folder starts OpenCode in it. Reading
+through the ancestor is not a move, so `useSync` adopts no folder from it. Its
+own folder is never registered and no OpenCode
 location starts in it, so its chat takes no prompts whatever the subagent
 setting says (`resolveChatPromptReadOnly`): a prompt runs in the session's own
 folder. Its banner names the folder and says whether it no longer exists
@@ -1297,7 +1306,19 @@ children would read as their deletion and clear their tabs, folders and drafts.
   whose session saw an event after its read began is read again, and an
   otherwise fresh record corrects the map (parent, archived state). Probe
   rejections are forgotten when the sidebar's filter changes or the session
-  changes.
+  changes. A held child restored from the saved session list has no cost,
+  tokens or permissions, and no roots-only list replaces it, so a load for
+  demand or for an action reads it like a child that is not held and replaces
+  it (`isLoaded`), the open session and its ancestors included; it stays held
+  afterwards. The open session's subtree
+  load is tried again after 1, 2, 4, 8, 15 and 30 seconds when it fails (a
+  failed read, a record that changed twice during its read), until the session
+  changes (`session-load-retry.ts`; a load that fails because the map is not
+  ready is left to the map's own retry, which applies the demand again): its
+  cost readout shows nothing while a child is unread
+  (`getUnloadedChildIds`, `components/chat/work-status/DOCUMENTATION.md`), and
+  a load that failed once used to leave the session at the cost of the few
+  children already held.
 - **What loads everything it acts on.** A lineage action loads its lineage
   first and stops when that fails. `ensureChildrenLoaded` resolves true only
   when every indexed child down the tree is held (false for a failed list, a

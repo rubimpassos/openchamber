@@ -7,6 +7,7 @@ import { findLastContentMessageIndex } from '@/lib/questions/orphanedQuestions';
 import { useIsCallWaiting } from '@/sync/global-blocking-requests';
 import { useLaterPage, type LaterPage } from '@/sync/later-pages';
 import { recoverRenderedPage } from '@/sync/recover-rendered-page';
+import { sessionReadDirectory } from '@/sync/session-read-directory';
 import { useSessionDirectory, useSessionMessagesSelector, useSessionStatus, useSessionStatusSnapshotReady } from '@/sync/sync-context';
 
 const lastContentMessageId = (messages: Parameters<typeof findLastContentMessageIndex>[0]) => (
@@ -33,7 +34,7 @@ export function usePageAsk(part: ToolPart, ask: RenderedPageAsk | undefined): Re
     const unresolved = ask?.kind === 'waiting' || ask?.kind === 'unanswered';
     const laterPage = useLaterPage(unresolved || ask?.kind === 'later' ? part.sessionID : '', part.callID);
     const sessionId = unresolved ? part.sessionID : '';
-    const directory = useSessionDirectory(sessionId);
+    const directory = sessionReadDirectory(sessionId, useSessionDirectory(sessionId) ?? null) ?? undefined;
     const announced = useIsCallWaiting(sessionId, part.callID);
     const status = useSessionStatus(sessionId, directory);
     const snapshotReady = useSessionStatusSnapshotReady(directory, sessionId);

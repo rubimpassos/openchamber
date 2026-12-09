@@ -327,7 +327,8 @@ final, so the wait only happens if the plugin is loaded. The round trip on a
 limit error is the cost of not stopping the turn. Both settings stay in
 `MANAGED_PLUGIN_SETTINGS_KEYS` (`../settings/settings-runtime.js`), so turning
 one on still rewrites the watched config. Installs where the user's own
-environment sets `OPENCODE_CONFIG` need a restart, like the agent tools.
+environment sets `OPENCODE_CONFIG` need a restart: their config is fixed until
+OpenCode restarts and cannot list a new plugin.
 
 ### Why a move is for the provider, and not one session
 

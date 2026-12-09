@@ -3084,6 +3084,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.goal.status.active': 'Aktywny',
   'chat.goal.status.evaluating': 'Ocenianie…',
   'chat.goal.driver.title': 'Uruchamiane przez {name}',
+  'chat.goal.status.waitingForSubagents': 'Czeka na subagentów…',
   'chat.goal.status.paused': 'Wstrzymany',
   'chat.goal.status.blocked': 'Zablokowany',
   'chat.goal.status.budgetLimited': 'Budżet wyczerpany',

@@ -54,6 +54,7 @@ export const createPreferenceActions: UIStoreSlice<
   | 'setDiffHideWhitespace'
   | 'setWalkthroughTocWidth'
   | 'setGitChangesViewMode'
+  | 'setGitShowAllRepositories'
   | 'setLastGitPanelScope'
   | 'setToolJsonViewMode'
   | 'setInputBarOffset'
@@ -307,6 +308,10 @@ export const createPreferenceActions: UIStoreSlice<
 
   setGitChangesViewMode: (mode) => {
     set({ gitChangesViewMode: mode });
+  },
+
+  setGitShowAllRepositories: (show) => {
+    set({ gitShowAllRepositories: show });
   },
 
   setLastGitPanelScope: (scope) => {

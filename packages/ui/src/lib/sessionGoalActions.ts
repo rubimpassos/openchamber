@@ -1,10 +1,10 @@
-import { abortCurrentOperation, patchSessionMetadata } from '@/sync/session-actions';
+import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
 import { waitForSessionCreation } from '@/sync/pending-session-creation';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { toast } from '@/components/ui';
-import { deleteGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
+import { deleteGoalObjectiveFile, writeEditedGoalObjectiveFile, writeGoalObjectiveFile } from '@/lib/goalObjectiveFiles';
 import { wrapSystemReminder } from '@/lib/systemReminder';
 import {
   SESSION_GOAL_OBJECTIVE_CHAR_LIMIT,
@@ -18,11 +18,14 @@ const isRecord = (value: unknown): value is Metadata =>
 const createGoalId = (): string =>
   `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
+const goalChanged = () => new Error('Goal changed before the edit was saved');
+
 const writeGoal = (
   sessionId: string,
   directory: string | undefined,
   update: (currentGoal: Metadata | null) => Metadata | null,
   expectedRuntimeKey?: string,
+  condition?: MetadataWriteCondition,
 ) =>
   patchSessionMetadata(sessionId, directory, (metadata) => {
     const namespace = isRecord(metadata.openchamber) ? metadata.openchamber : {};
@@ -35,7 +38,7 @@ const writeGoal = (
       delete nextNamespace.goal;
     }
     return { ...metadata, openchamber: nextNamespace };
-  }, expectedRuntimeKey);
+  }, expectedRuntimeKey, condition);
 
 export interface SetSessionGoalInput {
   objective: string;
@@ -103,10 +106,13 @@ export async function setSessionGoal(
   // A driven goal keeps its objective inline: the extension's plugin reads it
   // from the metadata and has no access to OpenChamber's objective files.
   const driven = Boolean(existing?.driver) && existing?.status !== 'complete';
-  const objectiveFile = driven ? false : await writeGoalObjectiveFile(sessionId, objective);
+  const editWrite = existing && !driven ? await writeEditedGoalObjectiveFile(sessionId, objective, existing.id) : null;
+  if (editWrite === 'refused') throw goalChanged();
+  const objectiveFile = driven ? false : editWrite ? editWrite !== 'failed' : await writeGoalObjectiveFile(sessionId, objective);
   const now = Date.now();
   await writeGoal(sessionId, directory, (currentGoal): Metadata => {
-    if (existing && currentGoal && currentGoal.id === existing.id && existing.status !== 'complete') {
+    if (existing) {
+      if (currentGoal?.id !== existing.id || currentGoal.status === 'complete') throw goalChanged();
       return {
         ...currentGoal,
         objective: objectiveFile ? '' : objective,
@@ -133,7 +139,7 @@ export async function setSessionGoal(
       createdAt: now,
       updatedAt: now,
     };
-  }, expectedRuntimeKey);
+  }, expectedRuntimeKey, editWrite === 'checked' ? 'required' : undefined);
 }
 
 export async function setSessionGoalStatus(

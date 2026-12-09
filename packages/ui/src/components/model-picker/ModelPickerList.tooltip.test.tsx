@@ -157,7 +157,7 @@ test('on open the card describes the current model, not the first row', async ()
 });
 
 test('an extension recommendation disappears when the model becomes hidden while open', async () => {
-  const { GuestModelPicker } = await import('../layout/GuestModelPicker');
+  const { GuestAnchoredModelPicker } = await import('../layout/GuestAnchoredModelPicker');
   const { I18nProvider } = await import('@/lib/i18n');
   const { useConfigStore } = await import('@/stores/useConfigStore');
   const { useUIStore } = await import('@/stores/useUIStore');
@@ -175,7 +175,7 @@ test('an extension recommendation disappears when the model becomes hidden while
   document.body.append(frame);
   const anchor = new dom.DOMRect(10, 20, 80, 28);
   try {
-    await act(async () => root.render(<I18nProvider><GuestModelPicker opening={{
+    await act(async () => root.render(<I18nProvider><GuestAnchoredModelPicker opening={{
       id: 1, frame, directory: '', anchor, resolve: () => {},
       request: { anchor: { x: 10, y: 20, width: 80, height: 28 }, value: null, recommended: 'labcloud/ds-flash' },
     }} onResult={() => {}} /></I18nProvider>));

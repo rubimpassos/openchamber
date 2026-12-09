@@ -4,7 +4,7 @@ import { loopbackRequestSchema, loopbackRequestResultSchema, loopbackUrlRequestS
 import { guestSessionContextSchema, guestSessionTokenTotalsSchema, guestSessionWorktreeSchema, guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceQuerySchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 import { guestStatusControlEventSchema, guestStatusControlsSchema, guestStatusSummarySchema } from './status-control-schemas.ts';
 import { guestPopoverClosedEventSchema, guestPopoverDataSchema, guestPopoverRequestSchema, guestTooltipRequestSchema } from './popover-schemas.ts';
-import { guestModelCatalogSchema, modelPickRequestSchema, modelPickResultSchema } from './model-picker-schemas.ts';
+import { guestModelCatalogSchema, modelPickRequestSchema, modelPickResultSchema, pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
 import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
 import { serviceBytesResultPayloadSchema, serviceRequestPayloadSchema } from './service-bytes-schemas.ts';
 import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './navigation-schemas.ts';
@@ -204,6 +204,7 @@ const microphoneOpenResultPayloadSchema = z.object({
 
 const hostResultPayloadSchema = z.union([
   modelPickResultSchema,
+  pickModelResultSchema,
   guestModelCatalogSchema,
   loopbackUrlResultSchema,
   loopbackRequestResultSchema,
@@ -822,6 +823,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     payload: z.object({ sampleRate: z.number().int().min(GUEST_MICROPHONE_SAMPLE_RATE_MIN).max(GUEST_MICROPHONE_SAMPLE_RATE_MAX) }).strict(),
   }),
   z.object({ ...envelope, type: z.literal('microphone-close'), id: z.string().min(1) }),
+  z.object({ ...envelope, type: z.literal('pick-model'), id: z.string().min(1), payload: pickModelRequestSchema }),
 ]);
 
 type ParsedHostMessage = z.infer<typeof hostMessageSchema>;

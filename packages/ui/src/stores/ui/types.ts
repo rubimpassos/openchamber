@@ -271,6 +271,7 @@ export interface UIStore {
   diffFileTreeWidth: number;
   walkthroughTocWidth: number;
   gitChangesViewMode: 'flat' | 'tree';
+  gitShowAllRepositories: boolean;
   lastGitPanelScope: Exclude<PendingDiffScope, 'staged'>;
   toolJsonViewMode: 'summary' | 'formatted' | 'raw';
   isTimelineDialogOpen: boolean;
@@ -574,6 +575,7 @@ export interface UIStore {
   setDiffFileTreeWidth: (width: number) => void;
   setWalkthroughTocWidth: (width: number) => void;
   setGitChangesViewMode: (mode: 'flat' | 'tree') => void;
+  setGitShowAllRepositories: (show: boolean) => void;
   setLastGitPanelScope: (scope: Exclude<PendingDiffScope, 'staged'>) => void;
   setToolJsonViewMode: (mode: 'summary' | 'formatted' | 'raw') => void;
   setRunOverviewKey: (runKey: string | null) => void;

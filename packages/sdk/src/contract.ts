@@ -2,6 +2,7 @@
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
 import type { FileEditorChange, FileEditorDocument, FileSnapshotRequest, FileSnapshotResultPayload } from './file-editor.ts';
 import type { GuestMicrophoneEndReason, MicrophoneOpenRequest, MicrophoneOpenResult } from './microphone.ts';
+import type { GuestModelPickerFeatures, GuestPickModelMessage, PickModelResult } from './model-picker.ts';
 import type { OpenCommitRequest, OpenSurfaceOptions, OpenWalkthroughRequest } from './navigation.ts';
 import type { GuestSessionLinkFeatures, GuestSessionLinkMessages } from './session-links.ts';
 import type { GuestServiceRequest, GuestServiceResult } from './service-bytes.ts';
@@ -184,7 +185,7 @@ export type HostResultPayload =
   | FileStatResult
   | GenerateResult
   | PlanReadResult
-  | MicrophoneOpenResult;
+  | MicrophoneOpenResult | PickModelResult;
 
 export const isStartSessionResult = (
   value: HostResultPayload | undefined,
@@ -213,9 +214,10 @@ export type HostReadyContext = {
   /**
    * `statusSummary`: `setStatusSummary` draws readouts on the status section header.
    * `tooltips`: `showTooltip` / `hideTooltip` draw host tooltips.
+   * `modelPicker`: `pickModel` and `pickModelAt` open the host model picker.
    */
-  features?: GuestSessionLinkFeatures & Partial<Record<
-    | 'deviceStorage' | 'statusControls' | 'statusSummary' | 'popovers' | 'modelPicker' | 'restartOpenCode'
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & Partial<Record<
+    | 'deviceStorage' | 'statusControls' | 'statusSummary' | 'popovers' | 'restartOpenCode'
     | 'lateGenerateResults' | 'microphone' | 'tooltips' | 'openSessionAnchor' | 'serviceBytes', true
   >>;
   device?: HostDevice;
@@ -683,6 +685,7 @@ export type GuestMessage =
   | GuestCall<'files-unwatch', { subscriptionId: string }>
   | GuestMicrophoneOpenMessage
   | GuestMicrophoneCloseMessage
+  | GuestPickModelMessage
   | GuestCall<'storage', GuestStorageRequest>
   | GuestCall<'open-session', { sessionId: string; messageId?: string }>
   | GuestCall<'tooltip-show', GuestTooltipRequest>

@@ -31,6 +31,7 @@ type BrowserTabOwnership = {
 type BrowserController = BrowserTabOwnership & {
   readonly tabId: string;
   readonly describe: () => { title: string; url: string };
+  readonly visible?: boolean;
   readonly run: (action: string, parameters: Record<string, unknown>, actingSessionId: string | null) => Promise<unknown>;
 };
 
@@ -113,25 +114,35 @@ const postResult = async (requestId: string, outcome: { ok: boolean; data?: unkn
   }
 };
 
-const waitForTab = async (
-  tabId: string,
-  timeoutMs = VIEW_ATTACH_TIMEOUT_MS,
-): Promise<BrowserController | null> => {
-  const deadline = Date.now() + timeoutMs;
-  while (!controllers.has(tabId) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, VIEW_ATTACH_POLL_MS));
-  }
-  return controllers.get(tabId) ?? null;
-};
-
-const hasTab = (tabId: string): boolean => controllers.has(tabId) || sleepingTabs.has(tabId);
-
-const tabOf = (tabId: string): RegisteredTab | null => controllers.get(tabId) ?? sleepingTabs.get(tabId) ?? null;
+const keyFor = (directory: string, tabId: string): string => JSON.stringify([directory, tabId]);
 
 const registeredTabs = (): RegisteredTab[] => [
   ...controllers.values(),
-  ...[...sleepingTabs.values()].filter((tab) => !controllers.has(tab.tabId)),
+  ...[...sleepingTabs.values()].filter((tab) => !controllers.has(keyFor(tab.directory, tab.tabId))),
 ];
+
+const exactTab = (directory: string | null, tabId: string): RegisteredTab | null => {
+  if (!directory) return null;
+  const key = keyFor(directory, tabId);
+  return controllers.get(key) ?? sleepingTabs.get(key) ?? null;
+};
+
+const namedTab = (tabId: string, directory: string | null): RegisteredTab | null => {
+  const local = exactTab(directory, tabId) ?? exactTab(shownDirectory, tabId);
+  if (local) return local;
+  const matches = registeredTabs().filter((tab) => tab.tabId === tabId);
+  return matches.length === 1 ? matches[0] : null;
+};
+
+const waitForTab = async (directory: string | null, tabId: string): Promise<BrowserController | null> => {
+  const deadline = Date.now() + VIEW_ATTACH_TIMEOUT_MS;
+  do {
+    const tab = directory ? exactTab(directory, tabId) : namedTab(tabId, directory);
+    if (tab && 'run' in tab) return tab;
+    await new Promise((resolve) => setTimeout(resolve, VIEW_ATTACH_POLL_MS));
+  } while (Date.now() < deadline);
+  return null;
+};
 
 const isAgentTab = (tab: BrowserTabOwnership): boolean => (
   Boolean(tab.ownerSessionId) && (tab.partition === AGENT_BROWSER_PARTITION
@@ -141,34 +152,22 @@ const isAgentTab = (tab: BrowserTabOwnership): boolean => (
 const agentTabError = 'Agent actions cannot use this browser tab. '
   + 'Only tabs opened by an agent session in an allowed browser profile can be controlled. Open a new tab with browser.open.';
 
-const defaultTabFor = (caller: Caller): string | null => {
-  const shownCandidate = shownTabId ? tabOf(shownTabId) : null;
-  const shown = shownCandidate?.directory === shownDirectory && isAgentTab(shownCandidate) ? shownCandidate : null;
+const defaultTabFor = (caller: Caller): RegisteredTab | null => {
   if (!caller.sessionId) return null;
-
-  if (shown?.ownerSessionId === caller.sessionId) return shown.tabId;
-  const last = lastTabBySession.get(caller.sessionId);
-  const lastTab = last ? tabOf(last) : null;
-  if (lastTab && isAgentTab(lastTab) && lastTab.ownerSessionId === caller.sessionId) return lastTab.tabId;
+  const visible = [...controllers.values()].find((tab) => tab.visible && (!caller.directory || tab.directory === caller.directory));
+  const shown = visible ?? (shownTabId ? exactTab(shownDirectory, shownTabId) : null);
+  if (shown && isAgentTab(shown) && shown.ownerSessionId === caller.sessionId) return shown;
   const owned = registeredTabs().filter((tab) => isAgentTab(tab) && tab.ownerSessionId === caller.sessionId);
-  if (owned.length > 0) return owned[owned.length - 1].tabId;
-
-  return null;
+  const last = lastTabBySession.get(caller.sessionId);
+  return owned.find((tab) => tab.tabId === last) ?? owned.at(-1) ?? null;
 };
 
-const rememberTab = (caller: Caller, tabId: string): void => {
-  if (caller.sessionId && tabOf(tabId)?.ownerSessionId === caller.sessionId) {
-    lastTabBySession.set(caller.sessionId, tabId);
-  }
-};
-
-const viewForTab = async (tabId: string): Promise<BrowserController | null> => {
-  const mounted = controllers.get(tabId);
-  if (mounted) return isAgentTab(mounted) ? mounted : null;
-  const sleeping = sleepingTabs.get(tabId);
-  if (!sleeping || !isAgentTab(sleeping)) return null;
-  sleeping.wake();
-  return waitForTab(tabId);
+const viewForTab = async (tab: RegisteredTab): Promise<BrowserController | null> => {
+  const current = exactTab(tab.directory, tab.tabId);
+  if (!current || !isAgentTab(current)) return null;
+  if ('run' in current) return current;
+  current.wake();
+  return waitForTab(current.directory, current.tabId);
 };
 
 type TabOwner = 'you' | 'another session';
@@ -191,7 +190,7 @@ const listTabs = (caller: Caller): ListedTab[] => {
         // A view that cannot describe its page remains listed by id.
       }
       const owner: TabOwner = tab.ownerSessionId === caller.sessionId ? 'you' : 'another session';
-      return { id: tab.tabId, title: described.title, url: described.url, owner, active: tab.tabId === active };
+      return { id: tab.tabId, title: described.title, url: described.url, owner, active: tab === active };
     });
 };
 
@@ -206,7 +205,7 @@ const unknownTabError = (tabId: string): string => (
 const noTabForSessionError = (caller: Caller): string => {
   const tabs = listTabs(caller);
   const listing = tabs.length > 0
-    ? ` Open tabs:\n${tabs.map((tab) => `- ${tab.id}: ${tab.title || tab.url || 'blank'} (opened by ${tab.owner})`).join('\n')}`
+    ? ` Open tabs:\n${tabs.map((tab) => `- ${tab.id}: ${tab.title || 'Untitled'} ${tab.url || '(no URL)'} (opened by ${tab.owner})`).join('\n')}`
     : '';
   return 'This session has no browser tab of its own. '
     + 'Agent actions never use the user\'s tabs. Nothing was changed. Open the page with browser.open.'
@@ -246,7 +245,8 @@ const handleCloseRequest = async (
     return;
   }
 
-  const tabId = explicitTabId ?? defaultTabFor(caller);
+  const target = explicitTabId === null ? defaultTabFor(caller) : namedTab(explicitTabId, caller.directory);
+  const tabId = explicitTabId ?? (target?.ownerSessionId === caller.sessionId ? target.tabId : null);
 
   if (tabId === null) {
     await new Promise((resolve) => setTimeout(resolve, UNKNOWN_TAB_CLAIM_DELAY_MS));
@@ -255,18 +255,19 @@ const handleCloseRequest = async (
     return;
   }
 
-  if (!hasTab(tabId)) {
+  let tab = target;
+  if (!tab) {
     if (controllers.size === 0 && sleepingTabs.size === 0 && !closer) return;
     await new Promise((resolve) => setTimeout(resolve, UNKNOWN_TAB_CLAIM_DELAY_MS));
-    if (!hasTab(tabId)) {
+    tab = namedTab(tabId, caller.directory);
+    if (!tab) {
       if (!await claimRequest(request.requestId)) return;
       await answer(request, { ok: false, error: unknownTabError(tabId) });
       return;
     }
   }
 
-  const tab = tabOf(tabId);
-  if (!tab || !isAgentTab(tab) || tab.ownerSessionId !== caller.sessionId) {
+  if (!isAgentTab(tab) || tab.ownerSessionId !== caller.sessionId) {
     if (!await claimRequest(request.requestId)) return;
     await answer(request, { ok: false, error: notOwnedTabError(tabId) });
     return;
@@ -308,34 +309,41 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
   }
 
   if (tabId !== null) {
-    if (!hasTab(tabId)) {
+    let tab = namedTab(tabId, caller.directory);
+    if (!tab) {
       if (controllers.size === 0 && sleepingTabs.size === 0 && !opener) return;
       await new Promise((resolve) => setTimeout(resolve, UNKNOWN_TAB_CLAIM_DELAY_MS));
-      if (hasTab(tabId)) {
-        await runOnTab(request, caller, tabId, parameters);
-        return;
-      }
-      if (!await claimRequest(request.requestId)) return;
+      tab = namedTab(tabId, caller.directory);
+    }
+    if (!await claimRequest(request.requestId)) return;
+    if (!tab) {
       await answer(request, { ok: false, error: unknownTabError(tabId) });
       return;
     }
-    await runOnTab(request, caller, tabId, parameters);
+    if (!isAgentTab(tab)) {
+      await answer(request, { ok: false, error: agentTabError });
+      return;
+    }
+    if (tab.ownerSessionId === caller.sessionId) lastTabBySession.set(caller.sessionId, tabId);
+    await answerFromTab(request, caller, tab, parameters);
     return;
   }
 
-  const targetTabId = defaultTabFor(caller);
-  if (!targetTabId && !(isOpen && opener)) {
+  let target = defaultTabFor(caller);
+  const usesOpener = isOpen && opener !== null;
+  if (!target && !usesOpener) {
     const noTabDelay = UNKNOWN_TAB_CLAIM_DELAY_MS
       + (request.preferredConnectionId !== null ? PREFERRED_CLIENT_HEAD_START_MS : 0);
     await new Promise((resolve) => setTimeout(resolve, noTabDelay));
-    if (!await claimRequest(request.requestId)) return;
-    await answer(request, { ok: false, error: noTabForSessionError(caller) });
-    return;
-  }
-  if (isOpen && opener && isPreferredElsewhere(request.preferredConnectionId)) {
+    if (request.action === 'browser.snapshot') target = defaultTabFor(caller);
+    if (!target) {
+      if (!await claimRequest(request.requestId)) return;
+      await answer(request, { ok: false, error: noTabForSessionError(caller) });
+      return;
+    }
+  } else if (usesOpener && isPreferredElsewhere(request.preferredConnectionId)) {
     await new Promise((resolve) => setTimeout(resolve, PREFERRED_CLIENT_HEAD_START_MS));
   }
-
   if (!await claimRequest(request.requestId)) return;
 
   try {
@@ -363,7 +371,7 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
         return;
       }
 
-      const attached = await waitForTab(openedTabId);
+      const attached = await waitForTab(caller.directory ?? shownDirectory, openedTabId);
       if (!attached && !resize) {
         await answer(request, { ok: true, data: { url, opened: true, tabId: openedTabId, settled: false } });
         return;
@@ -407,14 +415,11 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
       return;
     }
 
-    if (!targetTabId) {
+    if (!target) {
       await answer(request, { ok: false, error: noTabForSessionError(caller) });
       return;
     }
-    const view = await viewForTab(targetTabId);
-    await answer(request, view
-      ? await runAction(view, caller, request.action, parameters)
-      : { ok: false, error: unloadableTabError(targetTabId) });
+    await answerFromTab(request, caller, target, parameters);
   } catch (error) {
     await answer(request, {
       ok: false,
@@ -423,23 +428,16 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
   }
 };
 
-const runOnTab = async (
+const answerFromTab = async (
   request: BrowserControlRequest,
   caller: Caller,
-  tabId: string,
+  tab: RegisteredTab,
   parameters: BrowserControlRequest['parameters'],
 ): Promise<void> => {
-  if (!await claimRequest(request.requestId)) return;
-  const tab = tabOf(tabId);
-  if (tab && !isAgentTab(tab)) {
-    await answer(request, { ok: false, error: agentTabError });
-    return;
-  }
-  rememberTab(caller, tabId);
-  const view = await viewForTab(tabId);
+  const view = await viewForTab(tab);
   await answer(request, view
     ? await runAction(view, caller, request.action, parameters)
-    : { ok: false, error: unloadableTabError(tabId) });
+    : { ok: false, error: unloadableTabError(tab.tabId) });
 };
 
 const runAction = async (
@@ -491,24 +489,27 @@ const releaseIfIdle = (): void => {
 };
 
 export const registerBrowserController = (controller: BrowserController): (() => void) => {
-  controllers.set(controller.tabId, controller);
+  const key = keyFor(controller.directory, controller.tabId);
+  controllers.set(key, controller);
   ensureSubscribed();
   return () => {
-    if (controllers.get(controller.tabId) === controller) controllers.delete(controller.tabId);
+    if (controllers.get(key) === controller) controllers.delete(key);
     releaseIfIdle();
   };
 };
 
 export const registerSleepingBrowserTab = (tab: SleepingBrowserTab): (() => void) => {
-  sleepingTabs.set(tab.tabId, tab);
+  const key = keyFor(tab.directory, tab.tabId);
+  sleepingTabs.set(key, tab);
   ensureSubscribed();
   return () => {
-    if (sleepingTabs.get(tab.tabId) === tab) sleepingTabs.delete(tab.tabId);
+    if (sleepingTabs.get(key) === tab) sleepingTabs.delete(key);
     releaseIfIdle();
   };
 };
 
 export const setShownBrowserTab = (directory: string, tabId: string | null): void => {
+  if (shownDirectory !== directory) shownTabId = null;
   shownDirectory = directory;
   if (tabId) shownTabId = tabId;
 };

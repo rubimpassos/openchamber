@@ -16,7 +16,7 @@ test('JavaScript picker and toast callers reject malformed requests before posti
     for (const payload of [null, {}, { ...base, anchor: null }, { ...base, anchor: { ...base.anchor, x: Infinity } },
       { ...base, anchor: { ...base.anchor, width: 0 } }, { ...base, value: 'model' }, { ...base, recommended: '' },
       { ...base, none: null }, { ...base, none: { label: '' } }, { ...base, none: { label: 'x'.repeat(121) } }]) {
-      await expect(host.pickModel(payload)).rejects.toMatchObject({ code: 'HOST_REJECTED' });
+      await expect(host.pickModelAt(payload)).rejects.toMatchObject({ code: 'HOST_REJECTED' });
     }
     for (const action of ['restart', '', true, {}]) {
       await expect(host.toast({ kind: 'info', message: 'Restart', action })).rejects.toMatchObject({ code: 'HOST_REJECTED' });

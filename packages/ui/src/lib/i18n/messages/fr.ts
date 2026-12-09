@@ -2095,6 +2095,7 @@ export const dict: Readonly<Record<string, string>> = {
   'chat.goal.status.active': 'Actif',
   'chat.goal.status.evaluating': 'Évaluation…',
   'chat.goal.driver.title': 'Exécuté par {name}',
+  'chat.goal.status.waitingForSubagents': 'Attente des sous-agents…',
   'chat.goal.status.paused': 'En pause',
   'chat.goal.status.blocked': 'Bloqué',
   'chat.goal.status.budgetLimited': 'Budget atteint',

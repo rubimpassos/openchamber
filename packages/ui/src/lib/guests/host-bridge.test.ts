@@ -23,7 +23,7 @@ const toast: GuestMessage = {
 type BridgeEffects = Parameters<typeof answerGuestMessage>[1];
 const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   listModels: overrides.listModels ?? (() => []),
-  pickModel: overrides.pickModel ?? (async () => ({ picked: false })),
+  pickModelAt: overrides.pickModelAt ?? (async () => ({ picked: false })),
   restartOpenCode: overrides.restartOpenCode ?? (async () => {}),
   loopbackUrl: overrides.loopbackUrl ?? (async () => { throw new HostRequestError('UNSUPPORTED', 'No loopback URL transport.'); }),
   loopbackRequest: overrides.loopbackRequest ?? (async () => { throw new HostRequestError('UNSUPPORTED', 'No loopback request transport.'); }),
@@ -39,6 +39,7 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   filesUnwatch: overrides.filesUnwatch ?? (() => {}),
   microphoneOpen: overrides.microphoneOpen ?? (async () => {}),
   microphoneClose: overrides.microphoneClose ?? (() => {}),
+  pickModel: overrides.pickModel ?? (async () => null),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
   setStatusSummary: overrides.setStatusSummary ?? (() => {}),
@@ -85,7 +86,7 @@ describe('answerGuestMessage', () => {
     const reply = await answerGuestMessage({
       channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'model-pick', id: 'pick-1',
       payload: { anchor: { x: 10, y: 20, width: 80, height: 28 }, value: null },
-    }, effects({ pickModel: async () => selection }));
+    }, effects({ pickModelAt: async () => selection }));
     expect(reply).toEqual({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result',
       id: 'pick-1', ok: true, payload: selection });
   });
@@ -101,6 +102,30 @@ describe('answerGuestMessage', () => {
     expect(settled).toBe(false);
     complete();
     expect(await reply).toMatchObject({ type: 'result', id: 'restart-1', ok: true });
+  });
+
+  test('answers a model pick with what the user chose, or null when they cancelled', async () => {
+    const message: GuestMessage = {
+      channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'pick-model', id: 'pick-1',
+      payload: { current: { providerID: 'anthropic', modelID: 'claude-sonnet' } },
+    };
+    const shown: Array<{ providerID: string; modelID: string } | null> = [];
+    const chosen = await answerGuestMessage(message, effects({
+      pickModel: async (current) => { shown.push(current); return { providerID: 'openai', modelID: 'gpt' }; },
+    }));
+    expect(shown).toEqual([{ providerID: 'anthropic', modelID: 'claude-sonnet' }]);
+    expect(chosen).toMatchObject({ id: 'pick-1', ok: true, payload: { model: { providerID: 'openai', modelID: 'gpt' } } });
+
+    const cancelled = await answerGuestMessage({ ...message, payload: {} }, effects({
+      pickModel: async (current) => { shown.push(current); return null; },
+    }));
+    expect(shown.at(-1)).toBeNull();
+    expect(cancelled).toMatchObject({ id: 'pick-1', ok: true, payload: { model: null } });
+
+    const refused = await answerGuestMessage(message, effects({
+      pickModel: () => Promise.reject(new HostRequestError('HOST_REJECTED', 'A model picker is already open.')),
+    }));
+    expect(refused).toMatchObject({ ok: false, code: 'HOST_REJECTED', error: 'A model picker is already open.' });
   });
 
   test('returns the project icon the host resolved and reports a refusal', async () => {

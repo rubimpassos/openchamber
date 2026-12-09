@@ -128,6 +128,9 @@ Electron's `net.fetch` uses the default session and does not accept a session ov
 ### Why fork data seeding applies only to packaged runs
 
 An unconditional fork default would suppress development's login-shell override and isolated dev directory. Packaged runs still seed the Turbo 2 directory before startup reads settings; development leaves directory selection to the upstream launcher.
+### Why the detached panel follows explicit macOS window changes
+
+On macOS, covering a window can emit `hide` while it is still visible, and hiding an already covered window may emit no event. The detached panel ignores the first case, follows `minimize` and `restore` directly, and receives the app's own window visibility changes from `window-hide.mjs` so it also follows a hidden or reopened owner when AppKit reports no occlusion change.
 
 ### Why the local window gets its token from main and never asks for the password
 

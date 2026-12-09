@@ -23,6 +23,7 @@ import {
   OPENCHAMBER_SDK_CHANNEL,
   type AttachIssueRequest,
   type GuestItem,
+  type GuestModelRef,
   type GuestPopoverRequest,
   type GuestTooltipRequest,
   type PromptRequest,
@@ -68,7 +69,7 @@ import { isContextPanelMode, type ContextPanelMode } from '@/lib/surfaces/modes'
 type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   /** Picker catalog only; the pane checks the existing `model` grant. */
   listModels: () => GuestModelCatalog;
-  pickModel: (request: ModelPickRequest) => Promise<ModelPickResult>;
+  pickModelAt: (request: ModelPickRequest) => Promise<ModelPickResult>;
   restartOpenCode: () => Promise<void>;
   workspaceRead: (query: GuestWorkspaceQuery) => GuestWorkspaceSnapshot;
   getProjectIcon: (projectId: string) => Promise<GuestProjectIcon>;
@@ -82,6 +83,7 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   filesUnwatch: (subscriptionId: string) => void;
   microphoneOpen: (sampleRate: number) => Promise<void>;
   microphoneClose: () => void;
+  pickModel: (current: GuestModelRef | null) => Promise<GuestModelRef | null>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
   setStatusSummary: (items: GuestStatusSummaryItem[]) => void;
@@ -315,7 +317,7 @@ export const answerGuestMessage = async (
   try {
   switch (message.type) {
     case 'listModels': return okResult(message.id, effects.listModels());
-    case 'model-pick': return okResult(message.id, await effects.pickModel(message.payload));
+    case 'model-pick': return okResult(message.id, await effects.pickModelAt(message.payload));
     case 'opencode-restart': await effects.restartOpenCode(); return okResult(message.id);
     case 'workspace-read': return okResult(message.id, effects.workspaceRead(message.payload));
     case 'project-icon': return okResult(message.id, await effects.getProjectIcon(message.payload.projectId));
@@ -329,6 +331,7 @@ export const answerGuestMessage = async (
     case 'files-unwatch': effects.filesUnwatch(message.payload.subscriptionId); return okResult(message.id);
     case 'microphone-open': await effects.microphoneOpen(message.payload.sampleRate); return okResult(message.id, { opened: true });
     case 'microphone-close': effects.microphoneClose(); return okResult(message.id);
+    case 'pick-model': return okResult(message.id, { model: await effects.pickModel(message.payload.current ?? null) });
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
     case 'status-summary': effects.setStatusSummary(message.payload.items); return okResult(message.id);

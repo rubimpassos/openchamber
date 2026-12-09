@@ -2254,6 +2254,7 @@ export const dict = {
   'chat.goal.status.active': 'Etkin',
   'chat.goal.status.evaluating': 'Değerlendiriliyor…',
   'chat.goal.driver.title': '{name} tarafından yürütülüyor',
+  'chat.goal.status.waitingForSubagents': 'Alt ajanlar bekleniyor…',
   'chat.goal.status.paused': 'Duraklatıldı',
   'chat.goal.status.blocked': 'Engellendi',
   'chat.goal.status.budgetLimited': 'Bütçeye ulaşıldı',

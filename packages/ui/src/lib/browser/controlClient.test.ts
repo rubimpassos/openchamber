@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { useUIStore } from '@/stores/useUIStore';
+import { AGENT_BROWSER_PARTITION } from './contract';
 
 type RequestContext = { directory: string | null; sessionId: string | null };
 type Listener = (event: { type: string } & Record<string, unknown>) => void;
@@ -899,5 +900,78 @@ describe('the window the user is at claims first', () => {
     await wait(1_400);
     expect(claims).toEqual(['req-1']);
     expect(posted[0]?.ok).toBe(false);
+  });
+});
+
+describe('project-local browser tab ids', () => {
+  const caller = { directory: REPO, sessionId: 'session' };
+  const page = (directory: string, tabId: string, url: string, visible = false, ownerSessionId = 'session') => registerBrowserController({
+    directory, tabId, visible, ownerSessionId, partition: AGENT_BROWSER_PARTITION,
+    describe: () => ({ title: 'Example page', url }),
+    run: async () => ({ url }),
+  });
+
+  beforeEach(resetRequests);
+  afterEach(() => {
+    while (cleanups.length > 0) cleanups.pop()?.();
+  });
+
+  test('a second project registering its first tab does not replace the visible one', async () => {
+    cleanups.push(page(REPO, 'browser', 'https://first.example/', true));
+    cleanups.push(page('/other', 'browser', 'https://second.example/', false, 'another'));
+    setShownBrowserTab(REPO, 'browser');
+    emit('browser.snapshot', {}, caller);
+    await wait(600);
+
+    expect(posted[0]?.data).toEqual({
+      url: 'https://first.example/',
+      tabs: [{ id: 'browser', title: 'Example page', url: 'https://first.example/', owner: 'you', active: true }],
+    });
+  });
+
+  test('a named sleeping tab wakes in the caller’s project even when the same id is mounted elsewhere', async () => {
+    cleanups.push(registerSleepingBrowserTab({
+      directory: REPO, tabId: 'browser', ownerSessionId: 'session', partition: AGENT_BROWSER_PARTITION,
+      describe: () => ({ title: '', url: 'https://sleeping.example/' }),
+      wake: () => { cleanups.push(page(REPO, 'browser', 'https://awake.example/')); },
+    }));
+    cleanups.push(page('/other', 'browser', 'https://other.example/', true));
+    setShownBrowserTab('/other', 'browser');
+    emit('browser.snapshot', { tabId: 'browser' }, caller);
+    await wait(100);
+
+    expect(posted[0]?.data).toMatchObject({ url: 'https://awake.example/' });
+  });
+
+  test('a snapshot follows the visible pane when the shown-tab marker is stale', async () => {
+    cleanups.push(page(REPO, 'old', 'https://old.example/'));
+    cleanups.push(page(REPO, 'new', 'https://new.example/', true));
+    setShownBrowserTab(REPO, 'old');
+    emit('browser.snapshot', {}, caller);
+    await wait(600);
+
+    expect(posted[0]?.data).toMatchObject({ url: 'https://new.example/' });
+  });
+
+  test('a tab that mounts while the snapshot is waiting can answer it', async () => {
+    cleanups.push(registerBrowserOpener(() => null));
+    setShownBrowserTab(REPO, 'loading');
+    emit('browser.snapshot', {}, caller);
+    await wait(50);
+    cleanups.push(page(REPO, 'loading', 'https://ready.example/', true));
+    await wait(550);
+
+    expect(posted[0]?.data).toMatchObject({ url: 'https://ready.example/' });
+  });
+
+  test('an unresolved snapshot identifies a navigated tab by its current URL', async () => {
+    cleanups.push(page(REPO, 'browser:https://old.example/', 'https://current.example/', false, 'another'));
+    setShownBrowserTab('/other', 'elsewhere');
+    emit('browser.snapshot', {}, caller);
+    await wait(600);
+
+    expect(posted[0]?.ok).toBe(false);
+    expect(posted[0]?.error).toContain('Example page');
+    expect(posted[0]?.error).toContain('https://current.example/');
   });
 });

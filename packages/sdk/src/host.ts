@@ -14,13 +14,12 @@ import { createLoopbackClient, type LoopbackClient } from './loopback-client.ts'
 import type { LoopbackWatchRuntime } from './loopback-watch.ts';
 export { HostRequestError } from './host-errors.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
-import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
-import { isGuestStatusControls } from './status-controls.ts';
+import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
 import { isGuestStatusSummary, type GuestStatusSummaryItem } from './status-summary.ts';
 import type { GuestBlockCall, JsonValue } from './contract.ts';
 import { GUEST_TOOLTIP_TEXT_MAX, isGuestPopoverRequest, type GuestPopoverClosedEvent, type GuestPopoverRequest, type GuestTooltipRequest } from './popover.ts';
 import { guestNavigationCalls, type GuestNavigationClient } from './navigation.ts';
-import { guestModelPickerCalls, type ModelPickerClient } from './model-picker.ts';
+import { guestAnchoredModelPickerCalls, guestModelPickerCalls, type AnchoredModelPickerClient, type GuestModelPickerClient } from './model-picker.ts';
 import { guestToastCalls, type GuestToastClient } from './toast.ts';
 import { guestSessionLinkCalls, type GuestSessionLinkClient } from './session-links.ts';
 import { guestServiceRequestCall, isGuestRequestResult, type GuestServiceRequestCall } from './service-bytes.ts';
@@ -219,7 +218,7 @@ export type HostClient = LoopbackClient & {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & ModelPickerClient & GuestToastClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & AnchoredModelPickerClient & GuestToastClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -986,7 +985,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         if (resolveHandler === handler) resolveHandler = null;
       };
     },
-    ...guestModelPickerCalls(send, () => nextId(ids), () => lastReady?.features),
+    ...guestAnchoredModelPickerCalls(send, () => nextId(ids), () => lastReady?.features),
     ...guestToastCalls(request, () => nextId(ids)),
     openUrl: (url) => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
@@ -1058,8 +1057,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return result;
     }),
-    ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)),
-      () => lastReady?.features?.sessionLinks === true),
+    ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
+    ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
