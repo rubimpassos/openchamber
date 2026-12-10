@@ -27,6 +27,7 @@ This module owns OpenChamber's own update routes: the update check, release note
 ## Modules
 
 - `packages/web/server/lib/self-update/openchamber-routes.ts`: OpenChamber update and models metadata route registration.
+- `packages/web/server/lib/self-update/restart-in-place.ts`: replaces the server process with the installed version, keeping its PID and the managed OpenCode.
 
 ## Public exports (openchamber-routes.ts)
 Browser completion checks use `appType=web&updateStatus=true` to stay on the
@@ -109,6 +110,12 @@ within a ten-minute overall deadline.
       the server's copy is installed. A system manager that refuses
       the job for a root unit answers 409 with its error. `openchamber update`
       from a shell still restarts only the user unit (#7429 stays open for it).
+    - With `OPENCHAMBER_SYSTEMD_SCOPE=system` (a system unit, typically with
+      `User=` and a sandbox) the server never touches a manager: it runs the
+      install as its own child, inside the unit, logs to
+      `<data dir>/update-install.log`, and on success restarts in place
+      (`restart-in-place.ts`). A failed install keeps the server up; a second
+      request while one runs gets 409.
     - Foreground servers running under a macOS launchd User LaunchAgent update the
       package and trigger a `launchctl kickstart` (with a `launchctl bootstrap`
       fallback, as `openchamber startup enable` uses) against
@@ -131,6 +138,25 @@ within a ten-minute overall deadline.
       in use" and the update ended with no server.
   - `GET /api/openchamber/models-metadata`
   - `GET /api/zen/models`
+
+### Why a system unit restarts in place and not through `Restart=`
+
+Exiting for the unit's `Restart=always` stops the unit, and systemd kills its
+whole cgroup: the managed OpenCode, the `opencode-pty` daemon and every command
+an agent was waiting on, such as a test suite. On Linux the server instead
+closes with `keepOpenCode`, which leaves the managed OpenCode and its registry
+record to the next process, and replaces itself with `process.execve`: the same
+PID, so systemd sees no stop, with the argv and the environment the process
+started with (`/proc/self/environ`, because startup rewrites `process.env`, the
+UI password among it). The new image adopts the surviving worker, so a running
+turn never notices the update. Moving OpenCode out of the unit's cgroup was the
+alternative: it needs root on the host and a unit OpenChamber cannot start from
+its sandbox. If `execve` fails, the server exits 0 and the unit restarts it as
+before. Children of the old image stay children of the same PID, and Node reaps only
+the ones its own image spawned, so one that exits later (the adopted OpenCode
+on its next restart) stays a zombie until the unit really restarts. Liveness
+checks read `Z` as exited, so that costs a process-table entry, not
+correctness.
 
 ### Why launch options retain decoded JSON types
 

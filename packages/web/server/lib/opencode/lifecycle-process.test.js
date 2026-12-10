@@ -91,7 +91,7 @@ describe('managed process lifecycle with real children', () => {
 });
 
 describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server', () => {
-  const linux = ['busy', 'old app', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'moved desktop listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
+  const linux = ['busy', 'previous image', 'previous image on another listener', 'old OpenCode version', 'different binary', 'changed config', 'removed variable', 'dies during probe', 'dies after recovery', 'unavailable during probe', 'concurrent startup', 'different listener', 'moved desktop listener', 'reused PID', 'legacy record', 'binary wrapper', 'IPv6 localhost'];
   const darwin = ['busy', 'old OpenCode version', 'different binary', 'changed config', 'reused PID', 'legacy record', 'redacted environment', 'wrong credential', 'unverified listener', 'unreadable birth after probe', 'unreadable birth during restart', 'binary wrapper', 'IPv6 localhost'];
   for (const [platform, scenarios] of [['linux', linux], ['darwin', darwin]]) for (const scenario of scenarios) {
     it(`recovers safely on ${platform} with ${scenario}`, async () => {
@@ -104,7 +104,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
       const states = [];
       let original;
       try {
-        const desktopRegistryId = scenario === 'different listener' ? undefined : 'd'.repeat(64);
+        const desktopRegistryId = ['different listener', 'previous image on another listener'].includes(scenario) ? undefined : 'd'.repeat(64);
         const desktopEnv = { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_REGISTRY_ID: desktopRegistryId };
         let redactEnvironment = scenario === 'redacted environment';
         let omitListener = scenario === 'unverified listener';
@@ -198,7 +198,6 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             }),
             ensureLocalOpenCodeServerPassword: async () => (password = 'fixture-only'),
             managedAdoption: {
-              appVersion: beforeCrash && scenario === 'old app' ? '2.7.0' : '2.8.1',
               configuredPassword: null,
               callbackUrl: () => callbackUrl,
               instanceId: String(process.pid),
@@ -225,7 +224,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
         const entry = JSON.parse(rawEntry);
         await ownerExit;
         await fs.writeFile(entryPath, JSON.stringify({
-          ...entry, ownerPid: deadOwner.pid,
+          ...entry, ...(scenario.startsWith('previous image') ? { ownerImage: 'replaced-by-exec' } : { ownerPid: deadOwner.pid }),
           ...(scenario === 'reused PID' && { identity: 'stale-birth-identity' }),
           ...(scenario === 'legacy record' && { identity: undefined }),
         }));
@@ -240,7 +239,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           expect(alive(original.pid)).toBe(true);
         }
 
-        const next = makeRuntime(scenario === 'moved desktop listener' ? { listener: 3001, fixedPort: port } : {});
+        const next = makeRuntime(['moved desktop listener', 'previous image on another listener'].includes(scenario) ? { listener: 3001, fixedPort: port } : {});
         if (scenario === 'concurrent startup' || scenario === 'different listener') {
           const differentListener = scenario === 'different listener';
           const contender = makeRuntime({ listener: differentListener ? 3001 : 3000, fixedPort: differentListener ? port : null });
@@ -289,7 +288,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             await next.runtime.triggerHealthCheck();
             expect(next.state.openCodeProcess.pid).not.toBe(original.pid);
             expect(next.state.isOpenCodeReady).toBe(true);
-          } else if (retried || ['busy', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
+          } else if (retried || ['busy', 'previous image', 'binary wrapper', 'IPv6 localhost'].includes(scenario)) {
             expect(next.state.openCodeProcess.pid).toBe(original.pid);
             expect(next.state.openCodePort).toBe(port);
             expect(await (await next.active()).json()).toEqual([{ id: 'working-turn' }]);

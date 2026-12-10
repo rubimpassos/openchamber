@@ -3,6 +3,7 @@ import { isDoNotTrackSet } from '../usage-reporting.js';
 import { withUserEnv } from '../injected-env.js';
 import { isHostManagedInstall, requestHostUpdate } from '../host-install/managed.js';
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
+import { restartInPlace } from './restart-in-place.js';
 import { webPackagePaths } from '../web-package-paths.js';
 import type { Application, QueryValue } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
@@ -15,7 +16,7 @@ export interface OpenChamberRouteDependencies {
   fs: typeof import('node:fs');
   os?: Pick<typeof import('node:os'), 'homedir'>;
   path: typeof import('node:path');
-  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'exit'> & Partial<Pick<NodeJS.Process, 'getuid'>>;
+  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'execArgv' | 'argv' | 'exit'> & Partial<Pick<NodeJS.Process, 'getuid' | 'execve'>>;
   server: Pick<import('node:http').Server, 'address' | 'close'>;
   cliEntry?: string;
   openchamberDataDir: string;
@@ -26,7 +27,7 @@ export interface OpenChamberRouteDependencies {
   getCachedZenModels: ReturnType<typeof createNotificationTemplateRuntime>['getCachedZenModels'];
   desktopUpdater?: DesktopUpdater | null | undefined;
   getOpenCodeCompatibility: () => Promise<{ version: string | null }>;
-  gracefulShutdown: (options: { exitProcess: boolean }) => Promise<void>;
+  gracefulShutdown: (options: { exitProcess: boolean; keepOpenCode?: boolean }) => Promise<void>;
   onUpdateAvailable?: (update: RouteUpdateInfo) => void;
   hostInstall?: { isManaged: () => boolean; requestUpdate: () => void };
 }
@@ -437,8 +438,8 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         // A system unit cannot be restarted from the user manager, and a
         // sandboxed system unit must not reach it at all: a transient user job
         // runs outside the sandbox. The install runs as this server's own child,
-        // inside its sandbox, and the server exits so the unit's Restart= brings
-        // up the new version.
+        // inside its sandbox, and the server then executes the new version in
+        // place, keeping the unit and its managed OpenCode running.
         if (systemdServiceUnit && (process.env.OPENCHAMBER_SYSTEMD_SCOPE || '').trim() === 'system') {
           if (systemScopeInstallRunning) {
             return res.status(409).json({ error: 'An update is already being installed' });
@@ -447,7 +448,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
           const updateLogPath = path.join(openchamberDataDir, 'update-install.log');
           res.json({
             success: true,
-            message: 'Update installing; the service manager restarts OpenChamber afterwards',
+            message: 'Update installing; OpenChamber restarts in place afterwards',
             version: updateInfo.version,
             packageManager: pm,
             autoRestart: true,
@@ -476,8 +477,8 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
                 try { fs.closeSync(logFd); } catch { /* Closing an update log cannot change the install result. */ }
               }
               if (code === 0) {
-                console.log('Update installed, exiting so the service manager restarts OpenChamber...');
-                process.exit(0);
+                console.log('Update installed, restarting OpenChamber in place...');
+                void restartInPlace({ fs, process, gracefulShutdown });
                 return;
               }
               systemScopeInstallRunning = false;

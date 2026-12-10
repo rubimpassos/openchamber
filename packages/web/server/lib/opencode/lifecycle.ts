@@ -538,7 +538,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       binary,
       runtime: process.env.OPENCHAMBER_RUNTIME || 'web',
       launchFingerprint,
-      appVersion: managedAdoption?.appVersion,
       instanceId: managedAdoption?.instanceId,
       callbackUrl: processEnv.OPENCHAMBER_AGENT_TOOL_URL,
     }).catch(() => {

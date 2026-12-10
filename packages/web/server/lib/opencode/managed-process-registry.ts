@@ -1,4 +1,5 @@
 
+import { randomUUID } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { isManagedInstanceId } from './instance-dir.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 const defaultExecFileAsync = promisify(execFile);
+const processImage = randomUUID();
 
 export interface ManagedProcessRegistration {
   pid?: number | undefined;
@@ -20,7 +22,6 @@ export interface ManagedProcessRegistration {
   binary?: unknown;
   runtime?: unknown;
   launchFingerprint?: string | null;
-  appVersion?: string | undefined;
   instanceId?: string | undefined;
   callbackUrl?: string | undefined;
 }
@@ -36,9 +37,9 @@ interface StoredProcessEntry {
   port?: unknown;
   identity?: unknown;
   ownerIdentity?: unknown;
+  ownerImage?: unknown;
   binary?: unknown;
   launchFingerprint?: unknown;
-  appVersion?: unknown;
   instanceId?: unknown;
   callbackUrl?: unknown;
 }
@@ -47,7 +48,6 @@ export interface ManagedProcessCandidate {
   pid: number;
   port: number;
   launchFingerprint: string;
-  appVersion: string | undefined;
   instanceId: string | undefined;
 }
 
@@ -141,7 +141,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
     return out;
   };
 
-  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime, launchFingerprint, appVersion, instanceId, callbackUrl }: ManagedProcessRegistration = {}) => {
+  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime, launchFingerprint, instanceId, callbackUrl }: ManagedProcessRegistration = {}) => {
     if (!isProcessPid(pid)) return;
     const owner = isProcessPid(ownerPid) ? ownerPid : process.pid;
     const entry = {
@@ -155,8 +155,8 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       ...(recovery && {
         identity: (await recovery.readIdentity(pid))?.id,
         ownerIdentity: (await recovery.readIdentity(owner))?.id,
+        ownerImage: owner === process.pid ? processImage : undefined,
         launchFingerprint,
-        appVersion,
         instanceId,
         callbackUrl,
       }),
@@ -322,7 +322,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       let legacyPortPid: number | undefined;
       let adopted: { value: T; pid: number; isAlive: () => boolean; verifyAlive?: () => Promise<boolean>; close: () => Promise<void> } | null = null;
       for (const { entry } of records) {
-        const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, appVersion, instanceId } = entry;
+        const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, instanceId } = entry;
         if (!isPidAlive(pid)) {
           await removeEntryFile(pid);
           continue;
@@ -336,14 +336,15 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
           await removeEntryFile(pid);
           continue;
         }
+        const ownerRunsAnotherImage = ownerPid === process.pid && entry.ownerImage !== processImage;
         const callbackChanged = callbackUrl && isString(entry.callbackUrl) && callbackUrl !== entry.callbackUrl;
-        if (callbackChanged && !installationScoped) {
+        if (callbackChanged && !installationScoped && !ownerRunsAnotherImage) {
           if (birth && requestedPort && port === requestedPort) portOwnedByAnotherListener = true;
           continue;
         }
         if (!isProcessPid(ownerPid) || !isString(ownerIdentity)) continue;
         const currentOwner = await recovery.readIdentity(ownerPid);
-        if (currentOwner ? !currentOwner.exited && currentOwner.id === ownerIdentity : isPidAlive(ownerPid)) continue;
+        if (!ownerRunsAnotherImage && (currentOwner ? !currentOwner.exited && currentOwner.id === ownerIdentity : isPidAlive(ownerPid))) continue;
 
         const stillMatches = async () => {
           const birth = await recovery.readIdentity(pid);
@@ -360,7 +361,6 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
           try {
             value = await accept({
               pid, port, launchFingerprint,
-              appVersion: isString(appVersion) ? appVersion : undefined,
               instanceId: isManagedInstanceId(instanceId) ? instanceId : undefined,
             });
           } catch (error) {
@@ -372,7 +372,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
               await removeEntryFile(pid);
               continue;
             }
-            if (!newOwner || !await writeEntryFile({ ...entry, ownerPid: process.pid, ownerIdentity: newOwner.id })) {
+            if (!newOwner || !await writeEntryFile({ ...entry, ownerPid: process.pid, ownerIdentity: newOwner.id, ownerImage: processImage })) {
               throw new Error('Could not claim managed OpenCode process in registry');
             }
             adopted = {

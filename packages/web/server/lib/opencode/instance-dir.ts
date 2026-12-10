@@ -24,7 +24,8 @@ export const prepareInstanceDir = async ({
   const instancesDir = path.join(dataDir, 'run', 'instances');
   const ownDir = path.join(instancesDir, instanceId);
   const entries = await fsPromises.readdir(instancesDir).catch(() => []);
-  const abandoned = entries.filter((name) => isManagedInstanceId(name) && name !== instanceId && !isPidAlive(Number.parseInt(name, 10)));
+  const ownerGone = (owner: number) => owner === pid || !isPidAlive(owner);
+  const abandoned = entries.filter((name) => isManagedInstanceId(name) && name !== instanceId && ownerGone(Number.parseInt(name, 10)));
   const protectedIds = abandoned.length ? await getProtectedIds?.() : undefined;
   await Promise.all(abandoned.filter((name) => !protectedIds?.has(name)).map((name) => fsPromises.rm(path.join(instancesDir, name), { recursive: true, force: true }).catch(() => {})));
   await fsPromises.mkdir(ownDir, { recursive: true, mode: 0o700 });

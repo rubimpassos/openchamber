@@ -11,6 +11,7 @@ type Timer = ReturnType<typeof setInterval>;
 
 export interface ShutdownOptions {
   exitProcess?: boolean;
+  keepOpenCode?: boolean;
 }
 
 interface ShutdownDependencies {
@@ -179,10 +180,10 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     console.log('Starting graceful shutdown...');
     const exitProcess = isBoolean(options.exitProcess) ? options.exitProcess : getExitOnShutdown();
     let botCleanupFailure: unknown = null;
-    const stopsManagedOpenCode = !shouldSkipOpenCodeStop() && getOpenCodeProcess() !== null;
+    const hasManagedOpenCode = !shouldSkipOpenCodeStop() && getOpenCodeProcess() !== null;
 
     const cleanupOperations = [
-      () => (stopsManagedOpenCode ? saveSessionsCutByShutdown() : undefined),
+      () => (hasManagedOpenCode ? saveSessionsCutByShutdown() : undefined),
       stopExecCommands,
       () => clearInterval(getRelayReconcileTimer() ?? undefined),
       () => getGuestSurfaceRuntime()?.stop(),
@@ -262,7 +263,10 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       }
     }
 
-    if (!shouldSkipOpenCodeStop()) {
+    if (options.keepOpenCode === true) {
+      console.log('Leaving OpenCode running for the next OpenChamber process');
+      setOpenCodeProcess(null);
+    } else if (!shouldSkipOpenCodeStop()) {
       const portToKill = getOpenCodePort();
       const openCodeProcess = getOpenCodeProcess();
 

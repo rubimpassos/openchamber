@@ -277,6 +277,26 @@ describe('graceful shutdown runtime', () => {
     expect(order).toEqual([...Array(saves).fill('save'), 'dispose']);
   });
 
+  it('leaves the managed OpenCode and its port to the next process, saving its turns in case it refuses it', async () => {
+    const close = vi.fn();
+    const killProcessOnPort = vi.fn();
+    const saveSessionsCutByShutdown = vi.fn();
+    const setOpenCodeProcess = vi.fn();
+    const runtime = createRuntime({ close: (done) => done() }, {
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodePort: () => 41732,
+      getOpenCodeProcess: () => ({ close }),
+      setOpenCodeProcess,
+      killProcessOnPort,
+      saveSessionsCutByShutdown,
+    });
+    await runtime.gracefulShutdown({ exitProcess: false, keepOpenCode: true });
+    expect(close).not.toHaveBeenCalled();
+    expect(killProcessOnPort).not.toHaveBeenCalled();
+    expect(saveSessionsCutByShutdown).toHaveBeenCalledTimes(1);
+    expect(setOpenCodeProcess).toHaveBeenCalledWith(null);
+  });
+
   it('stops guest services during shutdown', async () => {
     const server = {
       close: vi.fn((callback) => {

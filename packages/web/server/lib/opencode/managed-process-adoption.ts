@@ -38,7 +38,6 @@ export const managedLaunchEnvironmentKeys = (env: ProcessEnvironment, userEnviro
 ])].sort().join(',');
 
 export interface ManagedOpenCodeAdoptionOptions {
-  appVersion: string;
   configuredPassword: string | null;
   callbackUrl?: () => string | undefined;
   instanceId: string;
@@ -97,7 +96,7 @@ export const recoverManagedOpenCode = async ({
   const { readWorker } = registry.recovery;
   const hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME;
   const { adopted, portOwnedByAnotherListener, legacyPortPid } = await registry.recoverOrphanedProcess(async (candidate) => {
-    if (!allowAdoption || !adoption || !candidate.instanceId || candidate.appVersion !== adoption.appVersion) return null;
+    if (!allowAdoption || !adoption || !candidate.instanceId) return null;
     if (!['127.0.0.1', 'localhost', '0.0.0.0', '::', '[::]', '::1', '[::1]'].includes(hostname)) return null;
     if (env.ENV_CONFIGURED_OPENCODE_PORT && candidate.port !== env.ENV_CONFIGURED_OPENCODE_PORT) return null;
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');

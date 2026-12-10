@@ -10,6 +10,7 @@ export const SHUTDOWN_INTERRUPTIONS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const fileSchema = z.object({
   savedAt: z.number(),
+  openCodePid: z.number().optional(),
   sessions: z.array(z.object({
     sessionId: z.string().min(1),
     resumeId: z.string().min(1).optional(),
@@ -29,16 +30,16 @@ const toCutSession = ({ sessionId, resumeId, resumeAttempted, announced }: z.inf
 export const createShutdownInterruptionsStore = ({ dataDir, now = Date.now }: { dataDir: string; now?: () => number }) => {
   const filePath = path.join(dataDir, FILE_NAME);
 
-  const save = (sessions: readonly CutSession[]) => {
+  const save = (sessions: readonly CutSession[], openCodePid?: number | null) => {
     if (sessions.length === 0) {
       fs.rmSync(filePath, { force: true });
       return;
     }
     fs.mkdirSync(dataDir, { recursive: true });
-    writeFileAtomic(filePath, JSON.stringify({ savedAt: now(), sessions }));
+    writeFileAtomic(filePath, JSON.stringify({ savedAt: now(), openCodePid: openCodePid ?? undefined, sessions }));
   };
 
-  const take = (): CutSession[] => {
+  const take = (runningOpenCodePid?: number | null): CutSession[] => {
     let raw: string;
     try {
       raw = fs.readFileSync(filePath, 'utf8');
@@ -50,6 +51,7 @@ export const createShutdownInterruptionsStore = ({ dataDir, now = Date.now }: { 
     const parsed = fileSchema.safeParse(JSON.parse(raw));
     if (!parsed.success) throw new Error(`Unreadable ${FILE_NAME}: ${parsed.error.message}`);
     if (now() - parsed.data.savedAt > SHUTDOWN_INTERRUPTIONS_MAX_AGE_MS) return [];
+    if (parsed.data.openCodePid !== undefined && parsed.data.openCodePid === runningOpenCodePid) return [];
     return parsed.data.sessions.map(toCutSession);
   };
 
@@ -58,9 +60,10 @@ export const createShutdownInterruptionsStore = ({ dataDir, now = Date.now }: { 
 
 type CutSessionRuntime = Pick<ReturnType<typeof createSessionRuntime>, 'listSessionsCutByShutdown' | 'interruptSessionsCutByShutdown'>;
 
-export const createShutdownInterruptions = ({ dataDir, sessionRuntime, announce }: {
+export const createShutdownInterruptions = ({ dataDir, sessionRuntime, readOpenCodePid, announce }: {
   dataDir: string;
   sessionRuntime: CutSessionRuntime;
+  readOpenCodePid: () => number | null | undefined;
   announce: (recovery: RestartRecovery, cause: string) => void;
 }) => {
   const store = createShutdownInterruptionsStore({ dataDir });
@@ -68,7 +71,7 @@ export const createShutdownInterruptions = ({ dataDir, sessionRuntime, announce 
 
   const save = () => {
     try {
-      store.save(sessionRuntime.listSessionsCutByShutdown());
+      store.save(sessionRuntime.listSessionsCutByShutdown(), readOpenCodePid());
     } catch (error) {
       console.warn('Failed to save the sessions this shutdown interrupts:', error instanceof Error ? error.message : error);
     }
@@ -79,7 +82,7 @@ export const createShutdownInterruptions = ({ dataDir, sessionRuntime, announce 
     restored = true;
     let saved: CutSession[];
     try {
-      saved = store.take();
+      saved = store.take(readOpenCodePid());
     } catch (error) {
       console.warn('Failed to read the sessions the last shutdown interrupted:', error instanceof Error ? error.message : error);
       return;

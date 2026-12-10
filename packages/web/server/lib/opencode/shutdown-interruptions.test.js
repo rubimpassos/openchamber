@@ -28,6 +28,15 @@ describe('sessions cut by shutdown store', () => {
     expect(next.take()).toEqual([]);
   });
 
+  it('hands nothing over when the OpenCode that ran the saved turns still runs', () => {
+    const dataDir = tempDir();
+    const store = createShutdownInterruptionsStore({ dataDir });
+    store.save([{ sessionId: 'a' }], 4242);
+    expect(store.take(4242)).toEqual([]);
+    store.save([{ sessionId: 'a' }], 4242);
+    expect(store.take(5151)).toEqual([{ sessionId: 'a' }]);
+  });
+
   it('clears an older file when a stop cuts off nothing', () => {
     const dataDir = tempDir();
     const store = createShutdownInterruptionsStore({ dataDir });

@@ -70,7 +70,10 @@ const createApp = ({
       env: environment,
       platform,
       execPath,
+      execArgv: [],
+      argv: [execPath, '/opt/openchamber/bin/cli.js', 'serve', '--foreground'],
       exit: vi.fn(),
+      execve: vi.fn(),
       getuid: () => uid,
     },
     server: {
@@ -425,7 +428,7 @@ describe('OpenChamber foreground update route', () => {
     });
   });
 
-  it('installs inside a system unit and exits for its Restart= instead of reaching the user manager', async () => {
+  it('installs inside a system unit and executes the new version in place, leaving OpenCode running', async () => {
     packageManager.getUpdateCommand.mockReturnValue("'npm' install -g 'https://example.test/openchamber-web-1.17.1.tgz'");
     const handlers = {};
     childProcess.spawn.mockReturnValue({ on: vi.fn((event, handler) => { handlers[event] = handler; }) });
@@ -442,7 +445,7 @@ describe('OpenChamber foreground update route', () => {
       .post('/api/openchamber/update-install')
       .expect(200, {
         success: true,
-        message: 'Update installing; the service manager restarts OpenChamber afterwards',
+        message: 'Update installing; OpenChamber restarts in place afterwards',
         version: '1.17.1',
         packageManager: 'npm',
         autoRestart: true,
@@ -462,8 +465,15 @@ describe('OpenChamber foreground update route', () => {
       { stdio: ['ignore', 7, 7], env: dependencies.process.env },
     );
     expect(dependencies.process.exit).not.toHaveBeenCalled();
+    dependencies.fs.readFileSync = vi.fn(() => 'HOME=/home/dev\0OPENCHAMBER_SYSTEMD_SCOPE=system\0');
     handlers.exit(0);
-    expect(dependencies.process.exit).toHaveBeenCalledWith(0);
+    await vi.waitFor(() => expect(dependencies.process.execve).toHaveBeenCalledWith(
+      '/usr/bin/node',
+      ['/usr/bin/node', '/opt/openchamber/bin/cli.js', 'serve', '--foreground'],
+      { HOME: '/home/dev', OPENCHAMBER_SYSTEMD_SCOPE: 'system' },
+    ));
+    expect(dependencies.gracefulShutdown).toHaveBeenCalledWith({ exitProcess: false, keepOpenCode: true });
+    expect(dependencies.gracefulShutdown.mock.invocationCallOrder[0]).toBeLessThan(dependencies.process.execve.mock.invocationCallOrder[0]);
   });
 
   it('keeps serving and accepts a retry when the system-scope install fails', async () => {

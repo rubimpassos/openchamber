@@ -144,7 +144,7 @@ Hosts share the registry implementation. Web and desktop keep records under thei
 
 ### Why startup claims a surviving worker before spawning
 
-A detached worker can keep running turns when OpenChamber is killed. Linux web and desktop and macOS Electron reuse it when the OpenChamber version, launch files, OpenCode version, working directory, generated config and plugins, launch-time config and Settings environment, and callback address still match. AppImage uses the archive's identity across remounts. Unchanged launch wrappers can add their own environment, such as Nix disabling auto-updates. The normal OpenCode config files keep their existing live-watch behavior. The authenticated health request uses the running worker's environment and its verified IPv4 or IPv6 loopback listener. Neither the OpenCode password nor the callback token goes in the registry. The new owner keeps writing the worker's watched config in its original instance directory and uses the original callback token on the same listener. Each recoverable launch has a unique directory so a reused owner PID cannot overwrite those files during verification.
+A detached worker can keep running turns when OpenChamber is killed or replaced by an update. Linux web and desktop and macOS Electron reuse it when the launch files, OpenCode version, working directory, launch-time config and Settings environment, and callback address still match. The OpenChamber version is not compared: what an update changes in the generated config, plugins and skills is rewritten into the worker's instance directory on adoption, and OpenCode 2 reloads that watched config file and its local plugins in place. Only a worker whose config sits in `OPENCODE_CONFIG_CONTENT` (the user set their own `OPENCODE_CONFIG`) still needs identical generated files, because an environment variable cannot change in a running process. An owner PID that is this process itself counts as gone when the record names another process image (`ownerImage`, a random ID per image): an in-place update (`../self-update/restart-in-place.ts`) keeps the PID and its birth time, and only the image tells the worker it left behind from one this image started. AppImage uses the archive's identity across remounts. Unchanged launch wrappers can add their own environment, such as Nix disabling auto-updates. The normal OpenCode config files keep their existing live-watch behavior. The authenticated health request uses the running worker's environment and its verified IPv4 or IPv6 loopback listener. Neither the OpenCode password nor the callback token goes in the registry. The new owner keeps writing the worker's watched config in its original instance directory and uses the original callback token on the same listener. Each recoverable launch has a unique directory so a reused owner PID cannot overwrite those files during verification.
 
 Linux reads `/proc` and locks the registry with an abstract Unix socket. A `/proc` state of `Z` or `X` counts as exited: `X` shows for a moment while the parent reaps the process, and reading it as alive made a stopped worker look like it survived the stop. macOS Electron ships a same-user probe. `libproc` gives microsecond birth times, the executable, working directory and TCP listener ownership. `KERN_PROCARGS2` returns the argument count, saved executable path, padding, arguments and NUL-delimited environment values that can contain spaces, newlines and `=`. `ps` flattens those boundaries and rounds birth times to seconds. The probe reads into private pipes; its errors never surface captured output. If macOS withholds the environment, startup leaves the worker running. A shebang launcher can `exec` a different binary, so its launch-file fingerprint, process birth and authenticated listener still have to match. The registry lock is an advisory `flock` held by a helper until the parent's stdin pipe closes. Both locks release on a crash, so the next owner can atomically claim the worker before publishing readiness.
 
@@ -942,6 +942,10 @@ a managed restart, with the continuation ID and budget the old process left.
   that long is not resumed unasked.
 - An external OpenCode, a shared service and a front door keep running or own no
   process, so their shutdowns save nothing.
+- An in-place update leaves the managed OpenCode running for the next image and
+  saves the file anyway, with that OpenCode's PID: when the next image adopts the
+  same process, nothing was cut and the file is dropped unread; when it refuses
+  the worker and starts another, the saved turns resume as after any stop.
 - A hard kill or crash skips shutdown and saves nothing; those turns stay as
   OpenCode left them.
 - Subagents are sessions like any other: a busy child is saved and resumed, and
@@ -1849,9 +1853,9 @@ within a ten-minute overall deadline.
       `User=` and a sandbox) the server never touches the user manager: a
       transient user job would run outside the unit's sandbox. It runs the
       install as its own child, inside the unit, logs to
-      `<data dir>/update-install.log`, and exits 0 on success so the unit's
-      `Restart=always` starts the new version. A failed install keeps the
-      server up; a second request while one runs gets 409.
+      `<data dir>/update-install.log`, and on success restarts in place
+      (`../self-update/DOCUMENTATION.md`). A failed install
+      keeps the server up; a second request while one runs gets 409.
     - Foreground servers running under a macOS launchd User LaunchAgent update the
       package and trigger a `launchctl kickstart` (with a `launchctl bootstrap`
       fallback, as `openchamber startup enable` uses) against

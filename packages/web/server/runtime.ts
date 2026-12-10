@@ -1439,7 +1439,7 @@ const sessionInterruptionRuntime = FRONT_DOOR ? null : createSessionInterruption
   }),
 });
 const announceRestartInterruptions = createRestartAnnouncer({ interruptions: sessionInterruptionRuntime, notify: (notice) => broadcastUiNotification(notice), recordCenter: recordCenterNotification });
-const shutdownInterruptions = FRONT_DOOR ? null : createShutdownInterruptions({ dataDir: OPENCHAMBER_DATA_DIR, sessionRuntime, announce: announceRestartInterruptions });
+const shutdownInterruptions = FRONT_DOOR ? null : createShutdownInterruptions({ dataDir: OPENCHAMBER_DATA_DIR, sessionRuntime, readOpenCodePid: () => openCodeLifecycleState.openCodeProcess?.pid, announce: announceRestartInterruptions });
 const automationAdmission: ReturnType<typeof createAutomationAdmission> | null = FRONT_DOOR ? null : createAutomationAdmission({
   restore: async (): Promise<readonly AutomationClaim[]> => {
     if (!autoReviewRuntime) throw new Error('Session automation cannot restore review ownership');
@@ -2202,7 +2202,6 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   state: openCodeLifecycleState,
   managedProcessRegistry,
   managedAdoption: {
-    appVersion: OPENCHAMBER_VERSION,
     configuredPassword: userProvidedOpenCodePassword,
     callbackUrl: () => agentToolRuntime?.ensureBridgeCredentials()?.url,
     instanceId: managedInstanceId,

@@ -235,6 +235,7 @@ export const createManagedConfigRuntime = ({
   let fileMutations: Promise<unknown> = Promise.resolve();
   const writtenExtensionPlugins = new Map<string, string[]>();
   let matchedExtensionPlugins: string[] | undefined;
+  let adoptedFilesOutdated = false;
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
@@ -313,6 +314,7 @@ export const createManagedConfigRuntime = ({
 
   const managedChildMatches = (previousDir: string) => mutateConfigFile(async () => {
     matchedExtensionPlugins = undefined;
+    adoptedFilesOutdated = false;
     const files = await fsPromises.readdir(instanceDir, { recursive: true, withFileTypes: true });
     for (const file of files) {
       if (!file.isFile()) continue;
@@ -324,7 +326,9 @@ export const createManagedConfigRuntime = ({
           return null;
         }),
       ]);
-      if (current !== previous?.replaceAll(`${previousDir}${path.sep}`, `${instanceDir}${path.sep}`)) return false;
+      if (current === previous?.replaceAll(`${previousDir}${path.sep}`, `${instanceDir}${path.sep}`)) continue;
+      if (!ownsConfigFile()) return false;
+      adoptedFilesOutdated = true;
     }
     matchedExtensionPlugins = writtenExtensionPlugins.get(instanceDir);
     return true;
@@ -337,7 +341,9 @@ export const createManagedConfigRuntime = ({
     matchedExtensionPlugins = undefined;
     if (adopted) writtenExtensionPlugins.set(directory, adopted);
     managedDir = directory;
-    if (writing || (adopted && latest && !isDeepStrictEqual(adopted, latest))) {
+    const outdated = adoptedFilesOutdated;
+    adoptedFilesOutdated = false;
+    if (outdated || writing || (adopted && latest && !isDeepStrictEqual(adopted, latest))) {
       writeLatestConfigFile().catch(() => {
         console.warn('[OpenCode] Could not update the adopted OpenCode config.');
       });

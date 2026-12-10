@@ -137,20 +137,34 @@ describe('managed OpenCode config file', () => {
     expect(skill).not.toContain('{{');
   });
 
-  it('compares the generated config and refreshes the surviving worker files', async () => {
-    const previous = await createHarness({ instanceId: 'previous' });
-    const current = await createHarness({ dataDir: previous.dataDir, instanceId: 'current' });
+  it('adopts a surviving worker whose config file an update changed, and rewrites its files', async () => {
+    const previous = await createHarness({ instanceId: 'previous', openchamberVersion: '2.9.4' });
+    const current = await createHarness({ dataDir: previous.dataDir, instanceId: 'current', openchamberVersion: '2.9.5' });
     await previous.runtime.buildManagedChildEnv();
     await current.runtime.buildManagedChildEnv();
+    const skill = path.join('skills', 'openchamber-extensions', 'SKILL.md');
+    expect(await fs.readFile(path.join(previous.instanceDir, skill), 'utf8')).toContain('@openchamber/sdk@2.9.4');
     expect(await current.runtime.managedChildMatches(previous.instanceDir)).toBe(true);
 
     current.runtime.useManagedChildDirectory(previous.instanceDir);
+    await vi.waitFor(async () => expect(await fs.readFile(path.join(previous.instanceDir, skill), 'utf8')).toContain('@openchamber/sdk@2.9.5'));
     current.current.settings = { agentImageToolEnabled: true };
     await current.runtime.refreshManagedConfigFile();
     expect((await previous.readConfigFile()).plugins).toContain('-opencode.tool.image-generate');
     expect((await current.readConfigFile()).plugins).not.toContain('-opencode.tool.image-generate');
-    expect(await current.runtime.managedChildMatches(previous.instanceDir)).toBe(false);
     expect((await current.runtime.buildManagedChildEnv()).OPENCODE_CONFIG).toBe(path.join(current.instanceDir, MANAGED_CONFIG_FILE_NAME));
+  });
+
+  it('refuses a surviving worker with different files when its config sits in the environment', async () => {
+    const env = { OPENCODE_CONFIG: '/home/user/opencode.json' };
+    const previous = await createHarness({ instanceId: 'previous', env, openchamberVersion: '2.9.4' });
+    const current = await createHarness({ dataDir: previous.dataDir, instanceId: 'current', env, openchamberVersion: '2.9.4' });
+    await previous.runtime.buildManagedChildEnv();
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.instanceDir)).toBe(true);
+    current.current.settings = { agentImageToolEnabled: true };
+    await current.runtime.buildManagedChildEnv();
+    expect(await current.runtime.managedChildMatches(previous.instanceDir)).toBe(false);
   });
 
   it('writes the extension-writing skill where OpenCode can scan it, out of the agent\'s own reach', async () => {

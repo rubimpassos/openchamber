@@ -58,6 +58,20 @@ describe('prepareInstanceDir', () => {
     expect(await fs.readFile(path.join(ownDir, 'file'), 'utf8')).toBe('kept');
   });
 
+  it('removes the folders an earlier image of this process left behind, except the adopted worker\'s', async () => {
+    const dataDir = await createDataDir();
+    const instancesDir = instancesDirOf(dataDir);
+    const id = (n) => `707-00000000-0000-0000-0000-00000000000${n}`;
+    for (const n of [1, 2]) await fs.mkdir(path.join(instancesDir, id(n)), { recursive: true });
+
+    await prepareInstanceDir({
+      fsPromises: fs, path, dataDir, pid: 707, instanceId: id(3), isPidAlive: () => true,
+      getProtectedIds: async () => new Set([id(2)]),
+    });
+
+    expect((await fs.readdir(instancesDir)).sort()).toEqual([id(2), id(3)]);
+  });
+
   it('keeps the assets of a surviving managed process after its host dies', async () => {
     const dataDir = await createDataDir();
     const oldDir = path.join(instancesDirOf(dataDir), '101');
