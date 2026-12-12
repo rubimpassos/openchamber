@@ -11,6 +11,7 @@ import { DictationStreamManager } from './stream-manager.js';
 import { createDictationService } from './service.js';
 import { createTranscriptCorrector } from './transcript-correction.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 
 const DICTATION_WS_PATH = '/api/dictation/ws';
 
@@ -426,6 +427,7 @@ export function createDictationRuntime({
         }
 
         wsServer.handleUpgrade(req, socket, head, (ws) => {
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           wsServer.emit('connection', ws, req);
         });
       } catch {

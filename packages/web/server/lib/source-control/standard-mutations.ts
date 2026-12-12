@@ -2,7 +2,7 @@ import { isSourceControlObject as isPlainObject, isSourceControlString as isStri
 import { digestMutationInput } from './mutation-executor.js';
 import { reviewDraftEntries } from './review-position.js';
 import type { SourceControlJson, SourceControlJsonObject, SourceControlMutationTarget } from '@openchamber/sdk';
-import type { AccountIdentity, ProviderDescriptor, ResolvedMutationTarget } from './provider-contract.js';
+import type { AccountIdentity, ProviderDescriptor } from './provider-contract.js';
 import type { MutationContextInput } from './binding-service-contracts.js';
 
 export interface StandardMutationInput {
@@ -45,56 +45,6 @@ const invalidMutationContext = (message: string) => Object.assign(new Error(mess
 const requestText = (value: SourceControlJson | undefined) => (isString(value) ? value.trim() : '');
 
 const TITLE_MAX = 256;
-
-/** Stack writes reuse update/merge records while retaining their original operation digest. */
-export function prepareStackMutation({ operation, body, context, actor, credential }: {
-  readonly operation: string;
-  readonly body: SourceControlJsonObject;
-  readonly context: MutationContextInput;
-  readonly actor: AccountIdentity;
-  readonly credential: { readonly accountId: string; readonly credentialRevision: number };
-}) {
-  const target = context.target;
-  if (!isSourceControlInteger(target.number) || target.number < 1 || !requestText(target.headSha)) {
-    throw invalidMutationContext('target number and headSha are required');
-  }
-  if ((body.owner !== undefined && body.owner !== target.project.owner)
-    || (body.repo !== undefined && body.repo !== target.project.name)
-    || (body.number !== undefined && body.number !== target.number)) {
-    throw Object.assign(new Error('Stack selectors do not match the mutation target'), {
-      code: 'SOURCE_CONTROL_MUTATION_TARGET_INVALID', status: 409,
-    });
-  }
-  let fields: { readonly base?: string; readonly method?: string };
-  let kind: string;
-  switch (operation) {
-    case 'stack-register':
-      kind = 'change-request-update';
-      fields = {};
-      break;
-    case 'stack-retarget': {
-      const base = requestText(body.base);
-      if (!base || base.length > 255) throw invalidMutationContext('base is invalid');
-      kind = 'change-request-update';
-      fields = { base };
-      break;
-    }
-    case 'stack-merge': {
-      const method = requestText(body.method);
-      if (!['merge', 'squash', 'rebase'].includes(method)) throw invalidMutationContext('merge method is invalid');
-      kind = 'change-request-merge';
-      fields = { method };
-      break;
-    }
-    default:
-      throw invalidMutationContext('Stack operation is invalid');
-  }
-  return {
-    kind,
-    input: { stackOperation: operation, ...fields },
-    digest: (resolvedTarget: ResolvedMutationTarget) => digestMutationInput({ kind: operation, actor, credential, target: resolvedTarget, ...fields }),
-  };
-}
 
 const VOTE_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const REVIEW_ID_MAX = 256;

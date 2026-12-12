@@ -20,7 +20,7 @@ import { useFreshestSourceControlVisualSummaryForBranch, type PrVisualSummary } 
 import { useEffectiveGitDirectory, useGitStore } from '@/stores/useGitStore';
 import { useTrackedIssueStates, useTrackedPullVisualSummaries, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { getPrStatusLabel } from '@/components/session/sidebar/prStatusLabel';
@@ -43,8 +43,6 @@ import { resolveDraftPinnedKnowledge } from './draftKnowledge';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { cn } from '@/lib/utils';
-import { LinkedPullStackFollow } from './LinkedPullStackFollow';
-import { useLinkedPullStackMembership } from './useLinkedPullStackMembership';
 import { LinkedPrFixLoopControl } from '@/components/session/PrFixLoopControl';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
 import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
@@ -204,7 +202,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const openLoadedSkill = (skill: LoadedSkill) => {
     const target = resolveLoadedSkillTarget(skill, installedSkills);
     if (target.kind === 'settings') {
-      openSkillSettings(target.name);
+      openSkillSettings(target.name, directory);
       leaveWorkStatus?.();
       return;
     }
@@ -223,7 +221,6 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
 
   const urlMatcher = useRepositoryUrlMatcher();
   const linked = React.useMemo(() => getDistinctLinkedIssues(session, urlMatcher), [session, urlMatcher]);
-  const stackMembership = useLinkedPullStackMembership(linked, directory);
   const repositoryChanges = React.useMemo(
     () => getLinkedSidebarChanges(session, urlMatcher).flatMap((change) => (
       change.repository ? [{ ref: change.repository, item: repositoryThread('pull', change.repository), url: change.url, title: change.title }] : []
@@ -237,7 +234,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   );
   const repositoryIssueItems = React.useMemo(() => repositoryIssueRefs.map((ref) => repositoryThread(ref.thread, ref)), [repositoryIssueRefs]);
   const linkedTrackerEntries = React.useMemo(
-    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker' ? [{ key: issue.key, identifier: issue.identifier, item: workItem(issue.provider, issue.identifier) }] : [])),
+    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker'
+      ? [{ key: issue.key, identifier: issue.identifier, item: linkedWorkItem(issue) }]
+      : [])),
     [linkedSidebarIssues],
   );
   const linkedWorkItems = React.useMemo(() => linkedTrackerEntries.map((entry) => entry.item), [linkedTrackerEntries]);
@@ -379,7 +378,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     return (
       <Icon
         name={isLinkedChange(entry) ? 'git-pull-request' : entry.kind === 'tracker' ? trackerPresentation(entry.provider).icon : 'record-circle'}
-        className={cn('size-[13px] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
+        className={cn('size-[0.8125rem] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
         style={color ? refTintStyle(color) : undefined}
       />
     );
@@ -411,7 +410,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
             }}
             className="-m-0.5 shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
           >
-            <Icon name="pushpin-2-fill" className="size-[13px]" style={{ color: 'var(--primary)' }} />
+            <Icon name="pushpin-2-fill" className="size-[0.8125rem]" style={{ color: 'var(--primary)' }} />
           </button>
         </span>
       </TooltipTrigger>
@@ -432,7 +431,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
           muted
           leading={pinnedPlanIds.has(plan.id)
             ? renderUnpinButton(() => unpinPlan(plan.id))
-            : <Icon name="file-text" className="size-[13px] shrink-0 text-muted-foreground" />}
+            : <Icon name="file-text" className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
           label={<span dir="auto">{plan.title}</span>}
           tooltip={plan.title}
           onClick={projectRef && directory ? () => {
@@ -463,11 +462,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
           className="group/linked"
           value={(
             <>
-              {pull && supportsGitHubAutomation(pull) && pull.thread === 'pull' ? <>
-                <LinkedPrFixLoopControl pull={pull} sessionId={sessionId} directory={directory} />
-                <LinkedPullStackFollow entry={entry} sessionId={sessionId} directory={directory}
-                  membership={stackMembership(pull.owner, pull.repo, pull.number)} />
-              </> : null}
+              {pull && supportsGitHubAutomation(pull) && pull.thread === 'pull'
+                ? <LinkedPrFixLoopControl pull={pull} sessionId={sessionId} directory={directory} />
+                : null}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
@@ -479,7 +476,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
                     }}
                     className="hidden shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground group-focus-within/linked:block group-hover/linked:block pointer-coarse:block pointer-coarse:p-2"
                   >
-                    <Icon name="link" className="size-[13px]" />
+                    <Icon name="link" className="size-[0.8125rem]" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={4}>{t('references.link.copy')}</TooltipContent>
@@ -497,7 +494,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
                       }}
                       className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground pointer-coarse:p-2"
                     >
-                      <Icon name="close" className="size-[13px]" />
+                      <Icon name="close" className="size-[0.8125rem]" />
                     </button>
                   </span>
                 </TooltipTrigger>

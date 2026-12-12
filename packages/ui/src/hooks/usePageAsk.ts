@@ -14,9 +14,10 @@ const lastContentMessageId = (messages: Parameters<typeof findLastContentMessage
     messages[findLastContentMessageIndex(messages)]?.id
 );
 
-export const livePageAsk = (ask: RenderedPageAsk, announced: boolean, sessionIdle: boolean): RenderedPageAsk => (
-    ask.kind === 'waiting' && !announced && sessionIdle ? { kind: 'unanswered' } : ask
-);
+export const livePageAsk = (ask: RenderedPageAsk, announced: boolean, sessionIdle: boolean): RenderedPageAsk => {
+    if (ask.kind === 'unanswered' && announced) return { kind: 'waiting' };
+    return ask.kind === 'waiting' && !announced && sessionIdle ? { kind: 'unanswered' } : ask;
+};
 
 export const laterPageAsk = (page: LaterPage | undefined): RenderedPageAsk => {
     if (page?.status === 'open') return { kind: 'waiting', later: true };

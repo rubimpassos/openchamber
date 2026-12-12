@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useI18n } from '@/lib/i18n';
@@ -20,6 +21,7 @@ import { supportsGitHubAutomation } from '@/lib/source-control/githubAutomation'
 import { ProviderInstanceAccounts } from '@/components/sections/openchamber/ProviderInstanceAccounts';
 import {
   hasUnknownSettingsField,
+  needsInsecureHttpConfirmation,
   normalizeInstanceInput,
   providerSettingsCopy,
 } from '@/components/sections/openchamber/sourceControlProviderSettings';
@@ -27,6 +29,7 @@ import { IntegrationCatalogCard } from './IntegrationCatalogCard';
 
 export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProviderDescriptor }> = ({ descriptor }) => {
   const { t } = useI18n();
+  const insecureHttpConfirm = useConfirmDialog();
   const sourceControl = getRegisteredRuntimeAPIs()?.sourceControl;
   const identities = useSourceControlAuthStore((state) => state.identities);
   const entries = useSourceControlAuthStore((state) => state.entries);
@@ -90,13 +93,22 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
         : connectedAccount.user.username.trim() || t(copy.connected)
       : t(copy.notConnected);
 
-  const applyInstance = () => {
+  const applyInstance = async () => {
     const instance = normalizeInstanceInput(descriptor, instanceInput);
     if (!instance) {
       setInstanceFailed(true);
       return;
     }
-    setPendingIdentity({ provider: descriptor.id, instance });
+    const insecureHttp = needsInsecureHttpConfirmation(instance);
+    if (insecureHttp && !await insecureHttpConfirm.confirm({
+      title: t('settings.sourceControl.instance.insecureHttp.title'),
+      message: t('settings.sourceControl.instance.insecureHttp.message', { origin: instance, provider }),
+      action: t('settings.sourceControl.instance.insecureHttp.action'),
+      destructive: true,
+    })) return;
+    setPendingIdentity(insecureHttp
+      ? { provider: descriptor.id, instance, insecureHttpConfirmed: true }
+      : { provider: descriptor.id, instance });
     setInstanceInput('');
     setIsAddingInstance(false);
     setInstanceFailed(false);
@@ -141,7 +153,7 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
                 placeholder={instances.placeholder}
                 aria-label={t(copy.instanceLabel, { provider })}
               />
-              <Button className="w-full @xl:w-auto" size="sm" onClick={applyInstance}>{t(copy.useInstance)}</Button>
+              <Button className="w-full @xl:w-auto" size="sm" onClick={() => { void applyInstance(); }}>{t(copy.useInstance)}</Button>
               <Button className="w-full @xl:w-auto" size="sm" variant="ghost" onClick={cancelAddInstance}>
                 {t('settings.common.actions.cancel')}
               </Button>
@@ -180,6 +192,7 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
         ) : instanceSetup}
       </div>
       {hasAutomation && !isChecking ? <GitHubAutomationSettings /> : null}
+      {insecureHttpConfirm.dialog}
     </IntegrationCatalogCard>
   );
 };

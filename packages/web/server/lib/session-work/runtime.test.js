@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
-import { decideAssist, decideTurnVerdict, decideWrapUp } from './questions.js';
+import { decideAssist, decideWrapUp } from './questions.js';
 import { createSessionWorkRuntime } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
 
@@ -65,7 +65,7 @@ const makeRuntime = ({
   const runtime = createSessionWorkRuntime({
     buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
     getOpenCodeAuthHeaders: () => ({}),
-    getSettings: () => ({ enabled: true, pinnedInWork: false, reviewOffer: true, ...settings }),
+    getSettings: () => ({ enabled: true, pinnedInWork: false, doneHint: true, reviewOffer: true, ...settings }),
     classifierEndpoint: async () => endpoint,
     jev,
     readMetadata,
@@ -106,15 +106,6 @@ afterEach(() => {
 });
 
 describe('session work decisions', () => {
-  it('ranks notifications from the current turn-end signs', () => {
-    expect(decideTurnVerdict({ ...looksDone, review_ready: { noul: 0.9 } })).toBe('review');
-    expect(decideTurnVerdict(notDone)).toBe('stopped-midway');
-    expect(decideTurnVerdict(looksDone)).toBe('looks-done');
-    expect(decideTurnVerdict({ recap: { noul: 0.1 } })).toBe('trivial');
-    expect(decideTurnVerdict({ agent_continues: { noul: 0.9 } })).toBeNull();
-    expect(decideTurnVerdict({})).toBeNull();
-  });
-
   it('keeps an assist field Jev did not answer, and drops only a clear no', () => {
     expect(decideAssist({})).toEqual({ recap: true, suggestion: true });
     // Looks done needs every sign answered: an unanswered one never hints.
@@ -465,6 +456,41 @@ describe('session work runtime: a turn ended', () => {
     expect(jev.ask).not.toHaveBeenCalled();
   });
 
+  it('leaves the end of the work unasked when the done hint is off, and still offers the review', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const { runtime, jev, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: { ...looksDone, review_ready: { noul: 0.9 } },
+      settings: { doneHint: false },
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+
+    expect(Object.keys(jev.ask.mock.calls[0][0].questions)).toEqual(['review_ready']);
+    expect(records.get('ses_1').openchamber.reviewOffer.at).toBeTypeOf('number');
+    await vi.advanceTimersByTimeAsync(DONE_HINT_DELAY_MS);
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
+  });
+
+  it('drops a pending done hint when the setting turns off before the pause ends', async () => {
+    vi.useFakeTimers();
+    stubOpenCode();
+    const settings = { doneHint: true, reviewOffer: false };
+    const { runtime, records } = makeRuntime({
+      metadata: { openchamber: { work: { state: 'open', openedAt: 1 } } },
+      answers: looksDone,
+      settings,
+      doneHintDelayMs: 20,
+    });
+
+    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } });
+    settings.doneHint = false;
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(records.get('ses_1').openchamber.work).not.toHaveProperty('suggestDoneAt');
+  });
+
   it('offers a review at once, and looks done replaces it after the quiet pause', async () => {
     vi.useFakeTimers();
     stubOpenCode();
@@ -647,79 +673,5 @@ describe('session work runtime: a turn ended', () => {
     expect(await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: false, suggestion: false } })).toBeNull();
     expect(jev.ask).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-});
-
-describe('session work runtime: ranking the notification of a finished turn', () => {
-  const NO_ASSIST = { recap: false, suggestion: false };
-  const rankOnly = { enabled: false, reviewOffer: false, rankNotifications: true };
-
-  it('asks the turn-end questions for the notification alone and writes no hint', async () => {
-    stubOpenCode();
-    const { runtime, jev, updateMetadata } = makeRuntime({
-      settings: rankOnly,
-      answers: { ...looksDone, review_ready: { noul: 0.1 }, recap: { noul: 0.9 } },
-    });
-
-    const waiting = runtime.awaitTurnVerdict('ses_1');
-    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: NO_ASSIST });
-
-    await expect(waiting).resolves.toBe('looks-done');
-    expect(Object.keys(jev.ask.mock.calls[0][0].questions).sort()).toEqual(['agent_continues', 'offers_agent', 'recap', 'report', 'review_ready', 'waits_reader']);
-    expect(updateMetadata).not.toHaveBeenCalled();
-  });
-
-  it('hands the reading to a notification that asks after the check finished', async () => {
-    stubOpenCode();
-    const { runtime } = makeRuntime({ settings: rankOnly, answers: { review_ready: { noul: 0.9 } } });
-
-    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: NO_ASSIST });
-
-    await expect(runtime.awaitTurnVerdict('ses_1')).resolves.toBe('review');
-  });
-
-  it('answers null when a new turn starts, when ranking is off, or with no provider', async () => {
-    stubOpenCode();
-    const ranked = makeRuntime({ settings: rankOnly });
-    const waiting = ranked.runtime.awaitTurnVerdict('ses_1');
-    // The provider check comes first; the turn starts once the wait is armed.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    ranked.runtime.processPayload({ type: 'session.status', properties: { sessionID: 'ses_1', status: { type: 'busy' } } });
-    await expect(waiting).resolves.toBeNull();
-
-    const off = makeRuntime({ settings: { rankNotifications: false } });
-    await expect(off.runtime.awaitTurnVerdict('ses_1')).resolves.toBeNull();
-
-    const noProvider = makeRuntime({ settings: rankOnly, endpoint: null });
-    await expect(noProvider.runtime.awaitTurnVerdict('ses_1')).resolves.toBeNull();
-  });
-
-  it('stops waiting after the timeout and says so in the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { runtime } = makeRuntime({ settings: rankOnly });
-    await expect(runtime.awaitTurnVerdict('ses_1', { timeoutMs: 10 })).resolves.toBeNull();
-    expect(warn).toHaveBeenCalledWith('[session-work] no Jev verdict for ses_1 within 10 ms; the turn was announced unranked');
-  });
-
-  it('neither waits nor asks Jev while its provider is rate limiting', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    stubOpenCode();
-    const { runtime, jev } = makeRuntime({ settings: rankOnly });
-    jev.pausedUntil = () => Date.now() + 60_000;
-
-    const started = Date.now();
-    await expect(runtime.awaitTurnVerdict('ses_1')).resolves.toBeNull();
-    expect(Date.now() - started).toBeLessThan(1_000);
-    await expect(runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: NO_ASSIST })).resolves.toBeNull();
-    expect(jev.ask).not.toHaveBeenCalled();
-    expect(warn).not.toHaveBeenCalled();
-  });
-
-  it('logs no failure per turn for a call refused by an ongoing rate limit', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    stubOpenCode();
-    const { runtime } = makeRuntime({ settings: rankOnly, askError: Object.assign(new Error('Jev is rate limited'), { code: 'rate-limited' }) });
-    await runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: NO_ASSIST });
-    expect(warn).not.toHaveBeenCalled();
   });
 });

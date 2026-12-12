@@ -45,15 +45,7 @@ const fixture = () => {
   return { mutations, graphql, list, request };
 };
 
-describe('stack merge cancellation admission', () => {
-  it('keeps inferred upper-layer merges blocked', async () => {
-    const { mutations, list, request } = fixture();
-    await expect(mutations.resolveTarget({ session: {}, context, kind: 'change-request-merge', input: { method: 'squash' } }))
-      .rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_STACK_ORDER' });
-    expect(list).toHaveBeenCalledOnce();
-    expect(request).toHaveBeenCalledOnce();
-  });
-
+describe('merge cancellation admission', () => {
   it('cancels an upper-layer queue and retained auto-merge without reading stack membership', async () => {
     const { mutations, graphql, list, request } = fixture();
     const prepared = mutations.prepare({ route: '/pr/merge', input: { method: 'squash', cancel: true }, context,

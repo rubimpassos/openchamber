@@ -50,6 +50,7 @@ This folder is the UI half of the in-app browser and of agent browser control. T
 - A snapshot's numbers belong to one document and one snapshot. A later snapshot of the same frame invalidates the earlier numbers, and a frame that navigates takes its numbers with it.
 - A JavaScript dialog holds the page until answered. An action that opens one returns it, and later actions refuse until `browser.dialog` answers it.
 - Every answer from the desktop driver and from a page script is parsed at the boundary before a caller reads it.
+- Typing carries the target frame and an isolated-world expression for the field to the desktop driver, including its clear and submit keys. The driver checks focus before each input. A shell that predates those arguments still inserts the text once.
 - Dictation in an annotation goes through the app's binding in the overlay's isolated world. The page can neither start a recording nor answer in the app's place, and the overlay has no microphone without that world.
 - Only a client holding the server's grant touches a page. A refusal and a failed claim are normal outcomes for the client that lost the race.
 - Client-side agent actions require a session and an agent-owned tab in the agent partition. The user partition is eligible only for agent-owned tabs after the user enables shared logins. User-owned tabs and isolated-space preview partitions remain unavailable, including when explicitly named or sleeping.
@@ -300,9 +301,13 @@ The tunnel's random local port would otherwise appear in the address bar and be 
 
 The shell's listeners belong to the previous endpoint. Their ports stay valid as keys but no longer reach the host the user has left.
 
-### Why `isRemoteWebLoopbackUrl` treats every isolated space as remote
+### Why `isRemoteWebLoopbackUrl` treats every isolated space and machine as remote
 
-A space's loopback is inside its container, on a local instance as on a remote one. Only the desktop or native-mobile tunnel reaches it. A hosted browser tab's `localhost` is its own machine.
+A space's loopback is inside its container and a machine's is on that machine, on a local instance as on a remote one. Only a tunnel reaches it. A hosted browser tab's `localhost` is its own machine.
+
+### Why a browser tab opens a machine's page only on the hub's own computer
+
+The desktop and the phone tunnel a machine's dev server under the upstream key `node:<id>`, through the hub, as they do a space's under `space:<id>` and a remote instance's under `host`; the key keeps each upstream's tunnel apart on the same port. A browser tab can bind no listener, so it asks the hub to bind one (`POST /api/openchamber/nodes/preview-listeners`) and frames the address it gets back, which works only where the hub's loopback is the browser's: when this window's server is on this computer (`tunnelsInThisBrowser`). Anywhere else the rows are greyed with "Opens in the desktop or phone app" (`isPreviewUnreachableFromHere`). When the window guessed wrong and the hub refuses the listener (`preview_not_local`, answered with the hub's name), the pane says the cause and names the hub to open the window on instead of a generic "could not be reached", and offers no retry, since a retry from this browser cannot succeed. The window then stops treating itself as the hub's computer until the runtime changes (`hubThatRefusedPreview`): a browser that reaches the hub through a forwarded loopback port looks local but is not, and asking again would only repeat the refusal. Other answers from the hub that cannot change on a retry (400, 404) also come without Retry; a machine out of reach or a failed request keeps it. Every message names the machine by its name. "Open in browser" follows the same rule (`opensPreviewOutsideTheApp`): a machine's tab opens outside the app only from the hub's own computer, a space's never. In a browser tab it waits until the frame shows the hub's listener, and then asks the hub again (`frameExternalUrl`), since the listener the frame used may have closed; it never opens the bare loopback address, which on the hub's computer is whatever runs there.
 
 ### Why only the Electron renderer can drive a page
 

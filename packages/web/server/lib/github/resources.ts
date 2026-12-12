@@ -79,9 +79,6 @@ export interface GitHubResourceOptions {
   resolveNetwork: typeof import('./repo/fork-detection.js').resolveRepoNetwork;
   resolvePrStatus: typeof import('./pr-status.js').resolveGitHubPrStatus;
   readContributorProvenance?: ((directory: string) => Promise<ContributorProvenanceRead>) | undefined;
-  runGitCommand?: typeof import('../git/service.js').runGitCommandNoEditor | undefined;
-  getBranchBase?: typeof import('../git/service.js').getBranchBase | undefined;
-  listGitRemotes?: typeof import('../git/service.js').getRemotes | undefined;
   invalidateAccount: (identity: GitHubEnvelope['data'], persisted: boolean) => Promise<boolean>;
 }
 export interface ContextScope {
@@ -170,9 +167,6 @@ export function createGitHubResources({
   resolvePrStatus,
   readContributorProvenance,
   invalidateAccount,
-  runGitCommand,
-  getBranchBase,
-  listGitRemotes,
 }: GitHubResourceOptions) {
   const contextCache = createContextCache();
   const authLoginByCredential = new Map<string, Promise<string | null>>();
@@ -354,7 +348,7 @@ export function createGitHubResources({
   const emptyContext = (identity: Identity) => ({ identity, project: null, changeRequest: null, issueComments: [], reviewComments: [], files: [] });
 
   const stackRead = async <Result>(
-    input: ResourceInput<'pullStack'> | ResourceInput<'pullStackMembership'> | ResourceInput<'pullStackParent'> | ResourceInput<'fixLoopPull'>,
+    input: ResourceInput<'fixLoopPull'>,
     read: (target: { readonly octokit: Octokit; readonly owner: string; readonly repo: string }) => Promise<Result>,
   ): Promise<Result> => {
     const { session, directory, project, remote } = input;
@@ -377,36 +371,6 @@ export function createGitHubResources({
   return Object.freeze({
     invalidateContexts: (scope: Partial<ContextScope>) => contextCache.invalidate(scope),
 
-    pullStack: (input: ResourceInput<'pullStack'>) => stackRead(input, async (target) => {
-      const { resolvePullStack } = await import('./pr-stacks.js');
-      return resolvePullStack({ ...target, number: input.number });
-    }),
-    pullStackMembership: (input: ResourceInput<'pullStackMembership'>) => stackRead(input, async (target) => {
-      const { resolveStackMembership } = await import('./pr-stacks.js');
-      return resolveStackMembership({ ...target, numbers: input.numbers });
-    }),
-    pullStackParent: (input: ResourceInput<'pullStackParent'>) => stackRead(input, async (target) => {
-      const { git } = await load();
-      const { findStackParent } = await import('./pr-stacks.js');
-      const { listOwnCommits, normalizeCreatedFrom } = await import('../pr-stacks/own-commits.js');
-      const matches = async (name: string) => {
-        const { repo } = await resolveRepo(input.directory, name);
-        return repo && sameRepository(repo, target);
-      };
-      let remote = await matches(input.remote) ? input.remote : null;
-      if (!remote) {
-        for (const candidate of await (listGitRemotes ?? git.getRemotes)(input.directory)) {
-          if (candidate.name !== input.remote && await matches(candidate.name)) { remote = candidate.name; break; }
-        }
-      }
-      return findStackParent({
-        ...target, branch: input.branch, remote,
-        listOwnCommits: (request: Parameters<typeof listOwnCommits>[2]) => listOwnCommits(runGitCommand ?? git.runGitCommandNoEditor, input.directory, request),
-        readCreatedFrom: async ({ branch, remote: remoteName }: { readonly branch: string; readonly remote: string }) => normalizeCreatedFrom(
-          (await (getBranchBase ?? git.getBranchBase)(input.directory, branch).catch(() => ({ base: null }))).base, remoteName,
-        ),
-      });
-    }),
     fixLoopPull: (input: ResourceInput<'fixLoopPull'>) => stackRead(input, async ({ octokit, owner, repo }) => {
       const pull = requireGitHubPullRequest((await octokit.rest.pulls.get({ owner, repo, pull_number: input.number }))?.data,
         'GitHub returned an invalid pull request');
@@ -677,19 +641,9 @@ export function createGitHubResources({
     projectUpstream: async ({ session, directory, remote }: ResourceInput<'projectUpstream'>) => {
       const { octokit } = accountOf(session);
       const identity = identityOf(session);
-      const { repo, repos } = await resolveRepoNetwork(octokit, directory, remote, { requirePrimary: false });
-      const origin = repos.find((entry) => entry.source === 'origin' && sameRepository(entry, repo));
-      let viewerCanPush = origin?.viewerCanPush;
-      if (viewerCanPush !== true && viewerCanPush !== false) {
-        const { data } = await octokit.rest.repos.get({ owner: repo.owner, repo: repo.repo });
-        if (!isPlainObject(data) || (data.permissions != null && !isPlainObject(data.permissions))
-          || (data.permissions?.push !== undefined && data.permissions.push !== true && data.permissions.push !== false)) {
-          throw invalidProviderPayload('GitHub returned invalid repository permissions');
-        }
-        viewerCanPush = data.permissions?.push === true;
-      }
+      const { repos } = await resolveRepoNetwork(octokit, directory, remote, { requirePrimary: false });
       const upstream = repos.length > 1 ? repos.find((entry) => entry.source === 'upstream') ?? null : null;
-      if (!upstream) return { identity, isFork: false, upstream: null, viewerCanPush };
+      if (!upstream) return { identity, isFork: false, upstream: null };
       const metadata = await octokit.rest.repos.get({ owner: upstream.owner, repo: upstream.repo });
       const defaultBranch = isProviderString(metadata?.data?.default_branch) ? metadata.data.default_branch.trim() : '';
       if (!defaultBranch) throw new Error('GitHub returned invalid repository metadata');
@@ -711,7 +665,6 @@ export function createGitHubResources({
       return {
         identity,
         isFork: true,
-        viewerCanPush,
         upstream: mapProject({
           ...upstream, defaultBranch, defaultBranchSha: ref?.data?.object?.sha || null, remoteName,
         }, identity),

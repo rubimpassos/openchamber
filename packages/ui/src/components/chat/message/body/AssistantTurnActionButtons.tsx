@@ -15,7 +15,7 @@ export const AssistantTurnActionButtons = ({
     hasCopyableText,
     isTouchContext,
     isFooterTTSPlaying,
-    readAloudAction,
+    stopFooterTTS,
     isMiniChatSurface,
     isReviewSessionView,
     handleForkFromHere,
@@ -35,7 +35,7 @@ export const AssistantTurnActionButtons = ({
     hasCopyableText: boolean;
     isTouchContext: boolean;
     isFooterTTSPlaying: boolean;
-    readAloudAction: FooterSheetAction | undefined;
+    stopFooterTTS: () => void;
     isMiniChatSurface: boolean;
     isReviewSessionView: boolean;
     handleForkFromHere: () => void;
@@ -57,25 +57,22 @@ export const AssistantTurnActionButtons = ({
             {onCopyFooter ? (
                 <AssistantCopyButton hasCopyableText={hasCopyableText} isTouchContext={isTouchContext} onCopyMessage={onCopyFooter} />
             ) : null}
-            {readAloudAction ? (
+            {isFooterTTSPlaying ? (
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className={cn(
-                                'h-6 w-6 bg-transparent hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent',
-                                isFooterTTSPlaying && 'text-[var(--primary-text)]',
-                            )}
-                            aria-label={readAloudAction.label}
+                            className="h-6 w-6 text-[var(--primary-text)] bg-transparent hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label={t('chat.messageBody.tts.stopSpeaking')}
                             onPointerDown={(event) => event.stopPropagation()}
-                            onClick={(event) => { event.stopPropagation(); readAloudAction.onSelect(); }}
+                            onClick={(event) => { event.stopPropagation(); stopFooterTTS(); }}
                         >
-                            <Icon name="volume-up" className={cn('h-3 w-3', isFooterTTSPlaying && 'text-[var(--primary-text)]')} />
+                            <Icon name="volume-up" className="h-3 w-3 text-[var(--primary-text)]" />
                         </Button>
                     </TooltipTrigger>
-                    <TooltipContent sideOffset={6}>{readAloudAction.label}</TooltipContent>
+                    <TooltipContent sideOffset={6}>{t('chat.messageBody.tts.stopSpeaking')}</TooltipContent>
                 </Tooltip>
             ) : null}
             {!isMiniChatSurface && !isReviewSessionView ? (

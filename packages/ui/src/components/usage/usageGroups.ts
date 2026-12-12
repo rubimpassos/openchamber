@@ -1,8 +1,8 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { formatWindowLabel } from '@/lib/quota';
-import { useQuotaProviders, useQuotaStore } from '@/stores/useQuotaStore';
-import type { QuotaProviderId, UsageWindow } from '@/types';
+import { useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
+import type { ProviderResult, QuotaProviderId, UsageWindow } from '@/types';
 import { selectVisibleModelEntries } from './usageModelSelection';
 
 export type UsageLimitRow = {
@@ -17,27 +17,26 @@ export type UsageProviderGroup = {
   providerName: string;
   planLabel?: string | null;
   accountLabel?: string | null;
+  accountSource?: ProviderResult['accountSource'];
   providers: string[];
   rows: UsageLimitRow[];
   /** Provider-level message: a fetch error, or "nothing reported". */
   status: string | null;
 };
 
-/** The rows of one provider's usage: its windows, then the selected models' first window each. */
-export const buildUsageRows = (
+export function usageRows(
   providerId: QuotaProviderId,
-  usage: { windows?: Record<string, UsageWindow>; models?: Record<string, { windows?: Record<string, UsageWindow> }> } | null | undefined,
+  usage: ProviderResult['usage'] | undefined,
   selectedModels: readonly string[],
-): UsageLimitRow[] => {
-  const rows: UsageLimitRow[] = [];
-  for (const [label, window] of Object.entries(usage?.windows ?? {})) {
-    rows.push({ key: `window-${label}`, label: formatWindowLabel(label), window });
-  }
+): UsageLimitRow[] {
+  const rows = Object.entries(usage?.windows ?? {}).map(([label, window]): UsageLimitRow =>
+    ({ key: `window-${label}`, label: formatWindowLabel(label), window }),
+  );
   const modelEntries = Object.entries(usage?.models ?? {});
   for (const [modelName, modelUsage] of selectVisibleModelEntries(providerId, modelEntries, selectedModels)) {
-    const entries = Object.entries(modelUsage.windows ?? {});
-    if (entries.length === 0) continue;
-    const [label, window] = entries[0];
+    const first = Object.entries(modelUsage.windows ?? {})[0];
+    if (!first) continue;
+    const [label, window] = first;
     rows.push({
       key: `model-${modelName}-${label}`,
       label: formatWindowLabel(label),
@@ -46,7 +45,7 @@ export const buildUsageRows = (
     });
   }
   return rows;
-};
+}
 
 /**
  * Quota windows grouped by provider, shaped for the compact usage list.
@@ -58,13 +57,13 @@ export const buildUsageRows = (
  * Include selected, configured providers and first-load failures whose
  * configuration is still unknown. Confirmed unconfigured providers stay hidden.
  */
-export const useUsageProviderGroups = (): UsageProviderGroup[] => {
+export const useUsageProviderGroups = (machine: QuotaMachine): UsageProviderGroup[] => {
   const { t } = useI18n();
-  const quotaResults = useQuotaStore((state) => state.results);
-  const refreshErrors = useQuotaStore((state) => state.refreshErrors);
-  const dropdownProviderIds = useQuotaStore((state) => state.dropdownProviderIds);
+  const quotaResults = useQuotaScope(machine, (scope) => scope.results);
+  const refreshErrors = useQuotaScope(machine, (scope) => scope.refreshErrors);
+  const dropdownProviderIds = useQuotaDropdownProviderIds(machine);
   const selectedQuotaModels = useQuotaStore((state) => state.selectedModels);
-  const providers = useQuotaProviders();
+  const providers = useQuotaProviders(machine);
 
   return React.useMemo<UsageProviderGroup[]>(() => {
     const resultsByProvider = new Map(quotaResults.map((result) => [result.providerId, result]));
@@ -76,8 +75,7 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
       })
       .map((providerMeta) => {
         const result = resultsByProvider.get(providerMeta.id);
-        const rows = buildUsageRows(providerMeta.id, result?.usage, selectedQuotaModels[providerMeta.id] ?? []);
-
+        const rows = usageRows(providerMeta.id, result?.usage, selectedQuotaModels[providerMeta.id] ?? []);
         const refreshError = refreshErrors[providerMeta.id];
         let status: string | null = null;
         if (refreshError) {
@@ -95,6 +93,7 @@ export const useUsageProviderGroups = (): UsageProviderGroup[] => {
           providerName: providerMeta.name,
           planLabel: result?.planLabel,
           accountLabel: result?.accountLabel,
+          accountSource: result?.accountSource,
           providers: providerMeta.providers ?? [],
           rows,
           status,

@@ -203,10 +203,10 @@ and Jira's [mention node](https://developer.atlassian.com/cloud/jira/platform/ap
 
 | Runtime | Question behavior |
 |---|---|
-| Web | Server owner, authenticated existing Bots routes and central attention. |
+| Web | Server owner, authenticated existing Bots routes and durable item attention. |
 | Electron | Same owner in the in-process web server. |
-| Hosted mobile | Same server and central attention. No local credential access. |
-| Capacitor mobile | Same server and central attention through its selected connection. |
+| Hosted mobile | Same server and durable item attention. No local credential access. |
+| Capacitor mobile | Same server and durable item attention through its selected connection. |
 | VS Code | Bots remain unsupported; no question owner is constructed. |
 
 This change has local routing, internal module-contract, persisted-intent and
@@ -261,8 +261,8 @@ the same logical question twice under a different operation ID.
 
 `questions.test.js` drives the real question owner, policy reader, config parser,
 item/execution stores, production worktree owner, identity/credential resolver,
-service adapters and central-attention adapter. Its peers are controlled HTTP,
-credential storage, notification-center methods and inactive event-delivery hooks.
+service adapters and item-attention adapter. Its peers are controlled HTTP,
+credential storage and inactive event-delivery hooks.
 `questions-driver.mjs` repeats the blame/outbound/unknown-restart path as a separate
 Node process and prints its Git SHA, exact recipient, stable key and write count.
 Disposable Git fixtures create commit objects without touching this checkout's

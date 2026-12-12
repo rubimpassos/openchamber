@@ -1,4 +1,18 @@
 export const browserMobileInputI18n = {
+  gl: {
+    "contextPanel.browser.keyboard.toggle": "Escribir na páxina",
+    "contextPanel.browser.keyboard.tapFirst": "Toca primeiro un campo da páxina",
+    "contextPanel.browser.keyboard.fieldAria": "Texto para escribir na páxina",
+    "contextPanel.browser.server.devTools.toggle": "Chrome DevTools",
+    "contextPanel.browser.tabs.close": "Pechar esta lapela",
+  },
+  it: {
+    "contextPanel.browser.keyboard.toggle": "Scrivi nella pagina",
+    "contextPanel.browser.keyboard.tapFirst": "Tocca prima un campo nella pagina",
+    "contextPanel.browser.keyboard.fieldAria": "Testo da inserire nella pagina",
+    "contextPanel.browser.server.devTools.toggle": "Chrome DevTools",
+    "contextPanel.browser.tabs.close": "Chiudi questa scheda",
+  },
   en: {
     'contextPanel.browser.keyboard.toggle': 'Type into the page',
     'contextPanel.browser.keyboard.tapFirst': 'Tap a field in the page first',

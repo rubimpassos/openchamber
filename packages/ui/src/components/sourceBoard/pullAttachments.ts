@@ -5,13 +5,8 @@ import { referenceNumberLabel } from '@/components/references/referencePickerIte
 import type { ReferenceCommentItem } from '@/components/references/referenceTimeline';
 import { isFailedConclusion } from '@/components/views/git/checkRunState';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import type { PullStack, RepositoryReference, SourceControlReadContext } from '@/lib/api/types';
-import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
-import { resolvePullStackReferences } from '@/components/references/resolvePullStackReferences';
-import { usePendingComposerReferences, type ComposerReferenceHandoff } from '@/components/chat/composer/pendingComposerReferences';
 import { readComposerDraftTarget } from '@/hooks/useComposerAddress';
-import { useSessionUIStore } from '@/sync/session-ui-store';
+import type { RepositoryReference } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestLabel } from '@/lib/source-control/providers/terminology';
@@ -42,9 +37,6 @@ const failedRunText = (run: CIRun): string => {
 export function usePullAttachments(reference: RepositoryReference | null) {
     const { t } = useI18n();
     const directory = useEffectiveDirectory();
-    const currentDirectory = React.useRef(directory);
-    currentDirectory.current = directory;
-    const { sourceControl } = useRuntimeAPIs();
 
     const target = React.useCallback((): InlineCommentDraftTarget | null => {
         const into = readComposerDraftTarget(directory);
@@ -114,36 +106,5 @@ export function usePullAttachments(reference: RepositoryReference | null) {
         }
     }, [label, pin, t, target]);
 
-    const attachStack = React.useCallback(async (stack: PullStack, context: SourceControlReadContext) => {
-        if (!reference || reference.kind !== 'pull') return;
-        const into = target();
-        if (!into) return;
-        const runtime = getRuntimeKey();
-        let runtimeCurrent = true;
-        const stopRuntime = subscribeRuntimeEndpointWillChange(() => { runtimeCurrent = false; });
-        const initialDraft = useSessionUIStore.getState().newSessionDraft;
-        const handoff: ComposerReferenceHandoff | null = into.sessionKey === 'draft'
-            ? initialDraft.workDraftId ? { kind: 'draft', workDraftId: initialDraft.workDraftId, runtimeKey: runtime } : null
-            : { kind: 'session', sessionId: into.sessionKey };
-        const isCurrent = () => {
-            const state = useSessionUIStore.getState();
-            return runtimeCurrent && getRuntimeKey() === runtime && currentDirectory.current === into.directory && (into.sessionKey === 'draft'
-                ? state.newSessionDraft === initialDraft && state.newSessionDraft.open
-                : state.currentSessionId === into.sessionKey && !state.newSessionDraft.open);
-        };
-        const result = await resolvePullStackReferences(stack, reference.sourceRepo, { context, sourceControl, isCurrent }).finally(stopRuntime);
-        if (!isCurrent()) {
-            toast.message(t('prStacks.attachTargetChanged'));
-            return;
-        }
-        pin(into, { source: 'pr-comment', fileLabel: t('prStacks.title'), startLine: 0, endLine: 0,
-            code: result.summary, language: 'text', text: '' });
-        if (handoff) usePendingComposerReferences.getState().push(result.references, handoff);
-        if (result.failures.length) toast.error(t('prStacks.attachPartial', { members: result.failures.map((failure) => `#${failure.number}`).join(', ') }), {
-            description: result.failures.map((failure) => `#${failure.number}: ${failure.error}`).join('\n'),
-        });
-        else toast.success(t('prStacks.attached'));
-    }, [pin, reference, sourceControl, t, target]);
-
-    return { attachComment, attachComments, attachFailedChecks, attachStack };
+    return { attachComment, attachComments, attachFailedChecks };
 }

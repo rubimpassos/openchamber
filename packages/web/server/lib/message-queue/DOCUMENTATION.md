@@ -119,6 +119,11 @@ reads enforce these invariants without casts or non-null assertions.
   unresolved ones, and sends the prompt with the attachments (including the
   `Skill not found` fallback). Owns `catalogScope`, the `location[directory]`
   query every catalog read uses.
+- `slash-command.ts` — resolves leading `/command` invocations against
+  `/api/command` (exact match wins; a unique case-insensitive match also checks
+  `/api/skill` so an exact-case skill or cross-kind case conflict never runs a
+  different command). The name ends at the first space; a newline or tab after
+  the slash word keeps the text a plain prompt.
 - `runtime.test.js` — delivery, idleness gates, retries, held delivery, persistence,
   concurrency with in-flight sends, slash commands, and project knowledge.
 
@@ -155,7 +160,7 @@ send never re-resolves mutable UI state:
   context: [      // what the composer had attached, in send order
     { kind: 'context', text, metadata, instructions? },  // a draft chip or linked issue/PR; metadata is the UI's structured payload
     { kind: 'instruction', text },                       // derived from the text (skill instruction)
-    { kind: 'synthetic', text },                         // handed to the composer by another surface
+    { kind: 'synthetic', text, id? },                    // handed to the composer by another surface; id: a message id it already went out under
   ],
   sendConfig: { providerID, modelID, agent?, variant?, keepSessionModel?, keepSessionAgent? },  // required
   goal?: { objective?, tokenBudget },  // queued with "run as goal" armed
@@ -238,7 +243,7 @@ task runs again at its next time.
 
 ## Server-origin items
 
-The PR fix loop (`../pr-fix-loop/`) and the stacked-PR restack (`../pr-stacks/`) queue messages themselves, with `origin: { kind: 'pr-fix-loop' | 'pr-stack', id }`. Like scheduled items they may omit the model and then keep the session's own selection. Only the server sets `origin`; a client item that names one is refused (400). They are delivered and removed like any other item; the fix loop reads the queue to know its message is still waiting.
+The PR fix loop (`../pr-fix-loop/`) and bots queue messages themselves, with `origin: { kind: 'pr-fix-loop' | 'bot', id }`; `pr-stack` is still read so items queued by the removed stacked-PR restack deliver after an update. Like scheduled items they may omit the model and then keep the session's own selection. Only the server sets `origin`; a client item that names one is refused (400). They are delivered and removed like any other item; the fix loop reads the queue to know its message is still waiting.
 
 A `pr-fix-loop` item also carries `notice`, the transcript row's metadata (`source: 'openchamber-notice', kind: 'fix-loop', loopId`, the PR, trigger, iteration, commit, failing checks and feedback links), and a `messageId` minted when the item is queued. A client item with a `notice` is refused (400); a `notice` whose `loopId` differs from the origin is refused; one over 64 KiB is refused. An item queued before the notice existed gets `{ source, kind, loopId }` from its origin. Delivery sends one `POST /synthetic` with `{ id: messageId, text, description: content, metadata: notice, delivery: 'steer', resume: true }` instead of `/prompt`, and switches no model or agent: the message is OpenChamber's, so the transcript renders a fix-loop row in place of a user bubble, and the agent reads the full `text`. A 409 for that id means an earlier attempt landed, so a retry after a lost answer never admits it twice. A session that is free and one that was busy go through the same send, so a waiting item keeps its marker. The UI shows a queued fix-loop item with Remove only: Edit and Send now would send it from the client as the user's message.
 
@@ -377,6 +382,9 @@ persisted "sending" flag would strand a message forever.
    context and the message leaves each synthetic record in the session once.
    The ids end at the mint time, one millisecond apart, so they sort in
    admission order and ahead of the message, whose id OpenCode assigns.
+   A synthetic part that arrives with its own id goes out under it instead:
+   the composer gives one to hidden context a failed send may already have
+   admitted, and the same id keeps that context in the session once.
 6. The next item goes out after the next busy → idle cycle.
 
 A 2xx HTML app-shell response is a failed dispatch, not acceptance. The queued item stays persisted and uses the existing retry backoff.

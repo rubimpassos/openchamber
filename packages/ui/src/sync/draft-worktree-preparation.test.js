@@ -6,7 +6,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { markWorktreeBootstrapPending, clearWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
-import { createPendingDraftWorktreeRequest, resolvePendingDraftWorktreeRequest } from '@/lib/worktrees/pendingDraftWorktree';
+import { createPendingDraftWorktreeRequest, isDraftSendWaiting, resolvePendingDraftWorktreeRequest, subscribeDraftSendWaiting } from '@/lib/worktrees/pendingDraftWorktree';
 import { ChildStoreManager } from './child-store';
 import { setActionRefs } from './session-actions';
 import { setSyncRefs } from './sync-refs';
@@ -70,14 +70,14 @@ const openDraft = (directory, extra = {}) => {
   return draft;
 };
 
-test('skips worktree setup HTTP reads when a draft targets its ordinary project root', async () => {
+test('reads the project setup preference before materializing an ordinary project draft', async () => {
   // Given a ready root draft with no bootstrap or worktree identity.
   const draft = openDraft(root);
   // When it materializes.
   await materializeOpenDraftSession(selection, draft);
-  // Then session creation needs no setup configuration round trip.
+  // Then upstream's draft lifecycle reads the setup preference and creates at the root.
   expect(creates).toEqual([root]);
-  expect(requests.filter((url) => /\/api\/projects\/.*\/config/.test(url))).toEqual([]);
+  expect(requests.filter((url) => /\/api\/projects\/.*\/config/.test(url))).toHaveLength(1);
 });
 
 test('waits for worktree setup when a pending worktree request resolves', async () => {
@@ -85,7 +85,13 @@ test('waits for worktree setup when a pending worktree request resolves', async 
   const requestId = createPendingDraftWorktreeRequest();
   const draft = openDraft(root, { pendingWorktreeRequestId: requestId });
   markWorktreeBootstrapPending(worktree);
+  const waiting = Promise.withResolvers();
+  const unsubscribe = subscribeDraftSendWaiting(() => {
+    if (isDraftSendWaiting(requestId)) waiting.resolve();
+  });
   const materializing = materializeOpenDraftSession(selection, draft);
+  await waiting.promise;
+  unsubscribe();
   resolvePendingDraftWorktreeRequest(requestId, worktree);
   // When the configured setup wait reaches its directory's pending bootstrap read.
   await statusRead.promise;

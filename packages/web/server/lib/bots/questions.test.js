@@ -18,7 +18,7 @@ it('routes approved changed-path owners before requested role and journals exact
     recipients: [{ personId: 'owner', serviceId: '44444444' }], binding: { target: { guildId: '11111111', channelId: '22222222' } } });
   expect(result.receipt).toEqual({ id: '33333333' });
   expect(result.item.wait).toMatchObject({ people: ['owner'], channel: 'discord' });
-  expect(h.central.get('item')).toMatchObject({ botState: 'waiting-answer' });
+  expect((await h.store.read(h.project.id)).items.find((item) => item.id === 'item')).toMatchObject({ state: 'waiting-answer' });
   expect(h.controls.approvedAtSend).toEqual([result.question.key]);
   expect(h.controls.sentBody.allowed_mentions).toEqual({ parse: [], users: ['44444444'], roles: [], replied_user: false });
   expect(h.controls.sentBody.content).toBe('<@44444444>\n\nWhich behavior is expected?');
@@ -67,7 +67,7 @@ it.each([null, 'not-approved', 'owner-gh'])('never infers identity from Git auth
   expect(result.question.code).toBe('BOT_QUESTION_RECIPIENT_UNRESOLVED');
   expect(result.item).toMatchObject({ state: 'waiting-answer', wait: { channel: 'ui', people: [] } });
   expect(writes(h)).toHaveLength(0);
-  expect(h.central.has('item')).toBe(true);
+  expect((await h.store.read(h.project.id)).items.find((item) => item.id === 'item')).toMatchObject({ state: 'waiting-answer' });
 });
 
 it('rejects a GitHub response for another SHA and preserves the waiting question', async () => {

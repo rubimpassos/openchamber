@@ -2,47 +2,54 @@
 
 ## Ownership
 
-`createBotAttention({ center, notify })` from `bots/attention.ts` implements
-`attention.sync({ projectId, item, critical? })` for the coordinator. Construct
-`center` using `createNotificationCenterRuntime` and the data-directory
-`createNotificationCenterPersistence`, then pass this adapter as `attention`
-to `createBotsRuntime`. Main owns these imports and construction in `server/index.js`.
+`createBotAttention({ notify })` implements
+`attention.sync({ projectId, item, critical? })` for the coordinator.
+`createBotsHost` injects the existing notification runtime's `notifyBotAttention`.
+That runtime owns native/UI emission, focus and settings, enterprise redaction,
+web push and phone delivery.
 
-`notify(payload)` is a required host-owned alert operation. It applies existing
-settings, focus, enterprise redaction and push delivery. The adapter sends only
-`kind`, `priority`, `requestId`, `action`, `title`, `body`, `sessionId`, `directory`
-and `critical`. It never receives credentials or performs network requests.
-`requestId` is the item ID; `action` is `{ type: 'bots', projectId, itemId }`.
-The UI opens that item without requiring a session. Directory is the recorded
-worktree, when available. Fixing, investigation and judge are the session fallback
-order. Web, Electron, hosted mobile and Capacitor share this contract. VS Code
-has no Bots runtime.
+The Bot item snapshot owns durable attention. Existing Bots routes expose
+`needs-you` and `waiting-answer`, including items without a stage session.
+Needs-you views read those snapshots and existing Bot invalidation events.
+No notification-center store, route or replacement durable registry exists.
+
+`notify(payload)` receives `kind`, `priority`, `requestId`, `action`, `title`,
+`body`, `sessionId`, `directory` and `critical`. `requestId` is the item ID.
+The local navigation target is `{ type: 'bots', projectId, itemId }`.
+Directory is the recorded worktree, when available. Fixing, investigation and
+judge are the session fallback order. Web, Electron, hosted mobile and Capacitor
+share this contract. VS Code has no Bots runtime.
 
 ## Invariants
 
-- Only validated explicit items can resolve a request. Missing items, failed
-  store reads and incomplete project snapshots supply no resolution authority.
-- Needs-you and waiting-answer persist high pending records. Other states resolve
-  by project and item even when no session was created.
-- An identical sync emits no event or alert. Changed needs-you requests alert;
-  questions remain center attention only. Explicit critical calls request an
-  alert regardless of state. A push failure leaves the durable request valid.
-  Alerts are best effort and have no historical replay guarantee.
-- The center owns persistence and item-level serialization. Failed writes reject
-  the sync; failed durable mutations restore prior pending data for safe retry.
-- UI stores must preserve unresolved bot entries on clear. Existing `removed`
-  and `added` events replace changed entries with their original center ID.
+- Every sync validates the explicit item. Missing items and failed store reads
+  have no authority to clear durable attention.
+- A changed needs-you or waiting-answer item requests an alert. Unchanged live
+  syncs emit nothing. Explicit critical reports request an alert in any state.
+- Progress clears live alert deduplication for that project and item.
+- Delivery failure rejects sync and leaves the committed item intact. The next
+  sync retries the alert. Delivery cannot clear or resolve item state.
+- Alert deduplication is process-local and keyed by project and item. Restart
+  recovers authoritative item state and may announce a pending request again.
 
 ## Decisions
 
 ### Why delivery is injected
 
-The notification runtime owns transport, redaction and user settings. An explicit
-host operation keeps bot state decisions independent of network and credentials.
+The existing notification runtime owns transport, redaction and user settings.
+An explicit host operation keeps Bot state independent of credentials and
+network delivery.
+
+### Why pending attention stays in the item
+
+The coordinator already persists the state and wait reason before delivery.
+A second durable notification record duplicates that authority and can disagree
+with it after a partial failure or restart.
 
 ## Validation
 
-`attention.test.js` runs the disk-backed `attention-driver.mjs` and failure tests.
-`node packages/web/server/lib/bots/attention-driver.mjs` independently exercises
-upsert, no-op, change, push policy, retention, clear, restart and sessionless
-resolution. Live push and UI navigation require host composition QA.
+`attention.test.js` drives disk-backed item persistence, sessionless alert
+targets, live deduplication, failure retry, project isolation and progress.
+`attention-driver.mjs` independently exercises the persisted waiting item across
+a fresh store and resolution through its state transition. Host process drivers
+read the same authenticated item routes used by Bots.

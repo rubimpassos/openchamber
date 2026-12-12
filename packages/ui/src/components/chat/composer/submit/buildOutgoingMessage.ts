@@ -8,6 +8,7 @@ import { withoutShareLinkKeys } from '@/lib/received-pages/link';
 import { contextPayloadFromDraft, createContextPart, type ContextPartMetadata, type ContextPartPayload } from '@/lib/messages/contextParts';
 
 export interface OutgoingPart {
+    id?: string;
     text: string;
     attachments?: AttachedFile[];
     synthetic?: boolean;
@@ -43,7 +44,7 @@ export type ComposerContextReference =
     | { kind: 'repository-issue'; provider?: SourceControlProvider; number: number; title: string; url: string; contextText: string }
     | { kind: 'repository-discussion'; provider: SourceControlProvider; number: number; title: string; url: string; contextText: string }
     | { kind: 'change-request'; provider: SourceControlProvider; number: number; title: string; url: string; sourceLinks?: string[]; context: string }
-    | { kind: 'tracker-item'; provider: string; identifier: string; title: string; url: string; contextText: string }
+    | { kind: 'tracker-item'; provider: string; identifier: string; title: string; url: string; instance?: string; contextText: string }
     | {
         kind: 'guest';
         providerId: string;
@@ -60,7 +61,7 @@ export type ComposerContextReference =
 
 export interface ComposerContextInput {
     inlineComments: readonly InlineCommentDraft[];
-    syntheticTexts: readonly string[];
+    synthetic: readonly { text: string; id?: string }[];
     references: readonly ComposerContextReference[];
 }
 
@@ -152,8 +153,8 @@ export function buildComposerContext(input: ComposerContextInput): QueuedContext
         attach(createContextPart(contextPayloadFromDraft(draft)));
     }
 
-    for (const text of input.syntheticTexts) {
-        context.push({ kind: 'synthetic', text });
+    for (const { text, id } of input.synthetic) {
+        context.push({ kind: 'synthetic', text, ...(id && { id }) });
     }
 
     for (const reference of input.references) {
@@ -176,8 +177,10 @@ export function buildComposerContext(input: ComposerContextInput): QueuedContext
                 break;
             }
             case 'tracker-item': {
-                const { provider, identifier, title, url, contextText } = reference;
-                attach(createContextPart({ kind: 'tracker-item', provider, identifier, title, url }, contextText));
+                const { provider, identifier, title, url, instance, contextText } = reference;
+                const payload: Extract<ContextPartPayload, { kind: 'tracker-item' }> = { kind: 'tracker-item', provider, identifier, title, url };
+                if (instance) payload.instance = instance;
+                attach(createContextPart(payload, contextText));
                 break;
             }
             case 'guest': {
@@ -222,7 +225,7 @@ export function queuedContextToParts(context: readonly QueuedContextPart[]): Out
     const parts: OutgoingPart[] = [];
     for (const part of context) {
         if (part.kind !== 'context') {
-            parts.push({ text: part.text, synthetic: true });
+            parts.push({ text: part.text, synthetic: true, ...(part.kind === 'synthetic' && part.id && { id: part.id }) });
             continue;
         }
         if (part.instructions) parts.push({ text: part.instructions, synthetic: true });

@@ -223,6 +223,7 @@ mock.module("@/stores/useSkillsStore", () => ({
   },
   selectSkillsForDirectory: () => [],
   selectAvailableSkillsForDirectory: () => [],
+  selectSkillsCatalogCompleteForDirectory: () => true,
 }))
 
 mock.module("@/components/ui", () => ({

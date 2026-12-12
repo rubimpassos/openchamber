@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 
 import { createGracefulShutdownRuntime } from './shutdown-runtime.js';
+import { trackFinalWrite } from '../nodes/final-writes.js';
 
 const isAlive = (pid) => {
   try {
@@ -51,6 +52,7 @@ const createRuntime = (server, overrides = {}) => {
     getRealtimeProxyRuntime: () => null,
     getDictationRuntime: () => null,
     getRelayService: () => null,
+    getServerAccount: () => null,
     getRelayReconcileTimer: () => null,
     ...overrides,
   });
@@ -69,12 +71,11 @@ describe('graceful shutdown runtime', () => {
     const runtime = createRuntime({ close: (done) => done() }, {
       scheduledTasksRuntime: { stop: async () => { order.push('admission'); } },
       getBotsHost: () => ({ stop: async () => { expect(connected).toBe(true); order.push('bots'); } }),
-      getNotificationCenter: () => ({ stop: async () => { expect(connected).toBe(true); order.push('center'); } }),
       getSpacesHost: () => ({ close: async () => { expect(connected).toBe(true); order.push('spaces'); } }),
       closeAgentTransport: () => { connected = false; order.push('transport'); },
     });
     await runtime.gracefulShutdown({ exitProcess: false });
-    expect(order).toEqual(['admission', 'bots', 'center', 'spaces', 'transport']);
+    expect(order).toEqual(['admission', 'bots', 'spaces', 'transport']);
   });
 
   it.each([false, true])('reports failed Bot cleanup after finishing teardown with exitProcess=%s', async (exitProcess) => {
@@ -85,14 +86,13 @@ describe('graceful shutdown runtime', () => {
     const report = vi.spyOn(console, 'error').mockImplementation(() => {});
     const runtime = createRuntime({ close: (done) => { order.push('http'); done(); } }, {
       process, getBotsHost: () => ({ stop: async () => { order.push('bots'); throw failure; } }),
-      getNotificationCenter: () => ({ stop: async () => { order.push('center'); } }),
       getSpacesHost: () => ({ close: async () => { order.push('spaces'); } }),
       closeAgentTransport: () => { order.push('transport'); },
     });
     const shutdown = runtime.gracefulShutdown({ exitProcess });
     if (exitProcess) { await shutdown; expect(process.exit).toHaveBeenCalledWith(1); }
     else await expect(shutdown).rejects.toBe(failure);
-    expect(order).toEqual(['bots', 'center', 'spaces', 'transport', 'http']);
+    expect(order).toEqual(['bots', 'spaces', 'transport', 'http']);
     expect(report).toHaveBeenCalled();
     expect(log).not.toHaveBeenCalledWith('Graceful shutdown complete');
   });
@@ -295,6 +295,32 @@ describe('graceful shutdown runtime', () => {
     expect(killProcessOnPort).not.toHaveBeenCalled();
     expect(saveSessionsCutByShutdown).toHaveBeenCalledTimes(1);
     expect(setOpenCodeProcess).toHaveBeenCalledWith(null);
+  });
+
+  it('detaches the account wake before the relay stops', async () => {
+    const order = [];
+    const server = { close: vi.fn((callback) => callback()) };
+    const runtime = createRuntime(server, {
+      getServerAccount: () => ({ dispose: () => order.push('account') }),
+      getRelayService: () => ({ stop: () => order.push('relay') }),
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(order).toEqual(['account', 'relay']);
+  });
+
+  it('waits for the machines\' last claims write that closing them started', async () => {
+    const server = { close: vi.fn((callback) => { callback(); }) };
+    let finishWrite;
+    let written = false;
+    const write = new Promise((resolve) => { finishWrite = resolve; }).then(() => { written = true; });
+    const runtime = createRuntime(server, { setIsShuttingDown: (value) => { if (value) trackFinalWrite(write); } });
+    let done = false;
+    const shutdown = runtime.gracefulShutdown({ exitProcess: false }).then(() => { done = true; });
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(done).toBe(false);
+    finishWrite();
+    await shutdown;
+    expect(written).toBe(true);
   });
 
   it('stops guest services during shutdown', async () => {

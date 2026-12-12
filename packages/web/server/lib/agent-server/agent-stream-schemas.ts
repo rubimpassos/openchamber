@@ -63,7 +63,6 @@ const controlSchemas = [
   eventSchema('openchamber:workflow-run', controlProperties['openchamber:workflow-run']),
   eventSchema('openchamber:workflow-run-removed', controlProperties['openchamber:workflow-run-removed']),
   eventSchema('openchamber:session-warming', controlProperties['openchamber:session-warming']),
-  eventSchema('openchamber:pr-stack.restack', controlProperties['openchamber:pr-stack.restack']),
   eventSchema('openchamber:session-metadata', controlProperties['openchamber:session-metadata']),
   eventSchema('openchamber:session-assist', controlProperties['openchamber:session-assist']),
   eventSchema('openchamber:session-archived', controlProperties['openchamber:session-archived']),

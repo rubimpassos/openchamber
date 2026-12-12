@@ -41,7 +41,6 @@ export function registerGitHubRoutes(app: Application, options: GitHubRoutesOpti
     oauthFlowRegistry: options.oauthFlowRegistry,
   });
   return {
-    readPullStack: shell.readPullStack,
     applyFixLoopReviewOperation: shell.applyFixLoopReviewOperation,
     readCurrentAccountId: async (instance: string) => {
       const provider = await providers.implementation('github');

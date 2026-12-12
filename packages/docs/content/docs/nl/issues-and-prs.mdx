@@ -69,7 +69,7 @@ Een reactie die u zelf schreef heeft een menu naast de verzendknop: **Edit** her
 De acties staan onderaan de voorvertoning.
 
 - **New session** opent een nieuwe sessie in het project, met het item toegevoegd aan het berichtveld. Het eerste bericht schrijft u zelf.
-- **Start in worktree…** bij een issue, of **Check out in worktree…** bij een pull request, opent het venster New Worktree met het item al gekozen. Een pull request checkt zijn eigen branch uit. Zie [Worktree-sessies](/nl/worktrees/).
+- **Nieuwe sessie in worktree…** bij een issue, of **Check out in worktree…** bij een pull request, opent het venster New Worktree met het item al gekozen. Een pull request checkt zijn eigen branch uit. Zie [Worktree-sessies](/nl/worktrees/).
 
 Bij een Linear-issue toont **Start in** het project waarin de sessie start. Dat is het project dat op de Linear-kaart bij [Integraties](/nl/integrations/) aan het team van het issue is gekoppeld. Zonder teamkoppeling is het het standaardproject, en zonder dat het project dat het bord als laatste toonde. Daar kunt u voor dit issue een ander project kiezen.
 
@@ -79,16 +79,15 @@ De voorvertoning van een pull request toont ook de branch, de omvang (toegevoegd
 
 Naast de omvang staan twee knoppen. **Changes** opent de diff van de pull request in het zijpaneel, en **Walkthrough** opent de [rondleiding door wijzigingen](/nl/walkthrough/). Staat de app op een ander project, dan schakelt ze eerst naar het project van de PR. Op een telefoon opent **Changes** de PR op het tabblad **Git** van het werkpaneel; **Walkthrough** is er alleen op desktop en web.
 
-Onderaan vraagt **Merge** eerst om bevestiging en gebruikt het uw gebruikelijke mergemethode. Een concept krijgt ook **Ready for review**. Een open pull request die geen concept is biedt ook **Update branch** of **Rebase onto base**, waar de host dat ondersteunt; de host kan op de achtergrond klaar zijn, dus het item zegt alleen dat het werk is begonnen. **Start fix loop** geeft de PR aan de open sessie tot hij klaar is om te mergen; zie [PR-fixlus](/nl/pr-fix-loop/). Een PR die deel van een stack is, toont de hele keten; zie [Gestapelde pull requests](/nl/stacked-prs/).
+Onderaan vraagt **Merge** eerst om bevestiging en gebruikt het uw gebruikelijke mergemethode. Een concept krijgt ook **Ready for review**. Een open pull request die geen concept is biedt ook **Update branch** of **Rebase onto base**, waar de host dat ondersteunt; de host kan op de achtergrond klaar zijn, dus het item zegt alleen dat het werk is begonnen. **Start fix loop** geeft de PR aan de open sessie tot hij klaar is om te mergen; zie [PR-fixlus](/nl/pr-fix-loop/).
 
 Op Gerrit toont de voorvertoning ook het topic van de wijziging, en of ze privé of in uitvoering is. Heeft een wijziging meer dan één patchset, dan kiest een kiezer naast **Changes** uit welke patchset de bestanden en de diff komen; hij begint bij de nieuwste. **Merge** heet hier **Submit**, en die knop blijft uit tot aan de indieningsvereisten van de wijziging is voldaan. De ontbrekende vereisten staan ernaast. **Close** en **Reopen** heten **Abandon change** en **Restore change**.
 
-Hetzelfde menu sluit een open issue of pull request (**Close issue**, **Close pull request**, op GitLab **Close merge request**) en heropent een gesloten item (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Daar wordt niet om bevestiging gevraagd, want u kunt het terugdraaien. Een gemergde pull request heeft dat item niet. Op GitHub biedt het sluiten van een issue **Close as completed** en **Close as not planned**, wat de host bewaart en aan iedereen toont; andere hosts sluiten zonder reden.
+Hetzelfde menu sluit een open issue of pull request (**Close issue**, **Close pull request**, op GitLab **Close merge request**) en heropent een gesloten item (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Daar wordt niet om bevestiging gevraagd, want u kunt het terugdraaien. Een gemergde pull request heeft dat item niet. Op GitHub biedt het sluiten van een issue **Close as completed**, **Close as not planned** en **Close as duplicate**, wat de host bewaart en aan iedereen toont; andere hosts sluiten zonder reden.
 
 ## Zie ook
 
 - [Git-hosts](/nl/github/) om GitHub, GitLab, Gitea, Forgejo of Gerrit te verbinden en items aan berichten toe te voegen
-- [Gestapelde pull requests](/nl/stacked-prs/) om een keten van PR's te bekijken, te restacken en te mergen
 - [PR-fixlus](/nl/pr-fix-loop/) om een sessie een PR te laten fixen tot CI groen is en de review klaar is
 - [Worktree-sessies](/nl/worktrees/) voor waar worktree-sessies starten
 - [Integraties](/nl/integrations/) om Linear te verbinden en teams aan projecten te koppelen

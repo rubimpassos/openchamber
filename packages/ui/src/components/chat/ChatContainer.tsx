@@ -252,7 +252,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         checkLinkedMessage,
         handleLinkedMessageMissing,
     });
-    const { navigation, handlePromptNavigatorSelect, canLoadEarlierPrompts, showPromptNavigator } = useColumnTurnNavigation({
+    const {
+        navigation,
+        handlePromptNavigatorSelect,
+        canLoadEarlierPrompts,
+        showPromptNavigator,
+        promptTurnIds,
+        promptPreviewsByTurnId,
+        railActiveTurnId,
+    } = useColumnTurnNavigation({
         pinned,
         isMobile,
         chatSurfaceMode,
@@ -355,8 +363,9 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             isProgrammaticFollowActive={isFollowingProgrammatically}
             showLoadOlderButton={showLoadOlderButton}
             onLoadOlder={handleLoadOlderClick}
-            turnIds={timelineController.turnIds}
-            activeTurnId={timelineController.activeTurnId}
+            promptTurnIds={promptTurnIds}
+            promptPreviewsByTurnId={promptPreviewsByTurnId}
+            railActiveTurnId={railActiveTurnId}
             onSelectTurn={handlePromptNavigatorSelect}
             showPromptNavigator={showPromptNavigator}
             showPinnedPrompt={isMobile && stickyUserHeader}
@@ -440,7 +449,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         sessionStatusType={sessionStatusForCurrent.type}
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
-                        resumeToLatestInstant={resumeToLatestInstant}
                     />
                     </FormDockModeContext.Provider>
 

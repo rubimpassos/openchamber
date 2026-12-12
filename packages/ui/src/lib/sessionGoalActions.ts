@@ -1,5 +1,4 @@
 import { abortCurrentOperation, patchSessionMetadata, type MetadataWriteCondition } from '@/sync/session-actions';
-import { waitForSessionCreation } from '@/sync/pending-session-creation';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
 import { formatMessage, useI18nStore } from '@/lib/i18n';
@@ -93,8 +92,6 @@ export async function setSessionGoal(
   existing: SessionGoalPayload | null,
   expectedRuntimeKey?: string,
 ): Promise<void> {
-  const creation = waitForSessionCreation(sessionId);
-  if (creation) await creation;
   const rawObjective = input.objective.trim();
   if (!rawObjective) {
     throw new Error('Goal objective must not be empty');
@@ -147,6 +144,9 @@ export async function setSessionGoalStatus(
   directory: string | undefined,
   status: Extract<SessionGoalStatus, 'active' | 'paused' | 'complete'>,
 ): Promise<void> {
+  if (status === 'paused') {
+    void abortCurrentOperation(sessionId);
+  }
   await writeGoal(sessionId, directory, (currentGoal) => {
     if (!currentGoal) return null;
     return {
@@ -158,11 +158,6 @@ export async function setSessionGoalStatus(
       updatedAt: Date.now(),
     };
   });
-  // Persist the pause before abort emits idle, so a goal driver cannot read
-  // an active goal and immediately continue the turn we just stopped.
-  if (status === 'paused') {
-    void abortCurrentOperation(sessionId);
-  }
 }
 
 export async function clearSessionGoal(sessionId: string, directory: string | undefined): Promise<void> {

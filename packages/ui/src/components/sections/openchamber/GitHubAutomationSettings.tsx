@@ -1,5 +1,5 @@
 import React from 'react';
-import { SettingsControlGroup, SettingsRadioGroup, SettingsRadioOption, SettingsSection } from '@/components/sections/shared/SettingsSection';
+import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { PrFixLoopConfigFields } from '@/components/session/PrFixLoopConfigFields';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
@@ -9,7 +9,6 @@ import { useUIStore } from '@/stores/useUIStore';
 export function GitHubAutomationSettings() {
   const { t } = useI18n();
   const defaults = useUIStore((state) => state.prFixLoopDefaults);
-  const conflictMode = useUIStore((state) => state.prStackConflictMode);
   if (isVSCodeRuntime()) return null;
   const parsed = fixLoopConfigSchema.partial().safeParse(defaults);
   const config = parsed.success ? { ...DEFAULT_PR_FIX_LOOP_CONFIG, ...parsed.data } : DEFAULT_PR_FIX_LOOP_CONFIG;
@@ -20,13 +19,5 @@ export function GitHubAutomationSettings() {
         store.setPrFixLoopDefaults({ ...store.prFixLoopDefaults, ...patch });
       }} />
     </SettingsSection>
-    <SettingsControlGroup title={t('prFixLoop.settings.conflict')} info={t('prFixLoop.settings.conflict.info')} settingsItem="integrations.pr-stack-conflict">
-      <SettingsRadioGroup aria-label={t('prFixLoop.settings.conflict')}>
-        <SettingsRadioOption selected={conflictMode === 'pause'} onSelect={() => useUIStore.getState().setPrStackConflictMode('pause')}
-          label={t('prFixLoop.settings.conflict.pause')} />
-        <SettingsRadioOption selected={conflictMode === 'agent'} onSelect={() => useUIStore.getState().setPrStackConflictMode('agent')}
-          label={t('prFixLoop.settings.conflict.agent')} />
-      </SettingsRadioGroup>
-    </SettingsControlGroup>
   </>;
 }

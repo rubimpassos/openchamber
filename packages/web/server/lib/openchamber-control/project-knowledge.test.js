@@ -30,6 +30,9 @@ const setup = (overrides = {}) => {
     managedProjectRoots: ['/chats'],
   });
   const service = createOpenChamberControlService({
+    buildOpenCodeUrl: () => 'http://localhost/api/info',
+    getOpenCodeAuthHeaders: () => ({}),
+    createClient: () => ({ session: { get: async ({ sessionID }) => ({ id: sessionID, directory: '/repo', metadata: {} }) } }),
     projectContextRuntime: runtime,
     resolveProjectContextId,
     sessionService: { resolveDirectory: async ({ projectId }) => {

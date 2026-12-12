@@ -6,8 +6,6 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMutationExecutor, digestMutationInput } from './mutation-executor.js';
-import { createBindingService } from './binding-service.js';
-import { createMutationStore } from './mutation-storage.js';
 
 let auth;
 let registerGitHubRoutes;
@@ -90,58 +88,11 @@ const credentialFor = (account) => ({
 
 const jsonResponse = (value, status = 200) => Response.json(value, { status });
 
-const stackPayload = (accountId, kind, overrides = {}) => {
-  const number = kind === 'register' ? 8 : 7;
-  return {
-    ...context(accountId, { target: { project: { owner: 'acme', name: 'app' }, number,
-      head: number === 8 ? 'top' : 'feature', base: number === 8 ? 'feature' : 'main',
-      headSha: number === 8 ? 'top-sha' : 'abc123' } }),
-    base: 'trunk', method: 'squash', ...overrides,
-  };
-};
-
-const serveStackProvider = ({ native = false, mergeStatus = 'merged', changedListHead = false, onWrite, failFollowUp = false } = {}) => {
-  const bottom = pullRequest();
-  bottom.head.repo.full_name = 'acme/app';
-  bottom.base.repo.full_name = 'acme/app';
-  bottom.base.repo.default_branch = 'main';
-  const top = pullRequest({ number: 8,
-    head: { ...bottom.head, ref: 'top', sha: 'top-sha' }, base: { ...bottom.base, ref: 'feature' } });
-  const writes = [];
-  const fetch = vi.fn(async (input, init) => {
-    const url = new URL(input);
-    const method = init.method ?? 'GET';
-    const body = init.body ? JSON.parse(init.body) : null;
-    if (method !== 'GET' && url.pathname !== '/graphql') {
-      writes.push({ path: url.pathname, method, body });
-      await onWrite?.(url, init);
-      if (url.pathname.endsWith('/stacks')) return jsonResponse({ number: 90 });
-      if (url.pathname.endsWith('/merge-async')) return jsonResponse({ status: mergeStatus });
-      if (url.pathname.endsWith('/merge')) return jsonResponse({ merged: true });
-      if (failFollowUp && url.pathname.endsWith('/pulls/8')) return jsonResponse({ message: 'Retarget forbidden' }, 403);
-      const pr = url.pathname.endsWith('/8') ? top : bottom;
-      return jsonResponse({ ...pr, base: { ...pr.base, ref: body.base } });
-    }
-    if (url.pathname === '/repos/acme/app/pulls/7') return jsonResponse(bottom);
-    if (url.pathname === '/repos/acme/app/pulls/8') return jsonResponse(top);
-    if (url.pathname === '/repos/acme/app/pulls') return jsonResponse((url.searchParams.get('state') === 'open'
-      ? [changedListHead ? { ...bottom, head: { ...bottom.head, sha: 'new-head' } } : bottom, top] : [])
-      .map(({ merged: _merged, ...listed }) => listed));
-    if (url.pathname === '/repos/acme/app/stacks') return jsonResponse(native
-      ? [{ number: 90, open: true, pull_requests: [bottom, top] }] : []);
-    if (url.pathname.startsWith('/repos/acme/app/compare/')) return jsonResponse({ behind_by: 0, commits: [] });
-    if (url.pathname === '/graphql') return jsonResponse({ data: {} });
-    throw new Error(`Unexpected fixture request ${method} ${url.pathname}`);
-  });
-  vi.stubGlobal('fetch', fetch);
-  return { fetch, writes };
-};
-
-const makeApp = ({ store = makeStore(), validateReadContext, validateMutationContext, resolveRepo, resolveNetwork, resolveStatus, git, modules } = {}) => {
+const makeApp = ({ store = makeStore(), validateMutationContext, resolveRepo, resolveNetwork, resolveStatus, modules } = {}) => {
   const app = express();
   app.use(express.json());
   const routeOptions = {
-    validateReadContext: validateReadContext ?? (async (input) => input),
+    validateReadContext: async (input) => input,
     validateMutationContext: validateMutationContext ?? (async (body) => ({ ...body, target: { ...body.target, project: { ...body.target.project } } })),
     mutationExecutor: createMutationExecutor({ store }),
     resolveGitHubRepoFromDirectory: resolveRepo ?? (async (_directory, remote) => ({
@@ -150,7 +101,6 @@ const makeApp = ({ store = makeStore(), validateReadContext, validateMutationCon
     resolveRepoNetwork: resolveNetwork ?? (async () => null),
   };
   if (resolveStatus) routeOptions.resolveGitHubPrStatus = resolveStatus;
-  if (git) Object.assign(routeOptions, git);
   if (modules) routeOptions.modules = modules;
   const service = registerGitHubRoutes(app, routeOptions);
   return { app, store, service };
@@ -181,321 +131,6 @@ afterEach(async () => {
 });
 
 describe('canonical GitHub mutations', () => {
-  it.each(['register', 'retarget', 'merge'])('accepts the real web adapter through the stack %s route and replays its exact result', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const { createWebPullStackAPI } = await import('../../../src/api/pull-stacks.ts');
-    const api = createWebPullStackAPI(async (endpoint, options) => {
-      const response = await request(app).post(endpoint).send(JSON.parse(options.body));
-      return Response.json(response.body, { status: response.status });
-    });
-    const payload = stackPayload(account.accountId, kind);
-    const pull = { owner: payload.owner, repo: payload.repo, number: payload.number };
-    const execute = () => kind === 'register' ? api.githubPullStackRegister(payload, pull)
-      : kind === 'retarget' ? api.githubPullStackRetarget(payload, { ...pull, base: payload.base })
-        : api.githubPullStackMerge(payload, { ...pull, method: payload.method });
-    const first = await execute();
-    if (kind === 'register') expect(first).toEqual({ ok: true, registered: true, nativeNumber: 90 });
-    if (kind === 'retarget') expect(first).toEqual({ ok: true });
-    if (kind === 'merge') expect(first).toEqual({ ok: true, merged: true, status: 'merged', retargeted: 8 });
-    provider.fetch.mockClear();
-    expect(await execute()).toEqual(first);
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it('keeps stack GET read-authorized without mutation admission or durable execution', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const validateMutationContext = vi.fn(async () => { throw new Error('Write admission must not run'); });
-    const { app, store } = makeApp({ validateMutationContext });
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    const response = await request(app).get('/api/source-control/github/pulls/stack')
-      .query({ ...readContext, owner: 'acme', repo: 'app', number: 7 }).expect(200);
-    expect(response.body.stack.members.map((member) => member.number)).toEqual([7, 8]);
-    expect(validateMutationContext).not.toHaveBeenCalled();
-    expect(store.records.size).toBe(0);
-    expect(provider.writes).toEqual([]);
-  });
-
-  it('finds the stack parent of a local branch from the open PR heads and its own commits', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    serveStackProvider();
-    const runGitCommand = vi.fn(async (_directory, args) => (args[0] === 'rev-list'
-      ? { success: true, stdout: 'own\ntop-sha\nabc123\n' }
-      : { success: true, stdout: 'sha\n' }));
-    const { app, store } = makeApp({ git: {
-      runGitCommand, getBranchBase: async () => ({ base: 'top' }), listGitRemotes: async () => [{ name: 'origin' }],
-    } });
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    const response = await request(app).get('/api/source-control/github/pulls/stack/parent')
-      .query({ ...readContext, owner: 'acme', repo: 'app', branch: 'next' }).expect(200);
-    expect(response.body).toEqual({ connected: true, result: {
-      status: 'found', via: 'ancestry', parent: { number: 8, head: 'top', title: 'Title', url: 'https://github.com/acme/app/pull/7' },
-    } });
-    expect(runGitCommand).toHaveBeenCalledWith('/repo', ['rev-list', '--topo-order', '--max-count=1001', 'refs/heads/next', '--not', 'refs/remotes/origin/main']);
-    expect(store.records.size).toBe(0);
-  });
-
-  it('answers stack membership of several PRs through the real web adapter', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    serveStackProvider();
-    const { app } = makeApp();
-    const { createWebPullStackAPI } = await import('../../../src/api/pull-stacks.ts');
-    const api = createWebPullStackAPI(async (endpoint, options) => {
-      const response = await request(app).get(endpoint).query(Object.fromEntries(options.query));
-      return Response.json(response.body, { status: response.status });
-    });
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    expect(await api.githubPullStackMembership(readContext, { owner: 'acme', repo: 'app', numbers: [7, 8, 99] }))
-      .toEqual({ connected: true, members: { 7: true, 8: true, 99: null } });
-    await request(app).get('/api/source-control/github/pulls/stack/membership').query({ ...readContext, owner: 'acme', repo: 'app', numbers: 'x' }).expect(400);
-  });
-
-  it('fails the stack parent read instead of answering none when GitHub cannot list the PRs', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ message: 'unavailable' }, 502)));
-    const { app } = makeApp({ git: { runGitCommand: vi.fn(), getBranchBase: vi.fn(), listGitRemotes: async () => [] } });
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    const response = await request(app).get('/api/source-control/github/pulls/stack/parent')
-      .query({ ...readContext, owner: 'acme', repo: 'app', branch: 'next' });
-    expect(response.status).toBeGreaterThanOrEqual(500);
-    expect(response.body.result).toBeUndefined();
-  });
-
-  it('rejects a stack parent read without a safe branch or outside the fork network', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    await request(app).get('/api/source-control/github/pulls/stack/parent').query({ ...readContext, owner: 'acme', repo: 'app' }).expect(400);
-    await request(app).get('/api/source-control/github/pulls/stack/parent').query({ ...readContext, owner: 'acme', repo: 'app', branch: '--all' }).expect(400);
-    await request(app).get('/api/source-control/github/pulls/stack/parent').query({ ...readContext, owner: 'outside', repo: 'app', branch: 'next' }).expect(400);
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('rejects out-of-network stack %s before provider work', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const payload = stackPayload(account.accountId, kind);
-    payload.target.project.owner = 'outside';
-    const response = await request(app).post(`/api/source-control/github/pulls/stack/${kind}`).send(payload).expect(409);
-    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_TARGET_INVALID');
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('rejects alternate stack %s selectors and missing exact credentials', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    for (const selector of [{ owner: 'outside' }, { repo: 'other' }, { number: 99 }]) {
-      const response = await request(app).post(route).send(stackPayload(account.accountId, kind, selector)).expect(409);
-      expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_TARGET_INVALID');
-    }
-    await request(app).post(route).send(stackPayload('missing-credential', kind)).expect(401);
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('joins simultaneous stack %s requests under one durable key', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const payload = stackPayload(account.accountId, kind);
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    const responses = await Promise.all([request(app).post(route).send(payload), request(app).post(route).send(payload)]);
-    expect(responses.map((response) => response.status)).toEqual([200, 200]);
-    expect(responses.map((response) => response.body.replayed).sort()).toEqual([false, true]);
-    expect(provider.writes).toHaveLength(kind === 'merge' ? 2 : 1);
-  });
-
-  it.each(['register', 'merge'])('never dispatches a recovered running stack %s record', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const store = makeStore();
-    const { app } = makeApp({ store });
-    const payload = stackPayload(account.accountId, kind);
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    await request(app).post(route).send(payload).expect(200);
-    const completed = store.records.get('request-one');
-    const { result: _result, ...record } = completed;
-    store.records.set('request-one', { ...record, state: 'running' });
-    provider.fetch.mockClear();
-    const restarted = makeApp({ store });
-    const response = await request(restarted.app).post(route).send(payload).expect(409);
-    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN');
-    expect(provider.fetch).not.toHaveBeenCalled();
-    expect(store.records.get('request-one').state).toBe('outcome-unknown');
-  });
-
-  it('distinguishes stack operations and changed input sharing an idempotency key', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const payload = stackPayload(account.accountId, 'retarget');
-    await request(app).post('/api/source-control/github/pulls/stack/retarget').send(payload).expect(200);
-    provider.fetch.mockClear();
-    for (const [route, body] of [
-      ['pulls/stack/retarget', { ...payload, base: 'different' }],
-      ['pulls/stack/register', payload],
-      ['pr/update', { ...payload, title: 'Title' }],
-      ['pulls/stack/merge', payload],
-    ]) {
-      const response = await request(app).post(`/api/source-control/github/${route}`).send(body).expect(409);
-      expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_CONFLICT');
-    }
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('durably executes stack %s once and replays without provider preflight', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    await auth.setGitHubAuth({ accessToken: 'token-two', user: { id: 2, login: 'ambient' } });
-    const store = createMutationStore({ filePath: path.join(directory, 'stack-mutations.json') });
-    const provider = serveStackProvider({ onWrite: async (_url, init) => {
-      expect(init.headers.authorization).toBe('token token-one');
-      expect(await store.read('request-one')).toMatchObject({ state: 'running', target: { headSha: kind === 'register' ? 'top-sha' : 'abc123' } });
-    } });
-    const { app } = makeApp({ store });
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    const payload = stackPayload(account.accountId, kind);
-
-    const first = await request(app).post(route).send(payload).expect(200);
-    expect(first.body).toMatchObject({ status: 'succeeded', replayed: false,
-      actor: { providerAccountId: account.providerUserId }, target: { number: payload.target.number, headSha: payload.target.headSha } });
-    const record = await store.read('request-one');
-    expect(record).toMatchObject({ state: 'succeeded', kind: kind === 'merge' ? 'change-request-merge' : 'change-request-update' });
-    // Records written by the fork before the provider migration retain their exact digest.
-    const fields = kind === 'retarget' ? { base: payload.base } : kind === 'merge' ? { method: payload.method } : {};
-    expect(record.inputDigest).toBe(digestMutationInput({ kind: `stack-${kind}`,
-      actor: { provider: 'github', instance: 'github.com', accountId: account.accountId }, credential: credentialFor(account),
-      target: { repositoryId: payload.repositoryId, bindingRevision: payload.bindingRevision, primaryRemote: payload.primaryRemote,
-        ...payload.target, project: { id: 'acme/app', ...payload.target.project } }, ...fields }));
-    expect(provider.writes.length).toBe(kind === 'merge' ? 2 : 1);
-    if (kind === 'merge') expect(provider.writes[0].body.sha).toBe('abc123');
-    provider.fetch.mockClear();
-
-    // A fresh executor and store exercise persisted replay after restart.
-    const restarted = makeApp({ store: createMutationStore({ filePath: path.join(directory, 'stack-mutations.json') }),
-      resolveRepo: async () => { throw new Error('Replay must not preflight'); } });
-    const replay = await request(restarted.app).post(route).send(payload).expect(200);
-    expect(replay.body).toMatchObject({ ...first.body, replayed: true });
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('requires canonical dependencies and an exact head for stack %s', async (kind) => {
-    const app = express();
-    app.use(express.json());
-    registerGitHubRoutes(app, {});
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    const missing = await request(app).post(route).send({}).expect(501);
-    expect(missing.body.code).toBe('SOURCE_CONTROL_MUTATIONS_UNAVAILABLE');
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const bound = makeApp();
-    const payload = stackPayload(account.accountId, kind);
-    delete payload.target.headSha;
-    await request(bound.app).post(route).send(payload).expect(400);
-    expect(provider.fetch).not.toHaveBeenCalled();
-  });
-
-  it.each(['register', 'retarget', 'merge'])('rejects changed stack %s targets before any write', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider();
-    const { app } = makeApp();
-    const payload = stackPayload(account.accountId, kind);
-    payload.target.headSha = 'stale-head';
-    const response = await request(app).post(`/api/source-control/github/pulls/stack/${kind}`).send(payload).expect(409);
-    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_TARGET_CHANGED');
-    expect(provider.writes).toEqual([]);
-  });
-
-  it.each(['register', 'retarget', 'merge'])('keeps ambiguous stack %s writes sticky across retries', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider({ onWrite: () => { throw new Error('Response lost'); } });
-    const { app, store } = makeApp();
-    const route = `/api/source-control/github/pulls/stack/${kind}`;
-    const payload = stackPayload(account.accountId, kind);
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const response = await request(app).post(route).send(payload).expect(409);
-      expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN');
-    }
-    expect(provider.writes).toHaveLength(1);
-    expect(store.records.get('request-one').state).toBe('outcome-unknown');
-  });
-
-  it('does not repeat a merge after its follow-up retarget fails with a definite provider rejection', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider({ failFollowUp: true });
-    const { app, store } = makeApp();
-    const payload = stackPayload(account.accountId, 'merge');
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const response = await request(app).post('/api/source-control/github/pulls/stack/merge').send(payload).expect(409);
-      expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN');
-    }
-    expect(provider.writes.map((write) => write.path)).toEqual(['/repos/acme/app/pulls/7/merge', '/repos/acme/app/pulls/8']);
-    expect(store.records.get('request-one').state).toBe('outcome-unknown');
-  });
-
-  it('refuses a newer stack snapshot before dispatching a merge', async () => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider({ changedListHead: true });
-    const { app } = makeApp();
-    const response = await request(app).post('/api/source-control/github/pulls/stack/merge')
-      .send(stackPayload(account.accountId, 'merge')).expect(409);
-    expect(response.body.code).toBe('SOURCE_CONTROL_MUTATION_TARGET_CHANGED');
-    expect(provider.writes).toEqual([]);
-  });
-
-  it.each(['merged', 'enqueued', 'pending'])('pins native stack merge dispatch and records %s without resubmitting', async (status) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const provider = serveStackProvider({ native: true, mergeStatus: status });
-    const { app } = makeApp();
-    const payload = stackPayload(account.accountId, 'merge');
-    const route = '/api/source-control/github/pulls/stack/merge';
-    const first = await request(app).post(route).send(payload).expect(200);
-    expect(first.body.result).toEqual({ ok: true, merged: status === 'merged', status, retargeted: null });
-    await request(app).post(route).send(payload).expect(200);
-    expect(provider.writes).toEqual([{ path: '/repos/acme/app/pulls/7/merge-async', method: 'PUT',
-      body: { merge_method: 'squash', sha: 'abc123', merge_action: 'default' } }]);
-  });
-
-  it.each(['register', 'retarget', 'merge'])('refuses stack %s when a granted transport changed, while read authority remains valid', async (kind) => {
-    const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
-    const fetchEndpoint = { displayUrl: 'https://github.com/acme/app.git', fingerprint: 'fetch' };
-    const pushEndpoint = { displayUrl: 'git@github.com:acme/app.git', fingerprint: 'push' };
-    const binding = {
-      repositoryId: 'repo-one', revision: 3, configRevision: 'original', state: 'bound', auxiliary: [],
-      providers: [{ provider: 'github', instance: 'github.com', accountId: account.accountId,
-        primaryRemote: 'origin', readiness: 'ready', endpoint: fetchEndpoint }],
-      remotes: [{ name: 'origin', fetch: fetchEndpoint, push: pushEndpoint, mode: 'system', readiness: 'ready' }],
-    };
-    const bindings = createBindingService({
-      store: { read: async () => ({ revision: 3, binding }), compareAndSwap: vi.fn() },
-      resolveRepository: async () => ({ supported: true, directory: '/repo', repositoryId: 'repo-one',
-        configRevision: 'changed', bare: false, remotes: [{ name: 'origin', fetch: fetchEndpoint,
-          push: { displayUrl: 'git@github.com:other/app.git', fingerprint: 'changed' } }] }),
-    });
-    const { target: _target, idempotencyKey: _key, ...readContext } = context(account.accountId);
-    await expect(bindings.validateReadContext(readContext)).resolves.toMatchObject(readContext);
-    const validateMutationContext = vi.fn(bindings.validateMutationContext);
-    const fetch = vi.fn(async () => jsonResponse(pullRequest()));
-    vi.stubGlobal('fetch', fetch);
-    const resolveRepo = vi.fn(async () => ({ repo: { owner: 'acme', repo: 'app' } }));
-    const { app, store } = makeApp({ validateReadContext: bindings.validateReadContext, validateMutationContext, resolveRepo });
-
-    const response = await request(app).post(`/api/source-control/github/pulls/stack/${kind}`).query(readContext)
-      .send({ ...context(account.accountId, { target: { project: { owner: 'acme', name: 'app' }, number: 7, headSha: 'abc123' } }),
-        owner: 'acme', repo: 'app', number: 7, base: 'main', method: 'squash' });
-
-    expect(response.status).toBe(409);
-    expect(response.body.code).toBe('SOURCE_CONTROL_BINDING_STALE');
-    expect(validateMutationContext).toHaveBeenCalledOnce();
-    expect(resolveRepo).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-    expect(store.records.size).toBe(0);
-  });
-
   it('fails closed without canonical mutation dependencies', async () => {
     const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
     const app = express();
@@ -947,7 +582,6 @@ describe('canonical GitHub mutations', () => {
     expect(response.body.result).toEqual({ merged: true });
     expect(requests).toEqual([
       { method: 'GET', path: '/repos/acme/app/pulls/7', body: null },
-      { method: 'GET', path: '/repos/acme/app/pulls', body: null },
       { method: 'PUT', path: '/repos/acme/app/pulls/7/merge-async', body: { merge_method: 'merge', sha: 'abc123', bypass_rules: true } },
     ]);
   });
@@ -1080,7 +714,7 @@ describe('canonical GitHub mutations', () => {
     paths.length = 0;
     const classic = await request(app).post('/api/source-control/github/pr/merge').send({ ...mergeBody(account.accountId), idempotencyKey: 'request-two' }).expect(200);
     expect(classic.body.result).toEqual({ merged: true });
-    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'GET /repos/acme/app/pulls', 'PUT /repos/acme/app/pulls/7/merge-async', 'PUT /repos/acme/app/pulls/7/merge']);
+    expect(paths).toEqual(['GET /repos/acme/app/pulls/7', 'PUT /repos/acme/app/pulls/7/merge-async', 'PUT /repos/acme/app/pulls/7/merge']);
   });
 
   it.each([
@@ -2536,7 +2170,9 @@ describe('canonical GitHub mutations', () => {
     it.each([
       ['completed', 'completed', 'succeeded'],
       ['not_planned', 'not_planned', 'succeeded'],
-      ['not_planned', 'duplicate', 'succeeded'],
+      ['duplicate', 'duplicate', 'succeeded'],
+      ['not_planned', 'duplicate', 'outcome-unknown'],
+      ['duplicate', 'not_planned', 'outcome-unknown'],
       ['not_planned', 'completed', 'outcome-unknown'],
       ['completed', null, 'outcome-unknown'],
     ])('closes an issue as %s and, GitHub answering %s, records %s', async (reason, answered, outcome) => {
@@ -2558,7 +2194,9 @@ describe('canonical GitHub mutations', () => {
 
     it.each([
       ['not_planned', 'not_planned', 'succeeded'],
-      ['not_planned', 'duplicate', 'succeeded'],
+      ['duplicate', 'duplicate', 'succeeded'],
+      ['not_planned', 'duplicate', 'outcome-unknown'],
+      ['duplicate', 'not_planned', 'outcome-unknown'],
       ['not_planned', 'completed', 'outcome-unknown'],
     ])('reconciles an interrupted close as %s from the stored reason %s', async (reason, stored, outcome) => {
       const account = await auth.setGitHubAuth({ accessToken: 'token-one', user: { id: 1, login: 'actor' } });
@@ -2591,7 +2229,7 @@ describe('canonical GitHub mutations', () => {
 
       await send('/issues/state', 'request-one', issueTarget, { state: 'closed', reason: 'completed' }).expect(409);
       await send('/issues/state', 'request-two', issueTarget, { state: 'open', reason: 'completed' }).expect(400);
-      await send('/issues/state', 'request-three', issueTarget, { state: 'closed', reason: 'duplicate' }).expect(400);
+      await send('/issues/state', 'request-three', issueTarget, { state: 'closed', reason: 'resolved' }).expect(400);
       await send('/pr/state', 'request-four', pullTarget, { state: 'closed', reason: 'completed' }).expect(400);
       expect(requests.filter((entry) => entry.method !== 'GET')).toEqual([]);
     });

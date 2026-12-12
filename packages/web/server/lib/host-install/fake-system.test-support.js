@@ -17,7 +17,7 @@ export async function hostRoot(cleanups) {
   cleanups.push(scratch.remove);
   const root = path.join(scratch.directory, 'root');
   await fs.mkdir(path.join(root, 'usr/bin'), { recursive: true });
-  await fs.symlink('/usr/bin/node', path.join(root, 'usr/bin/node'));
+  await fs.symlink(process.execPath, path.join(root, 'usr/bin/node'));
   const opencode = path.join(root, 'home/alice/.opencode/bin/opencode');
   await fs.mkdir(path.dirname(opencode), { recursive: true });
   await fs.writeFile(opencode, '', { mode: 0o755 });

@@ -17,6 +17,34 @@ const en = {
 type Copy = { readonly [Key in keyof typeof en]: string };
 
 export const botSpaceI18n = {
+  gl: {
+    "bots.space.title": "Execución illada",
+    "bots.space.references": "As novas execucións reciben só os accesos seleccionados aquí. As chaves permanecen nas súas fontes no anfitrión.",
+    "bots.space.off": "Activa os espazos illados na Configuración para configurar este bot.",
+    "bots.space.inventoryFailed": "Non se puido cargar parte da configuración do espazo. Mantéñense as opcións gardadas. Actualiza para tentalo de novo.",
+    "bots.space.defaultPlace": "Localización predeterminada do servidor",
+    "bots.space.placeUnavailable": "A localización seleccionada non está dispoñible. Comproba os espazos illados na Configuración.",
+    "bots.space.domains": "Dominios permitidos",
+    "bots.space.domainsHint": "Un dominio exacto por liña. Sen URL nin comodíns.",
+    "bots.space.upstream": "URL da API do modelo",
+    "bots.space.upstreamHint": "URL HTTP ou HTTPS sen credenciais, parámetros de consulta nin fragmentos.",
+    "bots.space.missingGrant": "Selecciona o acceso para o provedor de cada fase. Un provedor sen seleccionar pausa a execución para que interveñas.",
+    "bots.space.accessUnavailable": "Este acceso gardado non está dispoñible. Comproba a súa fonte no anfitrión antes da seguinte execución.",
+  },
+  it: {
+    "bots.space.title": "Esecuzione isolata",
+    "bots.space.references": "Le nuove esecuzioni ricevono solo gli accessi selezionati qui. Le chiavi restano nelle rispettive fonti sull'host.",
+    "bots.space.off": "Attiva gli spazi isolati nelle Impostazioni per configurare questo bot.",
+    "bots.space.inventoryFailed": "Impossibile caricare parte della configurazione dello spazio. Le scelte salvate vengono mantenute. Aggiorna per riprovare.",
+    "bots.space.defaultPlace": "Ubicazione predefinita del server",
+    "bots.space.placeUnavailable": "L'ubicazione selezionata non è disponibile. Verifica gli spazi isolati nelle Impostazioni.",
+    "bots.space.domains": "Domini consentiti",
+    "bots.space.domainsHint": "Un dominio esatto per riga. Nessun URL o carattere jolly.",
+    "bots.space.upstream": "URL dell'API del modello",
+    "bots.space.upstreamHint": "URL HTTP o HTTPS senza credenziali, parametri di query o frammenti.",
+    "bots.space.missingGrant": "Seleziona l'accesso per il fornitore di ogni fase. Un fornitore non selezionato mette in pausa l'esecuzione in attesa del tuo intervento.",
+    "bots.space.accessUnavailable": "Questo accesso salvato non è disponibile. Verifica la sua fonte sull'host prima della prossima esecuzione.",
+  },
   en,
   de: {
     'bots.space.title': 'Isolierte Ausführung',

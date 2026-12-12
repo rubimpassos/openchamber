@@ -21,6 +21,7 @@ import { fixLoopTitle } from '../../../message/fixLoopNoticeTitle';
 import { shellCommandOf } from '../../../message/shellCommandOf';
 import { toShellRow, toSubagentToolPart } from '../../../message/timelineNoticeToolParts';
 import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
+import { machinePlaceLabel } from '../../../machinePlaceLabel';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import { createExpandableToolRow } from '../tools';
@@ -217,6 +218,8 @@ export class TimelineNoticeView {
             const wake = readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
+            const place = data.kind === 'dispatched' && context.notices?.hasPairedMachines
+                ? machinePlaceLabel(t, data.dispatched.machine?.name, data.dispatched.chosenByAuto) : undefined;
             const workflow = data.kind === 'workflow';
             const share = data.kind === 'share' ? data.share : undefined;
             const summary = share && (share.summary?.replace(/\s+/g, ' ') ?? share.title.trim());
@@ -228,6 +231,7 @@ export class TimelineNoticeView {
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
                     : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                place,
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),
                 action: answer ? this.openAction() : undefined,

@@ -114,6 +114,7 @@ const recordSchema = z.object({
   trustedMigrationPath: botMigrationPathSchema.optional(),
   /** The project path inside the space that code in returned. */
   spacePath: z.string().min(1).nullable().default(null),
+  projectPath: z.string().min(1).nullable().default(null),
   base: z.string().regex(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/).nullable().default(null),
   history: historySchema.default('pending'),
   grants: z.array(grantSchema).max(MAX_GRANTS).default([]),

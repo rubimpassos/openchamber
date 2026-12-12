@@ -1,15 +1,16 @@
-import { registerNotificationCenterRoutes } from './center-routes.js';
-import type { NotificationCenterRuntime } from './center.js';
-import type { Application } from '../shared/http-contracts.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
 import type { JsonValue, SseWriter } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import type { createPushRuntime } from './push-runtime.js';
 import type { createSessionRuntime } from '../opencode/session-runtime.js';
+import { wantsOwnState } from '../upstreams/own-origin.js';
 import type { IncomingHttpHeaders } from 'node:http';
 
 interface NotificationRequest {
-  body?: unknown;
+  url?: string;
+  originalUrl?: string;
+  body?: JsonValue;
+  params: { id: string };
   headers: IncomingHttpHeaders;
   on: (event: 'close', listener: () => void) => void;
 }
@@ -25,6 +26,7 @@ interface NotificationResponse extends SseWriter {
   destroyed: boolean;
 }
 
+type NotificationRouteHandler = (req: NotificationRequest, res: NotificationResponse) => void | Promise<void>;
 type SessionRuntime = ReturnType<typeof createSessionRuntime>;
 type PushRuntime = ReturnType<typeof createPushRuntime>;
 
@@ -36,7 +38,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   ensureGlobalWatcherStarted?: () => Promise<void>;
   getUiSessionTokenFromRequest: (req: NotificationRequest) => string | null;
   updateSettingsFromDisk: UpdateSettingsFromDisk;
-  addOrUpdateApnsToken?: (token: string, deviceToken: string, userAgent: string | undefined, platform: string, environment: string, pushKey: JsonValue | undefined) => Promise<void>;
+  addOrUpdateApnsToken?: (token: string, deviceToken: string, userAgent: string | undefined, platform: string, environment: string, pushKey: JsonValue | undefined, accountDeviceIds: JsonValue | undefined) => Promise<void>;
   removeApnsToken?: (token: string, deviceToken: string) => Promise<void>;
   clearPendingPushBadge?: () => void;
   clearSessionPushNotifications?: (sessionId: string, options?: { viewed?: boolean }) => Promise<void>;
@@ -44,9 +46,10 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
+  isRemoteSession?: SessionRuntime['isRemoteSession'];
+  remoteOriginOf?: SessionRuntime['remoteOriginOf'];
   isSessionStatusComplete: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
-  notificationCenter?: NotificationCenterRuntime;
 }
 
 const parsePushSubscribeBody = (body: JsonValue | undefined) => {
@@ -75,7 +78,11 @@ const parsePushUnsubscribeBody = (body: JsonValue | undefined) => {
 
 export const NOTIFICATION_SSE_HEARTBEAT_INTERVAL_MS = 20_000;
 
-export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post' | 'delete'>, dependencies: NotificationRouteDependencies) => {
+export const registerNotificationRoutes = (app: {
+  get: (route: string, handler: NotificationRouteHandler) => void;
+  post: (route: string, handler: NotificationRouteHandler) => void;
+  delete: (route: string, handler: NotificationRouteHandler) => void;
+}, dependencies: NotificationRouteDependencies) => {
   const {
     uiAuthController,
     ensurePushInitialized,
@@ -97,13 +104,12 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     getSessionStateSnapshot,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
+    isRemoteSession,
+    remoteOriginOf,
     isSessionStatusComplete,
     setPushInitialized,
-    notificationCenter,
     isLocalOnlyPushRequest,
   } = dependencies;
-
-  if (notificationCenter) registerNotificationCenterRoutes(app, { notificationCenter });
 
   const ensureSessionWatcher = async () => {
     if (!ensureGlobalWatcherStarted) {
@@ -145,7 +151,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     }
   });
 
-  app.post<JsonValue | undefined>('/api/push/subscribe', async (req, res) => {
+  app.post('/api/push/subscribe', async (req, res) => {
     await ensurePushInitialized();
     await ensureSessionWatcher();
 
@@ -184,7 +190,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     return res.json({ ok: true });
   });
 
-  app.delete<JsonValue | undefined>('/api/push/subscribe', async (req, res) => {
+  app.delete('/api/push/subscribe', async (req, res) => {
     await ensurePushInitialized();
 
     const uiToken = uiAuthController?.ensureSessionToken
@@ -226,7 +232,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     const platform = body.platform === 'android' ? 'android' : 'ios';
     const environment = body.environment === 'sandbox' ? 'sandbox' : 'production';
     if (addOrUpdateApnsToken) {
-      await addOrUpdateApnsToken(uiToken, deviceToken, req.headers['user-agent'], platform, environment, body.pushKey);
+      await addOrUpdateApnsToken(uiToken, deviceToken, req.headers['user-agent'], platform, environment, body.pushKey, body.accountDeviceIds);
     }
     return res.json({ ok: true });
   });
@@ -272,7 +278,9 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
 
     const body = isJsonObject(req.body) ? req.body : {};
     const platform = isString(body.platform) ? body.platform : undefined;
-    updateUiVisibility(uiToken, body.visible === true, platform);
+    const trimmedClientId = isString(body.clientId) ? body.clientId.trim() : '';
+    const clientId = trimmedClientId.length >= 1 && trimmedClientId.length <= 128 ? trimmedClientId : undefined;
+    updateUiVisibility(uiToken, body.visible === true, platform, clientId);
     return res.json({ ok: true });
   });
 
@@ -288,7 +296,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     });
   });
 
-  app.get('/api/notifications/stream', async (req, res: NotificationResponse) => {
+  app.get('/api/notifications/stream', async (req, res) => {
     await ensureSessionWatcher();
 
     const uiToken = uiAuthController?.ensureSessionToken
@@ -366,13 +374,24 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     });
   });
 
-  app.get('/api/sessions/status', async (_req, res) => {
+  app.get('/api/sessions/status', async (req, res) => {
     await ensureSessionWatcher();
-    const snapshot = getSessionStateSnapshot();
+    const ownOnly = isRemoteSession !== undefined && await wantsOwnState(req);
+    const machines = new URL(req.originalUrl ?? req.url ?? '/', 'http://localhost').searchParams.get('machines');
+    const selected = machines === null ? null : new Set(machines.split(','));
+    const own = <Entry,>(records: Record<string, Entry>) => {
+      if (!ownOnly && !selected) return records;
+      return Object.fromEntries(Object.entries(records).filter(([id]) => {
+        if (ownOnly && isRemoteSession?.(id)) return false;
+        if (!selected) return true;
+        const origin = remoteOriginOf?.(id);
+        return origin !== undefined && selected.has(origin);
+      }));
+    };
     res.json({
-      sessions: snapshot,
-      pending: getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {},
-      context: getSessionContextSnapshot ? getSessionContextSnapshot() : {},
+      sessions: own(getSessionStateSnapshot()),
+      pending: own(getPendingBlockingRequestsSnapshot ? getPendingBlockingRequestsSnapshot() : {}),
+      context: own(getSessionContextSnapshot ? getSessionContextSnapshot() : {}),
       complete: isSessionStatusComplete(),
       serverTime: Date.now(),
     });
@@ -381,7 +400,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
   app.get('/api/sessions/:id/status', (_req, res) =>
     res.status(410).json({ error: 'This OpenChamber route has been retired' }));
 
-  app.post<unknown, { id: string }>('/api/sessions/:id/view', (req, res) => {
+  app.post('/api/sessions/:id/view', (req, res) => {
     const sessionId = req.params.id;
     if (clearPendingPushBadge) clearPendingPushBadge();
     void clearSessionPushNotifications?.(sessionId, { viewed: true });
@@ -393,7 +412,7 @@ export const registerNotificationRoutes = (app: Pick<Application, 'get' | 'post'
     });
   });
 
-  app.post<unknown, { id: string }>('/api/sessions/:id/message-sent', (req, res) => {
+  app.post('/api/sessions/:id/message-sent', (req, res) => {
     const sessionId = req.params.id;
     if (clearPendingPushBadge) clearPendingPushBadge();
     void clearSessionPushNotifications?.(sessionId);

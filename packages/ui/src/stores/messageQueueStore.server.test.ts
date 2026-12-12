@@ -4,8 +4,6 @@ import { switchRuntimeEndpoint } from '@/lib/runtime-switch'
 import type { AttachedFile } from "./types/sessionTypes"
 import { withOriginalAttachment } from "./messageQueueAttachments"
 import type { MessageQueueUpdatedEvent } from "./messageQueueStore"
-import type { Session } from '@/lib/opencode/model'
-import { deferSessionOperation, trackPendingSessionCreation } from '@/sync/pending-session-creation'
 
 const environment = directoryEnvironment({ home: '/home/test' })
 type FetchCall = { path: string; method: string; body: ReturnType<typeof JSON.parse>; directory?: string }
@@ -144,39 +142,6 @@ describe("server-owned message queue", () => {
     await expect(useMessageQueueStore.getState().takeForSend(leadTarget, 'owner-4')).rejects.toThrow()
     expect(useMessageQueueStore.getState().queuedMessages[getMessageQueueKey(leadTarget)]?.map((item) => item.id)).toEqual(['owner-5'])
   })
-  test('waits for the first prompt before admitting a pending session follow-up', async () => {
-    // Given a confirmed create whose first prompt is still preparing context.
-    const submitted = deferSessionOperation<boolean>()
-    const confirmed: Session = { id: target.sessionId, projectID: 'project', title: '', directory: '/canonical',
-      cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1 } }
-    const release = trackPendingSessionCreation(target.sessionId, { ready: Promise.resolve(confirmed), submitted: submitted.promise, isCurrent: () => true })
-    respond = () => json({ revision: 1, session: session([serverItem('srv-1', 'follow-up')]), itemId: 'srv-1' })
-    // When a follow-up is queued before that first submission.
-    const queued = useMessageQueueStore.getState().addToQueue(target, { content: 'follow-up', sendConfig: { providerID: 'p', modelID: 'm' } })
-    expect(calls).toEqual([])
-    submitted.resolve(true)
-    try {
-      await queued
-      // Then the queue uses the canonical owner after the initial prompt was accepted.
-      expect(calls[0]?.body.directory).toBe('/canonical')
-    } finally { release() }
-  })
-
-  test('rolls back queue admission when the initial session submission fails', async () => {
-    // Given a pending first submission.
-    const submitted = deferSessionOperation<boolean>()
-    const release = trackPendingSessionCreation(target.sessionId, { ready: new Promise<Session>(() => {}), submitted: submitted.promise, isCurrent: () => true })
-    // When that submission fails while a follow-up is waiting.
-    const queued = useMessageQueueStore.getState().addToQueue(target, { content: 'follow-up', sendConfig: { providerID: 'p', modelID: 'm' } })
-    submitted.resolve(false)
-    try {
-      // Then no queue reaches the server and its optimistic projection is removed.
-      await expect(queued).rejects.toThrow('Failed to send message')
-      expect(calls).toEqual([])
-      expect(useMessageQueueStore.getState().queuedMessages[key]).toBeUndefined()
-    } finally { release() }
-  })
-
   // First: the one-time upload of a legacy local queue happens before this
   // runtime is known to be server-owned, which the later hydrations establish.
   test("hydrate uploads messages queued by an older build before reading the server", async () => {
@@ -1109,7 +1074,7 @@ describe("a session in an isolated space", () => {
 
     useMessageQueueStore.setState({ queuedMessages: { ...useMessageQueueStore.getState().queuedMessages, [key]: [{ id: "h1", content: "host", text: "host", createdAt: 1 }] } })
     respond = () => json({ revision: 2, sessions: [] })
-    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`space:${SPACE}`)
     expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/message-queue", directory: `/spaces/${SPACE}` })
     expect(Object.keys(useMessageQueueStore.getState().queuedMessages)).toEqual([key])
   })
@@ -1117,7 +1082,7 @@ describe("a session in an isolated space", () => {
   test("a space that cannot be read keeps what was last known of its queue", async () => {
     useMessageQueueStore.setState({ queuedMessages: { [spaceKey]: [{ id: "s0", content: "space", text: "space", createdAt: 1 }] } })
     respond = () => new Response("{}", { status: 503 })
-    await useMessageQueueStore.getState().refreshSpaceQueue(SPACE)
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`space:${SPACE}`)
     expect(useMessageQueueStore.getState().queuedMessages[spaceKey]?.map((m) => m.id)).toEqual(["s0"])
   })
 
@@ -1139,5 +1104,48 @@ describe("a session in an isolated space", () => {
 
     applyMessageQueueUpdatedEvent(fromSpace(SPACE, 2, spaceSession([])), "runtime-a")
     expect(useMessageQueueStore.getState().queuedMessages[spaceKey]).toBeUndefined()
+  })
+})
+
+describe("a session on another machine", () => {
+  const MACHINE = "f0f00f5875a1"
+  const machineDirectory = `/nodes/${MACHINE}/home/me/repo`
+  const machineTarget = createMessageQueueTarget("machine-session", machineDirectory, "runtime-a")!
+  const machineKey = getMessageQueueKey(machineTarget)
+  const machineSession = (items: ServerItem[]): ServerSession => ({ sessionId: "machine-session", directory: machineDirectory, items, sendingId: null })
+  const fromMachine = (revision: number, changed: ServerSession): MessageQueueUpdatedEvent => ({
+    type: "openchamber:message-queue.updated",
+    properties: { revision, session: changed, nodeId: MACHINE },
+  })
+  const fromHub = (revision: number, changed: ServerSession): MessageQueueUpdatedEvent => ({
+    type: "openchamber:message-queue.updated",
+    properties: { revision, session: changed },
+  })
+
+  beforeEach(() => {
+    useMessageQueueStore.getState().forgetQueue(machineTarget)
+  })
+
+  test("the hub's snapshot and revisions leave the machine's queue alone, and the machine's own revisions apply", async () => {
+    respond = () => json({ revision: 50, sessions: [] })
+    await useMessageQueueStore.getState().hydrate()
+
+    applyMessageQueueUpdatedEvent(fromMachine(1, machineSession([serverItem("m1", "next")])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m1"])
+
+    respond = () => json({ revision: 60, sessions: [] })
+    await useMessageQueueStore.getState().hydrate()
+    applyMessageQueueUpdatedEvent(fromHub(61, machineSession([])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m1"])
+
+    applyMessageQueueUpdatedEvent(fromMachine(2, machineSession([])), "runtime-a")
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]).toBeUndefined()
+  })
+
+  test("the machine's queue is read from the machine after a reconnect", async () => {
+    respond = () => json({ revision: 3, sessions: [machineSession([serverItem("m2", "later")])] })
+    await useMessageQueueStore.getState().refreshUpstreamQueue(`node:${MACHINE}`)
+    expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/api/message-queue", directory: `/nodes/${MACHINE}` })
+    expect(useMessageQueueStore.getState().queuedMessages[machineKey]?.map((m) => m.id)).toEqual(["m2"])
   })
 })

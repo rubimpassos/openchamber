@@ -14,6 +14,7 @@ export type OwnershipRule = {
   readonly path: string;
   readonly family?: boolean;
   readonly upgrade?: boolean;
+  readonly space?: false;
   readonly owner: RequestOwner;
 };
 
@@ -24,10 +25,19 @@ export const OWNERSHIP: readonly OwnershipRule[] = Object.freeze(([
   ...[
     '/api/auth', '/api/passkeys', '/api/client-auth', '/api/openchamber/relay',
     '/api/openchamber/tunnel', '/api/openchamber/update', '/api/push', '/api/notifications',
-    '/api/notification-center', '/api/protected-mcp', '/api/openchamber/spaces',
+    '/api/protected-mcp', '/api/openchamber/spaces',
     '/api/dictation', '/api/tts', '/api/voice', '/api/config/themes', '/api/themes',
     '/api/source-control/github/pr/fix-loops',
+    '/api/openchamber/nodes',
+    '/api/openchamber/node/account-consent', '/api/openchamber/node/machine-access',
+    '/api/openchamber/node/account-enrolment-claim',
   ].map((value): OwnershipRule => ({ methods: ['*'], path: value, family: true, owner: 'local' })),
+  { methods: ['GET', 'HEAD'], path: '/api/openchamber/node/status', owner: 'local' },
+  { methods: ['*'], path: '/api/openchamber/node', family: true, owner: 'agent', space: false },
+  { methods: ['*'], path: '/api/openchamber-account/sync', family: true, owner: 'agent', space: false },
+  { methods: ['GET', 'HEAD'], path: '/api/openchamber-account/sign-ins', owner: 'agent', space: false },
+  { methods: ['*'], path: '/api/openchamber-account', family: true, owner: 'local' },
+  { methods: ['*'], path: '/api/magic-prompts', family: true, owner: 'agent', space: false },
   { methods: ['GET', 'HEAD'], path: '/api/version', owner: 'local' },
   { methods: ['GET', 'HEAD'], path: '/api/openchamber/enterprise-policy', owner: 'local' },
   { methods: ['GET', 'HEAD'], path: '/api/openchamber/update-check', owner: 'local' },
@@ -88,7 +98,7 @@ export function classify(req: OwnershipRequest): RequestOwner {
     if (Boolean(rule.upgrade) !== upgrade) continue;
     if (!rule.methods.includes('*') && !rule.methods.includes(method)) continue;
     if (pathname !== rule.path && !(rule.family && pathname.startsWith(`${rule.path}/`))) continue;
-    if (rule.owner !== 'agent') return rule.owner;
+    if (rule.owner !== 'agent' || rule.space === false) return rule.owner;
     if (spaceRouteOf({ ...req, headers: req.headers ?? {} }, url)) return 'space';
     return rule.owner;
   }

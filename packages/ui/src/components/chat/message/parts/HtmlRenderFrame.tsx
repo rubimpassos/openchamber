@@ -54,7 +54,7 @@ function FullscreenPage({ partId, messageId, html, title, initialHeight, answerS
     initialHeight: number;
     answerState: HtmlRenderAnswerState;
     onSubmit: (submission: HtmlRenderSubmission) => Promise<void>;
-    onDecline: () => void;
+    onDecline: () => Promise<boolean>;
     controls: React.ReactNode;
 }) {
     const [height, setHeight] = React.useState(initialHeight);
@@ -157,12 +157,12 @@ export function HtmlRenderFrame({ part, html, title, ask, retained = false }: Ht
         }
     }, [pageHtml, t, theme, title]);
 
-    const {
-        answerState, submit, sendDecline, setDeclineInPage, waiting, declineButton, status,
-        submitting, decline, notDrawnSent, notDrawnReport, reportNotDrawn,
-    } = useHtmlPageAnswer({ sessionId: part.sessionID, callId: part.callID, ask });
     const [note, setNote] = React.useState('');
     const [noteOpen, setNoteOpen] = React.useState(false);
+    const {
+        answerState, submit, sendDecline, setDeclineInPage, waiting, declineButton, status,
+        submitting, decline, notDrawnSent, notDrawnReport, reportNotDrawn, offline,
+    } = useHtmlPageAnswer({ sessionId: part.sessionID, callId: part.callID, ask, hasNote: note.trim().length > 0 });
     const handleSubmit = React.useCallback(
         (submission: HtmlRenderSubmission) => submit(withPageNote(submission, note, t('chat.uiBlock.note.label'))),
         [submit, note, t],
@@ -200,15 +200,15 @@ export function HtmlRenderFrame({ part, html, title, ask, retained = false }: Ht
             ) : null}
             {declineButton || (noteShown && noteOpen) ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {declineButton}
                     {noteShown && noteOpen ? (
                         <NoteOnlyButton
-                            className={declineButton ? undefined : 'px-0'}
+                            outline
                             note={note}
-                            disabled={submitting || decline !== 'idle' || notDrawnReport === 'sending'}
+                            disabled={offline || submitting || decline !== 'idle' || notDrawnReport === 'sending'}
                             onAnswer={answerWithNoteOnly}
                         />
                     ) : null}
+                    {declineButton}
                 </div>
             ) : null}
         </>
@@ -220,6 +220,7 @@ export function HtmlRenderFrame({ part, html, title, ask, retained = false }: Ht
 
     return (
         <div ref={blockRef} className="group/html-render my-2" data-waiting-page={blocking ? partId : undefined}>
+        {waiting && offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         {isMobile ? null : (
             <div className={cn(
                 'flex h-6 items-center justify-end gap-0.5 opacity-0 transition-opacity duration-150 has-[:focus-visible]:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100',

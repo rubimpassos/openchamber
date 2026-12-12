@@ -98,10 +98,6 @@ const sourceControl: SourceControlAPI = {
   referenceReviewers: unexpected, changeRequestsList: unexpected, changeRequestContext: unexpected,
   issuesList: unexpected, issueGet: unexpected, issueComments: unexpected, projectUpstream: unexpected,
   projectBranches: unexpected, referenceDetail: unexpected, changeRequestListStatuses: unexpected,
-  githubPullStack: unexpected, githubPullStackMembership: unexpected, githubPullStackParent: unexpected,
-  githubPullStackRegister: unexpected, githubPullStackRetarget: unexpected, githubPullStackMerge: unexpected,
-  prStackRestack: unexpected, prStackRestackGet: unexpected, prStackRestackContinue: unexpected,
-  prStackRestackAbort: unexpected, prStackRestackAskSession: unexpected,
 };
 
 const readContext = {

@@ -9,7 +9,6 @@ import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { normalizeLabelFilter } from '@/lib/source-control/repositoryFilterMemory';
 import type { ChangeRequestTerm } from '@/lib/source-control/providers/descriptor';
-import { inferPullStackPositions, pullStackReferenceKey } from '@/lib/source-control/pullStackInference';
 import { cn } from '@/lib/utils';
 
 import { ReferencePickerRow } from './ReferencePickerRow';
@@ -28,6 +27,7 @@ import {
     repositoryKindTabs,
     peopleQualifierIn,
     stateQualifierIn,
+    trackerSavedFilterOptions,
     trackerStateFilterLabel,
     type ReferencePickerItem,
 } from './referencePickerItems';
@@ -63,7 +63,7 @@ const NO_LABEL_NAMES: readonly string[] = [];
 const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser }) => {
     const { t } = useI18n();
     const { source, trackerDescriptor } = browser;
-    const { state, people, priority } = browser.trackerFilter;
+    const { state, people, priority, saved } = browser.trackerFilter;
     const { filters } = trackerDescriptor.capabilities;
     const repository = browser.repositoryFilter;
     const applied = repository.labels;
@@ -83,7 +83,11 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
     const peopleText = peopleFromSearch ? peopleQualifier : source === 'repository'
         ? (repository.people === 'any' ? null : t(REPOSITORY_PEOPLE_LABEL_KEYS[repository.people]))
         : (people === 'any' ? null : t(TRACKER_PEOPLE_LABEL_KEYS[people]));
-    const summary = [statusText, peopleText, source === 'repository' ? labelSummary : priority === 'all' ? null : t(TRACKER_PRIORITY_LABEL_KEYS[priority])]
+    const savedName = saved
+        ? browser.savedFilters.find((filter) => filter.id === saved)?.name
+            ?? (browser.savedFiltersSettled && browser.savedFiltersConnected ? null : t('references.picker.filter.group.saved'))
+        : null;
+    const summary = [savedName, statusText, peopleText, source === 'repository' ? labelSummary : priority === 'all' ? null : t(TRACKER_PRIORITY_LABEL_KEYS[priority])]
         .filter(Boolean)
         .join(' · ');
     const title = source === 'repository' ? [statusText, peopleText, appliedNames || null].filter(Boolean).join(' · ') : summary;
@@ -112,6 +116,14 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
             group(t('references.picker.filter.group.people'), repository.people, REPOSITORY_PEOPLE[browser.repositoryKind], (option) => t(REPOSITORY_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectRepositoryFilter({ people: option }), peopleQualifier),
         ]
         : [
+            ...(filters.saved ? [{
+                label: t('references.picker.filter.group.saved'),
+                value: saved,
+                options: trackerSavedFilterOptions(browser.savedFilters, t('references.picker.filter.state.all')),
+                onSelect: (next: string) => browser.selectTrackerFilter({ saved: next }),
+                taken: false,
+                searchable: true,
+            }] : []),
             group(t('references.picker.filter.group.status'), state, trackerDescriptor.stateFilters, (option) => trackerStateFilterLabel(option, t), (option) => browser.selectTrackerFilter({ state: option })),
             ...(filters.people ? [group(t('references.picker.filter.group.people'), people, TRACKER_PEOPLE_FILTERS, (option) => t(TRACKER_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectTrackerFilter({ people: option }))] : []),
             ...(filters.priority ? [group(t('references.picker.filter.group.priority'), priority, TRACKER_PRIORITY_FILTERS, (option) => t(TRACKER_PRIORITY_LABEL_KEYS[option]), (option) => browser.selectTrackerFilter({ priority: option }))] : []),
@@ -214,10 +226,6 @@ export const ReferenceBrowserList: React.FC<{
 }> = ({ browser, label, multiselectable, onOpenSettings, rowSelection, onActivate, onShow, notice }) => {
     const { t } = useI18n();
     const { source, sourceStatus, list, items, term, descriptor, isMobile, directory, debouncedQuery, repositoryKind, tracker } = browser;
-    // A loaded-page hint costs no per-PR request; the preview reads authoritative membership.
-    const stackPositions = React.useMemo(() => inferPullStackPositions(items.flatMap((item) => (
-        item.source === 'repository' ? [item.reference] : []
-    ))), [items]);
 
     const sentinelRef = React.useRef<HTMLDivElement>(null);
     const { hasMore, loadMore, loadingMore, error } = list;
@@ -299,7 +307,6 @@ export const ReferenceBrowserList: React.FC<{
                             key={key}
                             item={item}
                             pullStatus={item.source === 'repository' ? readyValue(browser.pullStatusOf(item.reference, item.directory)) : null}
-                            stackPosition={item.source === 'repository' && item.reference.kind === 'pull' ? stackPositions.get(pullStackReferenceKey(item.reference)) : undefined}
                             showRepository={browser.across}
                             highlighted={!isMobile && key === browser.effectiveHighlightKey}
                             checked={selection?.checked ?? null}

@@ -104,6 +104,13 @@ const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessi
 });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const closedPort = async () => {
+  const server = http.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+};
 
 describe('createUpstreamReadSignal', () => {
   it('ends the read when it takes longer than the timeout', async () => {
@@ -253,7 +260,7 @@ describe('session routes bound their upstream read', () => {
   it('answers 503 when the upstream fails for another reason', async () => {
     // Nothing is listening on this port, so the upstream read is refused.
     const app = createRecordingApp();
-    registerOpenCodeProxy(app, createStubDeps('http://127.0.0.1:1'));
+    registerOpenCodeProxy(app, createStubDeps(`http://127.0.0.1:${await closedPort()}`));
     const handler = app.routes.get('/api/session');
     expect(handler).toBeTypeOf('function');
 
@@ -361,11 +368,12 @@ describe('session list metadata', () => {
 
 
 describe('generic proxy failures on a prompt', () => {
-  const withProxyToClosedPort = async (run, runtime = { openCodePort: 1, isOpenCodeReady: true }) => {
+  const withProxyToClosedPort = async (run, runtime = {}) => {
     const { default: express } = await import('express');
     const app = express();
-    const deps = createStubDeps('http://127.0.0.1:1');
-    registerOpenCodeProxy(app, { ...deps, getRuntime: () => ({ ...deps.getRuntime(), ...runtime }) });
+    const port = await closedPort();
+    const deps = createStubDeps(`http://127.0.0.1:${port}`);
+    registerOpenCodeProxy(app, { ...deps, getRuntime: () => ({ ...deps.getRuntime(), openCodePort: port, isOpenCodeReady: true, ...runtime }) });
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {

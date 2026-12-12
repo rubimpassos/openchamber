@@ -44,7 +44,7 @@ const upgrade = async ({ relay, headers = {} }) => {
     Object.assign(req.headers, relayProofHeaders());
     consumeRelayProof(req);
   }
-  handler(req, { destroyed: false }, Buffer.alloc(0));
+  handler(req, { destroyed: false, once: () => {}, destroy: () => {} }, Buffer.alloc(0));
   await settle();
   return outcome;
 };

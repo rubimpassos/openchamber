@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { SessionPromptInput, SessionSwitchModelInput } from '@opencode/client';
+import { isCommandNotFoundError, type SessionPromptInput, type SessionSwitchModelInput } from '@opencode/client';
 import { asNonEmptyString } from '../shared/guards.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
@@ -95,16 +95,6 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
     if (variant) selection.variant = variant;
     await getAdmission()?.({ sessionId: sessionID, directory, operationId, text: prompt, payload: { prompt, goalInput }, selection });
     const parsedCommand = parseScheduledCommandPrompt(prompt);
-    let resolvedCommand = null;
-    if (parsedCommand) {
-      try {
-        const response = await client.command.list();
-        const commands = Array.isArray(response?.data) ? response.data : [];
-        if (commands.some((candidate) => candidate?.name === parsedCommand.command)) resolvedCommand = parsedCommand;
-      } catch {
-        void 0;
-      }
-    }
     if (goalInput.enabled) {
       await createGoal({
         baseUrl, authHeaders, sessionID, directory, objective: expandedPrompt, tokenBudget: goalInput.tokenBudget,
@@ -141,20 +131,22 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
         console.warn('[OpenChamberSessions] Failed to read session directory for knowledge sync:', (hasMessage(error) ? error.message : undefined) || error);
       }
     }
-    if (resolvedCommand) {
+    let dispatchedAsCommand = false;
+    if (parsedCommand) {
       try {
-        await client.session.command({ sessionID, name: resolvedCommand.command, text: resolvedCommand.arguments || '' });
+        await client.session.command({ sessionID, name: parsedCommand.command, text: parsedCommand.arguments || '' });
+        dispatchedAsCommand = true;
       } catch (error) {
-        throw markGoalPartial(error);
+        if (!isCommandNotFoundError(error)) throw markGoalPartial(error);
       }
-    } else {
+    }
+    if (!dispatchedAsCommand) {
       let landedMessageID = null;
       try {
         let promptInput: SessionPromptInput = { sessionID, text: expandedPrompt };
         if (promptedBySessionId) promptInput = { ...promptInput, metadata: { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } } };
         const sent = await client.session.prompt(promptInput);
         landedMessageID = asNonEmptyString(sent?.id);
-        if (goalInput.enabled) await client.session.synthetic({ sessionID, text: buildGoalIntroText(goalInput.tokenBudget), resume: false });
       } catch (error) {
         throw markGoalPartial(error);
       }
@@ -162,7 +154,14 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
         model, agent, variant, promptDispatched: false, dispatchedAsCommand: false,
         promptError: 'OpenCode accepted the prompt but returned no queued message',
       };
+      if (goalInput.enabled) {
+        try {
+          await client.session.synthetic({ sessionID, text: buildGoalIntroText(goalInput.tokenBudget), resume: false });
+        } catch (error) {
+          console.warn('[OpenChamberSessions] Failed to write goal intro:', (hasMessage(error) ? error.message : undefined) || error);
+        }
+      }
     }
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand: Boolean(resolvedCommand) };
+    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
   };
 }

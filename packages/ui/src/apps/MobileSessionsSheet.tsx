@@ -21,7 +21,6 @@ import { CSS } from '@dnd-kit/utilities';
 
 import { DirectoryExplorerDialog } from '@/components/session/DirectoryExplorerDialog';
 import { Icon } from '@/components/icon/Icon';
-import type { IconName } from '@/components/icon/icons';
 import { NewWorktreeDialog } from '@/components/session/NewWorktreeDialog';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
 import { SessionSearchInput } from '@/components/session/SessionSearchInput';
@@ -32,6 +31,7 @@ import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { searchScopeQuery } from '@/lib/search/omniQuery';
 import type { SessionProjectListProps } from '@/components/session/sidebar/projects/SessionProjectScroller';
 import { sortProjectsByOrder } from '@/components/session/sidebar/list/projectSort';
+import { useHasSidebarProjects } from '@/components/session/sidebar/list/useMachineProjects';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -51,11 +51,8 @@ import { GLOBAL_SESSIONS_FULL_REFRESH_INTERVAL_MS } from '@/hooks/useGlobalSessi
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { resolveSidebarGrouping, useSessionDisplayStore, type ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
-import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestPages } from '@/hooks/useGuestSurfaces';
 import { useHasNativeSessionBanners } from '@/hooks/useHasNativeSessionBanners';
-import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
-import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
@@ -69,8 +66,10 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import { MobileDeleteWorktreeDialog } from './MobileDeleteWorktreeDialog';
 import { MobileProjectEditSurface } from './MobileProjectEditSurface';
 import { MobileProjectIcon } from './MobileProjectIcon';
+import { MobileSessionsMoreMenu, type MobileSessionsFooter } from './MobileSessionsMoreMenu';
 import { selectHasChats } from './mobileSessionFields';
 import { getProjectLabel, normalizePath } from './mobilePaths';
+import { projectPathFromId } from '@/lib/projectId';
 import { MobileSessionList } from './mobileSidebar/MobileSessionList';
 import { MobileRowDisplayItems } from './mobileSidebar/MobileRowDisplayItems';
 import { useMobileSessionsSearch } from './mobileSidebar/useMobileSessionsSearch';
@@ -83,19 +82,7 @@ type MobileSessionsSheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   variant?: 'drawer' | 'sidebar';
-  footer?: {
-    instanceLabel: string | null;
-    onOpenInstances?: () => void;
-    onOpenSettings: () => void;
-    onOpenScheduled: () => void;
-    onOpenSuggested: () => void;
-    onOpenBots: () => void;
-    onOpenArchive: () => void;
-    onOpenUsage: () => void;
-    onOpenOverview?: () => void;
-    onOpenSourceBoard: () => void;
-    onOpenUpdate?: () => void;
-  };
+  footer?: MobileSessionsFooter;
 };
 
 const PROJECT_SORT_OPTIONS = [
@@ -192,6 +179,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const hiddenSections = useSessionDisplayStore((state) => state.hiddenSections);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const hasChats = useGlobalSessionsStore(selectHasChats);
+  const hasProjects = useHasSidebarProjects(projects);
   const attentionFocused = useSidebarSectionsUiStore((state) => state.focus !== null);
   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
   const [editingProjectId, setEditingProjectId] = React.useState<string | null>(null);
@@ -265,7 +253,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     [labelledProjects, manualProjectOrder],
   );
   const editingProject = labelledProjects.find((project) => project.id === editingProjectId) ?? null;
-  const worktreeDialogProject = labelledProjects.find((project) => project.id === worktreeDialogProjectId) ?? null;
+  const worktreeDialogProjectPath = worktreeDialogProjectId === null ? null
+    : labelledProjects.find((project) => project.id === worktreeDialogProjectId)?.path ?? projectPathFromId(worktreeDialogProjectId);
 
   const handleProjectSortChange = (order: ProjectSortOrder) => {
     setProjectSortOrder(order);
@@ -408,51 +397,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     </Button>
   ) : null;
 
-  const pageItem = (icon: IconName, label: string, onClick: () => void) => (
-    <DropdownMenuItem onClick={onClick} className={MOBILE_MENU_ITEM_CLASS}>
-      <span className="flex items-center gap-2">
-        <Icon name={icon} className="size-4" />
-        {label}
-      </span>
-    </DropdownMenuItem>
-  );
   const guestPages = useGuestPages();
   const moreMenu = footer && !editingOrder ? (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="chip"
-          size="sm"
-          aria-label={t('sessions.sidebar.header.actions.more')}
-          title={t('sessions.sidebar.header.actions.more')}
-          style={{ touchAction: 'manipulation' }}
-        >
-          <Icon name="more" className="size-4" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        {footer.onOpenOverview ? pageItem('compass-3', t('overview.title'), footer.onOpenOverview) : null}
-        {pageItem('git-pull-request', t('sourceBoard.title'), footer.onOpenSourceBoard)}
-        {pageItem('calendar-schedule', t('sessions.sidebar.header.actions.scheduledTasks'), footer.onOpenScheduled)}
-        {pageItem('lightbulb', t('suggestedTasks.sidebar.open'), footer.onOpenSuggested)}
-        {pageItem('robot-2', t('bots.title'), footer.onOpenBots)}
-        {pageItem('archive', t('sessions.sidebar.nav.archive'), footer.onOpenArchive)}
-        {pageItem('bar-chart', t('usageStats.openAction'), footer.onOpenUsage)}
-        {guestPages.map((guest) => (
-          <DropdownMenuItem key={guest.id} onClick={() => useUIStore.getState().setOpenGuestPage(guest.id)} className={MOBILE_MENU_ITEM_CLASS}>
-            <span className="flex min-w-0 items-center gap-2">
-              <GuestIcon
-                icon={resolveGuestIconName(guest.icon)}
-                iconSrc={guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset)}
-                className="size-4 shrink-0"
-              />
-              <span className="truncate">{guest.pageTitle ?? guest.name}</span>
-            </span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <MobileSessionsMoreMenu footer={footer} guestPages={guestPages} t={t} />
   ) : null;
 
   const trailingActions = (
@@ -465,7 +412,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     </>
   );
 
-  const empty = projects.length === 0 && !hasChats && !attentionFocused;
+  const empty = !hasProjects && !hasChats && !attentionFocused;
 
   const surfaceContent = (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -591,7 +538,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
             setNewWorktreeDialogOpen(value);
             if (!value) setWorktreeDialogProjectId(null);
           }}
-          project={worktreeDialogProject ? { id: worktreeDialogProject.id, path: normalizePath(worktreeDialogProject.path) } : undefined}
+          project={worktreeDialogProjectId && worktreeDialogProjectPath ? { id: worktreeDialogProjectId, path: normalizePath(worktreeDialogProjectPath) } : undefined}
           onWorktreeCreated={(worktreePath) => {
             openNewSessionDraft({
               selectedProjectId: worktreeDialogProjectId,

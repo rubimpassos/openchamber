@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { createClientRevoker } from '../client-auth/client-revoker.js';
+import { clientConnections } from '../client-auth/client-connections.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-ui-auth-test-'));
 process.env.OPENCHAMBER_DATA_DIR = dataDir;
@@ -91,7 +93,7 @@ describe('per-session sign-out', () => {
     await auth.handleSessionDelete(a, res);
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ signedOut: true });
-    expect(res.getHeader('set-cookie')).toContain('Max-Age=0');
+    expect([res.getHeader('set-cookie')].flat().join(';')).toContain('Max-Age=0');
     expect(await allowed(auth, a)).toBe(false);
     expect(await allowed(auth, b)).toBe(true);
   });
@@ -128,10 +130,21 @@ describe('per-session sign-out', () => {
     const { createRemoteClientAuthRuntime } = await import('../client-auth/remote-clients.js');
     const storePath = path.join(dataDir, 'task-2-clients.json');
     const clients = createRemoteClientAuthRuntime({ fsPromises: fs.promises, path, crypto, storePath });
+    const untrack = [];
     try {
       const a = await clients.createClient({ label: 'A' });
       const b = await clients.createClient({ label: 'B' });
-      const auth = await controller({ clientAuthController: clients });
+      const removeClientPushDevices = vi.fn(async () => {});
+      const reconcileRelay = vi.fn(async () => {});
+      const revoker = createClientRevoker({ remoteClients: clients, removeClientPushDevices, reconcileRelay });
+      const auth = await controller({ clientAuthController: clients, clientRevoker: revoker });
+      const sseClosed = vi.fn();
+      const wsClosed = vi.fn();
+      const otherClosed = vi.fn();
+      untrack.push(
+        clientConnections.track(a.client.id, sseClosed), clientConnections.track(a.client.id, wsClosed),
+        clientConnections.track(b.client.id, otherClosed),
+      );
       const requestA = { method: 'DELETE', headers: { authorization: `Bearer ${a.token}`, accept: 'application/json' } };
       const urlA = await mint(auth, requestA);
       const res = createResponse();
@@ -140,7 +153,15 @@ describe('per-session sign-out', () => {
       expect(await allowed(auth, requestA)).toBe(false);
       expect(await allowed(auth, { headers: { authorization: `Bearer ${b.token}` } })).toBe(true);
       expect(await allowed(auth, urlA)).toBe(false);
-    } finally { fs.rmSync(storePath, { force: true }); }
+      expect(sseClosed).toHaveBeenCalledOnce();
+      expect(wsClosed).toHaveBeenCalledOnce();
+      expect(otherClosed).not.toHaveBeenCalled();
+      expect(removeClientPushDevices).toHaveBeenCalledWith([a.client.id]);
+      expect(reconcileRelay).toHaveBeenCalledOnce();
+    } finally {
+      for (const stop of untrack) stop();
+      fs.rmSync(storePath, { force: true });
+    }
   });
   it('case 5 works with an environment signing secret', async () => {
     const previous = process.env.OPENCODE_JWT_SECRET;

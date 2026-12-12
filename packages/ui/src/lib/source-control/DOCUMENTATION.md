@@ -200,7 +200,11 @@ Git panel's header copies the read's value onto its remotes by name and
 address (`withRepositorySshHostNames`).
 Remote recognition compares the separate SSH address only with SSH remotes,
 using normalized hostname and SSH port. SCP, omitted port and explicit port 22
-have the same default-port identity. An HTTP(S) remote on an SSH-only host
+have the same default-port identity. When nothing else matches, an SSH remote
+on the host of exactly one instance without a separate SSH address belongs to
+that instance whatever its SSH port: GitLab serves SSH on
+`gitlab_shell_ssh_port` (`ssh://git@host:2222/...`), and the server matches an
+SSH remote by hostname, ignoring case but keeping a trailing dot. An HTTP(S) remote on an SSH-only host
 produces neither a provider identity nor a repository link.
 SCP detection excludes URLs with a scheme, because an HTTPS URL also has a
 colon-separated form that can otherwise look like SCP.
@@ -379,61 +383,6 @@ runtime isolation, unknown/missing outcomes, and anonymous clone references.
 hydration, scoped controls and durable guards. These tests do not prove behavior
 after browser storage is explicitly cleared or a webview is replaced with a new
 storage context.
-
-## Upstream push evidence
-
-`types.ts` owns the shared `ProjectUpstream` contract. Its optional
-`viewerCanPush` reports push-access evidence for the primary remote's
-repository. Omission is unavailable evidence; false can mean no proven push
-access rather than an authoritative denial. Neither grants mutation authority.
-
-### Why push evidence is optional in the shared contract
-
-Existing provider and SDK extension replies omit it. Requiring it globally
-would reject their valid upstream answers; the web adapter instead requires a
-boolean on GitHub (including Enterprise) and accepts omission elsewhere,
-rejecting any supplied nonboolean for every provider.
-
-## Pull request stack contracts
-
-`lib/api/pull-stacks.ts` owns the parsed GitHub stack and local restack run
-contracts. `SourceControlAPI` exposes the stack read, register, retarget, merge,
-and local run lifecycle operations. Web, Electron, hosted mobile and Capacitor
-share `packages/web/src/api/pull-stacks.ts`; the VS Code adapter explicitly
-rejects each operation. Provider operations carry the complete bound read
-context in the query and exact PR mutation fields in JSON. Local runs use the
-directory in the start body or GET query, and the run ID for control requests.
-
-### Why stack controls retain their GitHub type names
-
-The fork's stack consumers still import GitHub-named reference types. These
-exports alias the canonical repository types, so provider-neutral reference
-reads retain upstream's contracts while the stack controls keep compiling.
-
-### Why page-local hints read the reference URL's host
-
-Reference rows carry a provider but no instance. `pullStackInference.ts` derives
-the host from each row's actual URL instead of assuming github.com, so Enterprise
-rows cannot join github.com hints or masquerade as their stack bases. This narrow
-github.com-only hint does not change native stack rendering or grant authority.
-
-`restackState.ts` orders run snapshots and determines which changed branches can
-be published. `publishRestack.ts` owns sequential branch publication and partial
-failure reporting. The branch push builder accepts an explicit
-`forceWithLease.expectedRemoteSha`; ordinary pushes remain unchanged. The
-runner rechecks the repository, binding revision, config revision, and remote
-before executing its normal durable network-operation plan.
-
-Captured leases are in-memory state of the mounted stack control. A restored
-run never grants permission to overwrite a newer remote head. If its original
-GitHub head cannot be proven, publication requires inspection and reports the
-blocked branch. The local run and successful transfers remain valid after a
-sibling branch fails. Unknown transfers retain the existing recovery guard.
-
-The focused stack tests cover page-local inference, metadata round-trips,
-unknown and malformed results, request shapes, run ordering, captured leases,
-restored-run safety, and partial context attachment. They do not exercise a
-real GitHub repository, local rebase conflicts, or browser paint.
 
 ## PR fix-loop publication review
 

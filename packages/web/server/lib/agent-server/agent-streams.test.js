@@ -126,7 +126,6 @@ describe('agent server streams', () => {
     const { send, broadcastUiEvent, broadcastGlobalUiEvent } = setup();
 
     await send('openchamber:bots-changed', { projectId: 'project-one', item: { id: 'item-one' }, spaceId: 'claim' });
-    await send('openchamber:bot-attention', { change: 'snapshot', entries: [] }, 'notifications');
     await send('openchamber:notification', { kind: 'bot', title: 'Ask', body: 'Agent has no Bot coordinator', tag: 'bot-item',
       botTarget: { projectId: 'project-one', itemId: 'item-one' }, critical: false, sessionId: null }, 'notifications');
 

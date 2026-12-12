@@ -6,6 +6,7 @@ import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { BridgeOptions, EventRouting, StreamSocket, UpstreamConnection } from './contracts.js';
 import type { GlobalMessageStreamHub } from './global-hub.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 
 import { parseRequestPathname } from '../terminal/terminal-ws-protocol.js';
 import {
@@ -18,6 +19,7 @@ import {
   sendSerializedMessageStreamWsFrame,
 } from './protocol.js';
 import { createGlobalMessageStreamHub } from './global-hub.js';
+import { isOwnOriginClient } from '../upstreams/own-origin.js';
 import { createGlobalMessageStreamWsBridge } from './global-ws-bridge.js';
 import { acceptDirectoryMessageStreamWsConnection } from './directory-ws-bridge.js';
 import {
@@ -58,6 +60,7 @@ export function createGlobalUiEventBroadcaster<SseClient>({
     if (hasSseClients) {
       const serializedPayload = JSON.stringify(payload);
       for (const res of sseClients) {
+        if (options.remote && isOwnOriginClient(res)) continue;
         try {
           writeSseEvent(res, payload, serializedPayload);
         } catch {
@@ -136,6 +139,7 @@ export function createMessageStreamWsRuntime({
 
     if (isGlobalStream || frontDoor) {
       globalBridge.accept(socket, {
+        scopedGaps: requestUrl.searchParams.get('scopedGaps') === '1',
         requestedLastEventId,
         requestedDirectory: isGlobalStream ? '' : requestedDirectory,
         heartbeat,
@@ -196,6 +200,7 @@ export function createMessageStreamWsRuntime({
         }
 
         wsServer.handleUpgrade(req, socket, head, (ws) => {
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           wsServer.emit('connection', ws, req);
         });
       } catch {

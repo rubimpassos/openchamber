@@ -65,7 +65,7 @@ Komentarz, który napisałeś, ma menu obok przycisku wysyłania: **Edit** przep
 Akcje są na dole podglądu.
 
 - **New session** otwiera nową sesję w projekcie z elementem dołączonym do pola wiadomości. Pierwszą wiadomość piszesz sam.
-- **Start in worktree…** przy issue albo **Check out in worktree…** przy pull requeście otwiera okno New Worktree z już wybranym elementem. Pull request wyewidencjonowuje własną gałąź. Zobacz [Sesje worktree](/pl/worktrees/).
+- **Nowa sesja w worktree…** przy issue albo **Check out in worktree…** przy pull requeście otwiera okno New Worktree z już wybranym elementem. Pull request wyewidencjonowuje własną gałąź. Zobacz [Sesje worktree](/pl/worktrees/).
 
 Przy issue z Linear **Start in** pokazuje projekt, w którym wystartuje sesja. To projekt zmapowany do zespołu issue na karcie Linear w [Integracjach](/pl/integrations/). Bez mapowania zespołu jest to projekt domyślny, a bez niego projekt, który tablica pokazywała ostatnio. Możesz tam wybrać inny projekt dla tego issue.
 
@@ -75,16 +75,15 @@ Podgląd pull requesta pokazuje też jego gałąź, rozmiar (dodane i usunięte 
 
 Obok rozmiaru są dwa przyciski. **Changes** otwiera diff pull requesta w panelu bocznym, a **Walkthrough** otwiera jego [przewodnik po zmianach](/pl/walkthrough/). Jeśli aplikacja jest na innym projekcie, najpierw przełącza się na projekt PR-a. Na telefonie **Changes** otwiera PR w karcie **Git** panelu roboczego; **Walkthrough** jest dostępny tylko na desktopie i w webie.
 
-Na dole **Merge** pyta przed scaleniem i używa twojej zwykłej metody scalania. Szkic ma też **Ready for review**. Otwarty pull request, który nie jest szkicem, oferuje też **Update branch** lub **Rebase onto base**, gdzie hosting to obsługuje; hosting może skończyć w tle, więc element mówi tylko, że praca się zaczęła. **Start fix loop** oddaje PR otwartej sesji, aż będzie gotowy do scalenia; zobacz [Pętla poprawek PR](/pl/pr-fix-loop/). PR, który należy do stosu, pokazuje cały łańcuch; zobacz [Stosy pull requestów](/pl/stacked-prs/).
+Na dole **Merge** pyta przed scaleniem i używa twojej zwykłej metody scalania. Szkic ma też **Ready for review**. Otwarty pull request, który nie jest szkicem, oferuje też **Update branch** lub **Rebase onto base**, gdzie hosting to obsługuje; hosting może skończyć w tle, więc element mówi tylko, że praca się zaczęła. **Start fix loop** oddaje PR otwartej sesji, aż będzie gotowy do scalenia; zobacz [Pętla poprawek PR](/pl/pr-fix-loop/).
 
 Na Gerrit podgląd pokazuje też topic zmiany oraz to, czy jest prywatna albo w toku. Gdy zmiana ma więcej niż jeden zestaw poprawek, wybór obok **Changes** decyduje, z którego pochodzą pliki i diff; na start wybrany jest najnowszy. **Merge** to tu **Wprowadź** i pozostaje wyłączony, dopóki zmiana nie spełni swoich wymagań, a niespełnione są wymienione obok. **Close** i **Reopen** to **Porzuć zmianę** i **Przywróć zmianę**.
 
-To samo menu zamyka otwarte issue albo pull request (**Close issue**, **Close pull request**, na GitLabie **Close merge request**) i otwiera zamknięte (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Nie ma pytania o potwierdzenie, bo to da się cofnąć. Scalonego pull requesta nie ma na tej liście. Na GitHubie zamknięcie issue proponuje **Close as completed** i **Close as not planned**; hosting zachowuje powód i pokazuje go wszystkim, a inne hostingi zamykają bez powodu.
+To samo menu zamyka otwarte issue albo pull request (**Close issue**, **Close pull request**, na GitLabie **Close merge request**) i otwiera zamknięte (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Nie ma pytania o potwierdzenie, bo to da się cofnąć. Scalonego pull requesta nie ma na tej liście. Na GitHubie zamknięcie issue proponuje **Close as completed**, **Close as not planned** i **Close as duplicate**; hosting zachowuje powód i pokazuje go wszystkim, a inne hostingi zamykają bez powodu.
 
 ## Powiązane
 
 - [Hosty Git](/pl/github/): połącz GitHub, GitLab, Gitea, Forgejo albo Gerrit i dołączaj elementy do wiadomości
-- [Stosy pull requestów](/pl/stacked-prs/): przeglądaj, restackuj i scalaj łańcuch PR-ów
 - [Pętla poprawek PR](/pl/pr-fix-loop/): pozwól sesji poprawiać PR, aż CI będzie zielone, a przegląd zakończony
 - [Sesje worktree](/pl/worktrees/): skąd startują sesje worktree
 - [Integracje](/pl/integrations/): połącz Linear i zmapuj zespoły na projekty

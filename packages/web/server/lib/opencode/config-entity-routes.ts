@@ -1,4 +1,6 @@
 import path from 'path';
+import { isHubRequest } from '../upstreams/own-origin.js';
+import { machineMcpUpdate, publicMachineMcp } from './machine-mcp.js';
 import { buildAppliedResponse } from './config-mutation-response.js';
 import { isString } from '../shared/object-guards.js';
 import type { Application, Request, Response } from '../shared/http-contracts.js';
@@ -86,7 +88,6 @@ const isSafeEntityName = (name: string) => (
 
 export const registerConfigEntityRoutes = <Snippet>(app: Application, dependencies: ConfigEntityRouteDependencies<Snippet>) => {
   const {
-    resolveProjectDirectory,
     resolveOptionalProjectDirectory,
     getAgentSources,
     getAgentConfig,
@@ -134,8 +135,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
 
   app.get('/api/config/disabled-agents', async (req, res) => {
     try {
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       res.json({ agents: listDisabledAgents(directory) });
@@ -148,8 +149,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.get<unknown, { name: string }>('/api/config/agents/:name', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       const sources = getAgentSources(agentName, directory);
@@ -173,8 +174,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.get<unknown, { name: string }>('/api/config/agents/:name/config', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
 
@@ -189,8 +190,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.get<unknown, { name: string }>('/api/config/agents/:name/permissions', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       res.json(getAgentPermissions(agentName, directory));
@@ -204,9 +205,9 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
     try {
       const agentName = req.params.name;
       const { scope, ...config } = requiredBodyFields(req.body);
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
-        return res.status(400).json({ error });
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error || (scope === 'project' && !directory)) {
+        return res.status(400).json({ error: error ?? 'Select a checkout to create a project agent.' });
       }
 
       console.log('[Server] Creating agent:', agentName);
@@ -228,8 +229,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
     try {
       const agentName = req.params.name;
       const updates = req.body;
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
 
@@ -255,8 +256,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.delete<unknown, { name: string }>('/api/config/agents/:name', async (req, res) => {
     try {
       const agentName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error || (bodyFields(req.body)?.scope === 'project' && !directory)) {
         return res.status(400).json({ error });
       }
 
@@ -275,21 +276,21 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
     res.json(getMcpCapabilities());
   });
 
-  app.get('/api/config/mcp', async (req, res) => {
+  app.get(['/api/config/mcp', '/api/config/machine-mcp'], async (req, res) => {
     try {
       const { directory, error } = await resolveOptionalProjectDirectory(req);
       if (error) {
         return res.status(400).json({ error });
       }
       const configs = listMcpConfigs(directory);
-      res.json(configs);
+      res.json(isHubRequest(req) || req.path.includes('/machine-mcp') ? configs.map(publicMachineMcp) : configs);
     } catch (error) {
       console.error('[API:GET /api/config/mcp] Failed:', error);
       res.status(500).json({ error: errorFields(error).message || 'Failed to list MCP configs' });
     }
   });
 
-  app.get<unknown, { name: string }>('/api/config/mcp/:name', async (req, res) => {
+  app.get<unknown, { name: string }>(['/api/config/mcp/:name', '/api/config/machine-mcp/:name'], async (req, res) => {
     try {
       const name = req.params.name;
       const { directory, error } = await resolveOptionalProjectDirectory(req);
@@ -300,7 +301,7 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       if (!config) {
         return res.status(404).json({ error: `MCP server "${name}" not found` });
       }
-      res.json(config);
+      res.json(isHubRequest(req) || req.path.includes('/machine-mcp') ? publicMachineMcp(config) : config);
     } catch (error) {
       console.error('[API:GET /api/config/mcp/:name] Failed:', error);
       res.status(500).json({ error: errorFields(error).message || 'Failed to get MCP config' });
@@ -312,6 +313,7 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       const name = req.params.name;
       const { scope, ...config } = requiredBodyFields(req.body || {});
       const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (scope === 'project' && !directory) return res.status(400).json({ error: error ?? 'Select a checkout to create a project MCP server.' });
       if (error) {
         return res.status(400).json({ error });
       }
@@ -335,7 +337,9 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       }
       console.log(`[API:PATCH /api/config/mcp] Updating MCP server: ${name}`);
 
-      await completeMcpMutation(res, 'update', name, () => updateMcpConfig(name, updates, directory));
+      const existing = isHubRequest(req) ? getMcpConfig(name, directory) : null;
+      const patch = existing && updates ? machineMcpUpdate(existing, updates) : updates;
+      await completeMcpMutation(res, 'update', name, () => updateMcpConfig(name, patch, directory));
     } catch (error) {
       console.error('[API:PATCH /api/config/mcp/:name] Failed:', error);
       if (optionalErrorFields(error)?.message === `MCP server "${req.params.name}" not found`) {
@@ -366,8 +370,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.get<unknown, { name: string }>('/api/config/commands/:name', async (req, res) => {
     try {
       const commandName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       const sources = getCommandSources(commandName, directory);
@@ -391,8 +395,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.get<unknown, { name: string }>('/api/config/commands/:name/config', async (req, res) => {
     try {
       const commandName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       res.json(getCommandConfig(commandName, directory));
@@ -404,8 +408,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
 
   app.get('/api/config/command-configs', async (req, res) => {
     try {
-      const { directory, error } = await resolveProjectDirectory(req, { orNoProjectDirectory: true });
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
       const names = [req.query.name].flat().filter((name): name is string => isString(name) && name.length > 0);
@@ -434,9 +438,9 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
     try {
       const commandName = req.params.name;
       const { scope, ...config } = requiredBodyFields(req.body);
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
-        return res.status(400).json({ error });
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error || (scope === 'project' && !directory)) {
+        return res.status(400).json({ error: error ?? 'Select a checkout to create a project command.' });
       }
 
       console.log('[Server] Creating command:', commandName);
@@ -458,8 +462,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
     try {
       const commandName = req.params.name;
       const updates = req.body;
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error) {
         return res.status(400).json({ error });
       }
 
@@ -485,8 +489,8 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
   app.delete<unknown, { name: string }>('/api/config/commands/:name', async (req, res) => {
     try {
       const commandName = req.params.name;
-      const { directory, error } = await resolveProjectDirectory(req);
-      if (!directory) {
+      const { directory, error } = await resolveOptionalProjectDirectory(req);
+      if (error || (bodyFields(req.body)?.scope === 'project' && !directory)) {
         return res.status(400).json({ error });
       }
 

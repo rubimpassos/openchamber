@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { classifyLimitFailure, DEFAULT_EXHAUSTION_MS, LIMIT_ERROR_TYPES, modelFamilyOf, reportSchema, parseModelSetting } from './policy.js';
 import { toClaudeUsage, withoutLapsedWindows } from '../quota/providers/claude/transforms.js';
 import { createSessionAccountStore } from './session-accounts.js';
+import { familyWindowPercent } from './account-usage-selection.js';
 import {
   USAGE_PROVIDER_ID,
   USAGE_URL,
@@ -35,7 +36,7 @@ export type LimitFailoverAnnouncement = {
 };
 
 export type LimitFailoverDecision =
-  | { action: 'none' }
+  | { action: 'none'; exhausted?: true }
   | { action: 'retry' }
   | { action: 'fail' }
   | { action: 'wait'; delay: number }
@@ -241,7 +242,16 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
           event.decision = { retry: true, delay: 0 }
           return
         }
-        if (answer.action !== "use-credential" && answer.action !== "switch-model") return
+        if (answer.action !== "use-credential" && answer.action !== "switch-model") {
+          // The borrowed account ran out too and nothing is left to move to. Requests go back to the account the user
+          // made active, and this one goes out on it once more, so the turn ends with that account's own error.
+          // A short throttle is not running out: the borrow stays, and OpenCode retries it on the same account.
+          if (borrowed && answer.exhausted) {
+            borrowedAccounts.delete(providerID)
+            if (!event.decision?.retry) event.decision = { retry: true, delay: 0 }
+          }
+          return
+        }
         // The server announces a move only once it happened, and holds account
         // writes until it hears the outcome, so it hears it either way.
         const settle = (applied, borrowed = false) => fetch(target.url + "/settle", {
@@ -456,18 +466,6 @@ export const createLimitFailoverRuntime = ({
 
   const usageSnapshot = (providerID: string) => accountUsage.get(providerID) ?? null;
 
-  /** The family's weekly window percent, else the account's own weekly one. */
-  const familyWindowPercent = (usage: AccountUsage['usage'], family: string | null) => {
-    if (usage === null || usage === undefined) return null;
-    if (family !== null) {
-      const entry = Object.entries(usage.models ?? {}).find(([name]) => name.toLowerCase() === family);
-      const percent = entry ? entry[1].windows?.['7d']?.usedPercent : undefined;
-      if (percent != null) return percent;
-    }
-    const accountPercent = usage.windows?.['7d']?.usedPercent;
-    return accountPercent != null ? accountPercent : null;
-  };
-
   /**
    * The next account after the active one, in the provider's own order, that
    * has not run out for the failing model's family. With no stored account
@@ -647,7 +645,7 @@ export const createLimitFailoverRuntime = ({
       });
       return { action: 'switch-model', model: fallback, ticket };
     }
-    return waitForReset(failure, at) ?? { action: 'none' };
+    return waitForReset(failure, at) ?? { action: 'none', exhausted: true };
   };
 
   /** Retry once the named reset lifts, when nothing else can move the turn. */

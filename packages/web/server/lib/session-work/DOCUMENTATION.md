@@ -4,8 +4,9 @@
 
 Keeps the sessions the user is working in in one block at the top of the
 sidebar until they mark them done. Sending a message puts a session in work;
-the user alone closes it. While a session is in work, Jev says after a turn
-whether the work looks done; Jev never decides what goes in. Independently of work, the
+the user alone closes it. While a session is in work and the done hint is on,
+Jev says after a turn whether the work looks done; Jev never decides what goes
+in. Independently of work, the
 same call says whether the turn handed over changes worth a look (the
 composer then offers an AI review or a walkthrough). The same turn-end Jev call tells session assist whether the
 Small Model is worth waking.
@@ -124,7 +125,10 @@ used for warning text.
   the user stayed quiet for 10 minutes after the turn; any new turn or message
   in that time cancels it, and when it lands it replaces the review offer.
   The wait lives in this process only: a server restart drops the pending
-  hint, and that turn gets none.
+  hint, and that turn gets none. The done hint setting
+  (`sessionDoneHintEnabled`) leaves the end-of-work question unasked and the
+  hint unwritten; a hint still pending when the setting turns off is dropped
+  before it writes.
 - A hint is current while its time `>= session.time.idle` (the assist's
   freshness rule). This runtime also deletes a hint it wrote when the next
   turn starts; the rule covers hints written by another process. It remembers
@@ -159,11 +163,6 @@ used for warning text.
   unreadable session) leaves state unchanged and returns an unknown gate, so
   session assist runs exactly as it did without Jev. A failed Jev call still
   rules out a next-step suggestion when background work was already known.
-- Notification ranking uses the same turn-end call and signs, for sessions
-  that can be in work; a managed Chat's notification goes out unranked.
-  Ranking alone writes no work or review hint. `awaitTurnVerdict` waits at
-  most 8 seconds; a new turn or shutdown resolves the old turn's wait
-  without a verdict.
 
 ## When a session opens
 
@@ -298,9 +297,6 @@ the URL, and rejects non-ASCII header values, so the runtime sends
 - `sessionReviewOfferEnabled`: the review offer, default off (Settings → Chat →
   Session Assistance); not offered in VS Code, inert without a classification
   provider, independent of In work.
-- `notificationClassifierEnabled`: Jev ranks the notification of a finished
-  turn, default on (Settings → Notifications → Events); see
-  `../notifications/DOCUMENTATION.md`.
 
 - `sessionWorkIncludesPinned`: whether pinned sessions and worktrees can be in
   work, default off ("Also in work" on Pinned in Customize sections). One value

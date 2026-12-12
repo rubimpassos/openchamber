@@ -36,7 +36,7 @@ export function readAgentServerMode(env: AgentServerEnvironment = process.env): 
 export const FRONT_DOOR_DISABLED_RUNTIMES = Object.freeze([
   'managedOpenCode', 'sessionAssist', 'sessionGoal', 'contextObligatory', 'sessionWarming',
   'sessionKnowledge', 'sessionWork', 'sessionInterruption', 'autoResume', 'automationAdmission',
-  'permissionAutoAccept', 'autoReview', 'messageQueue', 'prStackRestack',
+  'permissionAutoAccept', 'autoReview', 'messageQueue',
   'dispatchResults', 'prWatch', 'mergeFollow', 'workflow', 'workflowAgentSessions',
   'messageSearch', 'scheduledTasks', 'scheduledTaskService', 'suggestedTasks', 'sessionTodos',
   'extensionWaits', 'laterPages', 'sharePages', 'receivedPages',

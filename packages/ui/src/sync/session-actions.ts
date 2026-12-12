@@ -4,13 +4,18 @@ import { compactHistoryFile, historyFilesForDraft } from "@/lib/opencode/history
 import { descendantRevertCutoff, revertTurns, stageRevertRemovingFolders, type RevertTurn } from "./revert-stage"
 import { questionAnswerMetadata } from "@/lib/opencode/openchamber-resume"
 import { runtimeFetch } from "@/lib/runtime-fetch"
+import { buildOrphanedAnswerMessage, orphanedAnswerPairs, type OrphanedQuestion } from "@/lib/questions/orphanedQuestions"
+import { projectQuestionForm } from "@/lib/opencode/projection"
+import { getRestartInterruption, withoutRestartInterruption } from "@/lib/sessionRestartInterruption"
+import { getPendingQuestion, withoutPendingQuestion } from "@/lib/questions/pendingQuestion"
+import { withSessionPriority } from "@/lib/sessionPriority"
 import { attachmentBasename, withMissingCitations } from "@/lib/attachmentIdentity"
 import { isAutoModel } from "@/lib/routing/autoModel"
 import { Binary } from "./binary"
 import { dropSessionCaches } from "./session-cache"
-import { buildMetadataMergePatch, readForkMessages } from "./session-metadata-helpers"
+import { readForkMessages, updateSessionMetadataFromCurrent } from "./session-metadata-helpers"
 import { findLastCompletedTurnMessageId, forkAtTranscriptCut, readLastCompletedTurnCut, transcriptCutAfterMessage, transcriptCutForMessage } from "./transcript-cut"
-import { useSessionUIStore, type SentMessage } from "./session-ui-store"
+import { useSessionUIStore, type SendMessageOptions, type SentMessage } from "./session-ui-store"
 import { sessionReadDirectory } from "./session-read-directory"
 import { useSelectionStore } from "./selection-store"
 import {
@@ -31,10 +36,9 @@ import {
 import { isSessionModelChosen, resolveCheckedSendSelection, resolveSendSelection } from "./session-selection"
 import { useInputStore } from "./input-store"
 import type { ChildStoreManager } from "./child-store"
-import { computeSubtreeIds } from "./scoped-blocking-requests"
+import { computeSendDismissableSubtreeIds, computeSubtreeIds } from "./scoped-blocking-requests"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
-import { withSessionMetadata } from "@/lib/opencode/projection"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
@@ -55,13 +59,10 @@ import { recordSendFailure } from "./send-failure-log"
 import { draftFromContextPayload, readContextPart, type ContextCarrierPart } from "@/lib/messages/contextParts"
 import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from "@/stores/useInlineCommentDraftStore"
 import { getStaleRunningToolMessageID, materializeSessionSnapshots } from "./materialization"
-import { buildOrphanedAnswerMessage, orphanedAnswerPairs, type OrphanedQuestion } from "@/lib/questions/orphanedQuestions"
-import { projectQuestionForm } from "@/lib/opencode/projection"
 import { sessionEvents } from "@/lib/sessionEvents"
 import { fileTreeChanges } from "@/lib/fileTreeChanges"
 import {
   getOriginalSessionID,
-  getSessionMetadata,
   isReviewSession,
   withoutReviewSessionLink,
   type SessionMetadataRecord,
@@ -71,9 +72,6 @@ import { getBtwOriginalSessionID, getBtwSessionID, isBtwSession, withoutBtwSessi
 import { type LinkedIssue } from "@/lib/linkedIssues"
 import { type SessionWork } from "@/lib/sessionWorkMetadata"
 import { closesWorkOnPin, withSessionPinChange, withUserWorkState } from "@/lib/pinnedInWork"
-import { getRestartInterruption, withoutRestartInterruption } from "@/lib/sessionRestartInterruption"
-import { getPendingQuestion, withoutPendingQuestion } from "@/lib/questions/pendingQuestion"
-import { withSessionPriority } from "@/lib/sessionPriority"
 import { getImperativeSessionMessageLoader } from "./session-message-loader"
 import { cleanupPersistedSessionState } from "./session-deletion-cleanup"
 import { requestSessionArchiveBatch, requestSessionLinksUpdate, requestSessionMetadataUpdate, requestSessionUnarchiveBatch, type SessionArchiveStamp } from "./session-archive-batch"
@@ -89,7 +87,7 @@ import { ConnectionLostError } from "./connection-lost-error"
 import { noteSessionMoveEvent, requestSessionMove } from "./session-move-confirmation"
 import { promoteRestoredSessionOrdering } from "./session-ordering"
 import { normalizePath } from "@/lib/pathNormalization"
-import { createOptimisticRollbackPatch, createOptimisticUserMessage, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
+import { createOptimisticRollbackPatch, createOptimisticUserMessage, isUnechoedOptimistic, mergeMessages, shouldMarkBusyFromIdle } from "./optimistic"
 import { trackPromptInFlight } from "./prompts-in-flight"
 import { messagesBefore, messagesFrom } from "./message-ordering"
 import { deleteChatDirectory } from "@/lib/chatDirectories"
@@ -101,8 +99,8 @@ import { recordSessionActionFailure } from "./session-action-failures"
 import { applyForkInheritance } from "@/lib/sessionForkInheritance"
 import { getSessionGoal } from "@/lib/sessionGoalMetadata"
 import { fetchGoalObjectiveContent, writeGoalObjectiveFile } from "@/lib/goalObjectiveFiles"
-import { cancelPendingSessionCreation, isPendingSessionCreation, SessionCreationError, waitForSessionCreation } from "./pending-session-creation"
 import { isVSCodeRuntime } from "@/lib/desktop"
+import { insertLiveSession, mirrorSessionIntoLiveStores, sessionMutationPatch, sessionsMutationPatch, setLiveSessionStores } from "./live-session-writes"
 
 const MESSAGE_REFETCH_LIMIT = 100
 const SEND_CONFIRMATION_REFETCH_LIMIT = 30
@@ -122,39 +120,6 @@ let _optimisticRemove: ((input: OptimisticRemoveInput) => void) | null = null
 let _optimisticConfirm: ((input: OptimisticConfirmInput) => void) | null = null
 let _optimisticAdmit: ((input: OptimisticConfirmInput) => void) | null = null
 
-function sessionsMutationPatch(
-  state: ReturnType<DirectoryStoreApi["getState"]>,
-  sessionIds: Iterable<string>,
-  deleted: boolean,
-) {
-  const revision = (state.sessionRevision ?? 0) + 1
-  const sessionEventRevision = { ...(state.sessionEventRevision ?? {}) }
-  const sessionDeletedRevision = { ...(state.sessionDeletedRevision ?? {}) }
-  for (const sessionId of sessionIds) {
-    if (deleted) {
-      sessionDeletedRevision[sessionId] = revision
-      delete sessionEventRevision[sessionId]
-    } else {
-      sessionEventRevision[sessionId] = revision
-      delete sessionDeletedRevision[sessionId]
-    }
-  }
-  return {
-    sessionListSource: "live" as const,
-    sessionRevision: revision,
-    sessionEventRevision,
-    sessionDeletedRevision,
-  }
-}
-
-function sessionMutationPatch(
-  state: ReturnType<DirectoryStoreApi["getState"]>,
-  sessionId: string,
-  deleted: boolean,
-) {
-  return sessionsMutationPatch(state, [sessionId], deleted)
-}
-
 function invalidateSessionLoads(sessionId: string, directories: Iterable<string | null | undefined>): void {
   const loader = getImperativeSessionMessageLoader()
   if (!loader) return
@@ -171,6 +136,7 @@ export function setActionRefs(
   enqueueSessionMaterialization?: (directory: string, sessionID: string, messageID: string) => void,
 ) {
   _childStores = childStores
+  setLiveSessionStores(childStores)
   _getDirectory = getDirectory
   _enqueueSessionMaterialization = enqueueSessionMaterialization ?? null
 }
@@ -220,36 +186,6 @@ export function getSessionLastAssistantModel(sessionId: string): { providerID: s
   } catch {
     return null
   }
-}
-
-function updateLiveSession(session: Session, directory?: string): boolean {
-  const stores = _childStores
-  if (!stores) return false
-
-  const candidates = directory
-    ? [[directory, stores.getChild(directory)] as const]
-    : stores.children
-
-  for (const [, store] of candidates) {
-    if (!store) continue
-    const current = store.getState().session
-    const index = current.findIndex((item) => item.id === session.id)
-    if (index === -1) continue
-
-    const next = [...current]
-    next[index] = mergeSessionDirectoryMetadata(session, current[index])
-    store.setState({ session: next })
-    return true
-  }
-
-  return false
-}
-
-export function mirrorSessionIntoLiveStores(session: Session, directory?: string): void {
-  if (directory && updateLiveSession(session, directory)) {
-    return
-  }
-  updateLiveSession(session)
 }
 
 function moveRecordEntries<T>(
@@ -349,13 +285,11 @@ export async function moveSessionToDirectory(
   destinationDirectory: string,
   isCurrent?: () => boolean,
 ): Promise<string> {
-  const creation = waitForSessionCreation(session.id)
-  const created = creation ? await creation : undefined
-  const confirmed = await requestSessionMove(session.id, () => opencodeClient.moveSession(session.id, destinationDirectory))
+  const confirmed = await requestSessionMove(session.id, () => opencodeClient.moveSession(session.id, destinationDirectory, { fromDirectory: sourceDirectory }))
 
   if ((isCurrent && !isCurrent()) || confirmed) return confirmed ?? destinationDirectory
 
-  return relocateSession(created ?? session, created?.directory ?? sourceDirectory, destinationDirectory).directory
+  return relocateSession(session, sourceDirectory, destinationDirectory).directory
 }
 
 export function adoptSessionMove(sessionId: string, sourceDirectory: string, destinationDirectory: string): void {
@@ -407,11 +341,7 @@ function dropSessionLiveStateOutside(sessionId: string, ownerDirectory: string):
 }
 
 function relocateSession(session: Session, sourceDirectory: string, destinationDirectory: string): Session {
-  if (isPendingSessionCreation(session.id)) {
-    getImperativeSessionMessageLoader()?.relocateCreatedSession({ directory: sourceDirectory, sessionID: session.id }, destinationDirectory)
-  } else {
-    invalidateSessionLoads(session.id, [sourceDirectory, destinationDirectory])
-  }
+  invalidateSessionLoads(session.id, [sourceDirectory, destinationDirectory])
   const moved = reconcileSessionMove(session, sourceDirectory, destinationDirectory)
   dropSessionLiveStateOutside(session.id, destinationDirectory)
   registerSessionDirectory(session.id, destinationDirectory)
@@ -1036,14 +966,12 @@ export async function createSession(
   navigation: "open" | "preserve" = "open",
   id?: string,
   expectedRuntimeKey?: string,
-  signal?: AbortSignal,
 ): Promise<Session | null> {
   const runtimeKey = expectedRuntimeKey ?? getRuntimeKey()
   const runtimeClient = opencodeClient.getSdkClient()
   try {
     if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) return null
     const effectiveDirectory = directoryOverride ?? dir()
-    signal?.throwIfAborted()
     const cleanupSession = await opencodeClient.captureSessionCleanup(effectiveDirectory, runtimeKey)
     if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== runtimeClient) return null
     const sessionMetadata = title ? withUserWorkTitle(metadata ?? {}, title) : metadata
@@ -1056,25 +984,11 @@ export async function createSession(
       await cleanupSession(session.id)
       return null
     }
-    signal?.throwIfAborted()
-    if (id && session.id !== id) {
-      await cleanupSession(session.id)
-      throw new SessionCreationError("creation-failed")
-    }
     const sessionDirectory = session.directory || effectiveDirectory || null
     if (sessionDirectory) {
       registerSessionDirectory(session.id, sessionDirectory)
-      const store = _childStores?.ensureChild(sessionDirectory, { bootstrap: false })
-      if (store) {
-        const current = store.getState().session
-        const existing = Binary.search(current, session.id, (candidate) => candidate.id)
-        if (!existing.found) {
-          store.setState({ session: [...current.slice(0, existing.index), session, ...current.slice(existing.index)],
-            ...sessionMutationPatch(store.getState(), session.id, false) })
-        } else {
-          store.setState(sessionMutationPatch(store.getState(), session.id, false))
-        }
-      }
+      _childStores?.ensureChild(sessionDirectory, { bootstrap: false })
+      insertLiveSession(session, sessionDirectory)
       getImperativeSessionMessageLoader()?.initializeCreatedSession({ directory: sessionDirectory, sessionID: session.id })
     }
     if (navigation === "open") useSessionUIStore.getState().setCurrentSession(session.id, sessionDirectory, { transition: selectionTransition })
@@ -1107,26 +1021,9 @@ export async function patchSessionMetadata(
   condition?: MetadataWriteCondition,
 ): Promise<Session> {
   if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
-  const creation = waitForSessionCreation(sessionId)
-  const confirmed = creation ? await creation : undefined
-  const targetDirectory = confirmed?.directory ?? directory ?? getSessionDirectory(sessionId)
+  const targetDirectory = directory ?? getSessionDirectory(sessionId)
   const current = await opencodeClient.getSession(sessionId, targetDirectory)
-  if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
-  let currentMetadata = getSessionMetadata(current)
-  let result: Awaited<ReturnType<typeof requestSessionMetadataUpdate>>
-  for (let attempt = 1; ; attempt += 1) {
-    const patch = buildMetadataMergePatch(currentMetadata, updater(currentMetadata))
-    result = await requestSessionMetadataUpdate(sessionId, patch, targetDirectory, condition ? currentMetadata : undefined)
-    if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
-    if (result.outcome === "unavailable" && result.status === 404 && condition === "preferred") {
-      result = await requestSessionMetadataUpdate(sessionId, patch, targetDirectory)
-    }
-    if (result.outcome !== "conflict") break
-    if (attempt >= 5) throw new Error("session metadata changed repeatedly")
-    currentMetadata = result.metadata
-  }
-  if (result.outcome !== "updated") throw new Error(`session metadata update failed: ${result.reason}`)
-  const updated = withSessionMetadata(current, result.metadata)
+  const updated = await updateSessionMetadataFromCurrent(current, targetDirectory, updater, () => isStaleRuntime(expectedRuntimeKey), condition)
   if (isStaleRuntime(expectedRuntimeKey)) throw new Error("runtime changed")
   useGlobalSessionsStore.getState().upsertSession(updated)
   const sessionDirectory = updated.directory || targetDirectory
@@ -1201,14 +1098,7 @@ export async function setSessionWorkState(
   }
 }
 
-/**
- * Drops the notice an OpenCode restart left on the session. Bound to the
- * server it was asked on, like `setSessionWorkState`.
- */
-export async function dismissRestartInterruption(
-  sessionId: string,
-  directory: string | null | undefined,
-): Promise<Session | null> {
+export async function dismissRestartInterruption(sessionId: string, directory: string | null | undefined): Promise<Session | null> {
   const runtimeKeyAtClick = getRuntimeKey()
   try {
     return await patchSessionMetadata(sessionId, directory, withoutRestartInterruption, runtimeKeyAtClick)
@@ -1220,13 +1110,6 @@ export async function dismissRestartInterruption(
 
 export type ContinueAfterRestartOutcome = "sent" | "conflict" | "send-failed"
 
-/**
- * The restart notice's Continue: the server sends the agent the same resume
- * message the automatic resume sends and deletes the record written at `at`
- * (`web/server/lib/session-interruption/routes.js`). `conflict` means the
- * record is gone, newer, or already resumed; nothing was sent. Bound to the
- * server it was asked on: a runtime switch mid-request resolves null.
- */
 export async function continueAfterRestart(
   sessionId: string,
   directory: string | null | undefined,
@@ -1244,7 +1127,6 @@ export async function continueAfterRestart(
   return "send-failed"
 }
 
-/** Marks the session as a priority (`on`) or clears the mark. Bound to the server it was asked on. */
 export async function setSessionPriority(
   sessionId: string,
   directory: string | null | undefined,
@@ -1260,12 +1142,24 @@ export async function setSessionPriority(
   }
 }
 
-/**
- * Pin or unpin a session for every client of the server. Bound to the server
- * it was clicked on, like the work state: a runtime switch mid-request writes
- * nothing to the new server and resolves null. A pinned session is never in
- * work, so pinning one that is closes its work in the same write.
- */
+export async function dismissPendingQuestion(sessionId: string, directory: string | null | undefined): Promise<Session | null> {
+  const runtimeKeyAtClick = getRuntimeKey()
+  try {
+    return await patchSessionMetadata(sessionId, directory, withoutPendingQuestion, runtimeKeyAtClick)
+  } catch (error) {
+    if (isStaleRuntime(runtimeKeyAtClick)) return null
+    throw error
+  }
+}
+
+export function retireRestartInterruptionAfterSend(sessionId: string, directory: string | null | undefined): void {
+  const session = getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId)
+  if (!getRestartInterruption(session) && !getPendingQuestion(session)) return
+  const runtimeKeyAtClick = getRuntimeKey()
+  void patchSessionMetadata(sessionId, directory, (metadata) => withoutPendingQuestion(withoutRestartInterruption(metadata)), runtimeKeyAtClick)
+    .catch((error) => console.warn("[session-interruption] could not clear the restart notice:", error))
+}
+
 export async function setSessionPinned(
   sessionId: string,
   directory: string | null | undefined,
@@ -1282,36 +1176,6 @@ export async function setSessionPinned(
     if (isStaleRuntime(runtimeKeyAtClick)) return null
     throw error
   }
-}
-
-/**
- * Drops the cut-off question every "waiting for you" surface shows
- * (`@/lib/questions/pendingQuestion`): the user dismissed its card, on this
- * device, for all of them. Bound to the server it was asked on.
- */
-export async function dismissPendingQuestion(
-  sessionId: string,
-  directory: string | null | undefined,
-): Promise<Session | null> {
-  const runtimeKeyAtClick = getRuntimeKey()
-  try {
-    return await patchSessionMetadata(sessionId, directory, withoutPendingQuestion, runtimeKeyAtClick)
-  } catch (error) {
-    if (isStaleRuntime(runtimeKeyAtClick)) return null
-    throw error
-  }
-}
-
-/**
- * A sent message answers the restart notice and any cut-off question, in one
- * write; costs nothing for a session without either.
- */
-export function retireRestartInterruptionAfterSend(sessionId: string, directory: string | null | undefined): void {
-  const session = getGlobalSessionSnapshot(sessionId) ?? findLiveSession(sessionId)
-  if (!getRestartInterruption(session) && !getPendingQuestion(session)) return
-  const runtimeKeyAtClick = getRuntimeKey()
-  void patchSessionMetadata(sessionId, directory, (metadata) => withoutPendingQuestion(withoutRestartInterruption(metadata)), runtimeKeyAtClick)
-    .catch((error) => console.warn("[session-interruption] could not clear the restart notice:", error))
 }
 
 export async function setContextObligatoryMessage(
@@ -1542,10 +1406,6 @@ export const deleteSession = (sessionId: string, options?: DeleteSessionOptions)
 async function deleteSessionNow(sessionId: string, options?: DeleteSessionOptions): Promise<boolean> {
   const expectedRuntimeKey = options?.expectedRuntimeKey ?? getRuntimeKey()
   if (isStaleRuntime(expectedRuntimeKey)) return false
-  const creation = waitForSessionCreation(sessionId)
-  if (creation) {
-    try { await creation } catch (error) { if (error instanceof SessionCreationError) return false; throw error }
-  }
   const sessionDirectory = getSessionDirectory(sessionId)
   const chatDirectoryCleanup = planChatDirectoryCleanup(sessionId, getGlobalSessionSnapshot(sessionId), sessionDirectory)
   try {
@@ -1588,10 +1448,6 @@ export async function deleteSessions(
 export const archiveSession = (sessionId: string, expectedRuntimeKey = getRuntimeKey()): Promise<boolean> => whileRowsHidden([sessionId], () => archiveSessionNow(sessionId, expectedRuntimeKey))
 async function archiveSessionNow(sessionId: string, expectedRuntimeKey: string): Promise<boolean> {
   if (isStaleRuntime(expectedRuntimeKey)) return false
-  const creation = waitForSessionCreation(sessionId)
-  if (creation) {
-    try { await creation } catch (error) { if (error instanceof SessionCreationError) return false; throw error }
-  }
   const sessionDirectory = getSessionDirectory(sessionId)
   const archivedAt = Date.now()
   try {
@@ -1702,7 +1558,7 @@ function planArchiveBatches(ids: string[]) {
     const directory = session
       ? resolveGlobalSessionDirectory(session) ?? getSessionDirectory(id)
       : undefined
-    if (!session || !directory || isPendingSessionCreation(id) || hasLinkedSessionCleanup(session)) {
+    if (!session || !directory || hasLinkedSessionCleanup(session)) {
       individualIds.push(id)
       continue
     }
@@ -1857,11 +1713,9 @@ export async function updateSessionTitle(
   options?: { directory?: string | null; expectedRuntimeKey?: string; signal?: AbortSignal; byUser?: boolean },
 ): Promise<void> {
   if (isStaleRuntime(options?.expectedRuntimeKey)) throw new Error("runtime changed")
-  const creation = waitForSessionCreation(sessionId)
-  const confirmed = creation ? await creation : undefined
   if (options?.signal) options.signal.throwIfAborted()
   else cancelSessionTitleGeneration(sessionId)
-  const sessionDirectory = confirmed?.directory ?? options?.directory ?? getSessionDirectory(sessionId)
+  const sessionDirectory = options?.directory ?? getSessionDirectory(sessionId)
   const held = useGlobalSessionsStore.getState().entityById.get(sessionId)
   const shown = held ? await writeShownTitle(held, title, () => opencodeClient.renameSession(sessionId, title, sessionDirectory)) : await opencodeClient.renameSession(sessionId, title, sessionDirectory).then(() => null)
   const session = shown ?? await opencodeClient.getSession(sessionId, sessionDirectory)
@@ -1875,19 +1729,6 @@ export async function updateSessionTitle(
   }
 }
 
-
-const creationOwnsRollback = {
-  "creation-failed": true,
-  "runtime-changed": true,
-  "cancelled": true,
-  "first-send-failed": false,
-} satisfies Readonly<Record<SessionCreationError["reason"], boolean>>
-
-/**
- * Sets the session's status in its directory store ahead of the server:
- * busy when the agent's turn has started or is about to, idle when a send
- * that announced it never reached the server.
- */
 export function markSessionStatus(sessionId: string, directory: string | null | undefined, type: "busy" | "idle"): void {
   const store = directory ? dirStoreForDirectory(directory) : dirStore()
   const current = store.getState()
@@ -1899,21 +1740,14 @@ export function markSessionStatus(sessionId: string, directory: string | null | 
   })
 }
 
-export async function optimisticSend(input: {
+export async function optimisticSend(input: Pick<SendMessageOptions, "messageIds"> & {
   runtimeKey?: string
   sessionId: string
   content: string
   directory?: string | null
   files?: Array<{ type: "file"; mime: string; url: string; filename: string }>
-  /** Context admitted ahead of the prompt; shown in the optimistic message until the server echoes it. */
-  context?: Array<SyntheticContextInput | Promise<SyntheticContextInput | null>>
-  /**
-   * Work the request waits for: the session being created, its project
-   * knowledge being written into it. The user message is inserted without
-   * waiting for it. A rejection is a definite failure of the send and rolls
-   * the message back.
-   */
-  ready?: Promise<string | void>
+  context?: SyntheticContextInput[]
+  ready?: Promise<void>
   appendSubmissions?: () => void
   onOptimisticInsert?: (messageID: string) => void
   markBusy?: boolean
@@ -1933,20 +1767,15 @@ export async function optimisticSend(input: {
     }
   }
 
-  // Perf invariant: never await between here and `optimisticAdd` below, or the
-  // message stops appearing within one frame. The connection wait moved into
-  // the try block so a saturated server cannot delay or drop it.
   assertRuntimeUnchanged()
-  // A pending revert must establish its marker before this send reads the tail.
-  // Ordinary sends still insert synchronously, including unacknowledged drafts.
-  if (pendingRevertsForSession(input.sessionId).length > 0 || unreconciledReverts.has(revertKey(input.sessionId))) {
-    await waitForPendingRevert(input.sessionId, input.directory)
-    assertRuntimeUnchanged()
-  }
-  if (!input.ready) input.appendSubmissions?.()
+  await waitForConnectionOrThrow()
+  assertRuntimeUnchanged()
+  await waitForPendingRevert(input.sessionId, input.directory)
+  assertRuntimeUnchanged()
+  input.appendSubmissions?.()
 
-  let targetDirectory = input.directory ?? dir()
-  let store = targetDirectory ? dirStoreForDirectory(targetDirectory) : dirStore()
+  const targetDirectory = input.directory ?? dir()
+  const store = targetDirectory ? dirStoreForDirectory(targetDirectory) : dirStore()
   const stateBeforeSend = store.getState()
   const markedBusyFromIdle = shouldMarkBusyFromIdle(stateBeforeSend.session_status[input.sessionId], input.markBusy)
   const sessionBeforeSend = stateBeforeSend.session.find((session) => session.id === input.sessionId)
@@ -1978,19 +1807,10 @@ export async function optimisticSend(input: {
     }
   }
 
-  // Context ids come first so they sort before the prompt the way the server
-  // admits them. The client skips blank items, so they get no record here.
-  // FORK: reserve deferred context IDs in place, ahead of the visible prompt.
-  const contextSlots = (input.context ?? [])
-    .filter((item) => item instanceof Promise || item.text.trim())
-    .map((item) => ({ item, id: ascendingId("msg") }))
-  const context = contextSlots.flatMap(({ item, id }) => item instanceof Promise ? [] : [{ ...item, id }])
-  const resolvedContext = Promise.all(contextSlots.map(async ({ item, id }) => {
-    const resolved = await item
-    return resolved?.text.trim() ? { ...resolved, id } : null
-  }))
-  const messageID = ascendingId("msg")
-  const optimisticIDs = [...contextSlots.map((item) => item.id), messageID]
+  const context = (input.context ?? []).filter((item) => item.text.trim()).map((item) => ({ ...item, id: item.id ?? ascendingId("msg") }))
+  const messageID = input.messageIds?.message ?? ascendingId("msg")
+  const newContext = context.filter((item) => !messagesBeforeSend.some((message) => message.id === item.id))
+  const optimisticIDs = [...newContext.map((item) => item.id), messageID]
 
   const optimisticParts: Part[] = input.content.length > 0
     ? [{ id: partIds.userText(messageID), sessionID: input.sessionId, messageID, type: "text", text: input.content }]
@@ -2024,7 +1844,7 @@ export async function optimisticSend(input: {
     })
     optimisticAdd({ sessionID: input.sessionId, directory: targetDirectory, message: synthetic, parts: [] })
   }
-  for (const item of context) addSyntheticContext(item)
+  for (const item of newContext) addSyntheticContext(item)
   optimisticAdd({
     sessionID: input.sessionId,
     directory: targetDirectory,
@@ -2048,37 +1868,13 @@ export async function optimisticSend(input: {
   const releasePrompt = trackPromptInFlight(input.sessionId, markedBusyFromIdle)
   let requestSent = false
   try {
-    // FORK: rendering stays synchronous; only server-dependent work waits for creation.
-    const prepared = await Promise.all([input.ready, resolvedContext])
-    if (input.ready) {
-      targetDirectory = prepared[0] ?? targetDirectory
-      assertRuntimeUnchanged()
-      store = targetDirectory ? dirStoreForDirectory(targetDirectory) : dirStore()
-      input.appendSubmissions?.()
-    }
-    const deferredIDs = new Set(contextSlots.filter(({ item }) => item instanceof Promise).map(({ id }) => id))
-    const completeContext = prepared[1].filter((item) => item !== null)
-    for (const item of completeContext) {
-      if (deferredIDs.has(item.id)) addSyntheticContext(item)
-    }
-    assertRuntimeUnchanged()
-    await waitForConnectionOrThrow()
+    await input.ready
     assertRuntimeUnchanged()
     requestSent = true
-    await input.send(messageID, completeContext, commitRevert)
+    await input.send(messageID, context, commitRevert)
     for (const id of optimisticIDs) _optimisticAdmit?.({ sessionID: input.sessionId, directory: targetDirectory, messageID: id })
     releasePrompt(true)
   } catch (error) {
-    if (input.ready && input.runtimeKey && input.runtimeKey !== getRuntimeKey()) throw error
-    if (error instanceof SessionCreationError) {
-      if (creationOwnsRollback[error.reason]) throw error
-      // FORK: failed first submission keeps the session; each waiting bubble owns its rollback.
-      const acknowledgedDirectory = getSessionDirectory(input.sessionId)
-      if (acknowledgedDirectory && acknowledgedDirectory !== targetDirectory) {
-        targetDirectory = acknowledgedDirectory
-        store = dirStoreForDirectory(acknowledgedDirectory)
-      }
-    }
     const status = getErrorStatus(error)
     const ambiguousFailure = requestSent && isAmbiguousSendFailure(error)
     const acceptedRecords = ambiguousFailure
@@ -2111,12 +1907,10 @@ export async function optimisticSend(input: {
 
     const rollbackDirectory = getSessionDirectory(input.sessionId) ?? targetDirectory
     const rollbackStore = rollbackDirectory && rollbackDirectory !== targetDirectory ? dirStoreForDirectory(rollbackDirectory) : store
+    const rowsAtFailure = rollbackStore.getState().message[input.sessionId] ?? []
     for (const optimisticID of optimisticIDs) {
-      optimisticRemove({
-        sessionID: input.sessionId,
-        directory: rollbackDirectory,
-        messageID: optimisticID,
-      })
+      const confirmed = optimisticID !== messageID && rowsAtFailure.some((row) => row.id === optimisticID && !isUnechoedOptimistic(row))
+      ;(confirmed ? optimisticConfirm : optimisticRemove)?.({ sessionID: input.sessionId, directory: rollbackDirectory, messageID: optimisticID })
     }
     const rollbackState = rollbackStore.getState()
     let session = rollbackState.session
@@ -2204,13 +1998,6 @@ function materializeConfirmedSendRecords(
 
 
 export async function abortCurrentOperation(sessionId: string, options?: { resume?: boolean }): Promise<void> {
-  // FORK: Stop cancels the unsubmitted first prompt even while create is still in flight.
-  if (cancelPendingSessionCreation(sessionId)) return
-  // The abort must carry the SESSION'S directory, not the active UI directory:
-  // OpenCode routes the request to the per-directory instance, and an abort
-  // sent to the wrong instance cancels nothing while still returning 200 true
-  // (the "stop button does nothing" report — sessions in another project/
-  // worktree than the UI's current directory could never be aborted).
   const { directory } = dirStoreForSession(sessionId)
   try {
     await opencodeClient.abortSession(sessionId, directory, options)
@@ -2272,7 +2059,7 @@ export async function dismissOpenPermissionsForSession(sessionId: string): Promi
   const toDismiss: Array<{ store: DirectoryStoreApi; sessionId: string; permission: PermissionRequest }> = []
   for (const [, store] of stores.children) {
     const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
+    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
     if (scopedIds.size === 0) continue
     const permissionsBySession = state.permission ?? {}
     for (const scopedId of scopedIds) {
@@ -2501,11 +2288,7 @@ export async function sendRecoveredFormAnswer(question: RecoveredQuestion, text:
   })
 }
 
-/** Answer a persisted question whose request was lost during a restart. */
-export async function answerOrphanedQuestion(
-  question: OrphanedQuestion,
-  answers: string[][],
-): Promise<void> {
+export async function answerOrphanedQuestion(question: OrphanedQuestion, answers: string[][]): Promise<void> {
   const isCurrentRuntime = captureRuntimeInstance()
   await waitForConnectionOrThrow()
   if (!isCurrentRuntime()) throw new Error("runtime changed")
@@ -2515,16 +2298,13 @@ export async function answerOrphanedQuestion(
   if (!isCurrentRuntime()) throw new Error("runtime changed")
   const pending = forms.map(projectQuestionForm).filter((form) => form !== null)
   const match = pending.find((candidate) =>
-    candidate.sessionID === sessionId
-    && Boolean(candidate.tool?.callID)
-    && candidate.tool?.callID === question.tool?.callID)
+    candidate.sessionID === sessionId && Boolean(candidate.tool?.callID) && candidate.tool?.callID === question.tool?.callID)
   if (match) {
     await replyToForm(sessionId, match.id, Object.fromEntries(answers.map((values, index) => [
       `q${index}`, question.questions[index]?.multiple ? values : values[0] ?? "",
     ])))
     return
   }
-
   const { cause } = question
   await opencodeClient.sendOpenChamberMessage({
     sessionID: sessionId,
@@ -2540,7 +2320,6 @@ export async function answerOrphanedQuestion(
   if (isCurrentRuntime()) retireRestartInterruptionAfterSend(sessionId, directory)
 }
 
-/** The `releasedForms` keys of every open linked form in every store; other entries are stale. */
 function openFormReleaseKeys(): Set<string> {
   const keys = new Set<string>()
   for (const [, store] of _childStores?.children ?? []) {
@@ -2614,7 +2393,7 @@ export async function dismissOpenFormsForSession(
   const copiesByForm = new Map<string, OpenFormCopy[]>()
   for (const [, store] of stores.children) {
     const state = store.getState()
-    const scopedIds = computeSubtreeIds(state.session, sessionId)
+    const scopedIds = computeSendDismissableSubtreeIds(state.session, sessionId)
     if (scopedIds.size === 0) continue
     const formsBySession: Record<string, FormRequest[]> = state.form ?? {}
     for (const scopedId of scopedIds) {
@@ -2768,7 +2547,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
   const sessionIdx = sessions.findIndex((s) => s.id === sessionId)
   if (sessionIdx >= 0) {
     sessions[sessionIdx] = { ...sessions[sessionIdx], revert: { messageID: revertMessageID } }
-    store.setState({ session: sessions })
+    store.setState({ session: sessions, ...sessionMutationPatch(store.getState(), sessionId, false) })
   }
 
   const prevRestoreText = useInputStore.getState().pendingSessionRestores.get(sessionId) ?? null
@@ -2798,7 +2577,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
     const idx = updated.findIndex((s) => s.id === sessionId)
     if (idx >= 0) {
       updated[idx] = revertedSession
-      store.setState({ session: updated })
+      store.setState({ session: updated, ...sessionMutationPatch(store.getState(), sessionId, false) })
     }
     if (directory) {
       sessionEvents.requestGitRefresh({ directory })
@@ -2815,6 +2594,7 @@ async function stageRevertToMessage(sessionId: string, messageId: string): Promi
     }
     store.setState({
       session: rollback,
+      ...sessionMutationPatch(store.getState(), sessionId, false),
     })
     useInputStore.getState().setPendingSessionRestore(sessionId, prevRestoreText)
     useInputStore.getState().setAttachedFiles(prevTargetAttachments, restoreIdentity)
@@ -2851,7 +2631,7 @@ async function openForkedSession(store: DirectoryStoreApi, sourceSessionId: stri
   const searchResult = Binary.search(sessions, forkedSession.id, (s) => s.id)
   if (!searchResult.found) {
     sessions.splice(searchResult.index, 0, forkedSession)
-    store.setState({ session: sessions })
+    store.setState({ session: sessions, ...sessionMutationPatch(store.getState(), forkedSession.id, false) })
   }
   await inheritForkState(sourceSessionId, forkedSession, directory, expectedRuntimeKey, isCurrent)
   if (!isCurrent()) return false

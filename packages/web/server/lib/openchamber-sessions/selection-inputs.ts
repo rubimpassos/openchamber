@@ -9,7 +9,6 @@ const asList = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) 
 interface SelectionInputDependencies<Settings> {
   client: OpenCodeClient;
   readSettingsFromDiskMigrated: () => Promise<Settings>;
-  readonly waitForAgents?: boolean;
 }
 
 interface SelectionConfig {
@@ -22,29 +21,19 @@ const pluginActivationFailure = (cause: unknown) => {
   return fields?._tag === 'ServiceUnavailableError' && Object(cause).service === 'plugin' ? asNonEmptyString(fields.message) : null;
 };
 
-export const fetchSelectionInputs = async <Settings>({ client, readSettingsFromDiskMigrated, waitForAgents = false }: SelectionInputDependencies<Settings>) => {
+export const fetchSelectionInputs = async <Settings>({ client, readSettingsFromDiskMigrated }: SelectionInputDependencies<Settings>) => {
   const settings = await readSettingsFromDiskMigrated();
   let notReadyReason: string | null = await waitForLocationPlugins(client, AbortSignal.timeout(10_000)) ? null : LOCATION_PLUGINS_NOT_READY;
-  const deadline = Date.now() + 10_000;
   const options = { signal: AbortSignal.timeout(10_000) };
-  const readAgentConfiguration = () => Promise.all([
-    client.agent.list(undefined, options).then((response) => asList(response?.data)).catch(() => null),
-    client.config.get(undefined, options).then((response) => asList(response)).catch(() => null),
-  ]);
-  const [models, firstAgentConfiguration] = await Promise.all([
+  const [models, agents, configEntries] = await Promise.all([
     // external: https://github.com/anomalyco/opencode/blob/v2.3.2/packages/server/src/location.ts OpenCode before 2.4 waits for plugins itself and refuses with 503 when they take too long.
     client.model.list(undefined, options).then((response) => asList(response?.data)).catch((cause: unknown) => {
       notReadyReason ??= pluginActivationFailure(cause);
       return [];
     }),
-    readAgentConfiguration(),
+    client.agent.list(undefined, options).then((response) => asList(response?.data)).catch(() => null),
+    client.config.get(undefined, options).then((response) => asList(response)).catch(() => null),
   ]);
-  let [agents, configEntries] = firstAgentConfiguration;
-  while (waitForAgents && !notReadyReason && agents?.length === 0 && configEntries !== null && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, Math.min(100, deadline - Date.now())));
-    if (Date.now() >= deadline) break;
-    [agents, configEntries] = await readAgentConfiguration();
-  }
   if (configEntries === null) return { settings, models, agents, config: null, notReadyReason };
 
   const config: SelectionConfig = { defaultAgent: null, defaultModel: null };

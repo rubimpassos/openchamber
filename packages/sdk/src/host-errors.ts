@@ -9,3 +9,7 @@ export class HostRequestError extends Error {
     this.code = code;
   }
 }
+
+export const requireIdentity = (value: string, maximum = 1024): void => {
+  if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
+};

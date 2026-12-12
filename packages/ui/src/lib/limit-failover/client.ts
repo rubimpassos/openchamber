@@ -60,7 +60,7 @@ const providerAccountSchema = z.object({
 });
 
 export type LimitAccount = z.infer<typeof accountSchema>;
-export type LimitAccountUsage = z.infer<typeof usageSchema>;
+type LimitAccountUsage = z.infer<typeof usageSchema>;
 type SessionAccountPin = z.infer<typeof sessionAccountSchema>;
 export type SessionAccountMode = 'global' | 'preferred' | 'fixed';
 

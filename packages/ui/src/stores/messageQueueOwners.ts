@@ -1,13 +1,14 @@
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { upstreamKeyOf, upstreamRootDirectory, type UpstreamKey } from '@/lib/locations/location';
 
 export const CONVERSATION_QUEUE_OWNER = 'bot-conversation';
+export type MessageQueueOwner = UpstreamKey | typeof CONVERSATION_QUEUE_OWNER;
 
 type QueueIdentity = { readonly runtimeKey: string; readonly directory: string; readonly sessionId: string };
 type QueueSessions = { readonly sessions: readonly { readonly sessionId: string }[] };
 
-export const ownerSnapshotDirectory = (owner: string): string | null => (
-    owner && owner !== CONVERSATION_QUEUE_OWNER ? `/spaces/${owner}` : null
+export const ownerSnapshotDirectory = (owner: MessageQueueOwner): string | null => (
+    owner === CONVERSATION_QUEUE_OWNER ? null : upstreamRootDirectory(owner)
 );
 
 export const snapshotOwning = <Snapshot extends QueueSessions>(
@@ -28,10 +29,10 @@ export function createMessageQueueOwners(identityOfKey: (key: string) => QueueId
     const conversationSessions = new Set<string>();
     const scoped = (runtimeKey: string, name: string): string => `${runtimeKey}\n${name}`;
 
-    const ownerOf = (directory: string, sessionId?: string, runtimeKey = getRuntimeKey()): string => (
+    const ownerOf = (directory: string, sessionId?: string, runtimeKey = getRuntimeKey()): MessageQueueOwner => (
         sessionId && conversationSessions.has(scoped(runtimeKey, sessionId))
             ? CONVERSATION_QUEUE_OWNER
-            : spaceIdOfDirectory(directory) ?? ''
+            : upstreamKeyOf(directory)
     );
 
     const adoptConversationSession = (runtimeKey: string, sessionId: string): void => {

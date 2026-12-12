@@ -8,7 +8,6 @@ import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { clearSidebarRetainedSessionIds, getSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
 import { z } from "zod"
-import { isPendingSessionCreation } from "./pending-session-creation"
 
 const PERSISTED_SESSION_LIMIT = 50
 const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1, 0] as const
@@ -334,7 +333,7 @@ export function persistSessions(directory: string, sessions: Session[] | undefin
     writeSessionCache(key, legacyCacheKey(directory, "sessions"), sessions)
     return
   }
-  scheduleSessionCacheWrite(directory, sessions.filter((session) => !isPendingSessionCreation(session.id)))
+  scheduleSessionCacheWrite(directory, sessions)
 }
 
 export function forgetDirCache(directory: string): void {
@@ -439,8 +438,7 @@ export function persistGlobalSessionSnapshot(sessions: Session[]): void {
   if (isVSCodeRuntime()) return
   const runtimeKey = getRuntimeKey() || "local"
   const key = globalSnapshotKey(runtimeKey)
-  const confirmed = sessions.filter((session) => !isPendingSessionCreation(session.id))
-  scheduleSessionWrite({ runtimeKey, key, sessions: confirmed, write: () => writeGlobalSessionSnapshot(key, runtimeKey, confirmed) })
+  scheduleSessionWrite({ runtimeKey, key, sessions, write: () => writeGlobalSessionSnapshot(key, runtimeKey, sessions) })
 }
 
 export function persistVcs(directory: string, vcs: Vcs | undefined): void {

@@ -3,23 +3,25 @@ import { sourceControlReadContextParts } from '@/lib/source-control/identity';
 
 type DetectedUpstreamResult = {
   upstream: Project | null;
-  viewerCanPush: boolean;
+  branches: string[];
 };
 
 export const getDetectedUpstreamContextKey = (context: SourceControlReadContext): string =>
   JSON.stringify(sourceControlReadContextParts(context));
 
-/**
- * The fork parent and positive push evidence for default target selection only.
- * Missing evidence chooses the same default as false; neither authorizes a mutation.
- */
 export const loadDetectedUpstreamRepo = async (
-  sourceControl: Pick<SourceControlAPI, 'projectUpstream'>,
+  sourceControl: Pick<SourceControlAPI, 'projectUpstream' | 'projectBranches'>,
   context: SourceControlReadContext,
 ): Promise<DetectedUpstreamResult> => {
   const result = await sourceControl.projectUpstream(context);
-  return {
-    upstream: result?.isFork && result.upstream ? result.upstream : null,
-    viewerCanPush: result?.viewerCanPush === true,
-  };
+  if (!result?.isFork || !result.upstream) {
+    return { upstream: null, branches: [] };
+  }
+
+  const branches = await sourceControl.projectBranches(
+    context,
+    result.upstream.owner,
+    result.upstream.name,
+  );
+  return { upstream: result.upstream, branches };
 };

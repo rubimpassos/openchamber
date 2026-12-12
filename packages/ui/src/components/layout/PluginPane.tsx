@@ -16,12 +16,10 @@ import {
   type HostMessage,
   type HostReadyContext,
   type ResolveResultPayload,
-  trackerProviderIdOf,
 } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
 
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { getReadableThemeColors } from '@/lib/theme/readableColors';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { Button } from '@/components/ui/button';
@@ -37,16 +35,18 @@ import {
   pushGuestHostState,
   guestSessionLifecyclePhase,
   toGuestSessionSnapshot,
+  refuseTrackerMessage,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
-import { guestMay, isGuestActive } from '@/lib/guests/capabilities';
+import { guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
+import { createGuestFrameSubscriptions } from '@/lib/guests/frame-subscriptions';
 import { createGuestLoopback } from '@/lib/guests/loopback';
 import { guestPackageIdentity } from '@/lib/guests/automatic-backgrounds';
 import { guestFileOperation } from '@/lib/guests/files';
 import { watchGuestFiles } from '@/lib/guests/file-watch';
 import { guestWorkspaceEffects } from '@/lib/guests/workspace-effects';
 import { useHostDevice } from '@/lib/guests/useHostDevice';
-import { useHostTypography } from '@/lib/guests/useHostTypography';
+import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { guestGenerate } from '@/lib/guests/generate';
 import { readGuestModels } from '@/lib/guests/models';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
@@ -78,14 +78,13 @@ import {
   startGuestOauth,
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
-import { trackerGuestConnection } from '@/lib/guests/tracker-connection';
-import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
-import { useTrackerAuthEntry, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+import { useGuestTracker } from '@/lib/guests/useGuestTracker';
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
 import { useGuestsStore } from '@/lib/guests/store';
 import { openGuestSessionFromFrame } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
+import { guestKnowledgeEffects } from '@/lib/guests/knowledge-effects';
 import { canCaptureGuestMicrophone, markGuestListening, startGuestMicrophone, type GuestMicrophoneCapture } from '@/lib/guests/microphone';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
@@ -111,16 +110,12 @@ import { GuestAnchoredModelPicker } from './GuestAnchoredModelPicker';
 import { useGuestModelPicker } from '@/hooks/useGuestModelPicker';
 import type { PluginPaneProps } from './PluginPane.types';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
-import { DockedPanelSurfaceContext, usePageColors } from '@/hooks/usePageColors';
+import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 // external: https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage Opaque-origin frames require a wildcard target and receive-side contentWindow identity checks.
 const OPAQUE_FRAME_TARGET_ORIGIN = '*';
 
-const HOST_RADIUS_FALLBACK = '0.5625rem';
-
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
-
-const NOT_GRANTED_MESSAGE = 'The user has not allowed this capability for the extension.';
 
 const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
   if (message.type === 'attach' || message.type === 'start-session' || message.type === 'session-link') {
@@ -129,11 +124,6 @@ const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage
       : { ...message, payload: { ...message.payload, providerId: guestId } };
   }
   return message;
-};
-
-const readCssVar = (name: string, fallback: string): string => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
 };
 
 export const PluginPane: React.FC<PluginPaneProps> = ({
@@ -193,15 +183,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const oauthStatus = useGuestOauthStore((state) => state.byId[guestId]);
   const setOauthStatus = useGuestOauthStore((state) => state.setStatus);
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
-  const runtimeTrackers = React.useContext(RuntimeAPIContext)?.trackers;
-  const refreshTrackerStatus = useTrackerAuthStore((state) => state.refreshStatus);
-  const trackerProvider = guest?.tracker && !guest.integration ? trackerProviderIdOf(guestId) : null;
-  const trackerEntry = useTrackerAuthEntry(trackerProvider);
-  const trackerStatus = trackerProvider ? trackerEntry.status : null;
-  const connection = React.useMemo(
-    () => (trackerProvider ? trackerGuestConnection(trackerStatus) : oauthStatus?.connection ?? EMPTY_GUEST_CONNECTION),
-    [oauthStatus?.connection, trackerProvider, trackerStatus],
-  );
+  const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
+  const connection = tracker.connection;
   const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen });
   const item = headless ? null : itemProp !== undefined ? itemProp : railItem;
   const clearBadge = useGuestBadgeStore((state) => state.panelOpened);
@@ -225,12 +208,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     [baseSessionSnapshot, context, sessionTokens],
   );
 
-  const readableColors = React.useMemo(() => getReadableThemeColors(currentTheme), [currentTheme]);
-  const pageColors = usePageColors();
-  const typography = useHostTypography();
+  const theme = useHostTheme();
   const device = useHostDevice();
   const ready = React.useMemo<HostReadyContext>(() => {
-    const features: NonNullable<HostReadyContext['features']> = { tooltips: true, openSessionAnchor: true, serviceBytes: true };
+    const features: NonNullable<HostReadyContext['features']> = { tooltips: true, openSessionAnchor: true, serviceBytes: true, urlSchemes: true };
     if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
     if (surface === 'status' && onStatusControls) features.statusControls = true;
     if (surface === 'status' && onStatusSummary) features.statusSummary = true;
@@ -244,47 +225,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       if (!headless && ((!popoverHost && !popover) || anchoredModelPickerSurface)) features.modelPicker = true;
     }
     return {
-    theme: {
-      mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
-      tokens: {
-        background: pageColors.background,
-        elevated: currentTheme.colors.surface.elevated,
-        foreground: currentTheme.colors.surface.foreground,
-        muted: currentTheme.colors.surface.mutedForeground,
-        subtle: currentTheme.colors.surface.subtle,
-        border: currentTheme.colors.interactive.border,
-        hover: currentTheme.colors.interactive.hover,
-        selection: currentTheme.colors.interactive.selection,
-        focus: currentTheme.colors.interactive.focusRing,
-        primary: currentTheme.colors.primary.base,
-        mutedSurface: pageColors.mutedSurface,
-        elevatedForeground: currentTheme.colors.surface.elevatedForeground,
-        active: currentTheme.colors.interactive.active,
-        selectionForeground: readableColors.selectionForeground,
-        primaryForeground: currentTheme.colors.primary.foreground ?? '#ffffff',
-        primaryText: readableColors.tinted.primary,
-        successText: readableColors.tinted.success,
-        warningText: readableColors.tinted.warning,
-        errorText: readableColors.tinted.error,
-        infoText: readableColors.tinted.info,
-        success: currentTheme.colors.status.success,
-        warning: currentTheme.colors.status.warning,
-        error: currentTheme.colors.status.error,
-        info: currentTheme.colors.status.info,
-        font: typography.font,
-        fontSize: typography.fontSize,
-        mono: typography.mono,
-        radius: readCssVar('--radius', HOST_RADIUS_FALLBACK),
-        syntaxKeyword: currentTheme.colors.syntax.base.keyword,
-        syntaxString: currentTheme.colors.syntax.base.string,
-        syntaxNumber: currentTheme.colors.syntax.base.number,
-        syntaxFunction: currentTheme.colors.syntax.base.function,
-        syntaxType: currentTheme.colors.syntax.base.type,
-        syntaxComment: currentTheme.colors.syntax.base.comment,
-        syntaxVariable: currentTheme.colors.syntax.base.variable,
-        syntaxOperator: currentTheme.colors.syntax.base.operator,
-      },
-    },
+    theme,
     locale,
     directory: directory || null,
     session: baseSessionSnapshot,
@@ -297,7 +238,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     features,
     device,
     };
-  }, [block, connection, currentTheme, device, pageColors, readableColors, typography, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, onStatusSummary, popover, popoverHost, baseSessionSnapshot, surface]);
+  }, [anchoredModelPickerSurface, block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, onStatusSummary, popover, popoverHost, baseSessionSnapshot, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
@@ -537,8 +478,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }, [guest?.id, guest?.revision, hasIntegration, refreshOauth]);
 
   React.useEffect(() => {
-    if (trackerProvider) void refreshTrackerStatus(runtimeTrackers, trackerProvider, { force: true });
-  }, [refreshTrackerStatus, runtimeTrackers, trackerProvider]);
+    tracker.refresh();
+  }, [tracker.refresh]);
 
   React.useEffect(() => {
     if (guest && !guestEnabled) {
@@ -547,7 +488,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   }, [guest, guestEnabled, onDismiss]);
 
   React.useEffect(() => {
-    const subscriptions = new Map<string, () => void>();
+    const subscriptions = createGuestFrameSubscriptions();
+    const { subscribeTo, unsubscribeFrom, clearSubscriptions } = subscriptions;
     const childPopover = popoverHostRef.current;
     let disposed = false;
     const runtimeKey = getRuntimeKey();
@@ -586,7 +528,6 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       post: (payload) => postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-control-event', payload }),
     });
     statusControlsRef.current = statusControls;
-    const clearSubscriptions = () => { for (const unsubscribe of subscriptions.values()) unsubscribe(); subscriptions.clear(); };
     let microphoneTicket = 0;
     let microphoneOpening = false;
     let microphoneCapture: GuestMicrophoneCapture | null = null;
@@ -626,7 +567,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       const frame = iframeRef.current;
       if (!frame || event.source !== frame.contentWindow) return;
       const parsed = guestMessageSchema.safeParse(event.data);
-      if (!parsed.success) return;
+      if (!parsed.success) {
+        const refusal = refuseTrackerMessage(event.data);
+        if (refusal) postToGuest(refusal);
+        return;
+      }
       if (disposed || getRuntimeKey() !== runtimeKey || (backgroundAction && !backgroundAction.isActive())
         || (isActiveRef.current && !isActiveRef.current())) return;
       const message = withOwnProviderId(parsed.data, guestIdRef.current);
@@ -681,6 +626,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
 
       const requestOwner = message.type === 'generate' && !headless ? generateOwner() : null;
       const requestDocument = frameDocumentRef.current;
+      const isCurrentDocument = () => frameDocumentRef.current === requestDocument;
 
       void answerGuestMessage(message, {
         listModels: () => {
@@ -720,15 +666,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         }),
         shellsSubscribe: ({ subscriptionId, scope }) => {
           requireShells();
-          subscriptions.get(subscriptionId)?.();
-          subscriptions.delete(subscriptionId);
-          if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 subscriptions per frame.');
-          subscriptions.set(subscriptionId, observeGuestShells(scope, (snapshot) => {
+          subscribeTo(subscriptionId, () => observeGuestShells(scope, (snapshot) => {
             if (ownsFrame() && guestMay(guestRef.current, 'shells')) postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION,
               type: 'shells', payload: { subscriptionId, snapshot } });
           }));
         },
-        shellsUnsubscribe: (id) => { subscriptions.get(id)?.(); subscriptions.delete(id); },
+        shellsUnsubscribe: unsubscribeFrom,
         shellOutput: async ({ shellId, cursor, tailBytes }) => {
           requireShells();
           return readGuestShellOutput(shellId, cursor, tailBytes);
@@ -746,6 +689,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           return { stopped: true as const };
         },
+        ...guestKnowledgeEffects({ currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef }),
         microphoneOpen: async (sampleRate) => {
           if (!guestMay(currentGuest(), 'microphone')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
           if (headless) throw new HostRequestError('UNSUPPORTED', 'A hidden frame cannot open the microphone.');
@@ -799,9 +743,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           const directory = directoryRef.current || null;
           if (!directory) throw new HostRequestError('NO_DIRECTORY', 'No project is open.');
           const key = `files:${subscriptionId}`;
-          subscriptions.get(key)?.();
-          subscriptions.delete(key);
-          if (subscriptions.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 subscriptions per frame.');
+          unsubscribeFrom(key);
+          if (subscriptions.holds.size >= 32) throw new HostRequestError('HOST_REJECTED', 'At most 32 subscriptions per frame.');
           const stop = await watchGuestFiles({
             guestId: requestingGuestId,
             directory,
@@ -813,16 +756,16 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           if (!stop) throw new HostRequestError('HOST_REJECTED', 'This server cannot watch files.');
           if (disposed) { stop(); return; }
-          subscriptions.set(key, stop);
+          subscribeTo(key, () => stop);
         },
-        filesUnwatch: (id) => { subscriptions.get(`files:${id}`)?.(); subscriptions.delete(`files:${id}`); },
+        filesUnwatch: (id) => unsubscribeFrom(`files:${id}`),
         openSession: async (id, messageId) => { requireSessions(); await openGuestSessionFromFrame(id, messageId, showChat); },
         toast: (request) => {
           if (!guestEnabledRef.current) return;
           if (request.action && isVSCodeRuntime()) throw new HostRequestError('UNSUPPORTED', 'This runtime cannot restart OpenCode.');
           showGuestToast(request, guestIdRef.current);
         },
-        openUrl: (url) => openGuestLink(url, directoryRef.current || effectiveDirectoryRef.current || null, !isVSCodeRuntime() && !isMobileSurfaceRuntime(), showTrackerItemRef.current),
+        openUrl: (url) => openGuestLink(url, directoryRef.current || effectiveDirectoryRef.current || null, !isVSCodeRuntime() && !isMobileSurfaceRuntime(), showTrackerItemRef.current, activeGuest),
         openSurface: (mode, options) => openGuestFrameSurface(mode, directoryRef.current || effectiveDirectoryRef.current || null, activeGuest, options),
         writeClipboard: async (text) => {
           const result = await copyTextToClipboard(text);
@@ -947,6 +890,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           return proxyPanelServiceRequest(guestIdRef.current, request, getSurfaceViewerId(guestIdRef.current));
         },
         serviceStatus: () => loadGuestServiceStatus(guestIdRef.current),
+        trackerRead: tracker.read,
         file: (request) => {
           if (!guestEnabledRef.current) {
             return Promise.resolve({
@@ -990,7 +934,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);
         },
-        ...guestNavigationEffects(() => directoryRef.current || null, { guestId: requestingGuestId, holds: subscriptions, supported: () => !childPopover && !popover && !headless && !isVSCodeRuntime(), clicked: () => (!navigator.userActivation || navigator.userActivation.isActive) && document.activeElement === iframeRef.current }),
+        ...guestNavigationEffects(() => directoryRef.current || null, { guestId: requestingGuestId, holds: subscriptions.holds, supported: () => !childPopover && !popover && !headless && !isVSCodeRuntime(), clicked: () => (!navigator.userActivation || navigator.userActivation.isActive) && document.activeElement === iframeRef.current }),
         resize: (height) => {
           // The guest measures in its own CSS pixels; the host sizes the zoomed frame.
           onResizeRef.current?.(Math.ceil(height * frameZoomRef.current));
@@ -1134,7 +1078,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, dismissModelPicker, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface]);
+  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, dismissModelPicker, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => {
     statusControlsRef.current?.retire();
     onStatusSummaryRef.current?.([]);

@@ -60,6 +60,13 @@ describe('a fork of an agent\'s worker session', () => {
   });
 });
 
+test('a fork drops the copied machine-move pointer and keeps unrelated metadata', async () => {
+  const fork = forkWith({ openchamber: { movedTo: { sourceSessionId: 'ses_source', sessionId: 'ses_remote' }, goal: goal(false) } });
+  const { deps, patches } = harness(fork);
+  await applyForkInheritance('ses_source', fork, deps);
+  expect(patches).toEqual([{ openchamber: { goal: goal(false) } }]);
+});
+
 describe('withoutSourceOwnedLinks', () => {
   test('clears automation on an explicit fork and preserves unrelated metadata', () => {
     const metadata: Metadata = { other: 1, openchamber: { kind: 'scheduled', automation: { source: 'bot', notify: 'attention' }, assist: { recap: 'kept' } } };

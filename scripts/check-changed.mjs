@@ -38,6 +38,8 @@ const OXLINT_CONFIG = path.join(REPO_ROOT, 'oxlint.anti-slop.config.ts');
 const SIZE_LIMIT = 800;
 const SIZED_FILE = /^packages\/[^/]+\/.*\.(ts|tsx|js|jsx|mjs|cjs)$/;
 const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tests__|tests?)\/|\/i18n\/messages\/|\.i18n\.ts$|\.d\.ts$|\.generated\.)/;
+// Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
+const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
 const countLines = (content) => (content === '' ? 0 : content.replace(/\n$/, '').split('\n').length);
 
@@ -61,7 +63,7 @@ const isTypedConversion = ({ file, basePath, baseLines }) => (
  */
 export const findOversizedGrowth = (sizes) => sizes.filter((size) => {
   const { file, currentLines } = size;
-  return SIZED_FILE.test(file) && !SIZE_EXEMPT.test(file) && currentLines > SIZE_LIMIT
+  return SIZED_FILE.test(file) && !SIZE_EXEMPT.test(file) && !SIZE_EXEMPT_BUILT.test(file) && currentLines > SIZE_LIMIT
     && (size.predecessors ?? [size]).every((predecessor) => !isTypedConversion({ file, ...predecessor })
       && (predecessor.baseLines === null || currentLines > predecessor.baseLines));
 });
@@ -236,6 +238,7 @@ const main = () => {
   console.log(`Bases ${bases.join(', ')}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
   const failed = [];
+  if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
   if (!ratchetOnly) {
     if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
     if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');

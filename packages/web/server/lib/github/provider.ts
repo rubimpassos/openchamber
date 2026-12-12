@@ -40,9 +40,6 @@ export interface GitHubProviderOptions {
   resolveRepoNetwork?: GitHubResourceOptions['resolveNetwork'];
   resolveGitHubPrStatus?: GitHubResourceOptions['resolvePrStatus'];
   readContributorProvenance?: GitHubResourceOptions['readContributorProvenance'];
-  runGitCommand?: GitHubResourceOptions['runGitCommand'];
-  getBranchBase?: GitHubResourceOptions['getBranchBase'];
-  listGitRemotes?: GitHubResourceOptions['listGitRemotes'];
 }
 
 interface FailureFields {
@@ -104,9 +101,6 @@ export function createProvider({
   resolveRepoNetwork,
   resolveGitHubPrStatus,
   readContributorProvenance,
-  runGitCommand,
-  getBranchBase,
-  listGitRemotes,
 }: GitHubProviderOptions) {
   const enterprise = authStore?.github ?? null;
   const enterpriseHosts = async () => (await enterprise?.listInstances?.()) ?? [];
@@ -172,9 +166,6 @@ export function createProvider({
     resolveNetwork,
     resolvePrStatus: async (input) => (resolveGitHubPrStatus ?? (await modules()).prStatus.resolveGitHubPrStatus)(input),
     readContributorProvenance,
-    runGitCommand,
-    getBranchBase,
-    listGitRemotes,
     invalidateAccount: (identity, persisted) => invalidateAccount({ ...invalidationFields(identity), persisted }),
   });
   const mutations = createGitHubMutations({
@@ -278,9 +269,6 @@ export function createProvider({
       changeRequestStatus: resources.changeRequestStatus,
       listChangeRequests: resources.listChangeRequests,
       changeRequestContext: resources.changeRequestContext,
-      pullStack: resources.pullStack,
-      pullStackMembership: resources.pullStackMembership,
-      pullStackParent: resources.pullStackParent,
       fixLoopPull: resources.fixLoopPull,
       listIssues: resources.listIssues,
       getIssue: resources.getIssue,

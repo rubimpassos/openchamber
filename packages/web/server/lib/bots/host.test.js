@@ -382,7 +382,7 @@ it('child composition persists call context, wakes through translated metadata a
     const pendingError = pending.catch((error) => error);
     // The durable callback is the synchronization edge, not a timed poll.
     await woke;
-    expect(wakes[0]).toMatchObject({ type: 'session.updated', properties: { sessionID: 'ses_child', info: { metadata: { openchamber: { botToolPending: expect.any(String) } } } } });
+    expect(wakes[0]).toMatchObject({ type: 'session.metadata.updated', properties: { sessionID: 'ses_child', metadata: { openchamber: { botToolPending: expect.any(String) } } } });
     expect((await request(app).get('/api/openchamber/bots/isolated-tools?sessionId=ses_child')).status).toBe(401);
     const page = await request(app).get('/api/openchamber/bots/isolated-tools?sessionId=ses_child').set('authorization', 'fixture');
     expect(page.body.requests).toHaveLength(1);

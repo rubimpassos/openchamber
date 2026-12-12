@@ -92,7 +92,6 @@ export type HostOptions<NotifyResult = void> = {
   readonly getSpacesHost: Parameters<typeof createBotIsolatedStages>[0]['getSpacesHost'];
   readonly getSpaceArchive: Parameters<typeof createBotPlacement>[0]['getSpaceArchive'];
   readonly messageQueueRuntime: Parameters<typeof createBotHostSessions>[0]['hostQueue'];
-  readonly notificationCenter: Parameters<typeof createBotAttention>[0]['center'];
   readonly notify: (payload: Parameters<Parameters<typeof createBotAttention>[0]['notify']>[0]) => NotifyResult | Promise<NotifyResult>;
   readonly broadcast: Parameters<typeof createBotHostSessions>[0]['broadcast'] &
     ((event: { readonly type: 'openchamber:bots-changed'; readonly properties: { readonly projectId: string } }) => void);

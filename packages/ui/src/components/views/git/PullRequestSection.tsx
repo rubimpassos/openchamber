@@ -42,14 +42,6 @@ import { useSourceControlDescriptorOf, useSourceControlProviderRegistry } from '
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getDetectedUpstreamContextKey, loadDetectedUpstreamRepo } from './detectedUpstreamRepo';
-import {
-  buildBaseBranchOptions,
-  getPullRequestTargetKey,
-  readRememberedTarget,
-  rememberTarget,
-  resolveDefaultTarget,
-  type PullRequestTarget,
-} from './pullRequestTarget';
 import type { ChangeRequest } from '@/lib/source-control/types';
 import { prVisualStateOf, type PrVisualState } from '@/lib/source-control/prVisualState';
 import {
@@ -62,11 +54,6 @@ import { ReviewPushFields } from './ReviewPushFields';
 import { useBranchPush } from './useBranchPush';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
-import { supportsGitHubAutomation } from '@/lib/source-control/githubAutomation';
-import { useStackParentBase } from './useStackParentBase';
-import { useStackedPullBase } from './useStackedPullBase';
-import { StackedPullBaseHint } from './StackedPullBaseHint';
-import { CreatedStackUnavailableError, registerCreatedStack } from './registerCreatedStack';
 
 const statusColor = (state: string | undefined | null): string => {
   switch (state) {
@@ -175,6 +162,27 @@ const normalizeBranchRef = (value: string): string => {
   return normalized;
 };
 
+const remoteBranchToName = (value: string, remoteName: string | null): string => {
+  const normalized = normalizeBranchRef(value);
+  if (!normalized || normalized.includes('->')) {
+    return '';
+  }
+
+  if (remoteName) {
+    const prefix = `${remoteName}/`;
+    if (normalized.startsWith(prefix)) {
+      return normalized.slice(prefix.length).trim();
+    }
+    return '';
+  }
+
+  const slashIndex = normalized.indexOf('/');
+  if (slashIndex > 0) {
+    return normalized.slice(slashIndex + 1).trim();
+  }
+  return normalized;
+};
+
 const getPullRequestSnapshotKey = (directory: string, branch: string): string => `${directory}::${branch}`;
 
 type PullRequestDraftSnapshot = {
@@ -199,8 +207,8 @@ function useDetectedUpstreamRepo(
   const [state, setState] = React.useState<{
     contextKey: string | null;
     detectedUpstream: Project | null;
-    viewerCanPush: boolean;
-  }>({ contextKey: null, detectedUpstream: null, viewerCanPush: false });
+    upstreamBranches: string[];
+  }>({ contextKey: null, detectedUpstream: null, upstreamBranches: [] });
 
   React.useEffect(() => {
     if (!directory || !readContext || !contextKey) return;
@@ -209,12 +217,13 @@ function useDetectedUpstreamRepo(
     void (async () => {
       try {
         const result = await loadDetectedUpstreamRepo(sourceControl, readContext);
-        if (!cancelled) setState({ contextKey, detectedUpstream: result.upstream, viewerCanPush: result.viewerCanPush });
+        if (!cancelled) setState({
+          contextKey,
+          detectedUpstream: result.upstream,
+          upstreamBranches: result.branches,
+        });
       } catch {
-        // An unreadable network leaves the bound repository as the target.
-        if (!cancelled) setState((previous) => previous.contextKey === contextKey
-          ? previous
-          : { contextKey, detectedUpstream: null, viewerCanPush: false });
+        // Preserve the last authoritative result for this context.
       }
     })();
 
@@ -224,30 +233,8 @@ function useDetectedUpstreamRepo(
   }, [contextKey, directory, readContext, sourceControl]);
 
   return state.contextKey === contextKey
-    ? { upstreamSettled: true, detectedUpstream: state.detectedUpstream, viewerCanPush: state.viewerCanPush }
-    : { upstreamSettled: false, detectedUpstream: null, viewerCanPush: false };
-}
-
-/** The parent's branches, read only while the parent is the target. */
-function useParentBranches(
-  sourceControl: SourceControlAPI,
-  readContext: SourceControlReadContext | null,
-  parent: Project | null,
-  enabled: boolean,
-) {
-  const [attempt, retry] = React.useReducer((value: number) => value + 1, 0);
-  const key = readContext && parent ? JSON.stringify([getDetectedUpstreamContextKey(readContext), parent.owner, parent.name, attempt]) : null;
-  const [state, setState] = React.useState<{ key: string; status: 'ready' | 'error'; branches: string[] } | null>(null);
-  React.useEffect(() => {
-    if (!enabled || !key || !readContext || !parent) return;
-    let cancelled = false;
-    void sourceControl.projectBranches(readContext, parent.owner, parent.name)
-      .then((branches) => { if (!cancelled) setState({ key, status: 'ready', branches }); })
-      .catch(() => { if (!cancelled) setState({ key, status: 'error', branches: [] }); });
-    return () => { cancelled = true; };
-  }, [enabled, key, parent, readContext, sourceControl]);
-  const current = state?.key === key ? state : null;
-  return { status: current?.status ?? 'loading', branches: current?.branches ?? [], retry };
+    ? { detectedUpstream: state.detectedUpstream, upstreamBranches: state.upstreamBranches }
+    : { detectedUpstream: null, upstreamBranches: [] };
 }
 
 export const PullRequestSection: React.FC<{
@@ -257,10 +244,8 @@ export const PullRequestSection: React.FC<{
   trackingBranch?: string;
   ahead?: number;
   remoteBranches?: string[];
-  /** The stack shortcut uses the normal form with an explicit parent layer. */
-  stackBase?: { head: string; number: number };
   onGeneratedDescription?: () => void;
-}> = ({ directory, branch, baseBranch, trackingBranch, ahead = 0, remoteBranches = [], stackBase, onGeneratedDescription }) => {
+}> = ({ directory, branch, baseBranch, trackingBranch, ahead = 0, remoteBranches = [], onGeneratedDescription }) => {
   const { t: translate } = useI18n();
   const repositoryHost = useRepositoryHost(directory);
   const descriptorOf = useSourceControlDescriptorOf();
@@ -309,7 +294,7 @@ export const PullRequestSection: React.FC<{
     if (fromSnapshot) {
       return fromSnapshot;
     }
-    return normalizeBranchRef(stackBase?.head ?? baseBranch);
+    return normalizeBranchRef(baseBranch);
   });
 
   const chooseTargetBaseBranch = React.useCallback((value: string) => {
@@ -349,7 +334,7 @@ export const PullRequestSection: React.FC<{
     return parent?.state === 'open' ? parent : null;
   });
   const hostAuthChecked = useSourceControlAuthStore((state) => repositoryHost
-    ? state.entries[getSourceControlAuthKey(repositoryHost)]?.hasChecked === true
+    ? state.entries[getSourceControlAuthKey({ ...repositoryHost, directory })]?.hasChecked === true
     : false);
   const selectedRemoteName = readContext?.primaryRemote ?? null;
   const sourceControlAuthKey = React.useMemo(
@@ -366,26 +351,19 @@ export const PullRequestSection: React.FC<{
     | { key: string; status: 'loading' | 'error'; capabilities: null }
     | { key: string; status: 'ready'; capabilities: SourceControlCapabilities }
   >({ key: '', status: 'loading', capabilities: null });
-  const { upstreamSettled, detectedUpstream, viewerCanPush } = useDetectedUpstreamRepo(
+  const [useDetectedUpstream, setUseDetectedUpstream] = React.useState(false);
+  const { detectedUpstream, upstreamBranches } = useDetectedUpstreamRepo(
     directory,
     sourceControl,
     readContext,
   );
-  const targetKey = readContext ? getPullRequestTargetKey(readContext) : '';
-  const [chosenTarget, setChosenTarget] = React.useState<{ key: string; target: PullRequestTarget } | null>(null);
-  const rememberedTarget = React.useMemo(() => (targetKey ? readRememberedTarget(targetKey) : null), [targetKey]);
-  const target: PullRequestTarget = chosenTarget?.key === targetKey
-    ? chosenTarget.target
-    : resolveDefaultTarget({ isFork: detectedUpstream !== null, viewerCanPush, remembered: rememberedTarget });
-  const useDetectedUpstream = target === 'parent' && detectedUpstream !== null;
-  const parentBranches = useParentBranches(sourceControl, readContext, detectedUpstream, useDetectedUpstream);
 
   React.useEffect(() => {
     if (!readContext) return;
     let cancelled = false;
     const key = getSourceControlAuthKey(readContext);
     setCapabilityState({ key, status: 'loading', capabilities: null });
-    void sourceControl.capabilities(readContext)
+    void sourceControl.capabilities(readContext, readContext.directory)
       .then((capabilities) => {
         if (!cancelled) setCapabilityState({ key, status: 'ready', capabilities });
       })
@@ -402,8 +380,12 @@ export const PullRequestSection: React.FC<{
     ? currentCapabilityState.capabilities
     : null;
 
+  React.useEffect(() => {
+    setUseDetectedUpstream(false);
+  }, [directory]);
+
   const isFork = detectedUpstream !== null;
-  const canShow = Boolean(directory && branch && baseBranch && (branch !== baseBranch || isFork || createByPush || stackBase));
+  const canShow = Boolean(directory && branch && baseBranch && (branch !== baseBranch || isFork || createByPush));
 
   const prStatusKey = React.useMemo(
     () => readContext ? getSourceControlStatusKey(readContext, branch) : '',
@@ -423,25 +405,41 @@ export const PullRequestSection: React.FC<{
   const error = binding.error ? t('settings.sourceControl.instance.status.operationFailed') : statusEntry?.error ?? null;
   const isInitialStatusResolved = statusEntry?.isInitialStatusResolved ?? false;
 
-  // The default base of the selected target: the parent's default branch, or
-  // the base derived for the bound repository (where the branch came from).
-  const targetDefaultBase = useDetectedUpstream && detectedUpstream?.defaultBranch
-    ? detectedUpstream.defaultBranch
-    : normalizeBranchRef(baseBranch);
-  const parentBranchesPending = useDetectedUpstream && parentBranches.status !== 'ready';
-  const availableBaseBranches = React.useMemo(() => buildBaseBranchOptions({
-    target: useDetectedUpstream ? 'parent' : 'origin',
-    remoteBranches,
-    primaryRemote: selectedRemoteName,
-    parentBranches: parentBranches.branches,
-    parentDefaultBranch: detectedUpstream?.defaultBranch ?? null,
-    baseBranch,
-    selected: targetBaseBranch,
-  }), [baseBranch, detectedUpstream?.defaultBranch, parentBranches.branches, remoteBranches, selectedRemoteName, targetBaseBranch, useDetectedUpstream]);
+  const availableBaseBranches = React.useMemo(() => {
+    const baseRemoteName = useDetectedUpstream ? null : selectedRemoteName;
+    const unique = new Set<string>();
+
+    for (const remoteBranch of remoteBranches) {
+      const branchName = remoteBranchToName(remoteBranch, baseRemoteName);
+      if (!branchName || branchName === 'HEAD') {
+        continue;
+      }
+      unique.add(branchName);
+    }
+
+    if (useDetectedUpstream) {
+      for (const b of upstreamBranches) {
+        if (b && b !== 'HEAD') {
+          unique.add(b);
+        }
+      }
+    }
+
+    const defaultBase = normalizeBranchRef(baseBranch);
+    if (defaultBase && defaultBase !== 'HEAD') {
+      unique.add(defaultBase);
+    }
+
+    const currentTarget = normalizeBranchRef(targetBaseBranch);
+    if (currentTarget && currentTarget !== 'HEAD') {
+      unique.add(currentTarget);
+    }
+
+    return Array.from(unique).sort((a, b) => a.localeCompare(b));
+  }, [baseBranch, remoteBranches, selectedRemoteName, targetBaseBranch, upstreamBranches, useDetectedUpstream]);
 
   React.useEffect(() => {
-    if (parentBranchesPending) return;
-    const normalizedBase = targetDefaultBase;
+    const normalizedBase = normalizeBranchRef(baseBranch);
     if (!targetBaseBranch && normalizedBase) {
       setTargetBaseBranch(normalizedBase);
       return;
@@ -459,7 +457,7 @@ export const PullRequestSection: React.FC<{
         setTargetBaseBranch(fallback);
       }
     }
-  }, [availableBaseBranches, parentBranchesPending, targetBaseBranch, targetDefaultBase]);
+  }, [availableBaseBranches, baseBranch, targetBaseBranch]);
 
   const pendingActionRefreshTimersRef = React.useRef<number[]>([]);
   const mutationKeysRef = React.useRef(new Map<string, { key: string; inFlight: boolean }>());
@@ -486,20 +484,17 @@ export const PullRequestSection: React.FC<{
     }
   }, []);
 
-  // Changing the target starts from its own base; a base picked by hand stays.
   React.useEffect(() => {
-    if (useDetectedUpstream && detectedUpstream?.defaultBranch && !targetBaseBranchChosen && !stackBase) {
+    if (detectedUpstream) {
+      setUseDetectedUpstream(true);
+    }
+  }, [detectedUpstream]);
+
+  React.useEffect(() => {
+    if (useDetectedUpstream && detectedUpstream?.defaultBranch) {
       setTargetBaseBranch(detectedUpstream.defaultBranch);
     }
-  }, [useDetectedUpstream, detectedUpstream?.defaultBranch, targetBaseBranchChosen, stackBase]);
-
-  const chooseTarget = (next: PullRequestTarget) => {
-    if (!targetKey || next === target) return;
-    setChosenTarget({ key: targetKey, target: next });
-    rememberTarget(targetKey, next);
-    setTargetBaseBranchChosen(false);
-    if (next === 'origin') setTargetBaseBranch(normalizeBranchRef(stackBase?.head ?? baseBranch));
-  };
+  }, [useDetectedUpstream, detectedUpstream?.defaultBranch]);
 
   const pr = status?.changeRequest ?? status?.pr ?? null;
   const statusIdentity = status?.identity ?? readContext;
@@ -508,18 +503,6 @@ export const PullRequestSection: React.FC<{
     : null), [status?.project, status?.repo, statusIdentity]);
   const isHistoricalPr = pr?.state === 'merged' || pr?.state === 'closed';
   const livePr = isHistoricalPr ? null : pr;
-  const targetProject = useDetectedUpstream ? detectedUpstream : statusProject;
-  const stackedBase = useStackedPullBase(readContext, targetBaseBranch, {
-    enabled: !livePr && !createByPush && !isVSCodeRuntime(), project: targetProject,
-  });
-  const stackParent = useStackParentBase(readContext, branch, {
-    enabled: !livePr && !stackBase && !createByPush && upstreamSettled && !isVSCodeRuntime(), project: targetProject,
-  });
-  const detectedParent = stackParent.state.status === 'ready' && stackParent.state.result.status === 'found'
-    ? stackParent.state.result.parent : null;
-  const stackedOn = stackedBase?.number ?? (stackBase?.head === targetBaseBranch ? stackBase.number
-    : detectedParent?.head === targetBaseBranch ? detectedParent.number
-      : !useDetectedUpstream ? parentChangeRequest?.number ?? null : null);
 
   const checks = status?.ci?.summary ?? status?.checks ?? null;
 
@@ -616,12 +599,8 @@ export const PullRequestSection: React.FC<{
     setDraft(snapshot?.draft ?? readCreateAsDraft());
     const chosen = snapshot?.targetBaseBranchChosen === true && Boolean(snapshot.targetBaseBranch);
     setTargetBaseBranchChosen(chosen);
-    setTargetBaseBranch(chosen && snapshot?.targetBaseBranch ? normalizeBranchRef(snapshot.targetBaseBranch) : normalizeBranchRef(stackBase?.head ?? baseBranch));
-  }, [baseBranch, branch, snapshotKey, stackBase?.head]);
-
-  React.useEffect(() => {
-    if (detectedParent && !targetBaseBranchChosen) setTargetBaseBranch(detectedParent.head);
-  }, [baseBranch, detectedParent, targetBaseBranchChosen]);
+    setTargetBaseBranch(chosen && snapshot?.targetBaseBranch ? normalizeBranchRef(snapshot.targetBaseBranch) : normalizeBranchRef(baseBranch));
+  }, [baseBranch, branch, snapshotKey]);
 
   React.useEffect(() => {
     if (!readContext || !prStatusKey || !sourceControlAuth.connected) return;
@@ -637,9 +616,9 @@ export const PullRequestSection: React.FC<{
 
   React.useEffect(() => {
     const refreshWhenStale = () => {
-      const lastRefreshAt = useGitHubPrStatusStore.getState().entries[prStatusKey]?.lastRefreshAt ?? 0;
-      if (Date.now() - lastRefreshAt > 60_000) {
-        void refresh({ force: true, silent: true });
+      const entry = useGitHubPrStatusStore.getState().entries[prStatusKey];
+      if (Date.now() - (entry?.lastRefreshAt ?? 0) > 60_000) {
+        void refresh({ force: !entry?.error, silent: true });
       }
     };
     const onVisibility = () => {
@@ -772,6 +751,7 @@ export const PullRequestSection: React.FC<{
       toast.error(t('gitView.pr.toast.baseMustDifferFromHead'));
       return;
     }
+    const targetProject = useDetectedUpstream ? detectedUpstream : statusProject;
     if (!readContext || !targetProject) {
       toast.error(t('gitView.pr.toast.createPrFailed'), { description: error ?? t('gitView.pr.statusUnavailable') });
       return;
@@ -823,20 +803,6 @@ export const PullRequestSection: React.FC<{
       } else {
         toast.success(t(receipt.result.stacked ? 'stacks.toast.createdStacked' : 'gitView.pr.toast.prCreated'));
       }
-      // Native create already registers a stack. A server without that result still uses the fork's explicit registration.
-      if (supportsGitHubAutomation(readContext) && stackedOn && receipt.target.number !== undefined) {
-        try {
-          const registered = await registerCreatedStack(sourceControl, { context: readContext, project: target,
-            number: receipt.target.number, head: branch, base: trimmedBase, createKey: idempotencyKey, stacked: receipt.result.stacked,
-            isCurrent: () => isMutationScopeCurrent(capturedRuntimeKey, capturedStatusKey) });
-          if (isMutationScopeCurrent(capturedRuntimeKey, capturedStatusKey) && registered?.registered === false) toast.message(t('prStacks.registrationInferred'));
-        } catch (registrationError) {
-          if (isMutationScopeCurrent(capturedRuntimeKey, capturedStatusKey)) toast.message(t('prStacks.registrationFailed'), {
-            description: registrationError instanceof CreatedStackUnavailableError ? t('prStacks.stackChanged')
-              : registrationError instanceof Error ? registrationError.message : String(registrationError),
-          });
-        }
-      }
       await refresh({ force: true });
       if (!isMutationScopeCurrent(capturedRuntimeKey, capturedStatusKey)) return;
       const created = useGitHubPrStatusStore.getState().entries[capturedStatusKey]?.status;
@@ -855,7 +821,7 @@ export const PullRequestSection: React.FC<{
       if (!mutationSettled) finishMutation(signature, idempotencyKey, retainMutationKey);
       setIsCreating(false);
     }
-  }, [beginMutation, body, branch, branchPush, directory, draft, error, finishMutation, isMutationScopeCurrent, needsPush, prStatusKey, readContext, reconcileUnknownOutcome, refresh, scheduleActionRefresh, sourceControl, sourceControlCapabilities?.changeRequests, stackedOn, targetBaseBranch, targetProject, title, useDetectedUpstream, t]);
+  }, [beginMutation, body, branch, branchPush, detectedUpstream, directory, draft, error, finishMutation, isMutationScopeCurrent, needsPush, prStatusKey, readContext, reconcileUnknownOutcome, refresh, scheduleActionRefresh, sourceControl, sourceControlCapabilities?.changeRequests, statusProject, targetBaseBranch, title, useDetectedUpstream, t]);
 
   const pushForReview = async () => {
     const target = targetBaseBranch.trim();
@@ -918,7 +884,7 @@ export const PullRequestSection: React.FC<{
           <div className="min-w-0 typography-meta text-muted-foreground">
             {t('gitView.pullRequest.availableOnFeatureBranches')}
           </div>
-          {repositoryHost ? <SourceControlAccountControl identity={repositoryHost} /> : null}
+          {repositoryHost ? <SourceControlAccountControl identity={repositoryHost} directory={directory} /> : null}
         </div>
       </section>
     );
@@ -944,7 +910,7 @@ export const PullRequestSection: React.FC<{
         mergeableState: livePr.mergeableState,
       }
       : null;
-  if (liveChangeRequest && readContext && !stackBase) {
+  if (liveChangeRequest && readContext) {
     const preview = (
       <BranchPullRequestPreview
         directory={directory}
@@ -1047,7 +1013,7 @@ export const PullRequestSection: React.FC<{
     ? t(draft ? 'gitView.pr.actions.pushAndCreateDraftPr' : 'gitView.pr.actions.pushAndCreatePr')
     : t(draft ? 'gitView.pr.actions.createDraftPr' : 'gitView.pr.actions.createPr');
   const createDisabled = isCreating || !isConnected || sourceControlCapabilities?.changeRequests !== true
-    || !targetBaseBranch.trim() || (!useDetectedUpstream && targetBaseBranch.trim() === branch) || Boolean(stackBase && livePr);
+    || !targetBaseBranch.trim() || (!useDetectedUpstream && targetBaseBranch.trim() === branch);
   const pushForReviewDisabled = isCreating || !isConnected || !targetBaseBranch.trim()
     || changeIdPreflight?.status !== 'ready' || changeIdPreflight.commits === 0 || changeIdPreflight.missing !== 'none';
 
@@ -1202,27 +1168,10 @@ export const PullRequestSection: React.FC<{
                   <Icon name="git-pull-request" className="size-4 shrink-0 text-muted-foreground" />
                   <span dir="ltr" className="min-w-0 truncate typography-ui-label text-foreground" title={branch}>{branch}</span>
                   <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />
-                  {detectedUpstream && statusProject ? (
-                    <Select value={target} onValueChange={(value) => { if (value === 'origin' || value === 'parent') chooseTarget(value); }}>
-                      <SelectTrigger className="w-auto min-w-0 max-w-[45%]" aria-label={t('prStacks.create.target')}>
-                        <SelectValue>
-                          {useDetectedUpstream ? joinProjectPath(detectedUpstream.owner, detectedUpstream.name) : joinProjectPath(statusProject.owner, statusProject.name)}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="origin">{joinProjectPath(statusProject.owner, statusProject.name)}</SelectItem>
-                        <SelectItem value="parent">{joinProjectPath(detectedUpstream.owner, detectedUpstream.name)}</SelectItem>
-                      </SelectContent>
-                    </Select>
+                  {useDetectedUpstream && detectedUpstream ? (
+                    <span className="min-w-0 shrink truncate typography-meta text-muted-foreground">{joinProjectPath(detectedUpstream.owner, detectedUpstream.name)}</span>
                   ) : null}
-                  {parentBranchesPending ? (
-                    <Select value={targetBaseBranch} disabled>
-                      <SelectTrigger className="w-auto min-w-0" aria-label={t('gitView.pr.field.baseBranch')}>
-                        <SelectValue>{targetBaseBranch}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent />
-                    </Select>
-                  ) : availableBaseBranches.length > 0 ? (
+                  {availableBaseBranches.length > 0 ? (
                     <Select value={targetBaseBranch} onValueChange={chooseTargetBaseBranch}>
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -1263,24 +1212,13 @@ export const PullRequestSection: React.FC<{
                     {refreshButton}
                   </div>
                 </div>
-                {/* The selected parent's branch read keeps its loading and failure state visible. */}
-                <div className="flex min-h-5 min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
-                  {parentBranches.status === 'error' && useDetectedUpstream && detectedUpstream ? (
-                    <>
-                      <span className="min-w-0 truncate text-[var(--status-error-text)]" title={t('prStacks.create.branchesFailed', { repository: `${detectedUpstream.owner}/${detectedUpstream.name}` })}>
-                        {t('prStacks.create.branchesFailed', { repository: `${detectedUpstream.owner}/${detectedUpstream.name}` })}
-                      </span>
-                      <Button variant="link" size="xs" className="h-auto shrink-0 px-0" onClick={parentBranches.retry}>{t('settings.sourceControl.transport.retry')}</Button>
-                    </>
-                  ) : parentBranchesPending ? (
-                    <span className="min-w-0 truncate">{t('prStacks.create.branchesLoading')}</span>
-                  ) : <StackedPullBaseHint state={stackParent.state} retry={stackParent.retry}
-                    stackedOn={stackedOn ? formatChangeRequestReference(descriptorOf(readContext?.provider), stackedOn) : null}
-                    touched={targetBaseBranchChosen}
-                    defaultBranch={detectedParent?.head === targetBaseBranch && targetDefaultBase !== targetBaseBranch ? targetDefaultBase : null}
-                    onUseDefault={() => chooseTargetBaseBranch(targetDefaultBase)} />}
-                </div>
-                {stackBase && livePr ? <p className="typography-meta text-[var(--status-warning-text)]">{t('prStacks.chooseBranch')}</p> : null}
+                {parentChangeRequest ? (
+                  <div className="flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
+                    <Icon name="stack" className="size-3.5 shrink-0" />
+                    <span className="truncate">{t('stacks.create.stacksOn', { reference: formatChangeRequestReference(descriptorOf(readContext?.provider), parentChangeRequest.number) })}</span>
+                  </div>
+                ) : null}
+
                 {createByPush ? (
                   <ReviewPushFields
                     preflight={changeIdPreflight}

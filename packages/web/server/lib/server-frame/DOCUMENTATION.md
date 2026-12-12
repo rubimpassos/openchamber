@@ -20,8 +20,8 @@ This module owns the frame around the feature runtimes: CLI options and the dire
 - Front-door mode constructs no agent/project executor, terminal, managed OpenCode, guest service or project filesystem watcher, and no project storage, session index, usage history or workflow services: the agent server owns them. Its custom themes and settings stay local. Agent-server mode owns those executors but cannot start owner relay hosting, tunnels, Spaces, protected MCP administration or update installation.
 - Front-door route registration receives only its local settings, event and owner dependencies. Agent and single-account route registration receives the local executors. The runtime chooses the registrar before evaluating either dependency object.
 - `local-runtime.ts` checks a local owner's availability when it is consumed. Composition keeps late-bound owners behind getters so the check cannot capture their initial null value.
-- Notification-center wiring coexists with local-client push authorization. A configured password hash protects network binds and front-door startup; an explicit CLI password clears an inherited hash.
-- Shutdown drains bot schedules, fix loops, bots, notification state and Spaces before closing the agent transport. A bot cleanup failure remains a failure after the remaining teardown completes. Chat-directory cleanup stops before the OpenCode watcher and process.
+- Native and push notifications carry Bot attention without a notification-center store. A configured password hash protects network binds and front-door startup; an explicit CLI password clears an inherited hash.
+- Shutdown drains bot schedules, fix loops, bots and Spaces before closing the agent transport. A bot cleanup failure remains a failure after the remaining teardown completes. Chat-directory cleanup stops before the OpenCode watcher and process.
 
 ## Decisions
 

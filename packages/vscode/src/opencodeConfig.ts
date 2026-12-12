@@ -1787,7 +1787,7 @@ type McpSource = {
   required: boolean;
 };
 
-const readMcpSources = (layers: ReturnType<typeof readConfigLayers>, workingDirectory?: string): McpSource[] => {
+export const readConfigSources = (layers: ReturnType<typeof readConfigLayers>, workingDirectory?: string): McpSource[] => {
   const { userPath, userOverridePath, customPath } = layers.paths;
   const required = (filePath: string, config: Record<string, unknown>): McpSource => ({
     path: filePath,
@@ -1850,7 +1850,7 @@ const validateMcpName = (name: string): void => {
 
 export const listMcpConfigs = (workingDirectory?: string): McpConfigEntry[] => {
   const layers = readConfigLayers(workingDirectory);
-  const sources = readMcpSources(layers, workingDirectory);
+  const sources = readConfigSources(layers, workingDirectory);
   const names = Array.from(readLayeredMcpEntries(sources.map((source) => source.config)).keys());
   if (names.length === 0) throwIfLayerError(layers, layers.paths.userOverridePath);
   const merged = new Map<string, McpConfigEntry>(names.flatMap((name) => {
@@ -1869,7 +1869,7 @@ export const getMcpConfig = (name: string, workingDirectory?: string): McpConfig
   const local = workingDirectory ? localMcpStore().read(workingDirectory).servers : undefined;
   if (local && Object.hasOwn(local, name)) return { ...local[name], name, scope: 'local', sectionKey: 'mcp.servers', legacy: false };
   const layers = readConfigLayers(workingDirectory);
-  const source = findMcpSource(readMcpSources(layers, workingDirectory), name);
+  const source = findMcpSource(readConfigSources(layers, workingDirectory), name);
   if (!source) {
     throwIfLayerError(layers, layers.paths.userOverridePath);
     return null;
@@ -1890,7 +1890,7 @@ export const createMcpConfig = (
   }
 
   const layers = readConfigLayers(workingDirectory);
-  if (findMcpSource(readMcpSources(layers, workingDirectory), name)) {
+  if (findMcpSource(readConfigSources(layers, workingDirectory), name)) {
     throw new Error(`MCP server "${name}" already exists`);
   }
 
@@ -1932,7 +1932,7 @@ export const updateMcpConfig = (name: string, updates: Record<string, unknown>, 
   if (workingDirectory && entry?.scope === 'local') {
     return localMcpStore().update(name, updates, workingDirectory);
   }
-  const source = findMcpSource(readMcpSources(readConfigLayers(workingDirectory), workingDirectory), name);
+  const source = findMcpSource(readConfigSources(readConfigLayers(workingDirectory), workingDirectory), name);
   if (!source) {
     throw new Error(`MCP server "${name}" not found`);
   }
@@ -1954,7 +1954,7 @@ export const deleteMcpConfig = (name: string, workingDirectory?: string, expecte
   if (workingDirectory && entry?.scope === 'local') {
     return localMcpStore().remove(name, workingDirectory);
   }
-  const source = findMcpSource(readMcpSources(readConfigLayers(workingDirectory), workingDirectory), name);
+  const source = findMcpSource(readConfigSources(readConfigLayers(workingDirectory), workingDirectory), name);
   if (!source || !deleteMcpEntry(source.config, name)) {
     throw new Error(`MCP server "${name}" not found`);
   }

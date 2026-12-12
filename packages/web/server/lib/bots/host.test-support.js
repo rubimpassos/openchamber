@@ -4,7 +4,6 @@ import http from 'node:http';
 import express from 'express';
 import { createProjectConfigRuntime } from '../projects/project-config.js';
 import { createScheduledTasksRuntime } from '../scheduled-tasks/runtime.js';
-import { createNotificationCenterRuntime, createNotificationCenterPersistence } from '../notifications/center.js';
 import { createMessageQueueRuntime } from '../message-queue/runtime.js';
 import { createBotsHost } from './host.js';
 import { botGit } from './production-git.js';
@@ -42,7 +41,6 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
   const buildOpenCodeUrl = (route) => `http://127.0.0.1:${upstream.address().port}${route}`;
   const projectConfigRuntime = createProjectConfigRuntime({ fsPromises: fs, path, projectsDirPath: path.join(dataDir, 'projects') });
   const broadcast = (event) => calls.events.push(event);
-  const center = createNotificationCenterRuntime({ persistence: createNotificationCenterPersistence({ dataDir }), broadcast, saveDelayMs: 0 });
   let host;
   const queue = createMessageQueueRuntime({ dataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}),
     globalEventHub: { subscribeEvent: () => () => {}, subscribeStatus: () => () => {} },
@@ -80,7 +78,7 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
     permissionAutoAcceptRuntime: { setSessionMode: async (...args) => { calls.modes.push(args); } },
     sessionKnowledgeRuntime: knowledge, readSessionDefaults: async () => ({ providerID: 'fixture', modelID: 'model' }),
     buildOpenCodeUrl, getOpenCodeAuthHeaders: () => ({}), getSpacesHost, getSpaceArchive, messageQueueRuntime: queue,
-    notificationCenter: center, notify: async (payload) => { calls.alerts.push(payload); }, broadcast,
+    notify: async (payload) => { calls.alerts.push(payload); }, broadcast,
     getFixLoopRuntime: () => ({ createBotWatch: async () => {}, stopBotWatch: async () => {} }), logger: { warn() {} } });
   host = buildHost();
   const app = express();
@@ -105,9 +103,9 @@ export async function createHostFixture({ fetchImpl, policyOptions, getSpaceArch
     if (current.status !== 200) return current;
     return requestApi('/bots', 'PUT', { definitions: definitions.map((bot) => ({ projects: { project: 'merge' }, ...bot })), expectedRevision: current.body.revision });
   };
-  return { host, buildHost, request, requestApi, saveBots, calls, state, records, root, dataDir, project, center, projectConfigRuntime, scheduler,
+  return { host, buildHost, request, requestApi, saveBots, calls, state, records, root, dataDir, project, projectConfigRuntime, scheduler,
     async close() {
-      await host.stop(); scheduler.stop(); queue.stop(); await queue.flush(); await center.stop();
+      await host.stop(); scheduler.stop(); queue.stop(); await queue.flush();
       for (const entry of [server, upstream]) { entry.closeAllConnections(); await new Promise((resolve) => entry.close(resolve)); }
       await fs.rm(root, { recursive: true, force: true });
     } };

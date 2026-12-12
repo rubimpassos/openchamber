@@ -333,7 +333,7 @@ jobs:
           set -uo pipefail
           if ! { bun install --frozen-lockfile && bun run check:changed -- --base HEAD^1 &&
             bun run --cwd packages/sdk test && bun run --cwd packages/ui test &&
-            bun run --cwd packages/web test -- bin server/lib/auto-review server/lib/pr-watch server/lib/pr-fix-loop server/lib/session-automation server/lib/message-queue server/lib/tracked-items server/lib/notifications server/lib/session-interruption server/lib/opencode server/lib/pr-stacks server/lib/guests &&
+            bun run --cwd packages/web test -- bin server/lib/auto-review server/lib/pr-watch server/lib/pr-fix-loop server/lib/session-automation server/lib/message-queue server/lib/tracked-items server/lib/notifications server/lib/session-interruption server/lib/opencode server/lib/guests &&
             bun run build:web; }; then
             {
               echo

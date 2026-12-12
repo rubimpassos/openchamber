@@ -126,16 +126,6 @@ describe('GitHub fix-loop provider registration', () => {
     if (condition === 'outside') expect(driver.fetch).not.toHaveBeenCalled();
   });
 
-  it('exposes live stack context through the source-control registration result', async () => {
-    // Given the composed source-control service consumed by session knowledge.
-    const driver = await setup();
-    // When a followed anchor is read.
-    const stack = await driver.service.readGitHubPullStack({ context: driver.context, owner: 'acme', repo: 'app', number: 7 });
-    // Then the complete live chain survives the provider migration.
-    expect(stack.members.map((member) => member.number)).toEqual([7, 8]);
-    expect(driver.validate).toHaveBeenCalledExactlyOnceWith(driver.context);
-  });
-
   it('publishes host review operations through the registered durable provider service', async () => {
     // Given a published receipt and the production source-control service.
     const driver = await setup();

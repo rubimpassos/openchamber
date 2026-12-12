@@ -15,6 +15,7 @@ export interface SourceControlIdentity {
   instance: string;
   instanceSshUrl?: string;
   instanceAliases?: string[];
+  insecureHttpConfirmed?: boolean;
 }
 
 export interface SourceControlRepositoryEndpoint {
@@ -556,12 +557,6 @@ export interface ProjectUpstream {
   identity: SourceControlIdentity;
   isFork: boolean;
   upstream: Project | null;
-  /**
-   * Push-access evidence for the primary remote's repository. Omitted when the
-   * provider does not report it; false may mean no proven access, not denial.
-   * Used for default target selection, never mutation authorization.
-   */
-  viewerCanPush?: boolean;
 }
 
 export interface SourceControlDeviceFlowStart {

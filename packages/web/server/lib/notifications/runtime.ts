@@ -11,6 +11,8 @@ import { buildQuestionDeepLinkUrl, buildSessionDeepLinkUrl, createTargetMetadata
 import type { JsonValue, NotificationPayload, StoredSessionMetadata } from './contracts.js';
 import { createPushTags, isPluginTag, keepNewest, OPEN_PUSH_TAGS_LIMIT, type PushClaim, type PushTagsStore } from './push-tags.js';
 import { createPluginPush } from './plugin-push.js';
+import { createTurnDecisions, isPushOnly, pushesHere, type TurnPushDependencies } from './turn-push.js';
+import { createTriggerSource, type TriggerSourceDependencies } from './trigger-source.js';
 import { createPushFanout, type NotificationKind, type PushOptions, type TriggerPushPayload } from './push-fanout.js';
 import type { createNotificationTemplateRuntime, NotificationTemplateEvent, NotificationTemplateInfo } from './template-runtime.js';
 import type { createNotificationEmitterRuntime } from './emitter-runtime.js';
@@ -19,8 +21,6 @@ import type { NotificationMessageSettings } from './message.js';
 import type { ExtensionNotificationDelivery } from './extension-channels.js';
 import type { AutoReviewOptions } from '../auto-review/runtime.js';
 import type { TurnNotificationVerdict } from '../session-work/runtime.js';
-import type { SessionActivityOptions, SessionReadFetch } from '../opencode/session-activity.js';
-import type { NotificationCenterRecord, NotificationCenterEntry } from './center.js';
 import { isSafetyHoldMessage } from '../routing/safety-rules.js';
 import {
   defaultNotificationTemplates,
@@ -28,22 +28,28 @@ import {
   withTemplateDefaults,
 } from './template-locales.js';
 
-const nonEmptyText = z.string().trim().min(1);
-const textOrNull = (value: JsonField) => nonEmptyText.safeParse(value).data ?? null;
 type TemplateRuntime = ReturnType<typeof createNotificationTemplateRuntime>;
-type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> & {
-  fetchImpl: SessionReadFetch;
-  isSpace?: boolean;
-};
 type WindowFocusResolver = () => boolean;
 type JsonField = JsonValue | undefined;
 type Timer = ReturnType<typeof setTimeout>;
+type AutomationNotificationPolicy = 'attention' | 'finish';
+
+interface BotAttentionNotice {
+  action: { projectId: string; itemId: string };
+  requestId: string;
+  sessionId?: string | null;
+  directory?: string | null;
+  title: string;
+  body: string;
+  critical?: boolean;
+}
 
 interface PermissionPrefixes {
   [action: string]: string | { toString(): string } | undefined;
 }
 
 interface TriggerInfo extends NotificationTemplateInfo {
+  metadata?: JsonField;
   id?: JsonField;
   sessionID?: JsonField;
   sessionId?: JsonField;
@@ -52,11 +58,11 @@ interface TriggerInfo extends NotificationTemplateInfo {
   role?: JsonField;
   finish?: JsonField;
   error?: JsonField;
-  metadata?: JsonField;
 }
 
 export interface NotificationTriggerEvent extends NotificationTemplateEvent {
   properties?: NonNullable<NotificationTemplateEvent['properties']> & {
+    metadata?: JsonField;
     info?: TriggerInfo;
     sessionID?: JsonField;
     sessionId?: JsonField;
@@ -110,18 +116,6 @@ export interface GoalSettleNotice extends SettleNotice {
   status: 'complete' | 'budgetLimited' | 'blocked';
 }
 
-interface BotAttentionNotice {
-  readonly action: { readonly type: 'bots'; readonly projectId: string; readonly itemId: string };
-  readonly requestId: string;
-  readonly sessionId?: string | null | undefined;
-  readonly directory?: string | null | undefined;
-  readonly title: string;
-  readonly body: string;
-  readonly critical: boolean;
-}
-
-type AutomationNotificationPolicy = 'attention' | 'finish';
-
 interface NotificationTriggerSettings extends NotificationMessageSettings {
   locale?: JsonField;
   notificationTemplates?: JsonField;
@@ -136,31 +130,23 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnPullRequests?: JsonField;
 }
 
-export interface NotificationTriggerDependencies extends Pick<TemplateRuntime,
+export interface NotificationTriggerDependencies extends TurnPushDependencies, TriggerSourceDependencies, Pick<TemplateRuntime,
   'buildTemplateVariables' | 'extractLastMessageText' | 'fetchLastAssistantMessageText'
-  | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'>,
-  Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
+  | 'resolveNotificationTemplate' | 'shouldApplyResolvedTemplateMessage'> {
   readSettingsFromDisk: () => Promise<NotificationTriggerSettings>;
   prepareNotificationLastMessage: typeof import('./message.js').prepareNotificationLastMessage;
   emitDesktopNotification: ReturnType<typeof createNotificationEmitterRuntime>['emitDesktopNotification'];
   broadcastUiNotification: ReturnType<typeof createNotificationEmitterRuntime>['broadcastUiNotification'];
-  sendPushToAllUiSessions?: (payload: TriggerPushPayload, options: PushOptions) => PromiseLike<void> | void;
+  sendPushToAllUiSessions?: (payload: TriggerPushPayload, options: PushOptions) => PromiseLike<boolean | void> | boolean | void;
   sendApnsToAllUiSessions?: ReturnType<typeof createApnsRuntime>['sendApnsToAllUiSessions'];
   clearApnsNotifications?: ReturnType<typeof createApnsRuntime>['clearApnsNotifications'] | null;
   openPushTagsStore?: PushTagsStore | null;
   isAnyInteractiveClientVisible?: () => boolean;
   isAnyUiVisible?: () => boolean;
   readSessionMetadata?: ((sessionId: string, options?: { signal?: AbortSignal }) => Promise<StoredSessionMetadata | undefined>) | null;
-  getSpacesHost?: () => {
-    openCodeFetchFor: (spaceId: string) => TriggerSource['fetchImpl'];
-    index: { claimedBy: (sessionId: string) => string | null };
-  } | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
   deliverToExtensionChannels?: ((delivery: ExtensionNotificationDelivery) => PromiseLike<void> | void) | null;
   getIsWindowFocused?: WindowFocusResolver | null;
-  fetchImpl?: SessionReadFetch;
-  recordNotification?: (entry: NotificationCenterRecord) => void;
-  awaitTurnVerdict?: (sessionId: string) => Promise<NotificationCenterEntry['verdict']>;
 }
 
 const jsonField = (value: JsonField | StoredSessionMetadata, key: string): JsonField => isJsonObject(value) ? value[key] : undefined;
@@ -232,24 +218,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     isAnyUiVisible = () => false,
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
-    fetchImpl = (...args) => fetch(...args),
     readSessionMetadata = null,
-    recordNotification = () => {},
-    awaitTurnVerdict = async () => null,
-    getSpacesHost = () => null,
+    getSpacesHost = () => null, gateTurnPush = null, subscribeRemoteTurnEnds = null,
     isInAutoReview = () => false,
     deliverToExtensionChannels = null,
   } = deps;
-  const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl };
-  const unreachableSpaceFetch = async () => { throw new Error('isolated spaces are off'); };
-  const sourceFor = (spaceId: string | null): TriggerSource => (spaceId
-    ? {
-        buildOpenCodeUrl: (fetchPath) => `http://space${fetchPath}`,
-        getOpenCodeAuthHeaders: () => ({}),
-        fetchImpl: getSpacesHost()?.openCodeFetchFor(spaceId) ?? unreachableSpaceFetch,
-        isSpace: true,
-      }
-    : hostSource);
+  const fetchImpl: NonNullable<TriggerSourceDependencies['fetchImpl']> = deps.fetchImpl ?? ((...args) => fetch(...args));
+  const { hostSource, sourceFor } = createTriggerSource({ ...deps, fetchImpl });
   const hostActivityProbe = createSessionActivityProbe({ ...hostSource, timeoutMs: 2000 });
 
   const isPausedForSubagents = async (sessionId: string, spaceId: string | null) => {
@@ -266,6 +241,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     claimTag: claimPushTag, release: releaseClaim, clearTag: clearPushTag, clearPendingBadge: clearPendingPushBadge, isCurrent: isClaimCurrent,
   } = pushTags;
   const sessionClearedAt = new Map<string, number>();
+  const turnDecisions = createTurnDecisions(gateTurnPush, subscribeRemoteTurnEnds, (payload, spaceId) => { void maybeSendPushForTrigger(payload, { spaceId }); });
   const pendingWorkDone = createWorkDoneQueue();
   let connectionGeneration = 0;
 
@@ -427,30 +403,20 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     return merged;
   };
 
-  const SESSION_DIRECTORY_CACHE_LIMIT = 500;
-  const sessionDirectoryCache = new Map<string, string>();
-  const rememberSessionDirectory = (sessionId: string, directory: JsonField) => {
-    const known = textOrNull(directory);
-    if (!sessionId || !known) return;
-    sessionDirectoryCache.delete(sessionId);
-    sessionDirectoryCache.set(sessionId, known);
-    keepNewest(sessionDirectoryCache, SESSION_DIRECTORY_CACHE_LIMIT);
-  };
-
   const maybeCacheSessionParentFromPayload = (payload: NotificationTriggerEvent, spaceId: string | null) => {
     const sessionId = extractSessionIdFromPayload(payload);
     if (!sessionId) return;
     const directory = extractDirectoryFromPayload(payload);
-    if (!spaceId && (payload.type === 'session.created' || payload.type === 'session.updated')) {
-      rememberSessionDirectory(sessionId, payload.properties?.info?.directory);
-    }
     const parentID = getParentIdFromPayload(payload);
     const info = payload.properties?.info;
-    const hasMetadata = (payload.type === 'session.created' || payload.type === 'session.updated')
-      && Object.hasOwn(info ?? {}, 'metadata');
+    const metadataOnly = payload.type === 'session.metadata.updated';
+    const metadata = metadataOnly ? payload.properties?.metadata : info?.metadata;
+    const hasMetadata = metadataOnly
+      ? Object.hasOwn(payload.properties ?? {}, 'metadata')
+      : (payload.type === 'session.created' || payload.type === 'session.updated') && Object.hasOwn(info ?? {}, 'metadata');
     if (parentID === undefined && !hasMetadata) return;
     setCachedSessionParentId(sessionId, directory, spaceId, parentID,
-      hasMetadata ? notificationPolicyOf(info?.metadata) : undefined);
+      hasMetadata ? notificationPolicyOf(metadata) : undefined);
   };
 
   const fetchSessionRecord = async (sessionId: string, directory: string | undefined, spaceId: string | null, signal = AbortSignal.timeout(2000)) => {
@@ -469,22 +435,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (!response.ok) return null;
       const session: JsonField = unwrapOpenCodeResponse(await response.json().catch(() => null));
       if (!isJsonObject(session)) return null;
-      if (!spaceId) rememberSessionDirectory(sessionId, jsonField(session.location, 'directory') ?? session.directory);
-      setCachedSessionParentId(sessionId, directory, spaceId,
-        sessionParentId(session), notificationPolicyOf(session.metadata));
+      setCachedSessionParentId(sessionId, directory, spaceId, sessionParentId(session), notificationPolicyOf(session.metadata));
       return session;
     } catch {
       return null;
     }
-  };
-
-  const resolveSessionDirectory = async (sessionId: string | undefined, eventDirectory: string | undefined, spaceId: string | null) => {
-    if (eventDirectory) return eventDirectory;
-    if (!sessionId || spaceId) return null;
-    const known = sessionDirectoryCache.get(sessionId);
-    if (known) return known;
-    await fetchSessionRecord(sessionId, undefined, null);
-    return sessionDirectoryCache.get(sessionId) ?? null;
   };
 
   const clearDescendantPushNotifications = async (sessionId: string) => {
@@ -537,19 +492,16 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     const session = await fetchSessionRecord(sessionId, directory, spaceId);
     if (!session) return undefined;
     const parentID = sessionParentId(session);
+    setCachedSessionParentId(sessionId, directory, spaceId, parentID, notificationPolicyOf(session.metadata));
     return parentID;
   };
+
 
   const fetchSessionNotificationPolicy = async (sessionId: string, directory: string | undefined, spaceId: string | null = null) => {
     const cached = getCachedSessionInfo(sessionId, directory, spaceId)?.notify;
     if (cached !== undefined) return cached;
     const session = await fetchSessionRecord(sessionId, directory, spaceId);
     return session ? notificationPolicyOf(session.metadata) : undefined;
-  };
-
-  const isKnownMainSession = async (payload: NotificationTriggerEvent, sessionId: string, directory: string | undefined, spaceId: string | null) => {
-    const parentID = getParentIdFromPayload(payload) || await fetchSessionParentId(sessionId, directory, spaceId);
-    return parentID === null;
   };
 
   const isSubagentSession = async (sessionId: string, directory: string | undefined) => Boolean(await fetchSessionParentId(sessionId, directory));
@@ -654,7 +606,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     if ((payload.type === 'session.idle' || payload.type === 'session.error') && sessionId) {
       const turnEndedAt = Date.now();
       const replyId = turnReplies.take(sessionId);
-      if (payload.type === 'session.idle' && await isPausedForSubagents(sessionId, spaceId)) {
+      if (payload.type === 'session.idle' && !isPushOnly(payload) && await isPausedForSubagents(sessionId, spaceId)) {
         return;
       }
       const error = payload.properties?.error;
@@ -663,7 +615,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         ? message
         : isString(error) ? error : '';
       const info: TriggerInfo = {
-        id: replyId,
+        id: turnDecisions.start(payload, sessionId, spaceId, turnEndedAt, () => replyId),
         sessionID: sessionId,
         role: 'assistant',
         finish: payload.type === 'session.error' ? 'error' : 'stop',
@@ -689,9 +641,18 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         payload = { ...payload, properties: { ...payload.properties, info } };
         const settings = await readSettingsFromDisk();
 
-        if (settings.notifyOnSubtasks === false && !(await isKnownMainSession(payload, sessionId, notificationDirectory, spaceId))) {
-          return;
+        if (settings.notifyOnSubtasks === false) {
+          const parentIDFromPayload = getParentIdFromPayload(payload);
+          const parentID = parentIDFromPayload
+            ? parentIDFromPayload
+            : await fetchSessionParentId(sessionId, notificationDirectory, spaceId);
+
+          if (parentID !== null) {
+            return;
+          }
         }
+
+        if (await fetchSessionNotificationPolicy(sessionId, notificationDirectory, spaceId) === 'attention') return;
 
         if (await hasActiveSessionGoal(sessionId, spaceId)) {
           return;
@@ -721,18 +682,20 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           return;
         }
 
-        const focused = settings.notificationMode !== 'always' && Boolean(getIsWindowFocused?.());
+        if (settings.notificationMode !== 'always' && getIsWindowFocused?.()) {
+          return;
+        }
 
         const now = Date.now();
         const lastAt = lastReadyNotificationAt.get(sessionId) ?? 0;
-        if (event === 'completion' && now - lastAt < PUSH_READY_COOLDOWN_MS) {
+        if (!isPushOnly(payload) && event === 'completion' && now - lastAt < PUSH_READY_COOLDOWN_MS) {
           return;
         }
-        lastReadyNotificationAt.set(sessionId, now);
+        if (!isPushOnly(payload)) lastReadyNotificationAt.set(sessionId, now);
         const readyTag = `ready-${sessionId}`;
-        const claim = await claimPushTag(readyTag, { sessionId, spaceId });
+        const claim = pushesHere(spaceId, payload) ? await claimPushTag(readyTag, { sessionId, spaceId }) : undefined;
         if ((sessionClearedAt.get(sessionId) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
-          releaseClaim(readyTag, claim);
+          if (claim) releaseClaim(readyTag, claim);
           return;
         }
 
@@ -775,26 +738,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
-        // Jev's ranking quiets a plain completion only; a work-done or
-        // waiting-on-you notice is one the user asked for.
-        const ranking = spaceId || event !== 'completion' ? null : await Promise.resolve(awaitTurnVerdict(sessionId)).catch(() => null);
-        const attentionOnly = await fetchSessionNotificationPolicy(sessionId, notificationDirectory, spaceId) === 'attention';
-        const quiet = attentionOnly || ranking === 'looks-done' || ranking === 'trivial';
-        const delivery = attentionOnly ? 'quiet' : (focused ? 'focused' : (quiet ? 'quiet' : 'delivered'));
-        const entryDirectory = await resolveSessionDirectory(sessionId, notificationDirectory, spaceId);
         if ((verdict && generation !== connectionGeneration) || (event !== 'completion' && !activeVerdict?.isCurrent())) {
-          releaseClaim(readyTag, claim);
+          if (claim) releaseClaim(readyTag, claim);
           return;
         }
-        if (!isClaimCurrent(readyTag, claim)) return;
-        recordNotification({ kind: 'ready', priority: quiet ? 'low' : 'normal', delivery, verdict: ranking,
-          title, body, sessionId, directory: entryDirectory, sessionName });
-        if (delivery !== 'delivered') {
-          releaseClaim(readyTag, claim);
-          return;
-        }
+        if (claim && !isClaimCurrent(readyTag, claim)) return;
 
-        if (settings.nativeNotificationsEnabled) {
+        if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
             title,
             body,
@@ -802,13 +752,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             kind: 'ready',
             sessionId,
             messageId: replyTarget,
-            directory: entryDirectory,
+            directory: notificationDirectory,
             requireHidden: settings.notificationMode !== 'always',
           };
           showInOpenClients(notificationPayload);
         }
 
-        await fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, (deadlineAt) => fanoutPush(
           {
             title,
             body,
@@ -824,9 +774,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
               type: 'ready',
             },
           },
-          { requireNoSse: true },
-        );
-        sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+          { requireNoSse: true, deadlineAt },
+        ));
+        if (!isPushOnly(payload)) sendToChannels({ kind: 'ready', title, body, tag: `ready-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId) {
@@ -836,19 +786,20 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
-        if (settings.notifyOnSubtasks === false && !(await isKnownMainSession(payload, sessionId, notificationDirectory, spaceId))) return;
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
-        if (now - lastAt < PUSH_READY_COOLDOWN_MS) return;
-        lastErrorNotificationAt.set(sessionId, now);
+        if (!isPushOnly(payload) && now - lastAt < PUSH_READY_COOLDOWN_MS) return;
+        if (!isPushOnly(payload)) lastErrorNotificationAt.set(sessionId, now);
 
-        const focused = settings.notificationMode !== 'always' && Boolean(getIsWindowFocused?.());
+        if (settings.notificationMode !== 'always' && getIsWindowFocused?.()) {
+          return;
+        }
 
         const errorTag = `error-${sessionId}`;
-        const claim = await claimPushTag(errorTag, { sessionId, spaceId });
+        const claim = pushesHere(spaceId, payload) ? await claimPushTag(errorTag, { sessionId, spaceId }) : undefined;
         if ((sessionClearedAt.get(sessionId) ?? 0) >= (payload.properties?.turnEndedAt ?? now)) {
-          releaseClaim(errorTag, claim);
+          if (claim) releaseClaim(errorTag, claim);
           return;
         }
 
@@ -884,17 +835,10 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           console.warn('[Notification] Error template resolution failed, using defaults:', errorMessage(error) || error);
         }
 
-        const entryDirectory = await resolveSessionDirectory(sessionId, notificationDirectory, spaceId);
         const replyTarget = await resolveReplyTarget(info, () => readTargetMetadata(sessionId, notificationDirectory, spaceId));
-        if (!isClaimCurrent(errorTag, claim)) return;
-        recordNotification({ kind: 'error', priority: 'high', delivery: focused ? 'focused' : 'delivered',
-          title, body, sessionId, directory: entryDirectory, sessionName });
-        if (focused) {
-          releaseClaim(errorTag, claim);
-          return;
-        }
+        if (claim && !isClaimCurrent(errorTag, claim)) return;
 
-        if (settings.nativeNotificationsEnabled) {
+        if (settings.nativeNotificationsEnabled && !isPushOnly(payload)) {
           const notificationPayload = {
             title,
             body,
@@ -902,13 +846,13 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             kind: 'error',
             sessionId,
             messageId: replyTarget,
-            directory: entryDirectory,
+            directory: notificationDirectory,
             requireHidden: settings.notificationMode !== 'always',
           };
           showInOpenClients(notificationPayload);
         }
 
-        await fanoutPush(
+        await turnDecisions.push(payload, sessionId, spaceId, (deadlineAt) => fanoutPush(
           {
             title,
             body,
@@ -923,9 +867,9 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
               type: 'error',
             },
           },
-          { requireNoSse: true },
-        );
-        sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
+          { requireNoSse: true, deadlineAt },
+        ));
+        if (!isPushOnly(payload)) sendToChannels({ kind: 'error', title, body, tag: `error-${sessionId}`, sessionId, directory: notificationDirectory, sessionName }, settings);
       }
 
       return;
@@ -951,11 +895,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         }
 
         const settings = await readSettingsFromDisk();
-        if (settings.notifyOnQuestion === false) {
+        if (settings.notifyOnQuestion === false
+          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())) {
           releaseClaim(questionTag, claim);
           return;
         }
-        const focused = settings.notificationMode !== 'always' && Boolean(getIsWindowFocused?.());
 
         const { header, questionText } = ask;
         const formSessionId = sessionId === LOCATION_SCOPED_FORM_SESSION_ID || sessionId.startsWith('workflow-run:') ? undefined : sessionId;
@@ -988,18 +932,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           console.warn('[Notification] Question template resolution failed, using defaults:', errorMessage(error) || error);
         }
 
-        const entryDirectory = await resolveSessionDirectory(formSessionId, notificationDirectory, spaceId);
         if (!isClaimCurrent(questionTag, claim)) return;
-        recordNotification({ kind: 'question', priority: 'high', delivery: focused ? 'focused' : 'delivered',
-          title, body, requestId: textOrNull(ask.id), sessionId: formSessionId, directory: entryDirectory, sessionName });
-        if (focused) {
-          releaseClaim(questionTag, claim);
-          return;
-        }
 
         if (settings.nativeNotificationsEnabled) {
           const workflowRunId = workflowRunOfQuestion(formSessionId, isString(ask.id) ? ask.id : null);
-          const notificationPayload = { kind: 'question', title, body, tag: `question-${sessionId}`, sessionId: formSessionId, directory: entryDirectory, workflowRunId };
+          const notificationPayload = { kind: 'question', title, body, tag: `question-${sessionId}`, sessionId: formSessionId, directory: notificationDirectory, workflowRunId };
           showInOpenClients({ ...notificationPayload, requireHidden: settings.notificationMode !== 'always' });
         }
 
@@ -1082,11 +1019,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
 
         const settings = await readSettingsFromDisk();
 
-        if (settings.notifyOnQuestion === false) {
+        if (settings.notifyOnQuestion === false
+          || (settings.notificationMode !== 'always' && getIsWindowFocused?.())) {
           releaseClaim(permissionTag, claim);
           return;
         }
-        const focused = settings.notificationMode !== 'always' && Boolean(getIsWindowFocused?.());
 
         const sessionTitle = payload.properties?.sessionTitle;
         const texts = notificationTexts(localeOf(settings.locale));
@@ -1118,15 +1055,8 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           console.warn('[Notification] Permission template resolution failed, using defaults:', errorMessage(error) || error);
         }
 
-        const entryDirectory = await resolveSessionDirectory(sessionId, notificationDirectory, spaceId);
         if (!isClaimCurrent(permissionTag, claim)) {
           if (requestKey) notifiedPermissionRequests.add(requestKey);
-          return;
-        }
-        recordNotification({ kind: 'permission', priority: 'high', delivery: focused ? 'focused' : 'delivered',
-          title, body, requestId: textOrNull(requestId), sessionId, directory: entryDirectory, sessionName });
-        if (focused) {
-          releaseClaim(permissionTag, claim);
           return;
         }
 
@@ -1137,7 +1067,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             body,
             tag: requestKey ? `permission-${requestKey}` : `permission-${sessionId}`,
             sessionId,
-            directory: entryDirectory,
+            directory: notificationDirectory,
             requireHidden: settings.notificationMode !== 'always',
           };
           showInOpenClients(notificationPayload);
@@ -1219,24 +1149,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const notifyGoalSettle = async ({ sessionId, directory, status, title, body }: GoalSettleNotice) => {
-    const settings = await readSettingsFromDisk();
-    if (settings.notifyOnCompletion === false) return;
-    const quiet = status === 'complete'
-      && await fetchSessionNotificationPolicy(sessionId, directory) === 'attention';
-    recordNotification({
-      kind: 'goal',
-      priority: quiet ? 'low' : (status === 'complete' ? 'normal' : 'high'),
-      delivery: quiet ? 'quiet' : 'delivered',
-      title, body, sessionId, directory,
-    });
-    if (quiet) return;
-    const payload = { title, body, tag: `goal-${sessionId}`, kind: 'goal', sessionId, directory };
-    const desktopNotificationDelivered = emitDesktopNotification(payload);
-    broadcastUiNotification(payload, { desktopNotificationDelivered });
-    await sendGoalSettlePush({ sessionId, directory, status, title, body });
-  };
-
   const notifyBotAttention = async ({ action, requestId, sessionId, directory, title, body, critical }: BotAttentionNotice) => {
     const settings = await readSettingsFromDisk();
     if ((critical ? settings.notifyOnError : settings.notifyOnQuestion) === false) return;
@@ -1272,22 +1184,34 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     );
   };
 
+  const notifyGoalSettle = async ({ sessionId, directory, status, title, body }: GoalSettleNotice) => {
+    const settings = await readSettingsFromDisk();
+    if (settings.notifyOnCompletion === false) return;
+    const quiet = status === 'complete'
+      && await fetchSessionNotificationPolicy(sessionId, directory) === 'attention';
+    if (quiet) return;
+    const payload = { title, body, tag: `goal-${sessionId}`, kind: 'goal', sessionId, directory };
+    const desktopNotificationDelivered = emitDesktopNotification(payload);
+    broadcastUiNotification(payload, { desktopNotificationDelivered });
+    await sendGoalSettlePush({ sessionId, directory, status, title, body });
+  };
+
   const sendGoalSettlePush = async ({ sessionId, directory, status, title, body }: GoalSettleNotice) => {
     if (status === 'complete' && await fetchSessionNotificationPolicy(sessionId, directory) === 'attention') return;
     return sendSettlePush({
-      sessionId,
-      directory,
-      type: status === 'complete' ? 'goal_complete' : (status === 'budgetLimited' ? 'goal_budget' : 'goal_blocked'),
-      tag: `goal-${sessionId}`,
-      title,
-      body,
-    });
+    sessionId,
+    directory,
+    type: status === 'complete' ? 'goal_complete' : (status === 'budgetLimited' ? 'goal_budget' : 'goal_blocked'),
+    tag: `goal-${sessionId}`,
+    title,
+    body,
+  });
   };
 
   const notifyAutoReviewEnded = async ({ sessionId, directory, status, error }: Parameters<NonNullable<AutoReviewOptions['onRunEnded']>>[0]) => {
     const settings = await readSettingsFromDisk();
     if (settings.notifyOnCompletion === false) return;
-    const focused = settings.notificationMode !== 'always' && Boolean(getIsWindowFocused?.());
+    if (settings.notificationMode !== 'always' && getIsWindowFocused?.()) return;
     const texts = notificationTexts(localeOf(settings.locale));
     const { title, body } = {
       clean: { title: texts.reviewCleanTitle, body: texts.reviewCleanBody },
@@ -1297,9 +1221,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }[status] ?? {};
     if (!title) return;
     const tag = `review-${sessionId}`;
-    recordNotification({ kind: 'ready', priority: 'normal', delivery: focused ? 'focused' : 'delivered',
-      title, body, sessionId, directory });
-    if (focused) return;
     if (settings.nativeNotificationsEnabled) {
       const payload = { title, body, tag, kind: 'review', sessionId, directory, requireHidden: settings.notificationMode !== 'always' };
       showInOpenClients(payload);
@@ -1310,6 +1231,63 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   const notifyPullRequest = createPullRequestNotifier({
     readSettings: readSettingsFromDisk, isWindowFocused: () => getIsWindowFocused?.() === true, showInOpenClients, fanoutPush, sendToChannels,
   });
+
+  const readSessionSummary = async (sessionId: string) => {
+    try {
+      const response = await fetch(buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionId)}`, ''), {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
+        signal: AbortSignal.timeout(2000),
+      });
+      if (!response.ok) return { found: false, name: '', directory: '' };
+      const session = sessionSummarySchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
+      if (!session.success) return { found: false, name: '', directory: '' };
+      return { found: session.data.id === sessionId, name: session.data.title?.trim() ?? '', directory: session.data.location?.directory ?? session.data.directory ?? '' };
+    } catch {
+      return { found: false, name: '', directory: '' };
+    }
+  };
+
+  const pushPluginNotification = createPluginPush({
+    pushTags,
+    fanoutPush,
+    isPushSuppressed: async () => (await readSettingsFromDisk()).notificationMode !== 'always' && getIsWindowFocused?.() === true,
+    readSessionSummary,
+    phoneBodyOf,
+    buildSessionDeepLinkUrl,
+  });
+
+  const announceShareAnswers = async (answers: ShareAnswerBatch['answers']) => {
+    const settings = await readSettingsFromDisk();
+    if (settings.notifyOnCompletion === false) return;
+    const texts = notificationTexts(localeOf(settings.locale));
+    const newest = answers.at(-1);
+    if (!newest) throw new TypeError('Missing newest share answer');
+    const labels = [...new Set(answers.map((answer) => answer.label))];
+    const title = answers.length === 1
+      ? texts.shareAnswerTitle.replace('{label}', () => newest.label).replace('{title}', () => newest.title)
+      : texts.shareAnswersTitle.replace('{count}', () => String(answers.length));
+    const body = truncateNotificationText(answers.length === 1 ? newest.summary : labels.join(', '), 240);
+    const { sessionId } = newest;
+    const tag = `share-${sessionId}`;
+    const claim = await claimPushTag(tag, { sessionId });
+    claim.skipTurnStart = !answers.some((answer) => answer.sessionId === sessionId && answer.woken);
+    const { name: sessionName, directory } = await readSessionSummary(sessionId);
+    const awayOnly = settings.notificationMode !== 'always';
+    const osAllowed = settings.nativeNotificationsEnabled === true && !(awayOnly && (isAnyUiVisible() || getIsWindowFocused?.() === true));
+    const payload = { title, body, tag, kind: 'share-answer', sessionId, directory, requireHidden: awayOnly };
+    const desktopNotificationDelivered = osAllowed ? emitDesktopNotification(payload) : false;
+    broadcastUiNotification({ ...payload, showWhenFocused: true, toastOnly: !osAllowed }, { desktopNotificationDelivered });
+    await fanoutPush({
+      title,
+      body,
+      phoneBody: phoneBodyOf(title, body) || title,
+      claim,
+      tag,
+      data: { url: buildSessionDeepLinkUrl(sessionId), sessionId, sessionName, type: 'share-answer' },
+    }, { requireNoSse: true });
+    sendToChannels({ kind: 'share-answer', title, body, tag, sessionId, directory, sessionName }, settings);
+  };
 
   const deliverAgentNotification = async (payload: JsonField) => {
     const parsed = agentNotificationSchema.safeParse(payload);
@@ -1355,63 +1333,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }
   };
 
-  const readSessionSummary = async (sessionId: string) => {
-    try {
-      const response = await fetchImpl(buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionId)}`, ''), {
-        method: 'GET',
-        headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
-        signal: AbortSignal.timeout(2000),
-      });
-      if (!response.ok) return { found: false, name: '', directory: '' };
-      const session = sessionSummarySchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
-      if (!session.success) return { found: false, name: '', directory: '' };
-      return { found: session.data.id === sessionId, name: session.data.title?.trim() ?? '', directory: session.data.location?.directory ?? session.data.directory ?? '' };
-    } catch {
-      return { found: false, name: '', directory: '' };
-    }
-  };
-
-  const pushPluginNotification = createPluginPush({
-    pushTags,
-    fanoutPush,
-    isPushSuppressed: async () => (await readSettingsFromDisk()).notificationMode !== 'always' && getIsWindowFocused?.() === true,
-    readSessionSummary,
-    phoneBodyOf,
-    buildSessionDeepLinkUrl,
-  });
-
-  const announceShareAnswers = async (answers: ShareAnswerBatch['answers']) => {
-    const settings = await readSettingsFromDisk();
-    if (settings.notifyOnCompletion === false) return;
-    const texts = notificationTexts(localeOf(settings.locale));
-    const newest = answers.at(-1);
-    if (!newest) throw new TypeError('Missing newest share answer');
-    const labels = [...new Set(answers.map((answer) => answer.label))];
-    const title = answers.length === 1
-      ? texts.shareAnswerTitle.replace('{label}', () => newest.label).replace('{title}', () => newest.title)
-      : texts.shareAnswersTitle.replace('{count}', () => String(answers.length));
-    const body = truncateNotificationText(answers.length === 1 ? newest.summary : labels.join(', '), 240);
-    const { sessionId } = newest;
-    const tag = `share-${sessionId}`;
-    const claim = await claimPushTag(tag, { sessionId });
-    claim.skipTurnStart = !answers.some((answer) => answer.sessionId === sessionId && answer.woken);
-    const { name: sessionName, directory } = await readSessionSummary(sessionId);
-    const awayOnly = settings.notificationMode !== 'always';
-    const osAllowed = settings.nativeNotificationsEnabled === true && !(awayOnly && (isAnyUiVisible() || getIsWindowFocused?.() === true));
-    const payload = { title, body, tag, kind: 'share-answer', sessionId, directory, requireHidden: awayOnly };
-    const desktopNotificationDelivered = osAllowed ? emitDesktopNotification(payload) : false;
-    broadcastUiNotification({ ...payload, showWhenFocused: true, toastOnly: !osAllowed, skipTurnStart: claim.skipTurnStart }, { desktopNotificationDelivered });
-    await fanoutPush({
-      title,
-      body,
-      phoneBody: phoneBodyOf(title, body) || title,
-      claim,
-      tag,
-      data: { url: buildSessionDeepLinkUrl(sessionId), sessionId, sessionName, type: 'share-answer' },
-    }, { requireNoSse: true });
-    sendToChannels({ kind: 'share-answer', title, body, tag, sessionId, directory, sessionName }, settings);
-  };
-
   const notifyShareAnswer = (answer: ShareAnswerNotice) => {
     const batch: ShareAnswerBatch = shareAnswerBatch ?? { answers: [], firstAt: Date.now(), timer: null };
     shareAnswerBatch = batch;
@@ -1427,10 +1348,15 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     batch.timer.unref?.();
   };
 
+
   return {
     notifyShareAnswer,
     maybeSendPushForTrigger,
     deliverAgentNotification,
+    notifyBotAttention,
+    sendBrowserHelpPush,
+    notifyGoalSettle,
+    isSubagentSession,
     peekTurnReply: turnReplies.peek,
     forgetTurnReplies: () => {
       connectionGeneration += 1;
@@ -1441,10 +1367,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     clearPendingPushBadge,
     clearSessionPushNotifications,
     sendGoalSettlePush,
-    notifyGoalSettle,
-    notifyBotAttention,
-    sendBrowserHelpPush,
-    isSubagentSession,
     notifyAutoReviewEnded,
     notifyPullRequest,
     pushPluginNotification,

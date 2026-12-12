@@ -24,7 +24,8 @@ export async function trustedFixtureDirectory() {
 /** Copies the stdio fixture server there as an executable and answers its path. */
 export async function installStdioFixture(directory) {
   const target = path.join(directory, 'fixture-mcp-server.mjs');
-  await fs.copyFile(fileURLToPath(new URL('./stdio-fixture-server.js', import.meta.url)), target);
+  const source = await fs.readFile(fileURLToPath(new URL('./stdio-fixture-server.js', import.meta.url)), 'utf8');
+  await fs.writeFile(target, source.replace(/^#![^\n]*/, `#!${process.execPath}`));
   await fs.chmod(target, 0o755);
   return target;
 }

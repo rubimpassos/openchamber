@@ -15,9 +15,8 @@ const genericTitles = {
   goal_budget: 'Goal reached its token budget',
 };
 
-const harness = async ({ settings = {}, visible = false, verdict = null } = {}) => {
+const harness = async ({ settings = {}, visible = false } = {}) => {
   const delivered = [];
-  const recordNotification = vi.fn();
   const channels = createExtensionNotificationChannels({
     listGuests: async () => [{
       id: 'receiver', name: 'Receiver', packageRoot: '/receiver', capabilityGrants: ['service'],
@@ -51,8 +50,6 @@ const harness = async ({ settings = {}, visible = false, verdict = null } = {}) 
     getOpenCodeAuthHeaders: () => ({}),
     getIsSessionAutoAccepting: async () => false,
     deliverToExtensionChannels: channels.deliver,
-    recordNotification,
-    awaitTurnVerdict: async () => verdict,
   });
   const trigger = async (kind) => {
     const properties = { sessionID: `ses_${kind}`, directory: '/private/repo' };
@@ -64,7 +61,7 @@ const harness = async ({ settings = {}, visible = false, verdict = null } = {}) 
     if (kind.startsWith('goal_')) await runtime.sendGoalSettlePush({ sessionId: properties.sessionID, directory: properties.directory, status: { goal_complete: 'complete', goal_blocked: 'blocked', goal_budget: 'budgetLimited' }[kind], title: 'Private goal', body: 'Private body' });
     await vi.advanceTimersByTimeAsync(600);
   };
-  return { delivered, trigger, recordNotification };
+  return { delivered, trigger };
 };
 
 afterEach(() => {
@@ -101,17 +98,6 @@ describe('extension channel notification boundary', () => {
     expect(h.delivered).toHaveLength(8);
     for (const notice of h.delivered) expect(notice).toMatchObject({ sessionName: 'Private session', directory: '/private/repo' });
     expect(h.delivered.some(({ body }) => body.includes('Private'))).toBe(true);
-  });
-
-  it('keeps a low-ranked turn in the center without sending it to extension channels', async () => {
-    setup();
-    const h = await harness({ verdict: 'looks-done' });
-    await h.trigger('ready');
-
-    expect(h.delivered).toEqual([]);
-    expect(h.recordNotification).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'ready', priority: 'low', delivery: 'quiet', verdict: 'looks-done',
-    }));
   });
 
   it('obeys kind toggles and suppresses delivery while a client is visible unless always', async () => {

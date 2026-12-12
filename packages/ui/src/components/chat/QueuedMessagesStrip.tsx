@@ -1,4 +1,5 @@
 import React, { memo } from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import {
     DndContext,
     MouseSensor,
@@ -28,6 +29,7 @@ import { cn } from '@/lib/utils';
 import { getQueuedMessagePreview } from '@/lib/messages/queuedMessagePreview';
 import { withAttachmentChips } from './message/parts/attachmentCitationChips';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { countShownAttachments } from '@/sync/attachment-files';
 
 const ROW_ACTION_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
@@ -35,7 +37,7 @@ const QueuedMessageAgentBadge: React.FC<{ agentName: string }> = ({ agentName })
     const { t } = useI18n();
     const getAgentColor = useAgentColors();
     const knownAgent = useConfigStore((state) => state.agents.find((agent) => agent.name === agentName));
-    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' });
+    const label = agentLabel(knownAgent ?? { name: agentName, displayName: '' }, t);
     const { color } = getAgentColor(agentName);
 
     return (
@@ -57,17 +59,18 @@ interface QueuedMessageRowProps {
     message: QueuedMessage;
     target: MessageQueueTarget;
     composerAgentName: string | null | undefined;
-    onEdit: (message: QueuedMessage) => void;
-    onSend: (message: QueuedMessage) => void;
+    onEdit?: (message: QueuedMessage) => void;
+    onSend?: (message: QueuedMessage) => void;
     lead: React.ReactNode;
 }
 
 const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, composerAgentName, onEdit, onSend, lead }) => {
     const { t } = useI18n();
+    const offline = useChatActionUnavailable();
     const removeFromQueue = useMessageQueueStore((state) => state.removeFromQueue);
     const firstLine = getQueuedMessagePreview(message);
     const capturedAgentName = message.sendConfig?.agent;
-    const attachmentCount = message.attachments?.length ?? 0;
+    const attachmentCount = countShownAttachments(message.attachments ?? []);
     const attachmentFilenames = React.useMemo(
         () => (message.attachments ?? []).map((file) => file.filename),
         [message.attachments],
@@ -96,7 +99,7 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                 <QueuedMessageAgentBadge agentName={capturedAgentName} />
             ) : null}
             {/* Server-owned items go out from the server: a client send would turn them into the user's message. */}
-            {!message.scheduledTask && message.origin?.kind !== 'pr-fix-loop' && message.origin?.kind !== 'bot' ? (
+            {!message.scheduledTask && message.origin?.kind !== 'pr-fix-loop' && message.origin?.kind !== 'bot' && onEdit && onSend ? (
                 <>
                     <Tooltip>
                         <TooltipTrigger asChild>
@@ -121,11 +124,12 @@ const QueuedMessageRow: React.FC<QueuedMessageRowProps> = ({ message, target, co
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => onSend(message)}
+                                disabled={offline}
                                 onMouseDown={(event) => event.preventDefault()}
                                 className={ROW_ACTION_CLASS}
                             >
                                 <Icon name="send-plane" className="size-3.5" aria-hidden="true" />
-                                {t('chat.queuedMessage.send')}
+                                {t(offline ? 'connection.unavailable.reconnectToSend' : 'chat.queuedMessage.send')}
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.queueSend')}</TooltipContent>
@@ -192,8 +196,8 @@ SortableQueuedMessageRow.displayName = 'SortableQueuedMessageRow';
 interface QueuedMessagesStripProps {
     target: MessageQueueTarget | null;
     composerAgentName: string | null | undefined;
-    onEditMessage: (messageId: string) => void;
-    onSendMessage: (messageId: string) => void;
+    onEditMessage?: (messageId: string) => void;
+    onSendMessage?: (messageId: string) => void;
 }
 
 const EMPTY_QUEUE: QueuedMessage[] = [];
@@ -244,12 +248,13 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
     }, [target, reorderQueue]);
 
     const handleEdit = React.useCallback((message: QueuedMessage) => {
-        onEditMessage(message.id);
+        onEditMessage?.(message.id);
     }, [onEditMessage]);
 
     const handleSend = React.useCallback((message: QueuedMessage) => {
-        onSendMessage(message.id);
+        onSendMessage?.(message.id);
     }, [onSendMessage]);
+    const writable = Boolean(onEditMessage && onSendMessage);
 
     if (!target || queuedMessages.length === 0) return null;
 
@@ -260,8 +265,8 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                     message={queuedMessages[0]}
                     target={target}
                     composerAgentName={composerAgentName}
-                    onEdit={handleEdit}
-                    onSend={handleSend}
+                    onEdit={writable ? handleEdit : undefined}
+                    onSend={writable ? handleSend : undefined}
                     lead={<Icon name="time" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
                 />
             </div>
@@ -315,8 +320,8 @@ export const QueuedMessagesStrip = memo(({ target, composerAgentName, onEditMess
                                     message={message}
                                     target={target}
                                     composerAgentName={composerAgentName}
-                                    onEdit={handleEdit}
-                                    onSend={handleSend}
+                                    onEdit={writable ? handleEdit : undefined}
+                                    onSend={writable ? handleSend : undefined}
                                 />
                             ))}
                         </ScrollableOverlay>

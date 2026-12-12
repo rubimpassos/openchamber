@@ -113,14 +113,15 @@ async function fixture(isolated, loseOpen = false, enableIsolationWhileFixing = 
     switchAgent: async ({ sessionID, agent }) => { sessions.get(sessionID).agent = agent; } },
   message: { list: async ({ sessionID }) => ({ data: messages.get(sessionID) ?? [] }) } });
   const knowledge = { collect: async () => ({ notes: [], plans: [], memory: { enabled: false, complete: true, global: [], project: [] },
-    linking: false, naming: false, rendering: false, secrets: false, workflows: false, directTools: false, readAloud: false, checkout: null }), sync: async () => {} };
+    linking: false, naming: false, rendering: false, secrets: false, workflows: false, directTools: false,
+    projectActions: false, toolHost: false, readAloud: false, checkout: null }), sync: async () => {} };
   const proofResult = (input) => ({ status: 'passed', testSha: input.testSha, fixSha: input.fixSha, command: input.command,
     args: input.args, testExitCode: 1, fixExitCode: 0 });
   let runningHost; let wakes = true; const notifications = [];
   const updateMetadata = async (sessionId, patch) => {
     const info = sessions.get(sessionId);
     info.metadata = { ...info.metadata, openchamber: { ...info.metadata.openchamber, ...patch.openchamber } };
-    if (wakes && runningHost) notifications.push(runningHost.processPayload({ type: 'session.updated', properties: { info: { ...info, sessionID: sessionId } } },
+    if (wakes && runningHost) notifications.push(runningHost.processPayload({ type: 'session.metadata.updated', properties: { sessionID: sessionId, metadata: info.metadata } },
       { spaceId: info.location.directory.startsWith('/spaces/') ? 'abcdef123456' : null }));
   };
   const child = createBotChildServer({ dataDir: path.join(root, 'space'), updateMetadata, readSession: async (id) => sessions.get(id) });
@@ -155,6 +156,12 @@ async function fixture(isolated, loseOpen = false, enableIsolationWhileFixing = 
     listSpaces: async () => removed ? [] : [{ id: 'abcdef123456', state: stopped ? 'exited' : 'running', access: 'granted', grants: [{ provider: 'controlled' }], damaged: false }],
     previewApply: async () => ({ result: HEAD }),
     stopSpace: async () => { stopped = true; }, removeSpace: async () => { removed = true; return { removed: true, failures: [] }; },
+    cleanupBotSpace: async (id, { remove, collect }) => {
+      await collect(!remove);
+      if (remove) { await collect(true); return spaces.journey.removeSpace(id); }
+      await spaces.journey.stopSpace(id);
+      return null;
+    },
   }, manager: { verify: async () => [], listAllSpaces: async () => ({ spaces: await spaces.journey.listSpaces(), unavailable: [] }),
     exec: async (_id, _args, options) => { const input = JSON.parse(options.stdin); calls.proof.push(input); return { code: 0, stdout: JSON.stringify(proofResult(input)) }; } },
   dispatcher: { requestInside: async (_spaceId, request) => {
@@ -182,7 +189,7 @@ async function fixture(isolated, loseOpen = false, enableIsolationWhileFixing = 
   const buildHost = () => createBotsHost({ dataDir, projectsDir: path.join(dataDir, 'projects'), projectConfigRuntime: config,
     scheduledTasksRuntime: { syncProject: async () => {} }, resolveProject, listProjects, executionServices: createAgentBotServices(upstream),
     buildOpenCodeUrl: () => { throw new Error('Owner project HTTP fallback'); }, getOpenCodeAuthHeaders: () => ({}),
-    getSpacesHost: () => spaces, notificationCenter: { upsertBot: async () => ({ changed: true }), resolveBot: async () => ({ changed: true }) }, notify: async () => {}, broadcast: () => {},
+    getSpacesHost: () => spaces, notify: async () => {}, broadcast: () => {},
     getFixLoopRuntime: () => ({ createBotWatch: async (input) => { calls.watches.push(input); }, stopBotWatch: async () => {} }),
     logger: { warn() {} } });
   const hosts = []; const build = () => { const host = buildHost(); runningHost = host; hosts.push(host); return host; };

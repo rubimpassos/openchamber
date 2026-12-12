@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createContextObligatoryRuntime } from './runtime.js';
-import { KNOWLEDGE_ENTRY_KEYS, createSessionKnowledgeRuntime } from '../session-knowledge/runtime.js';
 
 /**
  * Pinned messages and the compaction cursor live in OpenChamber's own session
@@ -73,31 +72,6 @@ const pinnedMetadata = (extra = {}) => ({
     ...extra,
   },
 });
-
-const stackKnowledge = () => {
-  let metadata = { openchamber: { knowledge_context_delivered: 'previously-delivered' } };
-  const held = new Map();
-  const readSessionMetadata = async () => metadata;
-  const persistContextCursor = async (_id, _directory, patch) => {
-    metadata = { openchamber: { ...metadata.openchamber, ...patch.openchamber } };
-  };
-  const runtime = createSessionKnowledgeRuntime({
-    resolveProjectId: async () => '',
-    isAgentMemoryEnabled: async () => false,
-    readSessionMetadata,
-    persistSessionMetadata: persistContextCursor,
-    instructionEntries: {
-      put: async (_sessionId, _directory, key, value) => { held.set(key, value); },
-      remove: async (_sessionId, _directory, key) => { held.delete(key); },
-    },
-    collectFollowedPullStacks: async () => [{
-      anchor: { owner: 'acme', repo: 'app', number: 1 },
-      status: 'available',
-      stack: { members: [{ number: 1, head: 'first', base: 'main' }, { number: 2, head: 'second', base: 'first' }] },
-    }],
-  });
-  return { runtime, readSessionMetadata, persistContextCursor, held };
-};
 
 afterEach(() => {
   while (runtimes.length > 0) runtimes.pop().stop();
@@ -181,55 +155,6 @@ describe('context obligatory runtime', () => {
     await runtime.processPayload(compactionEvent(), '/repo');
     expect(fetchMock.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/synthetic'))).toBe(true);
     expect(persistContextCursor).not.toHaveBeenCalled();
-  });
-
-  it('leaves followed stack instruction entries intact without a synthetic message after compaction', async () => {
-    // Given a session carrying a delivered stack and no pinned messages.
-    const { synthetic } = fakeOpenCode();
-    const knowledge = stackKnowledge();
-    expect(await knowledge.runtime.sync('ses_1', '/repo')).toBe(true);
-    const before = knowledge.held.get(KNOWLEDGE_ENTRY_KEYS.pullStacks);
-    expect(before).toContain('"head":"second"');
-    const { runtime } = makeRuntime({
-      readSessionMetadata: knowledge.readSessionMetadata,
-      persistContextCursor: knowledge.persistContextCursor,
-    });
-
-    // When OpenCode completes compaction.
-    await runtime.processPayload(compactionEvent(), '/repo');
-
-    // Then the complete stack stays in its entry and nothing impersonates a user message.
-    expect(synthetic).toEqual([]);
-    expect(knowledge.held.get(KNOWLEDGE_ENTRY_KEYS.pullStacks)).toBe(before);
-    expect((await knowledge.readSessionMetadata()).openchamber.knowledge_context_delivered).toBe('previously-delivered');
-  });
-
-  it('keeps stack entries intact when pinned-message restoration fails', async () => {
-    // Given a delivered snapshot and an upstream refusing synthetic context.
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { fetchMock } = fakeOpenCode();
-    const upstream = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation(async (input, init) => new URL(input).pathname.endsWith('/synthetic')
-      ? new Response('unavailable', { status: 503 })
-      : upstream(input, init));
-    const knowledge = stackKnowledge();
-    await knowledge.persistContextCursor('ses_1', '/repo', pinnedMetadata());
-    expect(await knowledge.runtime.sync('ses_1', '/repo')).toBe(true);
-    const before = knowledge.held.get(KNOWLEDGE_ENTRY_KEYS.pullStacks);
-    const { runtime } = makeRuntime({
-      readSessionMetadata: knowledge.readSessionMetadata,
-      persistContextCursor: knowledge.persistContextCursor,
-    });
-
-    // When the compaction restoration fails.
-    await runtime.processPayload(compactionEvent(), '/repo');
-
-    // Then the unrelated instruction entry remains and the pinned-message cursor can retry.
-    expect(fetchMock.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/synthetic'))).toBe(true);
-    expect(knowledge.held.get(KNOWLEDGE_ENTRY_KEYS.pullStacks)).toBe(before);
-    expect(await knowledge.runtime.sync('ses_1', '/repo')).toBe(true);
-    expect(knowledge.held.get(KNOWLEDGE_ENTRY_KEYS.pullStacks)).toBe(before);
-    expect((await knowledge.readSessionMetadata()).openchamber.context_obligatory_last_compaction_message_id).toBeUndefined();
   });
 
   it('keeps restoring inherited explicitly owned pins in a root fork', async () => {

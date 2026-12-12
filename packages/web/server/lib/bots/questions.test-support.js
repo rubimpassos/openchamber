@@ -128,15 +128,11 @@ export async function questionsFixture({ people = questionPeople, area = questio
   providers = createBotProviderRuntime({ dataDir, config, store, identities, services,
     runtime: { admit: unavailable, receiveFeedback: unavailable, answer: unavailable, pump: unavailable },
     listProjects: async () => [project], resolveProject: async () => project, serviceContext: context.serviceContext, onNeedsYou: unavailable });
-  const central = new Map();
-  const attention = createBotAttention({ center: {
-    upsertBot: async (entry) => { central.set(entry.itemId, entry); return { changed: true, entry }; },
-    resolveBot: async ({ itemId }) => central.delete(itemId),
-  }, notify: async () => {} });
+  const attention = createBotAttention({ notify: async () => {} });
   const dependencies = { config, store, worktrees, context, services, attention, events: createBotEvents() };
   const questions = createBotQuestions(dependencies);
   const input = { project, bot, itemId: create.id, eventId: 'fixing:0:tool:ask-one', questions: ['Which behavior is expected?'], resumeState: 'fixing' };
-  return { root, dataDir, directory, checkout, base, project, bot, store, journal, config, identities, services, context, controls, upstream, central,
+  return { root, dataDir, directory, checkout, base, project, bot, store, journal, config, identities, services, context, controls, upstream,
     questions, input, mutate, approve, dependencies,
     close: async () => { await upstream.close(); await fs.rm(root, { recursive: true, force: true }); } };
 }

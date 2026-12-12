@@ -125,14 +125,15 @@ try {
   let configured;
   const deadline = Date.now() + 10_000;
   do {
-    configured = await host.request(`${base}/config`, 'PUT', { config: { definitions: [{ id: 'bugs', name: 'Bug bot', mission: 'Fix verified bugs' }] } });
+    configured = await host.request('/api/bots', 'PUT', { expectedRevision: 0,
+      definitions: [{ id: 'bugs', name: 'Bug bot', mission: 'Fix verified bugs', isolated: true, projects: { [projectId]: 'pr' } }] });
     if (configured.status !== 503 || configured.body.code !== 'BOT_HOST_NOT_READY') break;
     await delay(25);
   } while (Date.now() < deadline);
   assert.equal(configured.status, 200, `${JSON.stringify(configured.body)}\n${host.logs()}`);
   const item = await host.request(`${base}/items`, 'POST', { botId: 'bugs', title: 'Fixture issue', source: { kind: 'manual', id: 'fixture' } });
   assert.equal(item.status, 200, `${JSON.stringify(item.body)}\n${host.logs()}\n${JSON.stringify(requests)}`); assert.equal(item.body.item.state, 'needs-you');
-  assert.equal(item.body.item.wait.reason, 'BOT_IDENTITY_REQUIRED');
+  assert.equal(item.body.item.wait.reason, 'BOT_IDENTITY_REQUIRED', `${JSON.stringify(item.body)}\n${host.logs()}\n${JSON.stringify(requests)}`);
   const conversation = item.body.item.conversation;
   assert(conversation?.sessionId, `Missing root conversation: ${JSON.stringify(item.body)}`);
   const native = { id: 'msg_nativefixture1', text: 'Explain the evidence', files: [{ uri: 'file:///proof.txt', name: 'proof.txt' }] };
@@ -148,9 +149,9 @@ try {
   assert.equal(prompts.length, 1);
   const timeout = setTimeout(() => eventsAbort.abort(), 5_000);
   assert.equal(await received, true); clearTimeout(timeout); eventsAbort.abort();
-  const center = await host.request('/api/notification-center?version=2');
-  assert.equal(center.status, 200);
-  assert(JSON.stringify(center.body).includes(item.body.item.id), 'Durable item attention did not reach the real notification route');
+  const stoppedItem = await host.request(`${base}/items/${item.body.item.id}`);
+  assert.equal(stoppedItem.status, 200);
+  assert.equal(stoppedItem.body.item.state, 'stopped', 'Stopping must settle the authoritative attention item');
   const hostInbox = await host.request('/api/openchamber/bots/isolated-tools?sessionId=ses_child');
   assert.notEqual(hostInbox.status, 200, 'The host exposed a child inbox');
   await host.close();
@@ -161,7 +162,7 @@ try {
   assert.equal((await child.request(base)).status, 501);
   await assert.rejects(fs.stat(path.join(child.dataDir, 'bot-identities.json')), { code: 'ENOENT' });
   await child.close();
-  console.log('Bots production index driver passed: authenticated config, admission, missing identity attention, notification route, SSE, child-only inbox, no child identities, clean shutdown.');
+  console.log('Bots production index driver passed: authenticated config, admission, durable item attention, item settlement, SSE, child-only inbox, no child identities, clean shutdown.');
   console.log('Controlled OpenCode HTTP peer. No live provider writes, model inference, push delivery, Docker, relay device or packaged desktop claim.');
 } finally {
   for (const child of children) child.kill('SIGKILL');

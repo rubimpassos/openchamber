@@ -14,7 +14,6 @@ import {
     type PermissionPolicySnapshot,
 } from "./utils/permissionAutoAccept";
 import { getAllSyncSessionMap } from "@/sync/sync-refs";
-import { waitForSessionCreation } from "@/sync/pending-session-creation";
 import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch";
 import { isVSCodeRuntime } from "@/lib/desktop";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
@@ -183,8 +182,6 @@ export const usePermissionStore = create<PermissionStore>()(persist((set, get) =
         set({ saving: true });
         try {
             if (!isVSCodeRuntime()) set((state) => ({ pending: { ...state.pending, [sessionId]: mode } }));
-            const creation = waitForSessionCreation(sessionId);
-            if (creation) await creation;
             if (!isCurrentOperation(operation)) return;
             const directory = sessionDirectoryOf(sessionId)
                 ?? opencodeClient.getDirectory()

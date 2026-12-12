@@ -35,7 +35,7 @@ interface HtmlRenderDocumentProps {
   contained?: boolean;
   answerState?: HtmlRenderAnswerState;
   onSubmit?: (submission: HtmlRenderSubmission) => Promise<void>;
-  onDecline?: () => void;
+  onDecline?: () => Promise<boolean>;
   onDeclinePlaced?: (placed: boolean) => void;
   onScriptError?: (errors: string[]) => void;
   onContentHeight?: (height: number) => void;
@@ -141,7 +141,11 @@ export function HtmlRenderDocument({
         const { answerState: current, onDecline: decline } = submitRef.current;
         if (!decline || !current.waiting || (navigator.userActivation && !navigator.userActivation.isActive)) {
           frame.contentWindow?.postMessage(htmlRenderAnswerStateMessage(current), '*');
-        } else decline();
+        } else {
+          void decline().then((declined) => {
+            if (!declined) frameRef.current?.contentWindow?.postMessage(htmlRenderAnswerStateMessage(submitRef.current.answerState), '*');
+          });
+        }
       }
       if (message?.kind === 'decline-placed') submitRef.current.onDeclinePlaced?.(message.placed);
       if (message?.kind === 'script-error') submitRef.current.onScriptError?.(message.errors);

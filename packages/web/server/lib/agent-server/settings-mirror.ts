@@ -20,7 +20,7 @@ const STRING_KEYS_V1 = Object.freeze([
   'defaultModel', 'defaultVariant', 'defaultAgent', 'smallModelOverride', 'smallModelVariant',
   'agentMemoryDreamingModel', 'agentMemoryDreamingVariant',
   'walkthroughModelOverride', 'walkthroughModelVariant', 'fallbackModel', 'fallbackVariant', 'zenModel',
-  'lastSelectedModel', 'sessionGoalChecker', 'prStackConflictMode', 'globalBehaviorPrompt',
+  'lastSelectedModel', 'sessionGoalChecker', 'globalBehaviorPrompt',
   'responseStylePreset', 'responseStyleCustomInstructions', 'inputHistoryScope', 'followUpBehavior',
 ] as const);
 const NUMBER_KEYS_V1 = Object.freeze([

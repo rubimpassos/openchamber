@@ -5,6 +5,7 @@ import { sanitizeSessionListItem, writeSseChunkWithBackpressure } from '../openc
 import { classify, normalizedRequestUrl } from './ownership.js';
 import { isAgentPayloadAllowed } from './session-boundary.js';
 import { stripProvenance } from './stream-fields.js';
+import { CLAIMED_SOCKET_PATH } from '../nodes/sockets.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -116,6 +117,7 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
     }
   };
   const upgradeHandler: typeof sockets.upgradeHandler = (req, socket, head) => {
+    if (req.url === CLAIMED_SOCKET_PATH) return;
     const url = normalizedRequestUrl(req);
     if (url) {
       if (['/api/global/event/ws', '/api/event/ws', '/api/terminal/ws', '/api/dev-tunnel'].includes(url.pathname.toLowerCase())) url.pathname = url.pathname.toLowerCase();

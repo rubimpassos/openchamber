@@ -51,7 +51,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
   listProjects, resolveProject, sessionService, readOnlySessionService, clientFor,
   permissionAutoAcceptRuntime, sessionKnowledgeRuntime: localKnowledge, readSessionDefaults: localDefaults,
   buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost, getSpaceArchive, messageQueueRuntime,
-  notificationCenter, notify, broadcast, getFixLoopRuntime, disposeInstance,
+  notify, broadcast, getFixLoopRuntime, disposeInstance,
   reviewApps = [], logger = console, fetchImpl, policyOptions, executionServices = null, withWatchAdmission, updateMetadata, readArtifactPage }: HostOptions<NotifyResult>) {
   const config = createBotsConfig({ projectConfigRuntime, dataDir });
   const store = createBotStore({ projectsDirPath: projectsDir });
@@ -62,7 +62,7 @@ export function createBotsHost<NotifyResult>({ dataDir, projectsDir, projectConf
   const readPolicy: typeof readRepositoryPolicy = executionServices ? async (directory, approvals = {}) => parseRepositoryPolicyFiles(
     await executionServices.readPolicyFiles(directory, { files: Object.keys(approvals) }), approvals) : readRepositoryPolicy;
   const events = createBotEvents();
-  const attention = createBotAttention({ center: notificationCenter, notify });
+  const attention = createBotAttention({ notify });
   const activity = executionServices ? null : createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders });
   const readTokens = executionServices ? null : createTokenSnapshotReader({ buildOpenCodeUrl, getOpenCodeAuthHeaders });
   const conversations = executionServices ? executionServices.conversations : (() => {

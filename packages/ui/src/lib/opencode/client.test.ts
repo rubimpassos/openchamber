@@ -3,7 +3,6 @@ import { z } from "zod"
 import { isAmbiguousSendFailure } from '@/sync/send-failure-classification'
 import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tunnel"
 import type { RelayTunnelClient } from "@/lib/relay/tunnel-client"
-import { deferSessionOperation, SessionCreationError, trackPendingSessionCreation } from '@/sync/pending-session-creation'
 import { useSpacesStore } from "@/lib/spaces/spaces-store"
 
 // The generated `@opencode/client` runs for real here; only the runtime
@@ -117,56 +116,6 @@ const sessionInfo = {
   title: "First",
   location: { directory: "/repo/app" },
 }
-
-test('uses the confirmed directory when a session mutation waits for creation', async () => {
-  // Given a pending create and a mutation addressed with the optimistic spelling.
-  const creation = deferSessionOperation<import('./model').Session>()
-  const release = trackPendingSessionCreation('ses_pending', { ready: creation.promise, isCurrent: () => true })
-  const client = createRuntimeOpencodeClient({ baseUrl: 'http://runtime.test/api', directory: '/requested' })
-  responses.push(noContent())
-  // When the server acknowledges the canonical owner.
-  const rename = client.session.update({ sessionID: 'ses_pending', title: 'changed' })
-  creation.resolve({ ...sessionInfo, id: 'ses_pending', directory: '/canonical' })
-  try {
-    await rename
-    // Then the original SDK operation reaches the confirmed directory with its body intact.
-    expect(requests).toHaveLength(1)
-    expect(requests[0]?.headers.get('x-opencode-directory')).toBe(encodeURIComponent('/canonical'))
-    expect(requests[0]?.body).toEqual({ title: 'changed' })
-  } finally { release() }
-})
-
-test('sends no session mutation when creation rejects', async () => {
-  // Given a pending create that the server rejects.
-  const creation = deferSessionOperation<import('./model').Session>()
-  const release = trackPendingSessionCreation('ses_pending', { ready: creation.promise, isCurrent: () => true })
-  const client = createRuntimeOpencodeClient({ baseUrl: 'http://runtime.test/api' })
-  // When a delete waits on that create.
-  const deletion = client.session.remove({ sessionID: 'ses_pending' })
-  creation.reject(new SessionCreationError('creation-failed'))
-  try {
-    // Then the mutation fails locally without reaching either server.
-    await expect(deletion).rejects.toThrow()
-    expect(requests).toEqual([])
-  } finally { release() }
-})
-
-test('keeps a confirmed Windows network share in OpenCode UNC form', async () => {
-  // Given a create that confirms the normalized spelling of a network share.
-  const creation = deferSessionOperation<import('./model').Session>()
-  const release = trackPendingSessionCreation('ses_pending_unc', { ready: creation.promise, isCurrent: () => true })
-  const client = createRuntimeOpencodeClient({ baseUrl: 'http://runtime.test/api', directory: '/requested' })
-  responses.push(noContent())
-  // When the waiting rename resumes on that canonical directory.
-  const rename = client.session.update({ sessionID: 'ses_pending_unc', title: 'changed' })
-  creation.resolve({ ...sessionInfo, id: 'ses_pending_unc', directory: '//server/share/repo' })
-  try {
-    await rename
-    // Then the fork's creation gate preserves the upstream UNC transport contract.
-    expect(requests[0]?.headers.get('x-opencode-directory')).toBe(encodeURIComponent('\\\\server\\share\\repo'))
-    expect(requests[0]?.body).toEqual({ title: 'changed' })
-  } finally { release() }
-})
 
 beforeEach(() => {
   requests.length = 0
@@ -336,12 +285,28 @@ describe("request fidelity", () => {
     expect(requests).toHaveLength(1)
   })
 
+  test("a move names the session's machine as its source, and a move on this computer stays unscoped", async () => {
+    const machineSource = "/nodes/f0f00f5875a1/home/me/app"
+    responses.push(noContent(), noContent())
+    await opencodeClient.moveSession("ses_1", "/nodes/f0f00f5875a1/home/me/app-fix", { fromDirectory: machineSource })
+    expect(requests[0].url.pathname).toBe("/api/session/ses_1/move")
+    expect(requests[0].headers.get("x-opencode-directory")).toBe(encodeURIComponent(machineSource))
+    expect(requests[0].body).toMatchObject({ directory: "/nodes/f0f00f5875a1/home/me/app-fix" })
+
+    await opencodeClient.moveSession("ses_2", "/repo/app-fix", { fromDirectory: "/repo/app" })
+    expect(requests[1].headers.has("x-opencode-directory")).toBe(false)
+  })
+
   test("a global list sends no directory scope at all", async () => {
     opencodeClient.setDirectory("/repo/app")
     responses.push(json({ data: [], cursor: {} }))
     await opencodeClient.listSessionsPage({ global: true })
     expect(requests[0].url.searchParams.has("directory")).toBe(false)
     expect(requests[0].headers.has("x-opencode-directory")).toBe(false)
+    responses.push(json({ data: [], cursor: {} }))
+    await opencodeClient.listSessionsPage({ global: true, limit: 100, machineId: "a1b2c3d4e5f6" })
+    expect(requests[1].headers.get("x-openchamber-machine-head")).toBe("a1b2c3d4e5f6")
+    expect(requests[1].headers.has("x-opencode-directory")).toBe(false)
   })
 
   test("the active-session snapshot is the host's, except for a directory inside an isolated space", async () => {
@@ -1080,6 +1045,28 @@ describe("sendMessage with inline skills", () => {
     expect(requests[4].body).toEqual({ id: "msg_1", text: "x" })
   })
 
+  test("each skill instruction goes out under the id its missing names give it", async () => {
+    responses.push(
+      json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }),
+      json({ id: "syn_1" }),
+      json({ _tag: "InvalidRequestError", message: "Skill not found: deploy", field: "skills" }, 400),
+      json({ id: "syn_2" }),
+      json({ id: "msg_1" }),
+    )
+    await opencodeClient.sendMessage({
+      id: "ses_1",
+      providerID: "openai",
+      text: "x",
+      messageId: "msg_1",
+      skills: { names: ["deploy", "ghost"], instructionFor, instructionId: (names: readonly string[]) => `msg_instruction_${names.join("_")}` },
+    })
+    const instructions = requests.filter((r) => r.url.pathname.endsWith("/synthetic")).map((r) => r.body)
+    expect(instructions).toMatchObject([
+      { id: "msg_instruction_ghost", text: "use: ghost" },
+      { id: "msg_instruction_deploy", text: "use: deploy" },
+    ])
+  })
+
   test("a skill removed while OpenCode was unreachable still falls back to the instruction", async () => {
     responses.push(
       json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }),
@@ -1275,6 +1262,31 @@ describe("messages and config", () => {
     await opencodeClient.getSessionMessages("ses_1", { limit: 20, partShells: true })
     await opencodeClient.getSessionMessages("ses_1", { limit: 20, partShells: true })
     expect(pageRequests().map((request) => request.headers.get("x-openchamber-part-shells"))).toEqual(["v1", null, null])
+  })
+
+  test("negotiates shell support once per machine across its directories", async () => {
+    runtimeKey = "mixed-machine-versions"
+    const page = () => json({ data: [], cursor: {} })
+    const supported = "/nodes/aaaaaaaaaaaa"
+    const old = "/nodes/bbbbbbbbbbbb"
+    responses.push(json({ compatibility: { capabilities: ["api.message-part-shells.v1"] } }), page(),
+      json({ compatibility: { capabilities: [] } }), page(), page())
+    for (const directory of [`${supported}/repo`, `${old}/repo`, `${supported}/other`]) {
+      await opencodeClient.getSessionMessages("ses_1", { partShells: true }, directory)
+    }
+    expect(requests.filter((r) => r.url.pathname.endsWith("/message")).map((r) => r.headers.get("x-openchamber-part-shells"))).toEqual([null, null, "v1"])
+    expect(requests.filter((r) => r.url.pathname.endsWith("/node/version"))).toHaveLength(2)
+  })
+
+  test("does not hold the machine's first page behind a slow version response", async () => {
+    runtimeKey = "slow-version-machine"
+    let finish!: (result: Response) => void
+    const probe = new Promise<Response>((resolve) => { finish = resolve })
+    responses.push(() => probe, json({ data: [], cursor: {} }))
+    const page = await opencodeClient.getSessionMessages("ses_1", { partShells: true }, "/nodes/cccccccccccc/repo")
+    expect(page.items).toEqual([])
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/api/openchamber/node/version", "/api/session/ses_1/message"])
+    finish(json({ compatibility: { capabilities: ["api.message-part-shells.v1"] } }))
   })
 
   describe("a page asked before the capability is known", () => {

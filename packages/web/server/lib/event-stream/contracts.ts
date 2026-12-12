@@ -1,4 +1,5 @@
 import type { UpstreamFetch, UpstreamResponse } from './upstream-reader.js';
+import type { TranslatedEvent } from './translate-v2.js';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
 export interface JsonObject {
@@ -9,6 +10,7 @@ export interface SseEnvelope {
   eventId?: string | null | undefined;
   directory?: string | null | undefined;
   spaceId?: string | null;
+  nodeId?: string | null;
   payload?: JsonValue;
 }
 
@@ -43,6 +45,7 @@ export interface EventRouting {
   directory?: string | null;
   origin?: 'agent' | 'space' | null;
   spaceId?: string | null;
+  remote?: boolean;
 }
 
 export interface WsEventFrame<T> {
@@ -78,7 +81,7 @@ export interface UpstreamConnection {
 export type ForwardEventPayload = (
   payload: JsonValue,
   emit: (payload: JsonValue) => void,
-  options?: { spaceId: string | null },
+  options?: { spaceId: string | null; nodeId?: string | null; translated?: () => TranslatedEvent[] },
 ) => void;
 
 export interface BridgeOptions {

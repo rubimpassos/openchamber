@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
+import { type UpstreamKey } from '@/lib/locations/location';
+import { CONVERSATION_QUEUE_OWNER, ownerSnapshotDirectory, type MessageQueueOwner } from './messageQueueOwners';
 import { contextPartMetadataSchema } from '@/lib/messages/contextParts';
 import { serverAttachmentSchema } from './messageQueueAttachments';
 import { serverMentionFields } from './messageQueueMentions';
-import { CONVERSATION_QUEUE_OWNER, ownerSnapshotDirectory } from './messageQueueOwners';
-import { waitForFirstSessionSubmission, waitForSessionCreation } from '@/sync/pending-session-creation';
 
 export const serverSendConfigSchema = z.object({
     providerID: z.string().min(1),
@@ -28,7 +28,7 @@ const serverContextPartSchema = z.discriminatedUnion('kind', [
         instructions: z.string().optional(),
     }),
     z.object({ kind: z.literal('instruction'), text: z.string() }),
-    z.object({ kind: z.literal('synthetic'), text: z.string() }),
+    z.object({ kind: z.literal('synthetic'), text: z.string(), id: z.string().optional() }),
 ]);
 
 const serverItemBaseSchema = z.object({
@@ -48,7 +48,7 @@ const serverItemBaseSchema = z.object({
 const scheduledTaskSchema = z.object({
     projectId: z.string().min(1), taskId: z.string().min(1),
 });
-const serverOriginSchema = z.object({ kind: z.enum(['pr-fix-loop', 'pr-stack', 'bot']), id: z.string().min(1) });
+const serverOriginSchema = z.object({ kind: z.enum(['pr-fix-loop', 'bot']), id: z.string().min(1) });
 const serverItemSchema = z.union([
     serverItemBaseSchema.extend({ scheduledTask: scheduledTaskSchema, sendConfig: serverSendConfigSchema.partial() }),
     serverItemBaseSchema.extend({ origin: serverOriginSchema, sendConfig: serverSendConfigSchema.partial() }),
@@ -85,9 +85,6 @@ export type ServerQueueItem = z.infer<typeof serverItemSchema>;
 export type ServerQueueSnapshot = z.infer<typeof serverSnapshotSchema>;
 
 export const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?: RuntimeFetchOptions): Promise<T> => {
-    const id = path.match(/^\/api\/message-queue\/sessions\/([^/]+)/)?.[1];
-    const creation = id ? waitForFirstSessionSubmission(decodeURIComponent(id)) ?? waitForSessionCreation(decodeURIComponent(id)) : undefined;
-    if (creation) await creation;
     const response = await runtimeFetch(path, init);
     if (!response.ok) {
         const error: Error & { status?: number } = new Error(`Message queue request failed (${response.status})`);
@@ -101,7 +98,13 @@ export const requestJson = async <T,>(schema: z.ZodType<T>, path: string, init?:
 
 export const sessionPath = (sessionId: string) => `/api/message-queue/sessions/${encodeURIComponent(sessionId)}`;
 
-export const readOwnerSnapshot = (owner: string, signal?: AbortSignal) => requestJson(
+export const broadcastOwner = (spaceId: string | undefined, nodeId: string | undefined): UpstreamKey => {
+    if (spaceId) return `space:${spaceId}`;
+    if (nodeId) return `node:${nodeId}`;
+    return 'host';
+};
+
+export const readOwnerSnapshot = (owner: MessageQueueOwner, signal?: AbortSignal) => requestJson(
     serverSnapshotSchema,
     '/api/message-queue',
     { directory: ownerSnapshotDirectory(owner), signal },

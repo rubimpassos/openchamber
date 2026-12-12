@@ -114,7 +114,6 @@ export const buildFooterSheetActions = ({
     if (!isMiniChatSurface && showMessageTTSButtons && hasCopyableText) {
         actions.push({
             id: 'tts',
-            onPointerRow: true,
             label: isFooterTTSPlaying ? t('chat.messageBody.tts.stopSpeaking') : t('chat.messageBody.tts.readAloud'),
             icon: <Icon name="volume-up" className={cn('h-4 w-4', isFooterTTSPlaying && 'text-[var(--primary-text)]')} />,
             onSelect: () => {

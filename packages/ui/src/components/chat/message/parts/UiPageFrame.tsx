@@ -29,8 +29,13 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
     const { t } = useI18n();
     const UiBlock = useUiBlockComponent();
     const [sentSummary, setSentSummary] = React.useState<string | null>(null);
+    const [submitting, setSubmitting] = React.useState(false);
     const { sessionId: sessionID, callId: callID } = origin;
-    const [decline, sendDecline] = usePageDecline(sessionID, callID);
+    const [decline, sendDecline, declineConfirmDialog] = usePageDecline(
+        sessionID,
+        callID,
+        !readOnly && ask.kind === 'waiting' && sentSummary === null && !submitting,
+    );
     const waiting = !readOnly && ask.kind === 'waiting' && sentSummary === null && decline !== 'declined';
     const blocking = waiting && pageBlocksTurn(ask);
     const catalogReady = useGuestsStore((state) => state.status === 'ready');
@@ -38,6 +43,7 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
 
     const submit = React.useCallback(async (answer: UiBlockAnswer) => {
         const summary = pageAnswerSummary(answer.summary);
+        setSubmitting(true);
         try {
             await answerRenderedPage({ sessionId: sessionID, callId: callID, summary, data: answer.data });
             setSentSummary(summary);
@@ -45,6 +51,8 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
             const message = error instanceof Error ? error.message : String(error);
             toast.error(t('chat.htmlRender.answerFailed'), { description: message });
             throw error;
+        } finally {
+            setSubmitting(false);
         }
     }, [callID, sessionID, t]);
 
@@ -78,10 +86,14 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
                         complete
                         host={host}
                         onNotDrawn={reportNotDrawn}
-                        actions={waiting ? <DeclinePageButton onDecline={sendDecline} disabled={decline === 'sending'} /> : null}
+                        outlineNoteAnswer
+                        actions={waiting
+                            ? (hasNote) => <DeclinePageButton onDecline={() => { void sendDecline(hasNote); }} disabled={submitting || decline === 'sending'} />
+                            : undefined}
                     />
                 )
                 : <pre dir="ltr" data-chat-quote-pending="true"><code>{source}</code></pre>}
+            {declineConfirmDialog}
             <PageAskStatus
                 ask={decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
                 answeredSummary={ask.kind === 'answered' ? ask.summary : sentSummary ?? undefined}

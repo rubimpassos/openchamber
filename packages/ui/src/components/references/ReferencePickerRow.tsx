@@ -6,7 +6,6 @@ import { useAvatarImage } from '@/hooks/useAvatarImage';
 import type { CISummary, Label, ChangeRequestListStatus, RepositoryDiscussionReference, TrackerLabel, TrackerProgress } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
-import type { PullStackPosition } from '@/lib/source-control/pullStackInference';
 import { useTrackerDescriptor } from '@/lib/trackers/registry';
 import { trackerStateGlyph } from '@/lib/trackers/stateLook';
 import { cn } from '@/lib/utils';
@@ -110,7 +109,6 @@ export const ChecksGlyph: React.FC<{ checks: CISummary | null }> = ({ checks }) 
 type RowProps = {
     item: ReferencePickerItem;
     pullStatus: ChangeRequestListStatus | null;
-    stackPosition?: PullStackPosition;
     highlighted: boolean;
     checked: boolean | null;
     diffIncluded: boolean;
@@ -124,7 +122,6 @@ type RowProps = {
 export const ReferencePickerRow = React.memo(function ReferencePickerRow({
     item,
     pullStatus,
-    stackPosition,
     highlighted,
     checked,
     diffIncluded,
@@ -178,9 +175,6 @@ export const ReferencePickerRow = React.memo(function ReferencePickerRow({
                 <div dir="auto" className={cn('typography-ui-header font-semibold line-clamp-2 break-words', !highlighted && 'text-foreground')}>{title}</div>
                 <div className={cn('mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 typography-micro', REFERENCE_META_TEXT)}>
                     <span className="font-mono">{id}</span>
-                    {stackPosition ? <span className="oc-tile-inset inline-flex items-center gap-1 rounded px-1 tabular-nums" title={t('prStacks.position', { index: stackPosition.index, total: stackPosition.total })}>
-                        <Icon name="stack" className="size-3.5" />{stackPosition.index}/{stackPosition.total}
-                    </span> : null}
                     {item.source === 'repository' && item.reference.author ? (
                         <RowPerson name={item.reference.author.login} avatarUrl={item.reference.author.avatarUrl} />
                     ) : null}

@@ -11,7 +11,6 @@ export interface RepoNetworkOptions {
 
 export interface NetworkRepository extends GitHubRepository {
   source: 'origin' | 'upstream';
-  viewerCanPush?: boolean;
 }
 
 const REPO_METADATA_TTL_MS = 5 * 60_000;
@@ -99,7 +98,7 @@ export async function resolveRepoNetwork(octokit: Octokit, directory: string, re
   }
   if (!metadata) return [{ ...repo, source: 'origin' }];
 
-  const result: NetworkRepository[] = [{ ...repo, source: 'origin', viewerCanPush: metadata.permissions?.push === true }];
+  const result: NetworkRepository[] = [{ ...repo, source: 'origin' }];
   const seenKeys = new Set([normalizeRepoKey(repo.owner, repo.repo, repo.host)]);
 
   const parent = metadata?.parent;

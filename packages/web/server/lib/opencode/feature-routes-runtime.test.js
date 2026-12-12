@@ -33,7 +33,7 @@ describe('feature-routes-runtime', () => {
         persistSettings: noop,
         persistResolvedSettings: noop,
         takeSetAsideSettingsFiles: noop,
-        subscribeTakenInSettings: () => noop,
+        subscribeSettingsChanges: () => noop,
         watchSettingsFiles: () => ({ ready: Promise.resolve(), stop: noop }),
         reconcileExternalSettings: async () => [],
       },

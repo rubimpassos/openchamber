@@ -96,6 +96,8 @@ operation contracts belong to the runtime APIs and source-control modules.
 - Conflict resolution uses prompts from the repository's project even for a
   temporary worktree. Failure to read those prompts leaves the dialog open
   without opening a session or filling its input.
+- Cherry-pick conflict prompts name the machine's own filesystem paths.
+  The prompt lookup and draft directory retain the machine's routing keys.
 
 ### Interaction and layout
 
@@ -165,7 +167,7 @@ operation contracts belong to the runtime APIs and source-control modules.
 - New Git panels open on the last manually chosen scope (`lastGitPanelScope` in
   `useUIStore`, defaulting to `working`). Programmatic jumps (`pendingDiffScope`,
   `pendingTurnDiffFile`) and automatic scope coercion (for example, `branch`
-  falling back to `working` when a repository has no base branch) switch the
+  falling back to `working` when there is no other branch to compare) switch the
   active view without overwriting the saved default.
 - The sidebar's change tree uses the file tree's rows (`ChangesTreeRows`): whole
   names, sideways scroll, the status letter before the file icon and the revert
@@ -363,6 +365,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   for with their files, operation and branch. The conflict dialog shows that
   repository's conflict, and its abort, the stash, the retried merge or rebase
   and the refresh afterwards go to it, whichever repository is active by then.
+- The stash-and-retry (`retryStash.ts`) restores the stash it pushed, named by its commit hash: the one entry the push added to the list with its message. Every worktree of a repository shares one stash list, so `stash@{0}` can be another worktree's stash by the time the merge or rebase ends (#8090), and two worktrees can update against the same branch at once; the message therefore ends with an id of that retry alone, and a match that is not exactly one new entry restores nothing and leaves every stash in place. A list that cannot be read before the push stops the retry before anything is stashed. When the stash it pushed is not restored, because the list after the push could not be read, the merge or rebase stopped on a conflict, or the pop failed, the toast asks to restore the stash by hand, whether the merge or rebase ended or failed. A push that fails ends the retry, and when the list then shows the stash, or cannot be read, the same toast follows the error: the reply can be lost after the server stashed. With the restore box unchecked, the list is still read before the push, because that warning compares against it, and it is not read after a successful push.
 - The header renders an interactive repository picker (`NestedRepoPicker`)
   across every Git panel scope (Changed, Branch, Commit, PR, Turn) whenever
   more than one repository is listed, and names the active repository as plain
@@ -466,7 +469,15 @@ offers the next request. Closure releases the branch for new work.
 
 The initiating control already shows a running transfer. The card reserves its
 space for saved operations, failures and unknown outcomes, retaining the
-operation ID so the person can investigate outside the app.
+operation ID so the person can investigate outside the app. A running transfer
+the view did not start, as after a reload, has no such control, so the card
+shows it with Check again. Check again reads every transfer the view still
+holds unresolved, since a view can hold several that other views started. In
+the Git panel and the phone's Changes screen, Check again then reads the
+repository status fresh, past the status cache: after a reload the client no
+longer tracks the transfer, so its end clears nothing on its own. That refresh
+is skipped when the server changed while the reads ran, so no request for the
+old folder reaches the new server.
 
 ### Why one unified Git & Changes surface and not two rail icons
 

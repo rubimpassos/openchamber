@@ -1,4 +1,5 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,7 +13,6 @@ import {
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import {
   SETTINGS_CARD_GRID_CLASS,
   SettingsAddCard,
@@ -34,6 +34,7 @@ import { useMcpStore } from '@/stores/useMcpStore';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { MCP_DRAFT_OAUTH_UNSET } from './mcpDraft';
+import { McpAppsCheckbox } from './McpAppsCheckbox';
 import { MCP_SCOPE_LABEL_KEYS } from './mcpScope';
 import { deleteProtectedConnection, PROTECTED_SERVICE_PROBLEM_KEYS, ProtectedMcpRequestError, type useProtectedMcp, type ProtectedConnection, type ProtectedSelectionRequest } from './protectedMcp';
 import { hasProtectedSelections, orphanActions, orphanedSelections, PROTECTED_USE_LABEL_KEYS, protectedCards, selectionActions } from './protectedMcpCards';
@@ -142,6 +143,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
   const refreshStatus = useMcpStore((state) => state.refresh);
   const getErrorForDirectory = useMcpStore((state) => state.getErrorForDirectory);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [configFailed, setConfigFailed] = React.useState(false);
   const [query, setQuery] = React.useState('');
   const { state: protectedState, change: changeProtected, reload: reloadProtected } = protectedMcp;
   const [busySelection, setBusySelection] = React.useState<string | null>(null);
@@ -149,7 +151,9 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
   const [isDeletingProtected, setIsDeletingProtected] = React.useState(false);
 
   React.useEffect(() => {
-    void loadMcpConfigs({ directory: settingsDirectory });
+    let current = true;
+    void loadMcpConfigs({ directory: settingsDirectory }).then((ok) => { if (current) setConfigFailed(!ok); });
+    return () => { current = false; };
   }, [loadMcpConfigs, settingsDirectory]);
 
   const handleRefresh = () => {
@@ -253,7 +257,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
   // external: #5935 Console MCP servers have no editable config entry. Wait for
   // protected discovery so aliases and orphan selections keep their own cards.
   const representedNames = new Set([...servers, ...cards, ...orphans].map((server) => server.name));
-  const runtimeServers = configsLoaded && protectedState.kind !== 'loading'
+  const runtimeServers = (configsLoaded || configFailed) && protectedState.kind !== 'loading'
     ? Object.values(mcpStatus).filter((server) => !representedNames.has(server.name))
     : [];
   const rows = [
@@ -299,14 +303,14 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
 
       <ProtectedServiceNotice state={protectedState} />
 
-      {cardCount === 0 ? (
+      {configFailed ? <p role="status">{t('common.unavailable')}</p> : cardCount === 0 ? (
         <p className="py-6 typography-meta text-muted-foreground">{t('settings.mcp.grid.empty')}</p>
       ) : matchCount === 0 ? (
         <p className="py-6 typography-meta text-muted-foreground">{t('settings.mcp.grid.noMatches', { query: query.trim() })}</p>
       ) : null}
 
       <div className={SETTINGS_CARD_GRID_CLASS}>
-        {hasQuery ? null : (
+        {hasQuery || configFailed ? null : (
           <SettingsAddCard
             label={t('settings.mcp.sidebar.actions.addServerTitle')}
             hint={t('settings.mcp.grid.addHint')}
@@ -418,6 +422,9 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
         ))}
       </div>
 
+      <div className="mt-6">
+        <McpAppsCheckbox />
+      </div>
       <Dialog open={protectedDeleteTarget !== null} onOpenChange={(open) => { if (!open && !isDeletingProtected) setProtectedDeleteTarget(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>

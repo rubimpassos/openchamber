@@ -5,7 +5,6 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { isNumber } from '../shared/guards.js';
 
 // Disposable real index.js processes. The OpenCode peer is controlled and the
 // fixture has no provider credentials, Docker or Git repository.
@@ -103,10 +102,11 @@ try {
   const owner = await launch('owner', projects, agent);
   const base = `/api/projects/${encodeURIComponent(projectId)}/bots`;
   assert.equal((await fetch(owner.origin + base)).status, 401);
-  const config = { definitions: [{ id: 'fixture', name: 'Fixture Bot', mission: 'Controlled boundary test', isolated: true }] };
+  const config = { expectedRevision: 0, definitions: [{ id: 'fixture', name: 'Fixture Bot', mission: 'Controlled boundary test',
+    isolated: true, projects: { [projectId]: 'pr' } }] };
   let saved; const deadline = Date.now() + 10_000;
   do {
-    saved = await owner.request(`${base}/config`, 'PUT', { config });
+    saved = await owner.request('/api/bots', 'PUT', config);
     if (saved.status !== 503 || saved.body.code !== 'BOT_HOST_NOT_READY') break;
     await delay(25);
   } while (Date.now() < deadline);
@@ -150,11 +150,10 @@ try {
   assert.deepEqual(snapshot.body.conversation.sessions[0].items[0].sendConfig, { providerID: 'fixture', modelID: 'model' });
   assert.equal(snapshot.body.conversation.sessions[0].items[0].attachments[0].filename, 'proof.txt');
   assert.deepEqual(admitted.body.item.sessions, {});
-  const pending = (await owner.request('/api/notification-center?version=2')).body.entries.find((entry) => entry.kind === 'bot' && entry.requestId === itemId);
+  const pending = (await owner.request(`${base}/items/${itemId}`)).body.item;
   assert(pending, 'Owner must persist attention before a stage session exists');
-  assert.equal(pending.sessionId, null); assert.equal(pending.resolvedAt, null);
-  assert.deepEqual(pending.action, { type: 'bots', projectId, itemId });
-  assert.equal((await owner.request('/api/notification-center/read', 'POST', { ids: [pending.id] })).status, 200);
+  assert.deepEqual(pending.sessions, {}); assert.equal(pending.state, 'needs-you');
+  assert.equal(pending.id, itemId);
   assert.equal((await owner.request(`${base}/items/${itemId}`)).body.item.id, itemId);
   await assert.rejects(fs.stat(path.join(owner.dataDir, 'bot-identities.json')), { code: 'ENOENT' });
   await agent.close();
@@ -167,11 +166,11 @@ try {
   const restarted = await launch('owner', projects, agent);
   assert.equal((await restarted.request(`${base}/items/${itemId}`)).body.item.id, itemId);
   assert.equal((await restarted.request(`${base}/policy`)).body.areas[0].status, 'approved');
-  const restoredAttention = (await restarted.request('/api/notification-center?version=2')).body.entries.find((entry) => entry.id === pending.id);
-  assert(restoredAttention); assert.equal(restoredAttention.resolvedAt, null); assert(isNumber(restoredAttention.readAt));
+  const restoredAttention = (await restarted.request(`${base}/items/${itemId}`)).body.item;
+  assert.equal(restoredAttention.state, 'needs-you'); assert.deepEqual(restoredAttention.wait, pending.wait);
   assert.equal((await restarted.request(`${base}/items/${itemId}/stop`, 'POST', {})).body.item.state, 'stopped');
-  const resolvedAttention = (await restarted.request('/api/notification-center?version=2')).body.entries.find((entry) => entry.id === pending.id);
-  assert(resolvedAttention); assert(isNumber(resolvedAttention.resolvedAt));
+  const resolvedAttention = (await restarted.request(`${base}/items/${itemId}`)).body.item;
+  assert.equal(resolvedAttention.state, 'stopped'); assert.equal(resolvedAttention.wait, undefined);
   await restarted.close(); await agent.close();
   console.log('Separated Bots process driver passed: real role composition, owner control and approvals, typed policy read, public/private refusals, owner-created sessionless attention pending -> restart -> resolved, offline retention and shutdown.');
   console.log('Controlled OpenCode peer only. No provider write, Git checkout, stage inference, Spaces/grant execution, separate Unix-account enforcement, relay device or packaged Electron claim.');

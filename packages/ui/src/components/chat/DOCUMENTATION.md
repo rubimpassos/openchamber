@@ -197,6 +197,8 @@ OpenCode access.
   than the heading's line (Noto Sans SC, Segoe UI) would otherwise lose the
   tails of p, y and g. Older WebKit (iOS 15) keeps the two-way clip through the
   `@supports` guard, so a long name never spills over the text after it.
+  In the compact heading, punctuation glued to the name's last grapheme stays
+  inside the name's span, so the line cannot break between them.
 - File reference ranges parse before single-line suffixes so `:10-20` cannot
   truncate to `:10`. Fenced-output matching requires an extension-bearing path
   and does not recognize backslash-separated Windows paths; inline-code
@@ -229,6 +231,13 @@ OpenCode access.
   presentation stays separate from the composer's own status bar.
 
 ## Decisions
+
+### Why effort keeps its own menu beside the model and not only the picker chip
+
+The model trigger once carried "/ medium" inside it, and effort changed only by
+clicking the chip on a row of the model picker. People missed the direct pick:
+a click on the level now opens a menu of levels, while the chip in the picker
+still cycles. Settings' `ModelSelector` draws the same pair of triggers.
 
 ### Why composer highlighting uses positional emphasis and not every delimiter
 

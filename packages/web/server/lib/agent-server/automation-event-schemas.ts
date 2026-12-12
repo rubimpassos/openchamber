@@ -50,14 +50,6 @@ export const automationEventSchemas = {
     revision: time, enabled: z.boolean(), minutes: time,
     sessions: z.array(z.object({ sessionId, warmUntil: time.nullable() })).max(10000),
   }),
-  'openchamber:pr-stack.restack': z.object({ run: z.object({
-    id, directory, sessionId: sessionId.nullable(), remote: text, trunk: text,
-    status: z.enum(['running', 'paused', 'waitingForSession', 'done', 'failed', 'aborted']), conflictMode: z.enum(['pause', 'agent']),
-    steps: z.array(z.object({
-      branch: text, onto: text, status: z.enum(['pending', 'done', 'unchanged', 'conflict', 'failed', 'skipped']),
-      error: text.optional(), conflictFiles: z.array(text).optional(), worktree: directory.optional(), before: text.optional(), after: text.optional(),
-    })).max(1000), createdAt: time, updatedAt: time,
-  }) }),
 } as const;
 
 export type AutomationEventType = keyof typeof automationEventSchemas;

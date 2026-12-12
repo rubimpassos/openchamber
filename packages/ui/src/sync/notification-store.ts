@@ -1,6 +1,5 @@
 
 import { create } from "zustand"
-import { useNotificationCenterStore } from "@/stores/useNotificationCenterStore"
 import { clearDesktopSessionNotifications } from "@/lib/desktop"
 import { clearNativeSessionNotifications, nativeSessionBannersAvailable } from "@/lib/nativeNotifications"
 import { runtimeFetch } from "@/lib/runtime-fetch"
@@ -51,7 +50,6 @@ function closeWebPushSessionNotifications(sessionId: string) {
 }
 
 function clearSessionNotifications(sessionId: string, { clearNativeBanners = true } = {}) {
-  useNotificationCenterStore.getState().markSessionRead(sessionId)
   clearDesktopSessionNotifications(sessionId)
   closeWebPushSessionNotifications(sessionId)
   if (clearNativeBanners && nativeSessionBannersAvailable()) void clearNativeSessionNotifications(getSessionFamilyIds(sessionId))

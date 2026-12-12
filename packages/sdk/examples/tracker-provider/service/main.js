@@ -93,6 +93,7 @@ var HOST_PUSH_TYPES = new Set([
   "workspace",
   "shells",
   "files-changed",
+  "knowledge",
   "ready",
   "directory",
   "session",
@@ -221,12 +222,14 @@ var TRACKER_PROVIDER_WIRE_VERSION = 1;
 var TRACKER_PROVIDER_METHODS = [
   "auth.probe",
   "auth.verify",
+  "auth.status",
   "items.list",
   "items.get",
   "items.updateState",
   "items.liveSummaries",
   "states.list",
   "containers.list",
+  "filters.list",
   "comments.create"
 ];
 var TRACKER_PROVIDER_ERROR_MESSAGE_MAX = 2000;
@@ -258,12 +261,17 @@ var readTrackerProviderRequest = (body) => {
   if (Object(session) !== session || session === null || session === undefined)
     return null;
   const { instance, handle } = session;
-  if (String(instance) !== instance || instance.length === 0 || String(handle) !== handle || handle.length === 0)
+  if (String(handle) !== handle || handle.length === 0)
     return null;
   const account = readNotificationsAccount(session.account);
   if (account === undefined)
     return null;
-  return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input };
+  const json = input;
+  if (method === "auth.status" && instance === null)
+    return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input: json };
+  if (String(instance) !== instance || instance.length === 0)
+    return null;
+  return { v: TRACKER_PROVIDER_WIRE_VERSION, requestId, method, provider, session: { instance, handle, account }, input: json };
 };
 
 class TrackerOutboundError extends Error {
@@ -435,6 +443,7 @@ var handlers = {
     const { projects } = await api(call, "GET", "/api/projects");
     return { containers: projects.map(toContainer) };
   },
+  "filters.list": async () => ({ filters: [] }),
   "comments.create": async (call, input) => {
     const comment = await orNull(api(call, "POST", `/api/items/${seg(input.identifier)}/comments`, { body: { body: input.body } }));
     return { comment: comment ? { id: comment.id } : null };
@@ -491,6 +500,10 @@ var server = http.createServer((req, res) => {
     const request = readTrackerProviderRequest(body);
     if (!request) {
       send(res, 400, { error: "not a tracker call this service understands" });
+      return;
+    }
+    if (request.method === "auth.status") {
+      send(res, 200, { ok: false, error: { message: "Teaboard signs in with a token on the card.", status: 501, code: "UNSUPPORTED" } });
       return;
     }
     send(res, 200, await answer(request.method, { instance: request.session.instance, handle: request.session.handle }, request.input));

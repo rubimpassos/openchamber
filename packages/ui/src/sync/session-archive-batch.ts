@@ -4,7 +4,6 @@ import { z } from 'zod';
 
 import { toStoredLinkedIssue, type LinkedGuestIssue, type LinkedIssue } from '@/lib/linkedIssues';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { waitForSessionCreation } from './pending-session-creation';
 
 const archiveResponseSchema = z.object({
   archived: z.array(z.object({ id: z.string().min(1), archivedAt: z.number() })),
@@ -24,10 +23,6 @@ export async function requestSessionArchiveBatch(
 ): Promise<SessionArchiveBatchResult> {
   let response: Response;
   try {
-    for (const id of ids) {
-      const creation = waitForSessionCreation(id);
-      if (creation) await creation;
-    }
     response = await runtimeFetch('/api/openchamber/sessions/archive', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -91,10 +86,6 @@ export type SessionUnarchiveBatchResult =
 export async function requestSessionUnarchiveBatch(ids: string[], directory?: string | null): Promise<SessionUnarchiveBatchResult> {
   let response: Response;
   try {
-    for (const id of ids) {
-      const creation = waitForSessionCreation(id);
-      if (creation) await creation;
-    }
     response = await runtimeFetch('/api/openchamber/sessions/unarchive', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -134,8 +125,15 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 
 const metadataResponseSchema = z.object({
   metadata: z.record(z.string(), jsonValueSchema),
+  viewMetadata: z.record(z.string(), jsonValueSchema).optional(),
   conflict: z.boolean().optional(),
 });
+
+export async function requestRawSessionMetadata(sessionID: string, directory: string): Promise<Metadata> {
+  const response = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionID)}/metadata`, { directory });
+  if (!response.ok) throw new Error(`metadata request failed with ${response.status}`);
+  return metadataResponseSchema.parse(await response.json()).metadata;
+}
 
 export type SessionMetadataUpdateResult =
   | { outcome: 'updated'; metadata: Metadata }
@@ -151,14 +149,12 @@ export async function requestSessionMetadataUpdate(
 ): Promise<SessionMetadataUpdateResult> {
   let response: Response;
   try {
-    const creation = waitForSessionCreation(sessionID);
-    const confirmed = creation ? await creation : undefined;
     const suffix = expected === undefined ? 'metadata' : 'metadata/compare-and-set';
     response = await runtimeFetch(`/api/openchamber/sessions/${encodeURIComponent(sessionID)}/${suffix}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ patch, expected }),
-      directory: confirmed?.directory ?? directory,
+      directory,
     });
   } catch (error) {
     return { outcome: 'unavailable', reason: error instanceof Error ? error.message : 'metadata request failed' };
@@ -184,43 +180,26 @@ export async function requestSessionMetadataUpdate(
     return { outcome: 'unavailable', reason: 'server did not confirm conditional metadata update' };
   }
   if (parsed.data.conflict) return { outcome: 'conflict', metadata: parsed.data.metadata, reason: 'metadata changed' };
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  return { outcome: 'updated', metadata: parsed.data.viewMetadata ?? parsed.data.metadata };
 }
 
 export type SessionLinksUpdateResult =
   | { outcome: 'updated'; metadata: Metadata }
   | { outcome: 'unavailable'; reason: string; status?: number };
 
-/**
- * FORK: an entry that carries `followStack` set to undefined is an unfollow.
- * JSON drops undefined fields, and the server keeps a followed stack on a
- * re-link without the field, so the unfollow goes out as `null`.
- */
-const toWireLinkEntry = (entry: LinkedIssue) => {
-  const stored = toStoredLinkedIssue(entry);
-  return 'followStack' in entry && entry.followStack === undefined ? { ...stored, followStack: null } : stored;
-};
-
-type ManualLinksOperation = { entries: ReturnType<typeof toWireLinkEntry>[]; linked: boolean };
+type ManualLinksOperation = { entries: ReturnType<typeof toStoredLinkedIssue>[]; linked: boolean };
 export type ExtensionLinksOperation = {
   extension: { id: string; storageId: string; frameDirectory?: string };
   directory?: string;
 } & ({ operation: 'link'; entry: LinkedGuestIssue } | { operation: 'unlink'; url: string });
 
-/**
- * Links or unlinks items on a session through OpenChamber's own route. The
- * server decides the new `linked_issues` list from its own fresh read inside
- * the session's write queue, so this sends only the operation — never a whole
- * list that a stale client snapshot could overwrite concurrent links with.
- * Resolves with the session's full metadata after the operation.
- */
 export function requestSessionLinksUpdate(
   sessionID: string,
   entries: readonly LinkedIssue[],
   linked: boolean,
   directory?: string | null,
 ): Promise<SessionLinksUpdateResult> {
-  return sendSessionLinksUpdate(sessionID, { entries: entries.map(toWireLinkEntry), linked }, directory);
+  return sendSessionLinksUpdate(sessionID, { entries: entries.map(toStoredLinkedIssue), linked }, directory);
 }
 
 export function requestExtensionSessionLinksUpdate(
@@ -267,5 +246,5 @@ async function sendSessionLinksUpdate(
     return { outcome: 'unavailable', reason: `malformed links response: ${parsed.error.issues[0]?.message ?? 'unknown shape'}` };
   }
 
-  return { outcome: 'updated', metadata: parsed.data.metadata };
+  return { outcome: 'updated', metadata: parsed.data.viewMetadata ?? parsed.data.metadata };
 }

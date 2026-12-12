@@ -10,7 +10,7 @@ import { IMAGE_NODE, IMAGE_ONLY_PATH, IMAGE_SH, SPACE_GLOBAL_OPENCODE_CONFIG_PAT
 import { providerIdSchema } from './space-records.js';
 import type { StoredLogin } from '../opencode/auth.js';
 import type { SpaceExec } from './command-contracts.js';
-import type { InsideRequest, InsideResponse } from './dispatcher.js';
+import type { InsideRequest, InsideResponse } from '../upstreams/forwarder.js';
 import type { SpaceGrant } from './space-records.js';
 import type { createHostCatalog } from './host-catalog.js';
 import type { HostProviderDefinition } from './host-providers.js';

@@ -1,10 +1,10 @@
 import type { GuestActionContribution, GuestServiceProvides, OpenChamberContributes, ServiceContribution } from './manifest.ts';
 import { isLoopbackContribution } from './loopback.ts';
 
-export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'microphone', 'conversation', 'service', 'network', 'filesystem', 'origins', 'loopback', 'plans', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'wake', 'marks', 'providerAccounts'] as const;
+export const GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'microphone', 'conversation', 'service', 'network', 'filesystem', 'origins', 'urlSchemes', 'loopback', 'plans', 'transcript', 'sessionControl', 'sessionAnswers', 'instructions', 'skills', 'opencodePlugin', 'opencode', 'links', 'wake', 'marks', 'providerAccounts'] as const;
 export type GuestCapability = (typeof GUEST_CAPABILITIES)[number];
 
-export const DECLARED_GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'microphone'] as const;
+export const DECLARED_GUEST_CAPABILITIES = ['prompt', 'sessions', 'files', 'model', 'shells', 'knowledge', 'microphone'] as const;
 export type DeclaredGuestCapability = (typeof DECLARED_GUEST_CAPABILITIES)[number];
 
 export const serviceProvides = (
@@ -22,7 +22,7 @@ export type PublicGuestCapabilities = {
 };
 
 export const requestedGuestCapabilities = (
-  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins' | 'loopback' | 'plans' | 'sessionEvents' | 'sessionControl' | 'instructions' | 'skills' | 'opencodePlugin' | 'links' | 'waits' | 'marks' | 'providerAccounts'>,
+  contributes: Pick<OpenChamberContributes, 'capabilities' | 'integration' | 'service' | 'filesystem' | 'actions' | 'origins' | 'urlSchemes' | 'loopback' | 'plans' | 'sessionEvents' | 'sessionControl' | 'instructions' | 'skills' | 'opencodePlugin' | 'links' | 'waits' | 'marks' | 'providerAccounts'>,
 ): GuestCapability[] => {
   const declared = new Set<GuestCapability>(DECLARED_GUEST_CAPABILITIES.filter((capability) => contributes.capabilities?.includes(capability)));
   if (guestActionsNeedConversation(contributes.actions)) declared.add('conversation');
@@ -33,6 +33,7 @@ export const requestedGuestCapabilities = (
   if (contributes.origins && contributes.origins.length > 0) declared.add('origins');
   if (contributes.loopback && isLoopbackContribution(contributes.loopback)) declared.add('loopback');
   if (contributes.plans && contributes.plans.length > 0) declared.add('plans');
+  if (contributes.urlSchemes && contributes.urlSchemes.length > 0) declared.add('urlSchemes');
   if (contributes.sessionEvents?.content || contributes.sessionControl?.content) declared.add('transcript');
   if (contributes.sessionControl) declared.add('sessionControl');
   if (contributes.sessionControl?.answers) declared.add('sessionAnswers');

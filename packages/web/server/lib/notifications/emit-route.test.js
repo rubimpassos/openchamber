@@ -7,7 +7,7 @@ import { createNotificationTriggerRuntime } from './runtime.js';
 const PLUGIN_TOKEN = 'Bearer plugin-token';
 const UI_TOKEN = 'Bearer ui-token';
 
-const createApp = ({ settings = { nativeNotificationsEnabled: true, notificationMode: 'hidden-only' }, now = () => 0, isSubagentSession } = {}) => {
+const createApp = ({ settings = { nativeNotificationsEnabled: true, notificationMode: 'hidden-only' }, now = () => 0 } = {}) => {
   const delivered = [];
   const pushed = [];
   const app = express();
@@ -15,7 +15,6 @@ const createApp = ({ settings = { nativeNotificationsEnabled: true, notification
     readSettingsFromDiskMigrated: async () => settings,
     emitDesktopNotification: () => false,
     broadcastUiNotification: (payload, options) => delivered.push({ payload, options }),
-    isSubagentSession,
     pushPluginNotification: async (notice) => { pushed.push(notice); },
     now,
   });
@@ -131,23 +130,6 @@ describe('POST /api/notifications/emit', () => {
     expect(focused.delivered[0].payload.requireHidden).toBe(true);
     expect(focused.delivered[0].payload.showWhenFocused).toBe(true);
     await request(focused.app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send({ body: 'x', showWhenFocused: 'yes' }).expect(400);
-  });
-
-  it('drops a notice about a subagent session while subagent notifications are off', async () => {
-    const isSubagentSession = async (sessionId) => sessionId === 'ses_child';
-    const off = createApp({ settings: { nativeNotificationsEnabled: true, notifyOnSubtasks: false }, isSubagentSession });
-    const post = (body) => request(off.app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send(body);
-    const skipped = await post({ title: 'Background tasks complete', sessionId: 'ses_child' });
-    expect(skipped.body).toEqual({ delivered: false, reason: 'subagent-notifications-disabled' });
-    await post({ title: 'Main', sessionId: 'ses_main' }).expect(200);
-    await post({ title: 'No session' }).expect(200);
-    expect(off.delivered.map(({ payload }) => payload.title)).toEqual(['Main', 'No session']);
-    // A dropped notice is not pushed to the phones either.
-    expect(off.pushed.map((notice) => notice.title)).toEqual(['Main', 'No session']);
-
-    const on = createApp({ settings: { nativeNotificationsEnabled: true, notifyOnSubtasks: true }, isSubagentSession });
-    await request(on.app).post('/api/notifications/emit').set('Authorization', PLUGIN_TOKEN).send({ title: 'Child', sessionId: 'ses_child' }).expect(200);
-    expect(on.delivered.map(({ payload }) => payload.title)).toEqual(['Child']);
   });
 });
 

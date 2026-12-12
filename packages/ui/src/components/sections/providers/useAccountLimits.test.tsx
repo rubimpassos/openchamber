@@ -4,7 +4,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 
 import { notifyCredentialChanged } from '@/lib/opencode/integration-catalog';
-import { useSessionAccountUsage } from '@/components/chat/work-status/useSessionAccountUsage';
+import { useWorkStatusAccounts } from '@/hooks/useWorkStatusAccounts';
 import { useAccountLimits } from './useProviderAccountMode';
 
 const account = { id: 'cred_team', label: 'Team Premium', usage: { windows: {} }, exhausted: [] };
@@ -17,6 +17,10 @@ const stubServer = (later: () => Promise<Response>) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (seen.has(path)) return later();
     seen.add(path);
+    if (path === '/api/quota/accounts/usage') return json(JSON.stringify({
+      accounts: [{ providerId: 'anthropic', id: account.id, label: account.label, status: 'fresh',
+        reading: { fetchedAt: 1, planLabel: null, usage: account.usage } }],
+    }));
     if (path.endsWith('/accounts')) return json(JSON.stringify({ providerID: 'anthropic', usageAt: 1, accounts: [account] }));
     return json(JSON.stringify({ config: { sessionID: 'ses_1', providerID: 'anthropic', mode: 'fixed', credentialID: account.id, updatedAt: 1 }, account: account.id }));
   });
@@ -31,9 +35,8 @@ const Limits: React.FC = () => {
   return null;
 };
 
-const REFRESH: readonly object[] = [];
 const SessionUsage: React.FC = () => {
-  sessionLabel = useSessionAccountUsage('ses_1', 'anthropic', 'claude-opus', REFRESH)?.label ?? null;
+  sessionLabel = useWorkStatusAccounts(true, 'anthropic').snapshot?.accounts?.[0]?.label ?? null;
   return null;
 };
 
@@ -66,13 +69,13 @@ describe('account usage readers on a re-read', () => {
     }
   });
 
-  test('the work status keeps the session account when a re-read fails', async () => {
+  test('the work status keeps the account reading when a re-read fails', async () => {
     const server = stubServer(async () => new Response('busy', { status: 503 }));
     try {
       await mount(<SessionUsage />);
       expect(sessionLabel).toBe('Team Premium');
       await act(async () => notifyCredentialChanged());
-      expect(server.mock.calls.length).toBe(4);
+      expect(server.mock.calls.length).toBe(2);
       expect(sessionLabel).toBe('Team Premium');
     } finally {
       server.mockRestore();

@@ -22,7 +22,7 @@ interface MergeFollowOptions {
 interface MergeMutation {
   context: Pick<ProviderMutationContext, 'provider' | 'instance' | 'accountId'> & { directory?: string | undefined };
   kind: string;
-  input: { cancel?: unknown; method?: unknown; stackOperation?: unknown };
+  input: { cancel?: unknown; method?: unknown };
 }
 type SucceededMutation = MergeMutation & { replayed: boolean; record: MutationRecord };
 type TrackedService = Pick<ReturnType<typeof createTrackedItemsService>, 'setServerInterest' | 'subscribe' | 'refresh'>;
@@ -162,14 +162,10 @@ export function createMergeFollowRuntime({ dataDir, notify, resolveProjectDirect
     },
     async onMutationSucceeded({ context, kind, input, record, replayed }: SucceededMutation) {
       if (context.provider !== 'github' || kind !== 'change-request-merge' || replayed) return;
-      // Stack receipts keep the provider's status in the durable public result.
-      const stackStatus = record.result && 'status' in record.result ? record.result.status : undefined;
-      const outcome = input.stackOperation === 'stack-merge'
-        ? (stackStatus === 'enqueued' ? 'queued' : stackStatus === 'pending' ? 'merging' : undefined)
-        : record.result?.outcome;
       const item = parseTrackedItem({ provider: 'github', kind: 'pull', instance: context.instance, accountId: context.accountId,
         owner: record.target.project.owner, repo: record.target.project.name, number: record.target.number });
       if (!item) return;
+      const outcome = record.result?.outcome;
       const directory = !input.cancel && !record.result?.merged && WAITING_OUTCOMES.includes(outcome)
         ? await projectDirectoryOf(context.directory)
         : undefined;

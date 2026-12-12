@@ -85,6 +85,26 @@ describe('front door ownership', () => {
     // Project operations still use the existing Space forwarding guards.
     expect(classify(request('/api/git/status', 'GET', headers))).toBe('space');
   });
+  it.each([
+    ['/api/openchamber/nodes', 'GET', 'local'],
+    ['/api/openchamber/nodes/node-one', 'PATCH', 'local'],
+    ['/api/openchamber/nodes/node-one/projects/send', 'POST', 'local'],
+    ['/api/openchamber/node/status', 'GET', 'local'],
+    ['/api/openchamber/node/account-consent', 'GET', 'local'],
+    ['/api/openchamber/node/machine-access', 'PUT', 'local'],
+    ['/api/openchamber/node/account-enrolment-claim', 'POST', 'local'],
+    ['/api/openchamber-account/status', 'GET', 'local'],
+    ['/api/openchamber-account/sign-in', 'POST', 'local'],
+    ['/api/openchamber-account/sync/status', 'GET', 'agent'],
+    ['/api/openchamber-account/sign-ins', 'GET', 'agent'],
+    ['/api/openchamber/node/workflow-agent', 'POST', 'agent'],
+    ['/api/openchamber/node/projects/files/sealed-copy', 'POST', 'agent'],
+    ['/api/openchamber/node/session-move/v3', 'POST', 'agent'],
+    ['/api/magic-prompts', 'GET', 'agent'],
+    ['/api/magic-prompts/plan.todo.visible', 'PUT', 'agent'],
+  ])('keeps machine/account ownership for %s %s with a carried Space', (url, method, owner) => {
+    expect(classify(request(url, method, { 'x-opencode-directory': '/spaces/012345abcdef/repo' }))).toBe(owner);
+  });
 });
 
 describe('agent server mode', () => {

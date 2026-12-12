@@ -7,6 +7,8 @@ const scheduledTaskSchema = z.object({
   id: z.string(),
   name: z.string(),
   enabled: z.boolean(),
+  runsOn: z.string().optional(),
+  syncEnabled: z.boolean().optional(),
   targetSessionId: z.string().optional(),
   /** Absolute path of the `.agents/loops/*.md` file driving this task, when
    *  any. Present only for loop-sourced tasks; unknown to older clients. */

@@ -11,7 +11,6 @@ export const createNotificationActions: UIStoreSlice<
   | 'setNotifyOnPullRequests'
   | 'setNotifyOnError'
   | 'setNotifyOnQuestion'
-  | 'setNotificationClassifierEnabled'
   | 'setNotificationTemplates'
   | 'setSummarizeLastMessage'
   | 'setSummaryThreshold'
@@ -45,8 +44,6 @@ export const createNotificationActions: UIStoreSlice<
   setNotifyOnError: (value) => { set({ notifyOnError: value }); },
 
   setNotifyOnQuestion: (value) => { set({ notifyOnQuestion: value }); },
-
-  setNotificationClassifierEnabled: (value) => { set({ notificationClassifierEnabled: value }); },
 
   setNotificationTemplates: (templates) => {
     set((state) => ({

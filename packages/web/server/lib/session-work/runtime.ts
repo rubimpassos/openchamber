@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
@@ -7,7 +7,7 @@ import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { loadAssistContext } from '../session-assist/context.js';
 import { markdownToPlainText } from '../notifications/plainText.js';
 import { turnsToHistory, excerptHead, excerptHeadTail } from '../routing/history.js';
-import { buildTurnEndRequest, decideAssist, decideReviewReady, decideTurnVerdict, decideWaitingOnYou, decideWrapUp } from './questions.js';
+import { buildTurnEndRequest, decideAssist, decideReviewReady, decideWaitingOnYou, decideWrapUp } from './questions.js';
 import { clearSuggestionPatch, offerReviewPatch, openPatch, readWork, suggestDonePatch } from './state.js';
 import { createWorkMembership } from './membership.js';
 import { readWorkSettings } from './settings.js';
@@ -26,9 +26,9 @@ type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: str
 export interface SessionWorkOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; reviewOffer: boolean; rankNotifications?: boolean };
+  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; doneHint: boolean; reviewOffer: boolean };
   classifierEndpoint: () => Promise<ClassifierEndpoint | null>;
-  jev: Pick<ReturnType<typeof createJevClient>, 'ask'> & { pausedUntil?: (endpoint: ClassifierEndpoint) => number };
+  jev: Pick<ReturnType<typeof createJevClient>, 'ask'>;
   readMetadata: (sessionId: string, directory: string) => Promise<SessionMetadata | null | undefined>;
   updateMetadata: (
     sessionId: string,
@@ -100,24 +100,15 @@ const OPENCHAMBER_SETTINGS_FILE = path.join(
   'settings.json',
 );
 
-/**
- * In work defaults on, the review offer off; read at every use so a change
- * applies without a restart. `rankNotifications`: Jev also reads each
- * finished turn for the notification that announces it, which needs
- * completion notifications on and the ranking setting not turned off.
- */
 const readSessionWorkSettings = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
   return {
     ...readWorkSettings(settings),
     reviewOffer: settings.sessionReviewOfferEnabled === true,
-    rankNotifications: settings.notificationClassifierEnabled !== false && settings.notifyOnCompletion !== false,
   };
 };
 
 const READ_TIMEOUT_MS = 5_000;
-/** How long a notification waits for Jev's reading of the turn before it goes out without one. */
-const VERDICT_WAIT_MS = 8_000;
 const REQUEST_CHARS = 1_500;
 const ANSWER_EDGE_CHARS = 500;
 const SEEN_MESSAGES_LIMIT = 500;
@@ -188,16 +179,6 @@ export function createSessionWorkRuntime({
     pendingDoneHints.delete(sessionId);
   };
   const turnGeneration = (sessionId: string) => turnGenerations.get(sessionId) ?? 0;
-  // Jev's reading of each session's latest finished turn, for the notification
-  // that announces it. The notification and the turn-end check start from
-  // different events in either order, so whichever comes first creates the
-  // entry; it belongs to one turn generation and a new turn resolves it null.
-  type TurnVerdict = ReturnType<typeof decideTurnVerdict>;
-  const verdicts = new Map<string, { generation: number; promise: Promise<TurnVerdict>; resolve: (value: TurnVerdict) => void }>();
-  const forgetVerdict = (sessionId: string) => {
-    verdicts.get(sessionId)?.resolve(null);
-    verdicts.delete(sessionId);
-  };
   const advanceTurn = (sessionId: string) => {
     cancelDoneHint(sessionId);
     lastTurnGeneration += 1;
@@ -207,23 +188,6 @@ export function createSessionWorkRuntime({
       const oldest = turnGenerations.keys().next();
       if (!oldest.done) turnGenerations.delete(oldest.value);
     }
-    forgetVerdict(sessionId);
-  };
-  const verdictEntry = (sessionId: string) => {
-    // Never capture 0: an evicted session also reads 0.
-    if (!turnGenerations.has(sessionId)) advanceTurn(sessionId);
-    const generation = turnGeneration(sessionId);
-    const existing = verdicts.get(sessionId);
-    if (existing?.generation === generation) return existing;
-    forgetVerdict(sessionId);
-    const { promise, resolve } = Promise.withResolvers<TurnVerdict>();
-    const entry = { generation, promise, resolve };
-    verdicts.set(sessionId, entry);
-    while (verdicts.size > SEEN_MESSAGES_LIMIT) {
-      const oldest = verdicts.keys().next();
-      if (!oldest.done) forgetVerdict(oldest.value);
-    }
-    return entry;
   };
 
   const openCodeClient = (directory: string) => {
@@ -400,7 +364,8 @@ export function createSessionWorkRuntime({
     cancelDoneHint(sessionId);
     const timer = setTimeout(() => {
       pendingDoneHints.delete(sessionId);
-      if (stopped) return;
+      const settings = getSettings();
+      if (stopped || !settings.enabled || !settings.doneHint) return;
       writeHint({ sessionId, directory, generation, patch: suggestDonePatch })
         .catch((error) => console.warn('[session-work] could not write a done hint:', error instanceof Error ? error.message : String(error)));
     }, doneHintDelayMs);
@@ -423,37 +388,32 @@ export function createSessionWorkRuntime({
   const evaluateTurnEnd = async ({ sessionId, directory, assist, notifications, notificationReplyId, onVerdict }: TurnEndInput) => {
     if (stopped || lineage?.isChild(sessionId) === true) return null;
     const settings = getSettings();
-    if (!settings.enabled && !settings.reviewOffer && !settings.rankNotifications && !assist.recap && !assist.suggestion
+    if (!(settings.enabled && settings.doneHint) && !settings.reviewOffer && !assist.recap && !assist.suggestion
       && !notifications?.workDone && !notifications?.waitingOnYou) return null;
-    const verdict = verdictEntry(sessionId);
-    const { generation } = verdict;
-    let turnVerdict: TurnVerdict = null;
+    if (!turnGenerations.has(sessionId)) advanceTurn(sessionId);
+    const generation = turnGeneration(sessionId);
     let background = null;
     try {
       const endpoint = await classifierEndpoint();
-      if (!endpoint || jev.pausedUntil?.(endpoint)) return null;
+      if (!endpoint) return null;
       const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
       const client = openCodeClient(directory);
       const session = await readSession(client, sessionId, signal);
       if (!session || session.revert?.messageID || !canClassify(session) || await isSessionArchived(sessionId)) return null;
       const forWork = canBeInWork(session);
       if (!forWork && !notifications?.workDone && !notifications?.waitingOnYou) return null;
-      const work = forWork && settings.enabled ? readWork(await readMetadata(sessionId, directory)) : null;
+      const work = forWork && settings.enabled && settings.doneHint ? readWork(await readMetadata(sessionId, directory)) : null;
       const context = await loadAssistContext({ readPage: readPages(client, sessionId, signal), signal });
       if (!context) return null;
       const turn = context.turns.at(-1);
       if (notificationReplyId && turn.assistant.id !== notificationReplyId) return null;
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
-      const rank = forWork && settings.rankNotifications === true;
-      const hintWrapUp = settings.enabled && work?.state === 'open';
-      const hintReviewReady = forWork && settings.reviewOffer && changedFiles !== false;
-      const recap = forWork && assist.recap;
-      const nextStep = forWork && assist.suggestion;
+      const hintWrapUp = settings.enabled && settings.doneHint && work?.state === 'open';
       const ask = {
-        wrapUp: hintWrapUp || notifications?.workDone === true || rank,
-        reviewReady: hintReviewReady || rank,
-        recap: recap || rank,
-        nextStep: nextStep || rank,
+        wrapUp: hintWrapUp || notifications?.workDone === true,
+        reviewReady: forWork && settings.reviewOffer && changedFiles !== false,
+        recap: forWork && assist.recap,
+        nextStep: forWork && assist.suggestion,
         waitingOnYou: notifications?.waitingOnYou === true,
       };
       background = ask.wrapUp || ask.nextStep || ask.waitingOnYou ? await waitsOnBackground(sessionId, turn.user.created ?? 0) : null;
@@ -470,7 +430,6 @@ export function createSessionWorkRuntime({
       if (!request) return null;
       const { answers } = await jev.ask(request, endpoint);
       if (stopped) return null;
-      if (rank) turnVerdict = decideTurnVerdict(answers);
       const done = ask.wrapUp && background !== true && decideWrapUp(answers);
       if (background !== true && turnGeneration(sessionId) === generation) {
         const kind = ask.waitingOnYou && decideWaitingOnYou(answers) ? 'waitingOnYou'
@@ -481,53 +440,21 @@ export function createSessionWorkRuntime({
           isCurrent: () => !stopped && turnGeneration(sessionId) === generation,
         });
       }
-      // The review offer shows at once, while the user looks at the changes;
-      // looks done waits out the pause and then replaces it.
-      if (hintReviewReady && decideReviewReady(answers)) {
+      if (ask.reviewReady && decideReviewReady(answers)) {
         await writeHint({ sessionId, directory, generation, patch: offerReviewPatch });
       }
-      // An agent waiting on its own background work goes on by itself: the
-      // work is not done, and there is no next step to suggest.
       if (hintWrapUp && done) scheduleDoneHint({ sessionId, directory, generation });
-      if (!recap && !nextStep) return null;
+      if (!ask.recap && !ask.nextStep) return null;
       const gate = decideAssist(answers);
       return background === true ? { ...gate, suggestion: false } : gate;
     } catch (error) {
-      // The Jev client logs a rate limit once when it starts.
-      const rateLimited = error != null && typeof error === 'object' && 'code' in error && error.code === 'rate-limited';
-      if (!rateLimited) console.warn('[session-work] turn-end check failed:', error instanceof Error ? error.message : String(error));
-      // Known background work still rules out a next step when Jev failed.
+      console.warn('[session-work] turn-end check failed:', error instanceof Error ? error.message : String(error));
       return background === true && assist.suggestion ? { recap: true, suggestion: false } : null;
-    } finally {
-      verdict.resolve(turnVerdict);
-    }
-  };
-
-  /** Jev's reading of the latest finished turn, bounded by the notification's wait. */
-  const awaitTurnVerdict = async (sessionId: string, { timeoutMs = VERDICT_WAIT_MS } = {}) => {
-    if (stopped || lineage?.isChild(sessionId) === true || !getSettings().rankNotifications) return null;
-    const endpoint = await classifierEndpoint().catch(() => null);
-    if (!endpoint || jev.pausedUntil?.(endpoint)) return null;
-    const { promise } = verdictEntry(sessionId);
-    const timedOut = Symbol('timed out');
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<typeof timedOut>((done) => {
-      timer = setTimeout(() => done(timedOut), timeoutMs);
-      timer.unref?.();
-    });
-    try {
-      const verdict = await Promise.race([promise, timeout]);
-      if (verdict !== timedOut) return verdict;
-      console.warn(`[session-work] no Jev verdict for ${sessionId} within ${timeoutMs} ms; the turn was announced unranked`);
-      return null;
-    } finally {
-      clearTimeout(timer);
     }
   };
 
   const stop = () => {
     stopped = true;
-    for (const sessionId of [...verdicts.keys()]) forgetVerdict(sessionId);
     seenMessages.clear();
     for (const pending of pendingOpens.values()) clearTimeout(pending.timer ?? undefined);
     pendingOpens.clear();
@@ -537,5 +464,5 @@ export function createSessionWorkRuntime({
     turnGenerations.clear();
   };
 
-  return { processPayload, evaluateTurnEnd, awaitTurnVerdict, stop };
+  return { processPayload, evaluateTurnEnd, stop };
 }

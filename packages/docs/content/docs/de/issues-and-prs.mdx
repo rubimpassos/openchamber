@@ -69,7 +69,7 @@ Ein Kommentar von dir hat neben seiner Senden-Schaltfläche ein Menü: **Edit** 
 Die Aktionen stehen unten in der Vorschau.
 
 - **New session** öffnet eine neue Sitzung im Projekt, mit dem Eintrag im Nachrichtenfeld angehängt. Die erste Nachricht schreibst du selbst.
-- **Start in worktree…** bei einem Issue oder **Check out in worktree…** bei einem Pull Request öffnet den Dialog New Worktree mit dem Eintrag schon ausgewählt. Ein Pull Request checkt seinen eigenen Branch aus. Siehe [Worktree-Sitzungen](/de/worktrees/).
+- **Neue Sitzung im Worktree…** bei einem Issue oder **Check out in worktree…** bei einem Pull Request öffnet den Dialog New Worktree mit dem Eintrag schon ausgewählt. Ein Pull Request checkt seinen eigenen Branch aus. Siehe [Worktree-Sitzungen](/de/worktrees/).
 
 Bei einem Linear-Issue zeigt **Start in** das Projekt, in dem die Sitzung startet. Das ist das Projekt, das in der Linear-Karte unter [Integrationen](/de/integrations/) dem Team des Issues zugeordnet ist. Ohne Teamzuordnung ist es das Standardprojekt, und ohne dieses das Projekt, das das Board zuletzt gezeigt hat. Dort kannst du für dieses Issue ein anderes Projekt wählen.
 
@@ -79,16 +79,15 @@ Die Vorschau eines Pull Requests zeigt außerdem seinen Branch, seine Größe (h
 
 Neben der Größe stehen zwei Schaltflächen. **Changes** öffnet den Diff des Pull Requests im Seitenpanel, **Walkthrough** öffnet seinen [Änderungsrundgang](/de/walkthrough/). Ist die App gerade auf einem anderen Projekt, wechselt sie zuerst zum Projekt des PRs. Auf dem Handy öffnet **Changes** den PR im Tab **Git** der Arbeitsbereich-Leiste; **Walkthrough** gibt es nur auf Desktop und im Web.
 
-Unten fragt **Merge** vor dem Mergen nach und nutzt deine übliche Merge-Methode. Ein Entwurf bekommt zusätzlich **Ready for review**. Ein offener Pull Request, der kein Entwurf ist, bietet außerdem **Update branch** oder **Rebase onto base** an, wo der Host das unterstützt; der Host kann im Hintergrund fertig werden, der Eintrag sagt also nur, dass die Arbeit begonnen hat. **Start fix loop** übergibt den PR an die offene Sitzung, bis er mergebereit ist; siehe [PR-Fix-Schleife](/de/pr-fix-loop/). Ein PR, der zu einem Stack gehört, zeigt die ganze Kette; siehe [Gestapelte Pull Requests](/de/stacked-prs/).
+Unten fragt **Merge** vor dem Mergen nach und nutzt deine übliche Merge-Methode. Ein Entwurf bekommt zusätzlich **Ready for review**. Ein offener Pull Request, der kein Entwurf ist, bietet außerdem **Update branch** oder **Rebase onto base** an, wo der Host das unterstützt; der Host kann im Hintergrund fertig werden, der Eintrag sagt also nur, dass die Arbeit begonnen hat. **Start fix loop** übergibt den PR an die offene Sitzung, bis er mergebereit ist; siehe [PR-Fix-Schleife](/de/pr-fix-loop/).
 
 Auf Gerrit zeigt die Vorschau außerdem das Topic der Änderung und ob sie privat oder in Arbeit ist. Hat eine Änderung mehr als ein Patchset, wählt eine Auswahl neben **Changes**, aus welchem Dateien und Diff stammen; sie beginnt beim neuesten. Aus **Merge** wird **Einreichen**. Es bleibt aus, bis die Submit-Anforderungen der Änderung erfüllt sind, und die unerfüllten stehen daneben. Aus **Close** und **Reopen** werden **Änderung verwerfen** und **Änderung wiederherstellen**.
 
-Dasselbe Menü schließt ein offenes Issue oder einen offenen Pull Request (**Close issue**, **Close pull request**, auf GitLab **Close merge request**) und öffnet ein geschlossenes wieder (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Beides fragt nicht nach, weil es sich rückgängig machen lässt. Ein gemergter Pull Request hat diesen Eintrag nicht. Auf GitHub bietet das Schließen eines Issues **Close as completed** und **Close as not planned** an, was der Host behält und allen zeigt; andere Hosts schließen ohne Grund.
+Dasselbe Menü schließt ein offenes Issue oder einen offenen Pull Request (**Close issue**, **Close pull request**, auf GitLab **Close merge request**) und öffnet ein geschlossenes wieder (**Reopen issue**, **Reopen pull request**, **Reopen merge request**). Beides fragt nicht nach, weil es sich rückgängig machen lässt. Ein gemergter Pull Request hat diesen Eintrag nicht. Auf GitHub bietet das Schließen eines Issues **Close as completed**, **Close as not planned** und **Close as duplicate** an, was der Host behält und allen zeigt; andere Hosts schließen ohne Grund.
 
 ## Verwandt
 
 - [Git-Hosts](/de/github/): GitHub, GitLab, Gitea, Forgejo oder Gerrit verbinden und Einträge an Nachrichten hängen
-- [Gestapelte Pull Requests](/de/stacked-prs/): eine Kette von PRs ansehen, restacken und mergen
 - [PR-Fix-Schleife](/de/pr-fix-loop/): eine Sitzung einen PR fixen lassen, bis CI grün ist und das Review erledigt ist
 - [Worktree-Sitzungen](/de/worktrees/): wo Worktree-Sitzungen starten
 - [Integrationen](/de/integrations/): Linear verbinden und Teams Projekten zuordnen

@@ -3,23 +3,41 @@
 ## Purpose
 This module provides notification message preparation utilities for the web server runtime, including text truncation and plain-text normalization for system notifications.
 
+## Bot and automation delivery
+
+`notifyBotAttention` emits the existing native/UI notification and push fanout
+with a Bot item target. Sessionless items use the same path. Question alerts
+honor `notifyOnQuestion`, critical reports honor `notifyOnError`, and hidden-only
+mode suppresses delivery while focused. Push content uses the existing
+enterprise redaction. Bot item snapshots remain the durable attention authority.
+
+Session metadata `openchamber.automation.notify: "attention"` suppresses ordinary
+completion and successful goal alerts while questions, permissions, errors and
+blocked or budget-limited goals remain eligible. The scoped parent-record read
+also reads this policy; partial events preserve it, and authoritative metadata
+updates replace it. Failed reads do not cache a policy.
+
+Authenticated agent-server announcements use `deliverAgentNotification` for
+owner-device push only. It validates provenance and payload fields, applies the
+owner's notification settings, and reads session details through the injected
+agent-server fetch. It does not rediscover sessions on the owner machine.
+
 ## Entrypoints and structure
 - `packages/web/server/lib/notifications/index.ts`: public entrypoint imported by `packages/web/server/runtime.js`.
 - `packages/web/server/lib/notifications/routes.ts`: route registration for push, visibility, and session status endpoints.
 - `packages/web/server/lib/notifications/push-runtime.ts`: push subscription persistence, VAPID initialization, and UI visibility runtime.
 - `packages/web/server/lib/notifications/push-seal.ts`: end-to-end sealing of native push text. A phone that registers with a `pushKey` (32 bytes, base64; made by the iOS shell in the App Group, by Android's `PushSealKey`) gets each notification as the generic scenario title, an empty body and `data.enc` = `v1.` + base64(nonce || AES-256-GCM ciphertext || tag) of `{ title, body }`. Each such device is its own relay send. The iOS Notification Service Extension and Android's `SealedPushMessagingService` open it; the relay sends a sealed push to Android as a data message (openchamber-website `apps/api/src/lib/fcm.ts`) so that service runs in the background. The sealed text is richer than the clear one: `runtime.js` passes `sealed` = the session name as title and what happened as body (the agent's reply; `Question:`, `Wants to run:` / `Wants to edit:` / `Wants to read:` / `Wants permission:`, `Error:` or the goal title before the detail), capped at 250 characters. When there is no such text, the phone opens the generic text. Phones without a key keep getting the generic text in the clear. Enterprise mode sends no `sealed` text and strips the session name, so the phone shows only the scenario title.
+- `packages/web/server/lib/notifications/account-push-delivery.ts`: delivery to the phones of the signed-in OpenChamber account, see *Account push* below.
 - `packages/web/server/lib/notifications/session-target.ts`: the deep link a notification carries (`/?session=<id>`, plus `&message=<id>` for a push about one known reply) and the message id a trigger may name (`messageTargetOf`), used by the trigger runtime. Extension notification channels (`sendToChannels` in `runtime.ts`) still get session-only targets, without the reply.
 - `packages/web/server/lib/notifications/session-key.ts`: the key both push stores group registrations under, a `sha256:` hash of the UI session token, never the token. Files written before the hashing are rewritten with hashed keys on first read. Both stores are written `0600`.
 - `packages/web/server/lib/notifications/client-push-access.ts`: keeps push away from revoked and expired paired clients, see *Revoked and expired clients* below.
 - `packages/web/server/lib/notifications/apns-runtime.js`: native iOS APNs device-token persistence + delivery. Two modes: **relay** (default — sign + POST tokens + generic text to the central Cloudflare relay `https://api.openchamber.dev/v1/push/send`, which holds the single project APNs key) and **direct** (fallback — sign ES256 JWT with Node crypto + HTTP/2, when `OPENCHAMBER_PUSH_RELAY_DISABLED=true`). Each server has an auto-generated ECDSA P-256 keypair (`getOrCreateRelayKeypair`, persisted in settings); it binds tokens on the relay (`/v1/push/register-token`) and signs every relay request, so the relay only delivers to tokens bound to that server. The relay keeps one binding per token and server, so the phone registers its token with every saved instance and each of them reaches it; `DELETE /api/push/apns-token` removes this server's binding (`/v1/push/unregister-token`) when this server held the token and no UI session here still holds it, and leaves the other servers' bindings alone; a token it never stored, such as a home-network-only phone's, never reaches the relay. Every APNs and FCM payload carries `data.serverId` (the same derived identity) next to `data.sessionId`, so a tap switches to the sending instance before opening the session. A `ready` or `error` push also carries `data.messageId` when the runtime knows the assistant message of that turn, and its web-push url then carries `message=<id>`: both the phone's tap and the browser's service-worker navigation open the session at that message instead of at the end of the transcript. The reply is known only for the turn that produced it: a turn start, the turn's own end and a dropped OpenCode event stream (`forgetTurnReplies`) forget it, so a turn that fails before its first step, or one whose start was missed, names none. A `/btw` session's notification, or one whose metadata cannot be read, names no message either; the `/btw` check reads OpenChamber's session metadata, which overlays a pending legacy record, not the raw OpenCode session, so the tap keeps the plain session landing (for `/btw`, the parent chat with the panel open). APNs is the native app's sole notification channel (no local notifications) and is NOT gated on UI visibility — iOS suppresses the foreground banner instead. Mobile push carries only generic text (scenario title + session name) — see `APNS.md`. In enterprise mode (`../enterprise-mode.js`) `fanoutPush` also drops the session name from APNs and sends web push with the scenario title, an empty body and the deep link only, since web push leaves through the browser vendor's push service. Desktop notifications and in-app toasts stay local and keep the full text.
-- `packages/web/server/lib/notifications/push-fanout.ts`: `fanoutPush`, the one way every notification kind reaches web push and the phones: the interactive-presence gate for the phones, the push tag's claim and clearing entries, the generic and sealed phone payload, and the enterprise stripping of both.
+- `packages/web/server/lib/notifications/push-fanout.ts`: `fanoutPush`, the one way every notification kind reaches web push and the phones: the interactive-presence gate for the phones, the push tag's claim and clearing entries, the generic and sealed phone payload, and the enterprise stripping of both. Its options may carry `deadlineAt` (`push-deadline.ts`): the hub sends a machine's turn only before its deadline (`../nodes/DOCUMENTATION.md`, *Push notifications*), so web push checks it right before each subscription's send and APNs right before each relay post or direct connection, after the recipient lookups. A relay post that never left (DNS or connection failure) is retried after 5 seconds only when that still lands before the deadline, and the deadline is checked again before the retry; each attempt's abort timeout is the time left before the deadline, in whole milliseconds, when that is under 15 seconds, and an attempt with no whole millisecond left is not sent. A send without a deadline retries, and times out, as before.
 - `packages/web/server/lib/notifications/plugin-push.ts`: `pushPluginNotification`, the push half of plugin notifications: the tag, the session check, the claim caps, see *Plugin notification route*.
 - `packages/web/server/lib/notifications/emitter-runtime.ts`: desktop/stdout + UI SSE notification emission runtime.
 - `packages/web/server/lib/notifications/emit-route.ts`: `POST /api/notifications/emit` for OpenCode plugins.
 - `packages/web/server/lib/notifications/runtime.ts`: trigger runtime for OpenCode event-driven notification fanout.
 - `packages/web/server/lib/notifications/template-runtime.ts`: notification template variables and session text/title enrichment runtime. Zen-model helpers are retained as compatibility stubs only.
-- `packages/web/server/lib/notifications/center.ts`: the notification center store (`createNotificationCenterRuntime`, `createNotificationCenterPersistence`); see "Notification center" below.
-- `packages/web/server/lib/notifications/center-routes.ts`: `GET /api/notification-center`, `POST /api/notification-center/read`, `POST /api/notification-center/remove` (`{ ids }`), `DELETE /api/notification-center`, registered by `routes.ts` when a center is passed in.
 - `packages/web/server/lib/notifications/template-locales.ts`: the notification text OpenChamber writes itself, per interface language. An empty template field means "no custom text", so the notification uses these defaults and the settings page shows them as placeholders. `settings-runtime.js` no longer seeds English template text into an install; it clears the seed older builds wrote. The server keeps its own list because it cannot import `packages/ui`; an unknown tag falls back to English.
 - `packages/web/server/lib/notifications/extension-channels.ts`: extension notification channels (`provides: ["notifications"]`), see *Extension notification channels* below. `channel-accounts.ts` is their account store, `channel-routes.js` the account card's routes.
 - `packages/web/server/lib/notifications/message.ts`: helper implementation module.
@@ -66,19 +84,9 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
 - The toast comes from the control stream, which every client opens whatever carries its main events (`packages/ui` `sync/control-stream-sync.ts`); the main-stream and web notification paths only hold back the system notification for `toastOnly`.
 - `createNotificationTriggerRuntime(dependencies)`: creates runtime-owned debounced trigger handling for OpenCode events.
 - Returned API:
-   - `maybeSendPushForTrigger(payload)`
-    - `deliverAgentNotification(payload)`: owner-device push delivery for a reconstructed `openchamber:notification` with `origin: 'agent'` and `spaceId: null`. It revalidates bounded `goal`, `review`, `share-answer`, `browser-help` and `pull-request` payloads, then uses this runtime's registered-device senders and enterprise-stripping fanout. Session settlements claim their canonical tag before enrichment so views and turn starts clear them. Shared answers retain `toastOnly` and the delivery turn's `skipTurnStart`. UI, desktop, notification-center and extension-channel delivery remain with their existing owners. Ready, error, question and permission events stay with the raw-event watcher; plugin notifications stay live-only.
-  - `sendGoalSettlePush({ sessionId, directory, status, title, body })`
-  - `notifyGoalSettle({ sessionId, directory, status, title, body })`: owns the
-    center entry, desktop/UI alert and push for goal settlement. Goal callers
-    use this operation without recording or alerting beforehand.
-  - `sendBrowserHelpPush({ sessionId, guestId, title, body })` — the browser-help
-    fanout (see "browser.requestHelp notification" below); `data.url` adds
-    `&panel=<guestId>` to the session deep link so the client opens that
-    guest's shared surface alongside the session.
+  - `maybeSendPushForTrigger(payload)`
 - Owns:
   - completion/error/question/permission trigger routing (a page an agent shows that waits for the user's answer, `openchamber:page-waiting` from this server, notifies exactly like a form, with the page title as the ask); permission suppression consults the authoritative permission-auto-accept runtime
-  - session parent cache for subtask suppression: with `notifyOnSubtasks` off, a turn end or an error announces only for a session known to have no parent, since a subagent's result and failure reach its parent session. Questions, forms and permissions announce for every session, because the ask itself waits on the subagent. `isSubagentSession(sessionId, directory)` answers the same question for the plugin route, counting a session whose record cannot be read as a main session
   - an interrupted step marked `aborted` after Stop, steering, or question dismissal emits no external error notification. Terminal execution failures through `session.error` still notify, including exhausted auto-resume attempts with error type `aborted`. In-app `SessionErrorNotice` diagnostics and VS Code's separate notification path are unchanged.
   - session parent cache for subtask suppression
   - no ready notification on a `session.idle` while a subagent of that session is still running (a background-subagent pause; OpenCode runs the parent again with the result and its next idle announces). On OpenCode 2.2.6+ the check also reads the job list, which covers nested subagents and background images; background shells do not hold the notification, since a dev server never ends. Running direct child sessions are asked for in any case: OpenChamber's own child sessions (workflow agents) are no OpenCode jobs, an older OpenCode has no job list, and a space reaches only session routes. The check comes from `../opencode/session-activity.js`; when it cannot be made, the idle announces as before
@@ -88,7 +96,6 @@ mode lives in its OpenCode session metadata (`../permission-auto-accept/`).
   - push suppression while any fresh UI visibility heartbeat reports a focused client
   - the same presence for open windows (`showInOpenClients`): a notification with `requireHidden` goes neither to the desktop shell nor to any connected UI while `isAnyUiVisible()` holds, so a hidden tab, phone browser or second computer stays quiet while the user works in another window. With `notificationMode: 'always'` every window still shows it. See *Why open windows follow the server's presence*
   - no ready notification for a turn that is a step of an auto-review (`isInAutoReview`, answered by `../auto-review`'s `speaksFor`); `notifyAutoReviewEnded` sends the review's one notification when it ends, under the completion toggle, with `review*` texts from `template-locales.js` and APNs type `review`
-  - the Auto Review settlement is also kept in the notification center as `ready`; a focused client suppresses the alert and records `delivery: 'focused'` as for ordinary completed turns
   - extension notification channels: `deliverToExtensionChannels({ notification, requireHidden })` is called where push is (`sendToChannels`), with the text push gets and the enterprise stripping push applies; see *Extension notification channels* below
   - chats of isolated spaces: `maybeSendPushForTrigger(payload, { spaceId })` reads such a chat's record (title, parent, goal), its last reply and its running subagents inside the space, through `spaceFetchFor(spaceId)`, a `fetch` over the spaces dispatcher (`../spaces/space-fetch.js`), and never asks the host's OpenCode or the host's permission policy about it, since neither knows the chat. What comes back is the space's text, shown as it is shown in the sidebar. A space that cannot be asked gives the generic text, as a host chat whose reads fail does. The host's auto-accept is not consulted for a space's permission request, so such a request notifies after the debounce unless its reply arrives first.
 
@@ -136,6 +143,20 @@ The desktop already removes all of a session's notifications when it is viewed (
 #### Why a parent view starts from the open tags
 
 The server only needs the lineage of sessions with an open tag. It reads their parent links from the same OpenCode source, with a shared deadline, and leaves a tag alone if it cannot confirm the link. A space view needs ownership in the host's space session index. The view snapshots delivery IDs before reading lineage so it can dismiss the old banner without removing a newer push or a claim still preparing it.
+
+### Account push (account-push-delivery.ts)
+
+When the server is signed in to an OpenChamber account, `createApnsRuntime` gets `accountPush` (`../openchamber-account/push.ts`) and sends to the account's phones through the account API next to the relay path. `targets()` lists the account devices with their P-256 seal keys; null (signed out, not claimed, enterprise mode, or a list that could not be read) or an empty list leaves the send and the clear exactly as they were. The list is cached under the `pushDevicesVersion` the heartbeat reports; when that version changes and the refresh fails, `targets()` answers null rather than the old list, because a phone removed from the account would otherwise stay suppressed on the relay path while the account no longer reaches it.
+
+- **Send.** Each target device gets its own `v2.` sealed content (`sealPushContentV2`, additional data `instanceId.deviceId`): the same title, body and link v1 seals, plus `sessionId`. The API takes nothing but `sealed`; it adds `enc`, `instanceId`, `serverId` and the namespaced `tag` itself. Batches of 50; a sealed value over 3 KB or a device key that cannot be used is skipped with a log line, so one device never fails the batch. The badge is the one the relay path gets.
+- **Tags.** The API accepts collapse ids and tags of up to 30 characters of `[A-Za-z0-9._:-]`. `accountPushTag` keeps a tag that fits and otherwise sends `h:` plus 28 characters of its SHA-256 (base64url), so a push and its clearing always map to the same value. A clearing entry `tag@nid` goes out as the mapped tag only: the account path has no `nid`, so a late clearing there can remove a newer push under the same tag.
+- **Clear.** `clearApnsNotifications` sends the mapped tags and the badge to every target device (at most 50 device ids and 20 tags per request), and clears the relay devices as before.
+- **Account first, then the relay, nothing lost.** The account copies go out first, and `send` answers the account device ids whose result came back `ok: true`. A registration belongs to an account device through its session's client (`accountDeviceIdsBySession`) or through the `accountDeviceIds` the phone sent with its push token. A registered device token is left out of the relay send only when one of its account devices got `ok: true`; a phone whose copy was not sealed (size limit, unusable key), skipped, rejected, or lost to a failed request gets the relay send as before. A registration that maps to no account device always keeps the relay send. Clears still go to every registered device, so a banner from before the account was signed in is removed too.
+- An account send that fails is logged and not retried, like a relay send; the relay covers its phones. The list of revoked clients is read before either path sends, so an unreadable list still stops the whole send.
+
+#### Why the relay send waits for the account results and not runs next to it
+
+Running both at once would need the suppression decided before any result, so a phone whose account copy failed would get nothing. Waiting costs the relay send one account round trip and keeps the one-copy rule only where the account actually delivered.
 
 ### Extension notification channels (extension-channels.js, channel-accounts.js, channel-routes.js)
 
@@ -202,7 +223,7 @@ The relay has no route for it, and sends only ever start from this server's list
   - `removePushSubscription(uiSessionToken, endpoint)`
   - `removePushDevicesOfSessions(sessionKeys, keep)`
   - `sendPushToAllUiSessions(payload, options?)`
-  - `updateUiVisibility(token, visible)`
+  - `updateUiVisibility(token, visible, platform?, clientId?)`
   - `isAnyUiVisible()`
   - `isUiVisible(token)`
 
@@ -231,15 +252,12 @@ The relay has no route for it, and sends only ever start from this server's list
 - Callers: a plugin in the managed OpenCode (agent-tool bearer token, the only reason for the pre-auth registration) or any client that passes regular API auth. No other auth path exists.
 - Body `{ title?, body?, tag?, sessionId?, directory?, showWhenFocused? }`, at least one of title/body; title ≤120, body ≤500 chars, 16kb JSON. `kind` is always `plugin` so callers cannot trigger kinds the UI treats specially.
 - One shared rate window: 10 notifications per 10s, then 429 with `Retry-After`.
-- With `notifyOnSubtasks` off, a notice whose `sessionId` is a subagent session is dropped, push included (`{ delivered: false, reason: 'subagent-notifications-disabled' }`); plugins such as Oh-My-OpenAgent name a subagent session for its own background tasks.
 - The pop-ups in open OpenChamber windows follow `nativeNotificationsEnabled` (off: none, and the answer is `{ delivered: false, reason: 'notifications-disabled' }`) and `notificationMode`; focused plugin notices use an in-app info toast, while OS/browser notifications stay hidden until the window is not focused. `showWhenFocused: true` opts into the focused toast.
 - Also goes to web push and the phones through the trigger runtime's `pushPluginNotification`, the same `fanoutPush` a finished turn uses, whatever `nativeNotificationsEnabled` says, as for a finished turn: the presence gates, enterprise stripping and sealed phone text apply as they do there, with kind `plugin` (generic title "Agent update"). The answer does not wait for it, since a relay send can take 15 s. The push tag is `plugin-` plus a digest of the caller's `tag`, so a repeated tag replaces the earlier one, as on the desktop. Without a tag it is `plugin-` plus a new random id, so notifications stack on the phone, one per `notify.send`. The caller's `sessionId` is free-form, so it reaches the push metadata and link only once OpenCode returns a session with that id; otherwise the notice goes out without a session and takes no claim. The claim is taken after that lookup and after the saved tags load, with the room check, trim and insert in one synchronous step, so notices sent together cannot overfill the store. When two notices with the same tag overlap, the one that arrived last goes out. A notice without a session takes no claim and carries a fresh notification id; when it replaces a session notice with the same tag, the old claim is dropped, so opening that session no longer clears the replacement. A session keeps claims for its newest 10 plugin tags (`PLUGIN_PUSH_CLAIMS_PER_SESSION`) and the store for the newest 100 (`PLUGIN_PUSH_CLAIMS_TOTAL`), trimmed before every claim and after every send; a store full of other kinds' claims gives up a plugin claim, and with none to give up the notice goes out without a claim. A dropped claim's banner stays on the phone, and opening the session no longer clears it. Extension channels do not get plugin notifications.
 - Advertised as the `api.notifications.emit.v1` server capability.
 
 ### Template runtime API (template-runtime.js)
 - `createNotificationTemplateRuntime(dependencies)`: creates shared notification/template runtime. Model-backed summarization was retired after the Zen provider became unavailable.
-- `fetchImpl`, defaulting to `fetch`, owns all default-source session and message reads. The trigger runtime accepts the same injection for session ancestry, activity and settle notification enrichment. A front door passes its authenticated, bounded agent transport to both runtimes.
-- `readDisplayMetadata(directory)` optionally supplies `{ projectName, branch }` from the server that owns the project. With this dependency, every project label and branch lookup bypasses local git and primary-worktree discovery, including the active-project fallback. A failed delegated read leaves a folder or registered label and an empty branch; it never starts local discovery.
 - Returned API:
   - `resolveNotificationTemplate(template, variables)`
   - `shouldApplyResolvedTemplateMessage(template, resolved, variables)`
@@ -332,8 +350,6 @@ The notification template runtime already supplies `spawnOptions.windowsHide`.
 The folder-local augmentation preserves that input without a cast. Installed
 simple-git 4.0.2 accepts the options object, forwards only `uid` and `gid` from
 it, and independently defaults process spawning to `windowsHide: true`.
-The template runtime imports that declaration type-only so inferred editor
-projects see the same augmentation as the server-check program.
 
 ### Why relay failure messages retain their callable check
 
@@ -380,6 +396,10 @@ Each tag identifies a banner, and one session can have several banners. The abso
 ### Why mobile push reads interactive-client presence and not phone visibility
 
 A suspended WKWebView cannot reliably report that it is hidden, so native and mobile-PWA push suppression uses fresh visibility from interactive clients. Native iOS suppresses its own foreground banner, and the PWA service worker checks focused clients; non-mobile web subscriptions use the any-visible gate. A heartbeat without a platform preserves the previous platform classification.
+
+### Why UI visibility is tracked per window and not per token
+
+Several OpenChamber windows and browser tabs share one UI session token. A single slot per token let a window that lost focus hide the token while another window was still focused, so mobile push went out while the user was reading in the other window. Each window sends a client id and the runtime keeps one recency-ordered slot per client under the token, with the empty slot for older clients that send none. A token keeps at most 32 slots; older windows drop out so a page that opens windows without bound cannot grow the map.
 
 ### Why relay registrations repeat and not only for new tokens
 
@@ -487,223 +507,6 @@ OpenCode uses `aborted` for both interrupted steps and exhausted auto-resume att
 - Run `bun run type-check`, `bun run lint`, and `bun run build` before finalizing changes.
 - Unit tests should cover truncation behavior and edge cases (empty strings, invalid inputs).
 
-## Notification center
-
-Bot attention uses `upsertBot({ projectId, itemId, title, body, botState,
-sessionId?, directory? })` and `resolveBot({ projectId, itemId })`. Upsert returns
-`{ entry, changed }`; resolution returns changed center IDs. Both await an atomic
-snapshot write and throw on failure. Pending `bot` entries are high priority,
-keyed by project and item, and pinned independently of the 200-entry, 7-day
-history. Reading, removing and clearing do not resolve or delete a pending bot.
-Resolved bots return to ordinary retention. `requestId` is the item ID and
-`action` is `{ type: 'bots', projectId, itemId }`, including before a session exists.
-Changes preserve the center ID and publish `removed` then `added`; clients replace
-that entry. `botState` distinguishes a question from a needs-you transition with
-unchanged wording. A failed center load prevents writes from replacing unread data.
-Storage-adapter rejections are retained as errors even when the adapter rejects
-with a non-Error value, so a falsy rejection cannot permit a later snapshot write.
-
-### Why pending bot requests are pinned
-
-The item runtime owns their resolution and can wait longer than center history.
-Keeping pending records in the same atomic snapshot preserves requests across
-restart without a second file's ordering protocol. History retains its existing
-limit and TTL independently of pinned requests.
-
-### Front-door bot attention
-
-The complete Bot coordinator runs on the owner for both execution placements.
-`bots/attention.js` calls that owner's `upsertBot`, `resolveBot` and
-`notifyBotAttention` directly. There is no agent Bot center, lifecycle snapshot,
-attention stream or delegated Bot alert. Agent stream schemas reject Bot control
-and attention announcements. Other agent-owned announcements retain their
-existing typed notification path.
-
-The owner persists pending attention before alerting, including before a stage
-session exists. Repeated unchanged transitions and restart preserve the same
-center ID and read state without replaying an alert. Leaving attention resolves
-that entry through the coordinator. Failed writes preserve prior valid entries.
-Alerts remain independent, best-effort delivery under owner question/error
-toggles, native-notification settings, focus, visibility and enterprise stripping.
-No project metadata is read for a sessionless item.
-
-Web, Electron, hosted mobile and Capacitor share this server contract. VS Code
-has no Bots backend. Run
-`bun packages/web/server/lib/notifications/owner-bot-attention.driver.mjs` for
-owner-created pending attention, durable restart and resolution with controlled
-desktop/UI/web-push/APNs outputs. `owner-bot-attention.test.js` covers owner
-preferences, redaction and refusal of agent Bot announcements. No external push
-request is made. The real owner/agent process driver in
-`../bots/separated-process.driver.mjs` verifies the same sessionless lifecycle
-through authenticated owner routes.
-
-### Why Bot attention stays with the coordinator
-
-The owner already owns item transitions, notification history, reads and devices.
-Direct center operations preserve one authority and one alert path; an agent
-lifecycle bridge would duplicate authority that the execution account does not
-have.
-
-### Bot alert destinations
-
-`notifyBotAttention` delivers the already-recorded item without inserting another
-center entry. Desktop and UI alerts carry `botTarget: { projectId, itemId }`;
-`sessionId` and `directory` remain optional stage context, not the click destination.
-Both UI stream parsers preserve this target and reject malformed or extra target
-properties. Web notification data uses the local
-`/?botsProject=<projectId>&botItem=<itemId>` route, including with a stage session.
-Browser delivery omits navigation data for a foreign runtime or a runtime changed
-while awaiting registration. Foreground clicks also retire navigation when their
-captured runtime no longer matches. Service-worker notifications retain the existing
-same-origin click path.
-Electron routes foreign targets through saved-host resolution, never an arbitrary URL.
-
-Native delivery still obeys `nativeNotificationsEnabled`, question/error toggles,
-and hidden-only focus suppression. Web push and native-mobile push retain their
-existing link encoding and redaction. The router owns target application; see
-`packages/ui/src/lib/router/DOCUMENTATION.md`.
-
-### Why native item targets instead of stage session links
-
-An item can need attention before a stage session exists, and a later stage session
-is not the item page. Structured project/item IDs preserve the same destination
-in both cases without accepting a navigation URL across the desktop bridge.
-
-Every notification this server raises is also kept as an entry, so a client
-can list what it missed. Advertised as the `api.notification-center.v1`
-server capability.
-
-- Who records: the trigger runtime (ready, error, question, permission), the
-  goal settle and browser-help paths in `index.js`, the plugin emitter
-  (`emit-route.js`), and, in `index.js`, an OpenCode restart that cut off
-  running turns (`restart`), a fix loop that settled or waits for push
-  approval (`fix-loop`), a restack paused on a conflict in `pause` mode
-  (`restack`, once per conflicting branch), the update check of this
-  server's own OpenChamber finding a version and a start on a new version
-  (`update`), OpenCode's `installation.update-available` (`opencode-update`)
-  and a scheduled run that failed (`scheduled-task`). These last ones record
-  only; they raise no alert they did not raise before. Every one is recorded
-  where it starts on the server, so it reaches every client and is kept
-  with all of them closed. An entry is recorded once the per-event toggle, subtask,
-  goal, auto-accept and cooldown checks have passed, whether or not an alert
-  goes out. `nativeNotificationsEnabled` gates the alert only, so the center
-  still fills with alerts turned off (the plugin and browser-help paths stop
-  before recording when it is off, as before).
-- Entry: `{ id, createdAt, kind, priority, delivery, verdict, title, body,
-  sessionId, directory, sessionName, requestId, action, readAt }`. `kind` is
-  the trigger (`ready`, `error`, `question`, `permission`, `goal`,
-  `browser-help`, `plugin`, and the v2 kinds `restart`, `fix-loop`,
-  `restack`, `update`, `opencode-update`, `scheduled-task`). `directory` is
-  the event's, else the one the trigger runtime saw for the session in a
-  `session.created`/`session.updated`, else the session record's
-  `location.directory`: OpenCode 2's execution events carry no location, so
-  a finished or failed turn names only its session. A failed read records
-  null and the notification goes out as before; a session of an isolated
-  space keeps what its event said. `requestId` names what the entry waits
-  on (form, page or permission request id, fix loop id, restack run id,
-  update version); null otherwise and on older entries. `action` is what a
-  click opens besides the session: `sessions` (every chat a restart cut
-  off), `openchamber-update`, `opencode-update`, `scheduled-tasks`; null
-  otherwise, and a malformed one is dropped. `recordOnce` skips an entry
-  whose kind and `requestId` are already kept, so a repeated update check
-  adds nothing. `priority`: questions, permissions, errors, browser help and a
-  blocked goal are `high`; a turn Jev ranked low is `low`; the rest `normal`.
-  `delivery`: `delivered` (went out on the channels the user has on),
-  `focused` (none, the app was in front and `notificationMode` is
-  `hidden-only`), `quiet` (none, Jev ranked the finished turn low). The
-  title and body are the same templated text the desktop alert shows; they
-  never leave this machine.
-- Storage: `notification-center.json` in the data directory, mode `0600`,
-  written through a temp file and rename, one second after a change. At most
-  200 history entries and 7 days, resolved ones included; pending bot requests
-  remain pinned separately. A start trims a larger
-  file. A missing file is an empty center; an unreadable
-   or malformed one is logged and displays empty without permitting writes to
-   replace the unread snapshot; single entries that do not
-  parse are dropped.
-- Resolution: the center lists what is still open; an entry with
-  `resolvedAt` is in the history. A finished turn resolves when it is read
-  (viewing its session, a click, mark all read; turns read before this
-  existed resolve on load). `resolve({ sessionId, kinds, requestId })`,
-  called from `index.js`, resolves a session's finished turns and errors
-  when a user message arrives there (`message.updated`, role user), a
-  question when its form or waiting page settles (`form.settled`,
-  `openchamber:page-settled`) and a permission when it is replied
-  (`permission.replied`), narrowed to that request when the entry names one.
-  A question a restart cut off ("Interrupted question waiting for you")
-  resolves when the session's `pendingQuestion` is cleared.
-  Resolving also marks read. Every other kind stays until it is read, removed
-  or ages out. `remove(ids)` deletes entries.
-- Read state lives on the server, so every client sees the same. Changes are
-  broadcast on the control stream as `openchamber:notification-center.changed`
-  (`{ change: 'added', entry }`, `{ change: 'read', ids, readAt }`,
-  `{ change: 'resolved', ids, resolvedAt }`, `{ change: 'removed', ids }`,
-  `{ change: 'cleared' }`); a client lists again after each
-  `event-stream-ready`. Clients before v2 ignore `resolved` and `removed`;
-  a resolution also sends `read` for the entries it read, and their list
-  leaves resolved entries out.
-- Compatibility: clients before v2.4.3 parse `kind` as the original seven
-  and reject the whole list on any other. `GET /api/notification-center`
-  lists only those kinds unless the client asks with `?version=2`
-  (capability `api.notification-center.v2`); such clients parse entries one
-  by one and drop one they cannot read. An `added` event with a new kind is
-  ignored by older clients, which parse events with `safeParse`.
-- A start on a new OpenChamber version records `OpenChamber updated to X`
-  once (`createAppVersionMarker`, `notification-center-version.json` in the
-  data directory, mode `0600`). The first start of a data directory has
-  nothing to compare with and records nothing.
-- An update is recorded only when the check is about this server's own app:
-  `appType` `web` on a web server, `desktop` or `web` on the desktop's
-  in-process server. A desktop app connected to a remote server asks about
-  its own build, which that server does not install, so it records nothing
-  there. The check runs only when a client asks; with every client closed,
-  nothing is recorded until the next one does.
-- Runtimes: web, desktop, hosted and native mobile read it over HTTP and the
-  control stream (relayed on mobile). VS Code has no OpenChamber server and
-  shows no center.
-
-### Jev ranking of finished turns
-
-Automation records may set `openchamber.automation.notify` to `attention`.
-Their finished turns and completed goals record `low` and `quiet`, including
-while focused, and emit no desktop alert, UI alert, web push or APNs. Missing,
-invalid or `finish` policies retain existing delivery. Questions, permissions,
-errors, blocked goals and exhausted budgets retain high priority and their
-existing settings, focus and auto-accept gates.
-
-The trigger caches the policy beside `parentID` for the same session,
-directory and isolated-space identity, with the existing 60-second TTL.
-Successful session reads populate both fields. Partial session updates preserve
-the policy; an explicit metadata replacement updates or clears it. A failed
-read remains unknown and is retried on a later notification, never cached as
-an authoritative `finish`. There is no background refresh or directory fan-out.
-
-`sendGoalSettlePush` also suppresses attention-only completed-goal pushes, but
-cannot undo alerts a caller already emitted. Server composition must delegate
-the whole goal settlement to `notifyGoalSettle` for quiet center delivery.
-
-### Why automation policy shares the parent cache
-
-The subtask check already reads the session record. Keeping the policy with
-that result avoids a second metadata lookup and preserves directory and space
-isolation. Failed reads leave both decisions unknown.
-
-### Jev verdicts
-
-Before a `ready` notification goes out, the trigger runtime asks
-`awaitTurnVerdict` (session-work) for Jev's reading of the turn and waits up
-to 8 seconds. `looks-done` and `trivial` make the entry `low` and `quiet`:
-no desktop alert, no toast, no web push and no APNs. `review`,
-`stopped-midway`, no answer, a failure or a timeout announce as before. A
-wait that times out logs `[session-work] no Jev verdict for <session> within
-8000 ms`. While the classification provider is rate limiting (a 429 with
-`Retry-After`, see `../routing/DOCUMENTATION.md`), the turn is announced
-unranked at once.
-Errors, questions, permissions, goals, browser help and plugin notices never
-wait for Jev. The setting is `notificationClassifierEnabled` (default on),
-which only matters with a classification provider and completion
-notifications on.
-
 ## Browser event delivery
 
 Web notifications subscribe to the shared `/api/openchamber/events` control
@@ -730,35 +533,3 @@ The control stream retains its browser-control capability declaration, runtime
 switch cleanup, stale-source rejection, heartbeat, and reconnect-ready events.
 Electron uses its native notification path; VS Code does not subscribe to this
 server-only stream. Mobile shells retain their existing push behavior.
-
-## `browser.requestHelp` notification
-
-`notifyBrowserHelp` (built in `packages/web/server/index.js`, injected into
-`browser-control/provider.js`) tells the person a `browser.requestHelp`
-action needs them: a live in-app notification (`kind: 'plugin'`,
-`requireHidden: false` so it shows even while OpenChamber is focused — this
-one cannot wait) built the same way `createPluginNotificationEmitter` builds
-one, plus a web-push/APNs fanout through
-`notificationTriggerRuntime.sendBrowserHelpPush`, the same `fanoutPush` every
-other trigger (ready, error, question, permission, goal-settle) uses. Both
-halves are skipped when `nativeNotificationsEnabled === false`; there is no
-separate rate window, unlike `POST /api/notifications/emit`, because the
-browser-control router calls this at most once per `browser.requestHelp`
-action, not on every agent tool call.
-
-It is deliberately **not** gated by `agentNotifyToolEnabled` (`notify.send`'s
-toggle): the user already opted into this by picking an extension as their
-browser provider in Settings → OpenChamber Tools. A provider that answers
-`browser.requestHelp` cannot make progress without the person seeing the
-prompt — unlike `notify.send`, which pages the user about routine progress
-they can choose to hear about or not. Gating it the same way would mean an
-agent could reach a login wall with a provider selected and no way for
-anyone to learn a person is needed, silently, from server logs alone.
-
-The push payload's `data` carries `type: 'browser-help'` and a deep link
-`/?session=<id>&panel=<guestId>` — `panel` is `ROUTE_PARAMS.PANEL` in
-`packages/ui/src/lib/router`, parsed into `RouteState.guestPanelId` and
-applied by `useRouter` through `openGuestPanelFromRoute`, which opens that
-guest's context-panel surface once its directory is known. An unknown,
-disabled, or unapproved guest id is ignored silently, and VS Code and mobile
-never open it (guest panels do not exist on those runtimes).

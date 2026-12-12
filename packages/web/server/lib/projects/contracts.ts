@@ -137,6 +137,8 @@ export type ScheduledTask = {
   suggestedScan?: true;
   botId?: string;
   botManaged?: true;
+  runsOn?: string;
+  syncEnabled?: boolean;
 };
 
 export interface ScheduledTaskStateResult<Task = ScheduledTask> {
@@ -181,8 +183,10 @@ export interface ScheduledTaskInput {
   botManaged?: unknown;
 }
 
+export type ScheduledTaskWriteOptions = { origin?: 'user'; localRunState?: boolean };
+
 export interface ScheduledTaskStore<Task = ScheduledTask> extends ScheduledTaskConfig<Task> {
-  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput) => Promise<{ task: Task; tasks: Task[]; created: boolean }>;
+  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => Promise<{ task: Task; tasks: Task[]; created: boolean }>;
   reconcileLoopTasks: (projectID: string, loops: Awaited<ReturnType<typeof discoverLoops>>) => Promise<Task[]>;
   isLoopCheckApproved?: (projectID: string, loopFile: string, check: string) => Promise<boolean>;
   listScheduledWorktreeCleanups: () => Promise<ScheduledWorktreeCleanup[]>;
@@ -208,7 +212,7 @@ export interface ScheduledTaskStatePatch {
 
 export type DirectoryValidation =
   | { ok: true; directory: string }
-  | { ok: false; error: string; directory?: never };
+  | { ok: false; error: string; reason?: 'not-found'; requestedDirectory?: string; directory?: never };
 
 export interface SessionProjectDependencies {
   validateDirectoryPath: (directory: string) => Promise<DirectoryValidation>;

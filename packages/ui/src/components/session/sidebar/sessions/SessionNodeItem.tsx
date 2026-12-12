@@ -36,13 +36,14 @@ import { SessionRowActions } from './SessionRowActions';
 import { SessionRowPrBadge } from './SessionRowPrBadge';
 import { SessionRowRename } from './SessionRowRename';
 import { SessionRowTooltipBody } from './SessionRowTooltipBody';
-import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { RowPlaceSlot, SessionTimelineRowBody } from './SessionTimelineRowBody';
 import { holdSessionRowPosition } from './holdSessionRowPosition';
 import { selectBlockingBadgeSessions } from './sessionNodeItemUtils';
 import { areSessionNodeItemPropsEqual } from './sessionNodeItemMemo';
 import type { SessionNodeItemProps } from './sessionNodeItemProps';
 import { resolveSessionRowActionLayout, resolveSessionRowLines } from './sessionRowLayout';
-import { ActiveSubagentsMark, DoneHintMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
+import { ActiveSubagentsMark, DoneHintMark, FolderGoneMark, HubOwnedMark, PendingRequestBadges, PinnedMark, SessionActionSpinner, SessionGoalMark } from './sessionRowMarks';
+import { operatorChildRemoteOwner } from '@/lib/sessionOperatorChild';
 import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import { useScrollDismissedTooltip } from './useScrollDismissedTooltip';
 import { useSessionRowContext } from './useSessionRowContext';
@@ -54,6 +55,7 @@ import { useSessionRowRename } from './useSessionRowRename';
 import { useSessionRowWork } from './useSessionRowWork';
 import { useLiveSessionNode } from './useLiveSessionNode';
 import { useShowsOpenHiddenSession } from './useShowsOpenHiddenSession';
+import { rowPlaceMark } from './rowPlace';
 
 export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
@@ -122,7 +124,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     timelineProject,
     tooltipProjectLabel,
     tooltipBranchLabel,
-    branchInSpace,
+    branchPlace,
+    machineName,
     refLines,
     branchPrIconColor,
     primaryRef,
@@ -261,7 +264,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         timelineProject={timelineProject}
         tooltipProjectLabel={tooltipProjectLabel}
         tooltipBranchLabel={tooltipBranchLabel}
-        branchInSpace={branchInSpace}
+        branchPlace={branchPlace}
+        machineName={machineName}
         primaryRef={primaryRef}
         moreRefCount={moreRefCount}
         goal={goalMark}
@@ -287,11 +291,13 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     ? <SessionLeadToggle expanded={isExpanded} onToggle={toggleSubsessions} />
     : null;
   const leadAvatar = getLeadAvatar(session);
+  const placeMark = rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine') });
   const treeSlot = isTwoLineRow
     ? null
     : leadAvatar
       ? <SessionLeadSlot sessionId={session.id} avatar={leadAvatar} chevron={treeChevron} alwaysShowActions={alwaysShowActions} />
-      : treeChevron ?? <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />;
+      : treeChevron ?? (placeMark ? <RowPlaceSlot mark={placeMark} /> : <span aria-hidden className="h-3.5 w-3.5 flex-shrink-0" />);
+  const endPlaceMark = placeMark && !isTwoLineRow && (leadAvatar || treeChevron) ? <RowPlaceSlot mark={placeMark} /> : null;
 
   const streamingIndicator = isZombie
     ? <Icon name="error-warning" className="h-4 w-4 text-status-warning" />
@@ -325,6 +331,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openGuestSurface({ mode: pluginModeFromId(mark.guestId), directory: sessionDirectory, supported: true });
   };
 
+  const remoteOwner = operatorChildRemoteOwner(session.metadata);
   const rowBody = (
     <SessionTimelineRowBody
       compact={!isTwoLineRow}
@@ -342,9 +349,13 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
           ? 'font-semibold text-foreground'
           : isStreaming ? 'text-foreground' : 'oc-title-rest'}
       branchLabel={tooltipBranchLabel}
-      spaceMark={branchInSpace ? t('sessions.sidebar.group.space') : null}
+      placeMark={placeMark}
       statusDot={liveStateMark}
-      pinnedMarker={isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
+      pinnedMarker={<>
+        {isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? <PinnedMark /> : null}
+        {remoteOwner ? <HubOwnedMark hub={remoteOwner.hubLabel} /> : null}
+        {archivedBucket ? null : <FolderGoneMark directory={session.directory} />}
+      </>}
       timeSlot={showActivityDuration && !waitingOnUser
         ? <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />
         : null}
@@ -352,7 +363,10 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       prBadge={timelinePrBadge}
       zombieIndicator={isTimelineRow ? streamingIndicator : null}
       goal={goalMark}
-      marks={guestMarks.length > 0 ? <GuestRowMarks marks={guestMarks} onOpen={openGuestMark} /> : null}
+      marks={endPlaceMark || guestMarks.length > 0 ? <>
+        {endPlaceMark}
+        {guestMarks.length > 0 ? <GuestRowMarks marks={guestMarks} onOpen={openGuestMark} /> : null}
+      </> : null}
       badges={inlineBadges}
       endBadges={badgesAtRowEnd ? rowBadges : null}
       doneHint={showDoneHint ? <DoneHintMark /> : null}
@@ -440,7 +454,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     compactUpdatedLabel={sessionCompactUpdatedLabel}
                     projectLabel={tooltipProjectLabel}
                     branchLabel={tooltipBranchLabel}
-                    branchInSpace={branchInSpace}
+                    branchPlace={branchPlace}
+                    machineName={machineName}
                     branchPrIconColor={branchPrIconColor}
                     refLines={refLines}
                     trackerDirectory={trackerDirectory}

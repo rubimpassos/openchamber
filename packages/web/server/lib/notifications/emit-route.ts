@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import type { NotificationPayload } from './contracts.js';
-import type { NotificationCenterRecord } from './center.js';
 import type { PluginNotice } from './plugin-push.js';
 import { hasErrorMessage } from './inputs.js';
 import type { Application, ExpressFactory, Request, RequestHandler } from '../shared/http-contracts.js';
@@ -22,13 +21,11 @@ const emitBodySchema = z.object({
 }).refine((value) => value.title || value.body, { message: 'title or body required' });
 
 interface PluginNotificationDependencies {
-  readSettingsFromDiskMigrated: () => Promise<{ nativeNotificationsEnabled?: boolean; notificationMode?: string; notifyOnSubtasks?: boolean }>;
+  readSettingsFromDiskMigrated: () => Promise<{ nativeNotificationsEnabled?: boolean; notificationMode?: string }>;
   emitDesktopNotification: (payload: NotificationPayload) => boolean;
   broadcastUiNotification: (payload: NotificationPayload, options: { desktopNotificationDelivered: boolean }) => void;
   pushPluginNotification: (notice: PluginNotice) => Promise<void>;
   now?: () => number;
-  recordNotification?: (entry: NotificationCenterRecord) => void;
-  isSubagentSession?: (sessionId: string, directory: string | undefined) => Promise<boolean>;
 }
 
 export const createPluginNotificationEmitter = (dependencies: PluginNotificationDependencies) => {
@@ -36,8 +33,6 @@ export const createPluginNotificationEmitter = (dependencies: PluginNotification
     readSettingsFromDiskMigrated,
     emitDesktopNotification,
     broadcastUiNotification,
-    recordNotification = () => {},
-    isSubagentSession = async () => false,
     pushPluginNotification,
     now = Date.now,
   } = dependencies;
@@ -70,10 +65,6 @@ export const createPluginNotificationEmitter = (dependencies: PluginNotification
     }
 
     const settings = await readSettingsFromDiskMigrated();
-    if (settings.notifyOnSubtasks === false && parsed.data.sessionId
-      && await isSubagentSession(parsed.data.sessionId, parsed.data.directory)) {
-      return { status: 200, body: { delivered: false, reason: 'subagent-notifications-disabled' } };
-    }
     const payload = {
       title: parsed.data.title ?? 'OpenChamber',
       body: parsed.data.body,
@@ -92,15 +83,6 @@ export const createPluginNotificationEmitter = (dependencies: PluginNotification
     }
     const desktopNotificationDelivered = emitDesktopNotification(payload) === true;
     broadcastUiNotification(payload, { desktopNotificationDelivered });
-    recordNotification({
-      kind: 'plugin',
-      priority: 'normal',
-      delivery: 'delivered',
-      title: payload.title,
-      body: payload.body ?? '',
-      sessionId: payload.sessionId,
-      directory: payload.directory,
-    });
     return { status: 200, body: { delivered: true } };
   };
 

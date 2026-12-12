@@ -25,6 +25,9 @@ the request has neither a directory nor a cursor.
 - Authentication is shared across HTTP, sockets and readers. The cookie stays
   in memory, renews at 90% of Max-Age and gets one fresh login after a 401.
   A consumed body is never replayed. Redirects are errors.
+  Machine upgrades carry `CLAIMED_SOCKET_PATH` while their router owns the
+  socket; the front door leaves that marker untouched before classifying or
+  writing a handshake.
 - JSON reads have byte and whole-read time bounds. SSE readers bound both the
   unfinished line and cumulative event, including chunks split across CRLF.
 - The dispatcher owns response header filtering and content neutralization.
@@ -47,9 +50,9 @@ the request has neither a directory nor a cursor.
   Shared answers retain their toast-only flag and whether their delivery turn
   still needs to start, so the owner preserves the same push-clearing behavior.
   Bot control and attention do not cross this stream: the complete owner-side
-  coordinator calls its notification center and delivery runtime directly.
+  coordinator retains durable item state and calls its delivery runtime directly.
   Agent Bot announcements are refused. The owner lifecycle is described in
-  [notifications](../notifications/DOCUMENTATION.md#front-door-bot-attention).
+  [notifications](../notifications/DOCUMENTATION.md#bot-and-automation-delivery).
 - Tracked-item interest and presence POSTs are local in front-door mode. Each
   UI control connection owns its items and visibility until that connection
   closes. `tracked-items.js` sends their union under the front door's upstream
@@ -439,6 +442,20 @@ on the already-configured authenticated loopback connection. It adds no listener
 provider entry or off-machine content flow.
 
 ## Remaining boundary work
+
+Machine registry routes under `/api/openchamber/nodes`, the owner account
+login routes, node status, machine access, account consent and enrolment claims
+stay on the front door. Its Machines owner registration must omit workflow,
+satellite and local project execution. Executor node-self routes and Magic
+Prompts stay on the agent. Their explicit ownership ignores a carried Space
+directory: host project prompts and machine state cannot be read from a Space.
+
+Account sync and sign-in inventory remain agent-owned while the front door's
+sync runtime is absent. This preserves the executor-only adapters but does not
+establish a shared account keyspace with the owner login. Separated-mode account
+sync requires an explicit owner/executor key and adapter contract before it can
+be advertised as supported. A hub's bearer identity also cannot be replaced
+with the front door's agent login for workflow/outbox/slot requests.
 
 Track E enforces agent browser partitions. Account isolation,
 unit hardening and hostd grant validation require the separate three-account

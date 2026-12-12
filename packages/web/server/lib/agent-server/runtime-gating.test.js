@@ -35,7 +35,7 @@ describe('front door composition contract', () => {
     // Given the composition that starts session runtimes before main().
     const names = [
       'sessionAssist', 'sessionGoal', 'contextObligatory', 'sessionWarming', 'sessionKnowledge', 'sessionWork',
-      'sessionInterruption', 'autoResume', 'permissionAutoAccept', 'autoReview', 'messageQueue', 'prStackRestack',
+      'sessionInterruption', 'autoResume', 'permissionAutoAccept', 'autoReview', 'messageQueue',
       'dispatchResults', 'prWatch', 'mergeFollow', 'workflow', 'workflowAgentSessions', 'messageSearch',
       'scheduledTasks', 'suggestedTasks', 'browserControlBroker', 'browserControlRouter', 'agentTool', 'limitFailover', 'routing',
       'sessionTodos', 'extensionWaits', 'laterPages', 'sharePages', 'receivedPages', 'scheduledTaskService',
@@ -52,9 +52,6 @@ describe('front door composition contract', () => {
         expect(source).toMatch(/const projectContextRuntime[^\n]*= FRONT_DOOR \? null : createProjectContextRuntime/);
         expect(source).toMatch(/const agentMemoryRuntime = FRONT_DOOR \? null : createAgentMemoryRuntime/);
         expect(source).toMatch(/const sessionKnowledgeRuntime[^\n]*= projectContextRuntime && agentMemoryRuntime \? createManagedSessionKnowledgeRuntime/);
-      } else if (name === 'prStackRestack') {
-        expect(source).toMatch(/const messageQueueRuntime[^\n]*= FRONT_DOOR \? null : createMessageQueueRuntime/);
-        expect(source).toMatch(/const prStackRestackRuntime = messageQueueRuntime \? createRestackRuntime/);
       } else if (name === 'suggestedTasks') {
         expect(source).toMatch(/const projectConfigRuntime[^\n]*= FRONT_DOOR \? null : createProjectConfigRuntime/);
         expect(source).toMatch(/const suggestedTasksRuntime = projectConfigRuntime &&[^?]*\? createSuggestedTasksRuntime/);
@@ -86,6 +83,6 @@ describe('front door composition contract', () => {
     expect(source).toContain('const relayService = AGENT_SERVER ? null :');
     expect(source).toContain('AGENT_SERVER ? createAgentTunnelContext() :');
     expect(source).toContain('if (!AGENT_SERVER && startupSettings?.isolatedSpacesEnabled');
-    expect(source).toContain('AGENT_SERVER ? Promise.resolve() : pushRuntime.sendPushToAllUiSessions');
+    expect(source).toContain('AGENT_SERVER ? Promise.resolve(false) : pushRuntime.sendPushToAllUiSessions');
   });
 });

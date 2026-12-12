@@ -282,11 +282,8 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 label: t('chat.messageBody.actions.copyMessageAria'), tooltip: t('chat.messageBody.actions.copyAnswer'), disabled: !copyable, hidden: !copyable,
                 click: () => { void copy(footer ? onCopyFooter : copyMessage); } });
             if (footer) {
-                if (isFooterTTSPlaying || (!isMiniChatSurface && env.showTTS && copyable)) controls.push({ id: 'tts', icon: 'volume-up',
-                    iconClass: isFooterTTSPlaying ? `${smallIcon} ${playingClass}` : smallIcon,
-                    className: `h-6 w-6 ${focusClass} ${isFooterTTSPlaying ? playingClass : `${muted} hover:text-foreground`}`,
-                    label: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloud'),
-                    tooltip: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloudWithProvider', { provider }), click: toggleReading });
+                if (isFooterTTSPlaying) controls.push({ id: 'tts', icon: 'volume-up', iconClass: `${smallIcon} ${playingClass}`,
+                    className: `h-6 w-6 ${playingClass} ${focusClass}`, label: stop, tooltip: stop, click: toggleReading });
                 if (!isMiniChatSurface && !isReviewSessionView) controls.push({ id: 'branch', icon: 'chat-forward', label: branch, tooltip: branch, menu: 'branch' });
                 if (onToggleContextPin && copyable) controls.push({ id: 'pin', icon: contextPinned ? 'pushpin-2-fill' : 'pushpin-2', label: pin,
                     className: `h-6 w-6 bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring ${contextPinned ? 'text-[color:var(--status-info)]' : muted}`,

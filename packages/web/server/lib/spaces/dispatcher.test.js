@@ -777,7 +777,10 @@ describe('space dispatcher', () => {
     expect(stopped.status).toBe(503);
     expect(await stopped.json()).toMatchObject({ code: 'space_not_running', error: expect.stringMatching(/stopped/) });
 
-    transport.connect = async () => net.connect({ host: '127.0.0.1', port: 1 });
+    const refused = await listen(express());
+    const refusedPort = refused.address().port;
+    await close(refused);
+    transport.connect = async () => net.connect({ host: '127.0.0.1', port: refusedPort });
     const unreachable = await fetch(host.url(`/api/spaces/${ID}/echo`));
     expect(unreachable.status).toBe(502);
     expect(await unreachable.json()).toMatchObject({ code: 'space_unreachable' });

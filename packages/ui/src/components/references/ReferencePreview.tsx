@@ -38,7 +38,7 @@ import { useRepositoryReadContext } from './referenceSources';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { buildReferenceTimeline, sortCommentsByTime, type ReferenceCommentItem } from './referenceTimeline';
 import { ChecksGlyph, DiscussionCategory, ReferenceLabelChips } from './ReferencePickerRow';
-import { PullStackSection } from './PullStackSection';
+import { PullStackRows } from './PullStackRows';
 import { ReferenceBranchRow } from './ReferenceBranchRow';
 import { useReferenceImagePreview } from './useReferenceImagePreview';
 import { useCopyReferenceLink } from './useCopyReferenceLink';
@@ -332,7 +332,6 @@ const previewChecks = (
 const RepositoryPreview: React.FC<{
     reference: RepositoryReference;
     directory: string | null;
-    stackEnabled: boolean;
     pullStatus: CachedValue<ChangeRequestListStatus | null>;
     detail: CachedValue<RepositoryReferenceDetail>;
     purpose: ReferencePreviewPurpose;
@@ -355,7 +354,7 @@ const RepositoryPreview: React.FC<{
     revisionChoice?: RevisionChoice;
     onSaveText?: (input: { title: string; body: string }) => Promise<void>;
     commentActions?: ScopedCommentActions;
-}> = ({ reference, directory, stackEnabled, pullStatus, detail, purpose, pinned, includeDiff, onIncludeDiffChange, now, footer: footerOverride, pullLinks, reply, labelsControl, reviewersControl, assigneesControl, onOpenChecks, commentAttachments, stateMenu, onRefresh, threadActions, onOpenStackLayer, revisionChoice, onSaveText, commentActions }) => {
+}> = ({ reference, directory, pullStatus, detail, purpose, pinned, includeDiff, onIncludeDiffChange, now, footer: footerOverride, pullLinks, reply, labelsControl, reviewersControl, assigneesControl, onOpenChecks, commentAttachments, stateMenu, onRefresh, threadActions, onOpenStackLayer, revisionChoice, onSaveText, commentActions }) => {
     const { t } = useI18n();
     const newestFirst = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewNewestFirst);
     const collapseDescription = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewCollapseDescription);
@@ -415,6 +414,8 @@ const RepositoryPreview: React.FC<{
     if (replyAllowed && replyShownFor !== reference.url) setReplyShownFor(reference.url);
     if (!replyAllowed && replyShownFor !== null && (replyShownFor !== reference.url || detail.status !== 'loading')) setReplyShownFor(null);
     const canReply = replyAllowed || (detail.status === 'loading' && replyShownFor === reference.url);
+    const numberLabel = (number: number) => referenceNumberLabel({ ...reference, number }, descriptor);
+    const stackPosition = stack ? stack.layers.findIndex((layer) => layer.number === reference.number) + 1 : 0;
 
     const draftKey = referenceTextDraftKey(reference);
     const currentDraftKey = React.useRef(draftKey);
@@ -606,7 +607,7 @@ const RepositoryPreview: React.FC<{
                 <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-4 gap-y-1.5">
                     {reference.author ? (
                         <MetaRow label={t('references.picker.preview.author')}>
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="flex items-center gap-1.5">
                                 {reference.author.avatarUrl && !authorBroken ? (
                                     <img src={reference.author.avatarUrl} alt="" className="size-4 rounded-full" loading="lazy" onError={onError} />
                                 ) : reference.author.avatarUrl ? (
@@ -625,7 +626,7 @@ const RepositoryPreview: React.FC<{
                             {reference.category.answerable ? (
                                 <MetaRow label={t('references.picker.preview.answer')}>
                                     {reference.answered ? (
-                                        <span className="inline-flex items-center gap-1">
+                                        <span className="flex items-center gap-1">
                                             <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                             {t('references.picker.state.answered')}
                                         </span>
@@ -668,8 +669,30 @@ const RepositoryPreview: React.FC<{
                 </dl>
             }
         >
-            {reference.kind === 'pull' ? <PullStackSection reference={reference} directory={directory} nativeStack={stack}
-                currentLook={look} enabled={stackEnabled} onOpenLayer={onOpenStackLayer} onChanged={onRefresh} /> : null}
+            {stack ? (
+                <section className="flex flex-col gap-2 border-b border-edge pb-4">
+                    <h4 className="flex items-center gap-2 typography-ui-label font-semibold text-foreground">
+                        {t('stacks.preview.label')}
+                        {stackPosition > 0 ? (
+                            <span className={cn('typography-meta font-normal tabular-nums', REFERENCE_META_TEXT)}>
+                                {t('stacks.preview.position', { position: stackPosition, size: stack.layers.length })}
+                            </span>
+                        ) : null}
+                        {stack.number !== null && stack.layers.filter((layer) => layer.state === 'open').length > 1 ? (
+                            <a
+                                href={reference.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={cn('ms-auto inline-flex items-center gap-1 typography-meta font-normal hover:text-foreground', REFERENCE_META_TEXT)}
+                            >
+                                {t('stacks.preview.rebaseOnHost')}
+                                <Icon name="external-link" className="size-3.5" />
+                            </a>
+                        ) : null}
+                    </h4>
+                    <PullStackRows stack={stack} current={reference.number} numberLabel={numberLabel} currentLook={look} onOpen={onOpenStackLayer} />
+                </section>
+            ) : null}
 
             <div className="min-w-0 flex-1">
                 {editing ? (
@@ -758,10 +781,10 @@ const TrackerPreview: React.FC<{
     pinned: boolean;
     now: number;
     footer?: React.ReactNode;
-    stateControl?: React.ReactNode;
+    stateControl?: React.ReactNode; reply?: React.ReactNode;
     onOpenIssue?: (issue: TrackerItemSummary) => void;
     onRefresh?: () => Promise<void>;
-}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, onOpenIssue, onRefresh }) => {
+}> = ({ issue: listed, detail, purpose, pinned, now, footer: footerOverride, stateControl, reply, onOpenIssue, onRefresh }) => {
     const { t } = useI18n();
     const newestFirst = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewNewestFirst);
     const collapseDescription = useReferencePreviewDisplayStore((state) => selectReferencePreviewDisplay(state).referencePreviewCollapseDescription);
@@ -860,7 +883,7 @@ const TrackerPreview: React.FC<{
             </div>
 
             {full && capabilities.children ? <SubIssuesSection issue={full} onOpen={onOpenIssue} /> : null}
-            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}
+            {detail.status === 'ready' ? <ReferenceCommentsSection state={comments} total={null} now={now} /> : null}{capabilities.comments ? reply : null}
         </PreviewFrame>
     );
 };
@@ -868,8 +891,6 @@ const TrackerPreview: React.FC<{
 export const ReferencePreview: React.FC<{
     item: ReferencePickerItem | null;
     directory: string | null;
-    /** Hidden retained previews keep their native map but stop stack reads and recovery subscriptions. */
-    stackEnabled?: boolean;
     pullStatus: CachedValue<ChangeRequestListStatus | null>;
     trackerDetail: CachedValue<TrackerItem>;
     repositoryDetail: CachedValue<RepositoryReferenceDetail>;
@@ -895,7 +916,7 @@ export const ReferencePreview: React.FC<{
     onOpenStackLayer?: (layer: PullRequestStackLayer) => void;
     revisionChoice?: RevisionChoice;
     onSaveText?: (input: { title: string; body: string }) => Promise<void>;
-}> = ({ item, directory, stackEnabled = true, pullStatus, trackerDetail, repositoryDetail, purpose, pinned, includeDiff, onIncludeDiffChange, now, footer, pullLinks, trackerStateControl, reply, labelsControl, reviewersControl, assigneesControl, onOpenChecks, commentAttachments, stateMenu, onOpenTrackerItem, onRefresh, threadActions, onOpenStackLayer, revisionChoice, onSaveText, commentActions }) => {
+}> = ({ item, directory, pullStatus, trackerDetail, repositoryDetail, purpose, pinned, includeDiff, onIncludeDiffChange, now, footer, pullLinks, trackerStateControl, reply, labelsControl, reviewersControl, assigneesControl, onOpenChecks, commentAttachments, stateMenu, onOpenTrackerItem, onRefresh, threadActions, onOpenStackLayer, revisionChoice, onSaveText, commentActions }) => {
     const { t } = useI18n();
     const reference = item?.source === 'repository' ? item.reference : null;
     const rewriteMarkdown = useProjectUploadRewrite(directory, reference);
@@ -913,7 +934,7 @@ export const ReferencePreview: React.FC<{
         );
     }
     if (item.source === 'tracker') {
-        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
+        return <TrackerPreview issue={item.item} detail={trackerDetail} purpose={purpose} pinned={pinned} now={now} footer={footer} stateControl={trackerStateControl} reply={reply} onOpenIssue={onOpenTrackerItem} onRefresh={onRefresh} />;
     }
     return (
         <ReferenceMarkdownRewriteContext.Provider value={rewriteMarkdown}>
@@ -921,7 +942,6 @@ export const ReferencePreview: React.FC<{
                 <RepositoryPreview
                     reference={item.reference}
                     directory={directory}
-                    stackEnabled={stackEnabled}
                     pullStatus={pullStatus}
                     detail={repositoryDetail}
                     purpose={purpose}

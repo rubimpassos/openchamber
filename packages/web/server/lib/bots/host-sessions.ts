@@ -110,7 +110,8 @@ export function createBotHostSessions({ dataDir, isolated, clientFor, hostQueue,
         isIdle: async () => { const working = await trackTransfer(hostExecution.isWorking(hostEntry())); return working === null ? null : !working; },
         deliverNotice: (notice) => trackTransfer(hostExecution.deliverNotice({ ...hostEntry(), ...notice })),
       },
-      sessionKnowledgeRuntime: { sync: async (sessionId, _directory, input, options = input && !isString(input) ? input : {}) => {
+      sessionKnowledgeRuntime: { sync: async (sessionId, _directory, input, optionsOrAgent = {}) => {
+        const options = input && !isString(input) ? input : isString(optionsOrAgent) ? {} : optionsOrAgent;
         if (!target.isolated) {
           if (!hostExecution) refuse();
           await trackTransfer(hostExecution.syncKnowledge(hostEntry(), options));
@@ -165,7 +166,7 @@ export function createBotHostSessions({ dataDir, isolated, clientFor, hostQueue,
       const recorded = queues.get(sessionId);
       if (!recorded || recorded.spaceId !== (spaceId ?? null)) return;
       for (const listener of recorded.listeners) listener({ payload, directory: entry.directory, eventId: '',
-        spaceId: spaceId ?? null, origin: spaceId ? 'space' : null, serialize: () => JSON.stringify(payload), translated: () => [payload] });
+        spaceId: spaceId ?? null, nodeId: null, origin: spaceId ? 'space' : null, serialize: () => JSON.stringify(payload), translated: () => [payload] });
     },
     async isWorking(sessionId: string) {
       const entry = sessions.get(sessionId);

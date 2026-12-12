@@ -27,9 +27,9 @@ Behind a front door, the owner runs the complete Bot coordinator for both
 placements. [Separated authority](separated-boundary.md) defines the typed agent
 execution services, owner policy checks, queues and recovery boundary. Bot UI
 changes originate from that coordinator. Durable attention and sessionless item
-alerts are created directly in the owner center and notification runtime, with
+alerts use the owner's existing notification runtime, with
 no agent Bot attention bridge, as described in
-[notifications](../notifications/DOCUMENTATION.md#front-door-bot-attention).
+[notifications](../notifications/DOCUMENTATION.md#bot-and-automation-delivery).
 
 The private identity store accepts `jira-oauth` for Jira service-account client credentials, with `{ label, site, cloudId, clientId, clientSecret }`. The site remains a canonical Jira Cloud origin and the cloud ID is a UUID. Public identity methods return site/cloudId/clientId metadata, never clientSecret or an access token. Replacing the secret requires a complete definition and the expected identity revision. Existing email/API-token Jira identities retain their stored format; OAuth is a separate additive kind. The service adapter owns token exchange and gateway routing.
 
@@ -37,8 +37,8 @@ The production discovery, isolated stage and provider lifecycle adapters are doc
 
 Bot definitions persist `discord: { channels: [{ guildId, channelId }] }`, with an empty channel list for older definitions. Channels are explicit guild destinations; approved people separately authorize DMs. Source discovery uses the user's JQL and selected Jira site without a configured project restriction. Discovery has its own per-occurrence token ledger so candidate admission cannot multiply or discard its usage.
 
-`attention.ts` adapts authoritative item transitions to durable notification-center
-requests. [attention-contract.md](attention-contract.md) defines its required
+`attention.ts` adapts authoritative item transitions to native and push alerts.
+The item store owns durable pending state. [attention-contract.md](attention-contract.md) defines its required
 constructor, alert owner, UI target and failure behavior.
 
 `createBotsConfig({ projectConfigRuntime, dataDir })` in `config.ts` owns two documents. Bot definitions are global, in `<dataDir>/bots/definitions.json` (`{ version: 1, revision, definitions }`, file lock, atomic rename, mode 0600). Each definition carries `projects: { [projectId]: 'read' | 'pr' | 'merge' }`; an absent project grants nothing. The project config keeps `{ concurrency, retentionDays, approvals }` under its `bots` key.

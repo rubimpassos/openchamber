@@ -5,10 +5,10 @@ import { ServerBrowserView } from '@/components/browser/ServerBrowserView';
 import { Button } from '@/components/ui/button';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useMobileServerBrowserTabs } from '@/hooks/useMobileServerBrowserTabs';
-import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
+import { usePreviewFramesIsolated } from '@/hooks/usePreviewFramesIsolated';
+import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { SpacePreparing } from '@/components/session/spaces/SpacePreparing';
-import { previewFramesIsolated } from '@/lib/browser/mobileDevTunnel';
 import { browserUrlLabel } from '@/lib/browser/url';
 import { BUILTIN_BROWSER_PROVIDER } from '@/lib/guests/browser-providers';
 import { useI18n } from '@/lib/i18n';
@@ -56,20 +56,12 @@ export const MobileBrowserSurface: React.FC<{
 }> = ({ visible, registerBackHandler }) => {
   const { t } = useI18n();
   const ownDirectory = useEffectiveDirectory();
-  const draftSpace = useDraftSpaceTarget();
+  const draftSpace = useDraftRemoteTarget();
   const siteDirectory = panelContentDirectory(draftSpace, ownDirectory);
   const browserProvider = useUIStore((state) => state.browserProvider);
   const serverGuest = browserProvider && browserProvider !== BUILTIN_BROWSER_PROVIDER ? browserProvider : null;
   const serverBrowser = useMobileServerBrowserTabs(ownDirectory ?? '', serverGuest);
-  const [isolated, setIsolated] = React.useState<boolean | null>(null);
-  React.useEffect(() => {
-    if (serverGuest) return undefined;
-    let cancelled = false;
-    void previewFramesIsolated().then((value) => {
-      if (!cancelled) setIsolated(value);
-    });
-    return () => { cancelled = true; };
-  }, [serverGuest]);
+  const isolated = usePreviewFramesIsolated();
   if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
   if (serverGuest) {
     return <MobileServerBrowser guestId={serverGuest} directory={ownDirectory ?? ''} browser={serverBrowser} visible={visible} registerBackHandler={registerBackHandler} />;

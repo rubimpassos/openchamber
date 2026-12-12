@@ -1,5 +1,31 @@
 /** Per-session account choice and the account limit list, merged into each locale's dictionary. */
 export const limitFailoverI18n = {
+  gl: {
+    "chat.sessionAccount.button": "Escoller a conta para esta sesión",
+    "chat.sessionAccount.mode.global": "Global",
+    "chat.sessionAccount.mode.global.hint": "Usa a conta activa do provedor e cambia cando se acada un límite.",
+    "chat.sessionAccount.mode.preferred": "Preferida",
+    "chat.sessionAccount.mode.preferred.hint": "Comeza cada quenda con esta conta e cambia cando acada o seu límite.",
+    "chat.sessionAccount.mode.fixed": "Fixa",
+    "chat.sessionAccount.mode.fixed.hint": "Mantén esta conta. Un límite remata a quenda sen cambiar de conta.",
+    "chat.sessionAccount.usage": "{window} {used}%",
+    "chat.sessionAccount.exhaustedAccount": "Conta esgotada ata as {time}",
+    "chat.sessionAccount.exhaustedModel": "{model} esgotado ata as {time}",
+    "chat.sessionAccount.error": "Non se puido gardar a elección da conta. Téntao de novo.",
+  },
+  it: {
+    "chat.sessionAccount.button": "Scegli l'account per questa sessione",
+    "chat.sessionAccount.mode.global": "Globale",
+    "chat.sessionAccount.mode.global.hint": "Usa l'account attivo del fornitore e cambia quando raggiunge un limite.",
+    "chat.sessionAccount.mode.preferred": "Preferito",
+    "chat.sessionAccount.mode.preferred.hint": "Inizia ogni turno con questo account e cambia quando raggiunge il limite.",
+    "chat.sessionAccount.mode.fixed": "Fisso",
+    "chat.sessionAccount.mode.fixed.hint": "Resta su questo account. Un limite termina il turno senza cambiare account.",
+    "chat.sessionAccount.usage": "{window} {used}%",
+    "chat.sessionAccount.exhaustedAccount": "Account esaurito fino alle {time}",
+    "chat.sessionAccount.exhaustedModel": "{model} esaurito fino alle {time}",
+    "chat.sessionAccount.error": "Impossibile salvare la scelta dell'account. Riprova.",
+  },
   en: {
     'chat.sessionAccount.button': 'Choose the account for this session',
     'chat.sessionAccount.mode.global': 'Global',

@@ -41,12 +41,12 @@ export function useComposerSendAvailability({
 
     const canSend = (hasContent || hasQueuedMessages) && !(isBtwActive && (btwPanel.creating || preparingBtwSend)) && !pendingFirstSend;
 
-    const canAbort = pendingFirstSend ? !pendingFirstSend.sessionCreated : sessionPhase !== 'idle';
+    const canAbort = sessionPhase !== 'idle' && !pendingFirstSend;
 
     const isPageWaiting = useIsPageWaiting(currentSessionId);
 
     const getCurrentInputSnapshot = React.useCallback(() => {
-        const currentMessage = composerRef.current?.getValue() ?? composerText.get();
+        const currentMessage = composerRef.current?.getSettledValue() ?? composerText.get();
         return {
             message: currentMessage,
             hasContent: currentMessage.trim().length > 0 || attachedFiles.length > 0 || hasDrafts,

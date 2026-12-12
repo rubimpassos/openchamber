@@ -30,6 +30,7 @@ export function createGlobalMessageStreamWsBridge({
 }: GlobalBridgeOptions) {
   const clients = new Set<StreamSocket>();
   const clientLastEventIds = new Map<StreamSocket, string>();
+  const scopedGapClients = new WeakSet<StreamSocket>();
   const readyClients = new Set<StreamSocket>();
   const clientDirectories = new Map<StreamSocket, string>();
 
@@ -58,7 +59,7 @@ export function createGlobalMessageStreamWsBridge({
     }
 
     globalHub.flushPending();
-    const replay = globalHub.replayAfter(requestedLastEventId);
+    const replay = globalHub.replayAfter(requestedLastEventId, scopedGapClients.has(socket));
     const ready: GlobalReadyFrame = { type: 'ready', scope: clientDirectories.get(socket) ? 'directory' : 'global' };
     if (replay === null) ready.replayReset = true;
     else if (requestedLastEventId) ready.replayed = true;
@@ -125,8 +126,8 @@ export function createGlobalMessageStreamWsBridge({
           removeClient(socket);
         }
       }
-    }, { spaceId: event.spaceId });
-  }, { spaces: true });
+    }, { spaceId: event.spaceId, nodeId: event.nodeId, translated: event.translated });
+  }, { remotes: true });
 
   const unsubscribeStatus = globalHub.subscribeStatus((status) => {
     if (status.type === 'connect') {
@@ -177,8 +178,10 @@ export function createGlobalMessageStreamWsBridge({
   const accept = (socket: StreamSocket, {
     requestedLastEventId = '',
     requestedDirectory = '',
+    scopedGaps = false,
     heartbeat = { intervalMs: heartbeatIntervalMs, upstreamAware: false },
-  }: { requestedLastEventId?: string; requestedDirectory?: string; heartbeat?: WsHeartbeat } = {}) => {
+  }: { requestedLastEventId?: string; requestedDirectory?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean } = {}) => {
+    if (scopedGaps) scopedGapClients.add(socket);
     const heartbeatInterval = setInterval(() => {
       if (globalHub.isConnected()) {
         sendMessageStreamWsHeartbeat(socket);

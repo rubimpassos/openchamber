@@ -40,7 +40,7 @@ describe('home-only push routes', () => {
     // Then the upstream platform, environment and sealing key survive registration.
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ ok: true });
-    expect(registrations).toEqual([['cookie-session', 'device', 'fixture', 'android', 'sandbox', 'key']]);
+    expect(registrations).toEqual([['cookie-session', 'device', 'fixture', 'android', 'sandbox', 'key', undefined]]);
   });
 
   it.each([false, true])('reports localOnly=%s without caching the policy answer', async (localOnly) => {

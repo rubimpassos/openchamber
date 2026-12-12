@@ -63,6 +63,7 @@ export type InstalledGuest = {
   integration?: PublicIntegration;
   filesystem?: string[];
   origins?: string[];
+  urlSchemes?: string[];
   service?: PublicService;
   readonly loopback?: PublicLoopback;
   sourceControl?: PublicSourceControl;

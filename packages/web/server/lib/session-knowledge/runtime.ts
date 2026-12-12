@@ -1,4 +1,3 @@
-import { buildPullStackText } from './pull-stacks.js';
 import type {
   Checkout,
   GuidanceOptions,
@@ -16,11 +15,17 @@ import type {
   KnowledgeSyncOptions,
 } from './contracts.js';
 import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata, isStoredPins } from './guards.js';
+import { z } from 'zod';
+import type { PinCopy } from './contracts.js';
+
 import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { BOT_LEAD_GUIDANCE, BOT_MAIN_GUIDANCE, isBotConversationMetadata, isBotMainMetadata } from '../session-lead/bot-guidance.js';
+import { createKeyedSerializer } from '../fs/text-write.js';
+import { isActionDenied } from '../opencode/permission-rules.js';
 
+const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';
 
 export const KNOWLEDGE_ENTRY_KEYS = {
@@ -28,7 +33,6 @@ export const KNOWLEDGE_ENTRY_KEYS = {
   pinned: 'openchamber.pinned',
   memory: 'openchamber.memory',
   guidance: 'openchamber.guidance',
-  pullStacks: 'openchamber.pull-stacks',
   responseStyle: 'openchamber.response-style',
   extensions: 'openchamber.extensions',
   lead: 'openchamber.lead',
@@ -42,6 +46,13 @@ const TOOL_ENTRY_KEYS = [
   KNOWLEDGE_ENTRY_KEYS.lead,
   KNOWLEDGE_ENTRY_KEYS.leadBrief,
 ] as const;
+
+const CONTROL_TOOL = 'openchamber';
+const MEMORY_TOOL = 'openchamber_memory';
+const RENDER_TOOL = 'openchamber_render';
+const SECRET_TOOL = 'openchamber_secret';
+const WORKFLOW_TOOL = 'openchamber_workflow';
+const ACTIONS_TOOL = 'openchamber_actions';
 
 const KNOWLEDGE_MAX_LENGTH = 8000;
 
@@ -245,14 +256,15 @@ export const PROJECT_ACTIONS_GUIDANCE = "This project has actions, the commands 
   + " instead of starting it yourself in a shell: the user sees your run in the actions menu and does not start a second copy.";
 
 const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions, 'rendering' | 'secrets' | 'workflows'>) => [
-  rendering ? 'openchamber_render' : '',
-  secrets ? 'openchamber_secret' : '',
-  workflows ? 'openchamber_workflow' : '',
+  rendering ? RENDER_TOOL : '',
+  secrets ? SECRET_TOOL : '',
+  workflows ? WORKFLOW_TOOL : '',
 ].filter(Boolean);
 
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, lead = false, readAloud }: GuidanceOptions) => {
+const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead = false, readAloud }: GuidanceOptions) => {
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
+    heavyRunHelper && `Before starting a build, simulator, test suite or stand here, run ${heavyRunHelper} wait "short label" through your shell with a short foreground timeout. A queued wait becomes a background shell and wakes you when admitted. Its result names the ticket. Run the same helper with claim TICKET -- EXECUTABLE ARGS to start the job. Keep the command in the foreground of that shell for its whole lifetime. The helper's status command shows running and waiting labels in order.`,
     linking ? SESSION_LINK_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
@@ -268,12 +280,10 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   ].filter(Boolean).join('\n\n');
 };
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, readAloud = false, checkout = null, pullStacks = [], responseStyleInstruction, extensions, lead }: KnowledgeInput, { includeMemorySaveRule = true }: KnowledgeSyncOptions = {}) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, heavyRunHelper, readAloud = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput, { includeMemorySaveRule = true }: KnowledgeSyncOptions = {}) => {
   const entries: KnowledgeEntries = {
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory, includeMemorySaveRule)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, lead: linking && Boolean(lead), readAloud }),
-    // Keep stack JSON whole, independently of pinned and memory budgets.
-    [KNOWLEDGE_ENTRY_KEYS.pullStacks]: buildPullStackText(pullStacks),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, heavyRunHelper, lead: linking && Boolean(lead), readAloud }),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -299,6 +309,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     resolveProjectId,
     isAgentMemoryEnabled,
     isToolHost = async () => true,
+    readAgentRules = async () => [],
     isMemoryToolAvailable,
     isSessionLinkingAvailable = null,
     isWorkNamingAvailable = async () => false,
@@ -313,7 +324,6 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     readLeadBrief = null,
     readSessionMetadata = null,
     persistSessionMetadata = null,
-    collectFollowedPullStacks = async () => [],
     instructionEntries = null,
   } = dependencies;
 
@@ -333,7 +343,8 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const metadata = isSessionMetadata(session?.metadata) ? session.metadata : {};
     const openchamber = isOpenChamberMetadata(metadata.openchamber) ? metadata.openchamber : {};
     const pins = isStoredPins(openchamber[PINS_METADATA_KEY]) ? openchamber[PINS_METADATA_KEY] : {};
-    return {
+    const copies = pinCopies.safeParse(pins.copies);
+    const result: SessionPins = {
       notes: Array.isArray(pins.notes)
         ? [...new Set(pins.notes.filter(isNonEmptyString).map((entry) => entry.trim()))]
         : [],
@@ -341,12 +352,14 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         ? [...new Set(pins.plans.filter(isNonEmptyString).map((entry) => entry.trim()))]
         : [],
     };
+    if (copies.success) result.copies = copies.data;
+    return result;
   };
 
-  const collect = async (directory: string, pins: SessionPins | null = { notes: [], plans: [] }) => {
+  const collect = async (directory: string, pins: SessionPins | null = { notes: [], plans: [] }, send?: { sessionId: string; nextAgent?: string | undefined }) => {
     const projectId = directory ? await resolveProjectId(directory) : '';
 
-    let notes: KnowledgeNote[] | undefined = [];
+    let notes: Pick<KnowledgeNote, 'body' | 'createdAt'>[] | undefined = [];
     let plans: KnowledgePlan[] | undefined = [];
     if (!pins) {
       notes = undefined;
@@ -372,11 +385,19 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
-    const toolHost = await Promise.resolve(isToolHost(directory)).catch(() => null);
-    const hasTools = toolHost === true;
+    for (const copy of pins?.copies ?? []) {
+      if (copy.kind === 'note') notes?.push({ ...copy, createdAt: 0 });
+      else plans?.push(copy);
+    }
+    const hostHasTools = await Promise.resolve(isToolHost(directory)).catch(() => null);
+    const agentRules = hostHasTools === true && send
+      ? await readAgentRules(send.sessionId, directory, send.nextAgent).catch(() => null)
+      : [];
+    const toolHost = agentRules ? hostHasTools : null;
+    const has = (tool: string) => toolHost === true && agentRules !== null && !isActionDenied(agentRules, tool);
 
     let memory: MemoryIndex = { global: [], project: [], enabled: false, complete: false };
-    const memoryEnabled = hasTools && (isMemoryToolAvailable
+    const memoryEnabled = has(MEMORY_TOOL) && (isMemoryToolAvailable
       ? await isMemoryToolAvailable().catch(() => false)
       : true);
     if (memoryEnabled) {
@@ -394,7 +415,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       }
     }
 
-    const linking = hasTools && isSessionLinkingAvailable
+    const linking = has(CONTROL_TOOL) && isSessionLinkingAvailable
       ? await Promise.resolve(isSessionLinkingAvailable()).catch(() => false)
       : false;
     const naming = linking && Boolean(directory)
@@ -407,13 +428,12 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
       : false;
     const checkout = branch !== null ? { directory, branch, placeholder } : null;
 
-    const rendering = hasTools && await Promise.resolve(isPageRenderingAvailable()).catch(() => false);
-    const readAloud = await Promise.resolve(isReadAloudEnabled()).catch(() => false);
-    const secrets = hasTools && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
-    const workflows = hasTools && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
-    const projectActions = hasTools && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
+    const rendering = has(RENDER_TOOL) && await Promise.resolve(isPageRenderingAvailable()).catch(() => false);
+    const secrets = has(SECRET_TOOL) && await Promise.resolve(isSecretRequestAvailable()).catch(() => false);
+    const workflows = has(WORKFLOW_TOOL) && await Promise.resolve(isWorkflowAvailable()).catch(() => false);
+    const projectActions = has(ACTIONS_TOOL) && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
 
-    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, readAloud, checkout, toolHost };
+    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, readAloud: await Promise.resolve(isReadAloudEnabled()).catch(() => false), heavyRunHelper: dependencies.heavyRunHelper?.(directory), checkout, toolHost };
   };
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {
@@ -457,14 +477,20 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
 
   const collectSummaryForSession = async (sessionId: string, directory: string) => {
     const session = await readStoredSession(sessionId).catch(() => null);
-    return collectSummary(directory, readPins(session));
+    const pins = readPins(session);
+    const summary = await collectSummary(directory, pins);
+    for (const copy of pins.copies ?? []) {
+      if (copy.kind === 'note') summary.notes.push({ id: copy.id, body: copy.body });
+      else summary.plans.push({ id: copy.id, title: copy.title });
+    }
+    return summary;
   };
 
-  const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction: string | null | undefined, options: KnowledgeSyncOptions) => {
+  const syncOnce = async (sessionId: string, directory: string, responseStyleInstruction: string | null | undefined, options: KnowledgeSyncOptions, nextAgent?: string) => {
     if (!instructionEntries || !sessionId) return false;
     try {
       const session = await readStoredSession(sessionId).catch(() => null);
-      const { toolHost, ...collected } = await collect(directory, session ? readPins(session) : null);
+      const { toolHost, ...collected } = await collect(directory, session ? readPins(session) : null, { sessionId, nextAgent });
       const entries: Partial<KnowledgeEntries> = buildKnowledgeEntries({
         ...collected,
         responseStyleInstruction,
@@ -477,19 +503,9 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         entries[KNOWLEDGE_ENTRY_KEYS.lead] = botGuidance;
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = buildGuidance({ ...collected, linking: false, naming: false, secrets: false, workflows: false });
       }
-      if (!session) {
-        // A failed metadata read cannot authoritatively remove linked stacks,
-        // nor tell a bot or lead session from an ordinary one.
-        delete entries[KNOWLEDGE_ENTRY_KEYS.pullStacks];
+      if (!session && readSessionMetadata) {
+        // A failed metadata read cannot identify a bot or lead session.
         delete entries[KNOWLEDGE_ENTRY_KEYS.guidance];
-      } else {
-        try {
-          entries[KNOWLEDGE_ENTRY_KEYS.pullStacks] = buildPullStackText(await collectFollowedPullStacks(directory, session));
-        } catch (error) {
-          // Preserve the previous stack entry while unrelated sources still sync.
-          delete entries[KNOWLEDGE_ENTRY_KEYS.pullStacks];
-          console.warn('[session-knowledge] stack read failed:', (hasMessage(error) ? error.message : undefined) || error);
-        }
       }
       if (toolHost === null) {
         for (const key of TOOL_ENTRY_KEYS) delete entries[key];
@@ -520,33 +536,42 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
   };
 
   const syncTails = new Map<string, Promise<boolean>>();
-  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null | KnowledgeSyncOptions, options: KnowledgeSyncOptions = {}) => {
+  const sync = (sessionId: string, directory: string, responseStyleInstruction?: string | null | KnowledgeSyncOptions, optionsOrAgent: KnowledgeSyncOptions | string = {}) => {
     const hasPolicy = typeof responseStyleInstruction === 'object' && responseStyleInstruction !== null;
-    const policy = hasPolicy ? responseStyleInstruction : options;
+    const policy = hasPolicy ? responseStyleInstruction : typeof optionsOrAgent === 'string' ? {} : optionsOrAgent;
+    const nextAgent = typeof optionsOrAgent === 'string' ? optionsOrAgent : undefined;
     const style = hasPolicy ? undefined : responseStyleInstruction;
     if (!sessionId) return Promise.resolve(false);
     const previous = syncTails.get(sessionId) ?? Promise.resolve(false);
     const current = previous
       .catch(() => false)
-      .then(() => syncOnce(sessionId, directory, style, policy));
+      .then(() => syncOnce(sessionId, directory, style, policy, nextAgent));
     syncTails.set(sessionId, current);
     return current.finally(() => {
       if (syncTails.get(sessionId) === current) syncTails.delete(sessionId);
     });
   };
 
-  const setPin = async (sessionId: string, directory: string, kind: 'note' | 'plan', id: string, pinned: boolean): Promise<SessionPins> => {
+  const serializePin = createKeyedSerializer();
+  const setPin = (sessionId: string, directory: string, kind: 'note' | 'plan', id: string, pinned: boolean, copy?: Pick<PinCopy, 'body' | 'title'>): Promise<SessionPins> => serializePin(sessionId, async () => {
     const { persistSessionMetadata } = requireMetadataStore();
     const pins = readPins(await readStoredSession(sessionId));
     const key = kind === 'note' ? 'notes' : 'plans';
     const next = new Set(pins[key]);
-    if (pinned) next.add(id);
+    if (pinned && !copy) next.add(id);
     else next.delete(id);
+    const copies = pins.copies?.filter((item) => item.id !== id || item.kind !== kind) ?? [];
+    if (pinned && copy) copies.push({ ...copy, id, kind });
+    const stored = { ...pins, [key]: [...next] };
+    if (copies.length || pins.copies) stored.copies = copies;
     await persistSessionMetadata(sessionId, directory, {
-      openchamber: { [PINS_METADATA_KEY]: { ...pins, [key]: [...next] } },
+      openchamber: { [PINS_METADATA_KEY]: stored },
     });
-    return { ...pins, [key]: [...next] };
-  };
+    return {
+      notes: [...stored.notes, ...copies.filter((item) => item.kind === 'note').map((item) => item.id)],
+      plans: [...stored.plans, ...copies.filter((item) => item.kind === 'plan').map((item) => item.id)],
+    };
+  });
 
   return {
     collect,

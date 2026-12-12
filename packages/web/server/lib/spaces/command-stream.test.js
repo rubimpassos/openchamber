@@ -180,7 +180,10 @@ describe('the connect bridge', () => {
   });
 
   it('fails with the connection error when nothing listens on the port', async () => {
-    const stream = bridgeTo(1);
+    const refused = net.createServer();
+    const port = await listen(refused);
+    await new Promise((resolve) => refused.close(resolve));
+    const stream = bridgeTo(port);
     stream.resume();
     stream.write('GET / HTTP/1.1\r\n\r\n');
     const error = await failure(stream);

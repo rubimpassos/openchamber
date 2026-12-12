@@ -7,6 +7,7 @@ import type { RelayTunnelClient, RelayTunnelWebSocket } from "@/lib/relay/tunnel
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry"
 import { classifyStreamPayload, createEventPipeline } from "./event-pipeline"
+import type { UpstreamStream } from "./upstream-stream"
 
 const failAfter = (ms: number) => new Promise<never>((_, reject) => {
   setTimeout(() => reject(new Error("Timed out waiting for event pipeline flush")), ms)
@@ -98,6 +99,34 @@ async function collect(events: StreamPayload[], expected: number): Promise<{ dir
 }
 
 describe("createEventPipeline", () => {
+  test("publishes a delta burst on one paint without waiting for the ordinary flush timer", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const paints = new Map<number, FrameRequestCallback>()
+    Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(new EventTarget(), {
+      location: new URL("http://runtime.test"),
+      requestAnimationFrame: (run: FrameRequestCallback) => { paints.set(1, run); return 1 },
+      cancelAnimationFrame: (id: number) => paints.delete(id),
+    }) })
+    const received: string[] = []
+    let queued!: () => void
+    const ready = new Promise<void>(resolve => { queued = resolve })
+    const pipeline = createEventPipeline({
+      sdk: createSdk([textDelta("a"), textDelta("b")], queued),
+      onEvents: (_dir, events) => { received.push(...events.map(describeEvent)) },
+      transport: "sse",
+    })
+    try {
+      await ready
+      expect(received).toEqual([])
+      expect(paints.size).toBe(1)
+      paints.get(1)?.(16)
+      expect(received).toEqual(["delta:ab"])
+    } finally {
+      pipeline.cleanup()
+      if (original) Object.defineProperty(globalThis, "window", original)
+      else Reflect.deleteProperty(globalThis, "window")
+    }
+  })
   test("translates wire events, routes them by location, and delivers one ordered batch", async () => {
     const { directory, events } = await collect([textEnded("a"), textDelta("b"), textEnded("ab")], 3)
     expect(directory).toBe("/repo")
@@ -125,6 +154,21 @@ describe("createEventPipeline", () => {
     expect(events.map((event) => event.type)).toEqual(["session.status", "session.idle", "session.status"])
     const last = events[2]
     expect(last.type === "session.status" && last.properties.status.type).toBe("retry")
+  })
+
+  test("keeps a staged revert's marker ahead of a commit delivered in the same flush", async () => {
+    const { events } = await collect(
+      [
+        { ...base, type: "session.revert.staged", durable, data: { sessionID: "ses_1", revert: { messageID: "msg_u2" } } },
+        { ...base, type: "session.revert.committed", durable, data: { sessionID: "ses_1", to: "msg_u2" } },
+      ],
+      3,
+    )
+    expect(events).toEqual([
+      { type: "session.patched", properties: { sessionID: "ses_1", patch: { revert: { messageID: "msg_u2" } } } },
+      { type: "session.revert.committed", properties: { sessionID: "ses_1", to: "msg_u2" } },
+      { type: "session.patched", properties: { sessionID: "ses_1", patch: { revert: null } } },
+    ])
   })
 
   test("folds successive session patches into one", async () => {
@@ -264,7 +308,7 @@ describe("createEventPipeline", () => {
     let resolveStreamFinished!: () => void
     const streamFinished = new Promise<void>((resolve) => { resolveStreamFinished = resolve })
     const delivered: SyncEvent[] = []
-    const announced: Array<{ spaceId: string; status: string; wasReady: boolean }> = []
+    const announced: UpstreamStream[] = []
     const pipeline = createEventPipeline({
       sdk: createSdk([
         { type: "openchamber:space-stream", properties: { spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false, timestamp: 1 } as never },
@@ -272,7 +316,7 @@ describe("createEventPipeline", () => {
         textEnded("a"),
       ], resolveStreamFinished),
       onEvents: (_directory, batch) => { delivered.push(...batch) },
-      onSpaceStream: (details) => { announced.push(details) },
+      onUpstreamStream: (stream) => { announced.push(stream) },
       transport: "sse",
       heartbeatTimeoutMs: 1_000,
     })
@@ -282,18 +326,18 @@ describe("createEventPipeline", () => {
     } finally {
       pipeline.cleanup()
     }
-    expect(announced).toEqual([{ spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false }])
+    expect(announced).toEqual([{ kind: "space", spaceId: "a1b2c3d4e5f6", status: "connected", wasReady: false }])
     expect(delivered.map(describeEvent)).toEqual(["updated:a"])
   })
 
-  test("hands a creation step of a space to its owner, failure included, and delivers no event for it", async () => {
+  test("hands a creation step of a space to its owner, folder and failure included, and delivers no event for it", async () => {
     let resolveStreamFinished!: () => void
     const streamFinished = new Promise<void>((resolve) => { resolveStreamFinished = resolve })
     const delivered: SyncEvent[] = []
-    const steps: Array<{ spaceId: string; step: string; failure: { code: string; message: string } | null }> = []
+    const steps: Array<{ spaceId: string; step: string; directory?: string; failure: { code: string; message: string } | null }> = []
     const pipeline = createEventPipeline({
       sdk: createSdk([
-        { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "creating", failure: null, timestamp: 1 } as never },
+        { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "creating", directory: "/spaces/a1b2c3d4e5f6/mono/packages/app", failure: null, timestamp: 1 } as never },
         { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "failed", failure: { code: "docker_daemon_unreachable", message: "down", details: null }, timestamp: 2 } as never },
         { type: "openchamber:space-progress", properties: { spaceId: "a1b2c3d4e5f6", step: "dancing", failure: null } as never },
         textEnded("a"),
@@ -310,7 +354,7 @@ describe("createEventPipeline", () => {
       pipeline.cleanup()
     }
     expect(steps).toEqual([
-      { spaceId: "a1b2c3d4e5f6", step: "creating", failure: null },
+      { spaceId: "a1b2c3d4e5f6", step: "creating", directory: "/spaces/a1b2c3d4e5f6/mono/packages/app", failure: null },
       { spaceId: "a1b2c3d4e5f6", step: "failed", failure: { code: "docker_daemon_unreachable", message: "down" } },
     ])
     expect(delivered.map(describeEvent)).toEqual(["updated:a"])

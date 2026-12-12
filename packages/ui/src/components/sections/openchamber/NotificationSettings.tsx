@@ -10,7 +10,6 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { getClientPlatform } from '@/lib/platform';
 import { useI18n } from '@/lib/i18n';
-import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { JevAccessNote } from '@/components/sections/classification/JevAccessNote';
 import { useJevBlockedByEnterprise } from '@/stores/useEnterprisePolicyStore';
 import {
@@ -87,9 +86,6 @@ export const NotificationSettings: React.FC = () => {
   const setNotifyOnError = useUIStore(state => state.setNotifyOnError);
   const notifyOnQuestion = useUIStore(state => state.notifyOnQuestion);
   const setNotifyOnQuestion = useUIStore(state => state.setNotifyOnQuestion);
-  const notificationClassifierEnabled = useUIStore(state => state.notificationClassifierEnabled);
-  const setNotificationClassifierEnabled = useUIStore(state => state.setNotificationClassifierEnabled);
-  const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
   const notificationTemplates = useUIStore(state => state.notificationTemplates);
   const setNotificationTemplates = useUIStore(state => state.setNotificationTemplates);
 
@@ -587,20 +583,6 @@ export const NotificationSettings: React.FC = () => {
                   onChange={setNotifyOnPullRequests}
                   label={t('settings.notifications.pullRequests.label')}
                   info={t('settings.notifications.pullRequests.info')}
-                />
-              )}
-
-              {/* Jev runs on the OpenChamber server, which VS Code does not have. */}
-              {!isVSCode && notifyOnCompletion && (
-                <SettingsCheckboxRow
-                  checked={jevAvailable && notificationClassifierEnabled}
-                  onChange={setNotificationClassifierEnabled}
-                  disabled={!jevAvailable}
-                  label={t('settings.notifications.page.events.classifierLabel')}
-                  ariaLabel={t('settings.notifications.page.events.classifierLabel')}
-                  info={t('settings.notifications.page.events.classifierInfo')}
-                  settingsItem="notifications.classifier"
-                  footer={<JevAccessNote />}
                 />
               )}
 

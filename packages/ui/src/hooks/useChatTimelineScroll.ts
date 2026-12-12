@@ -292,6 +292,7 @@ export const useChatTimelineScroll = ({
         goToBottomReassertTimersRef.current = [];
     }, []);
     const jumpToEnd = React.useCallback((mode: 'instant' | 'smooth', passStop: boolean) => {
+        lateUnreadRef.current = null;
         resumeFollow(passStop);
         pageRevealRef.current = null;
         liveFollowRef.current?.stop();
@@ -956,7 +957,6 @@ export const useChatTimelineScroll = ({
             if (!takeWaitingPageReveal(currentSessionIdRef.current)) return;
             restoreRef.current?.cancel();
             jumpToEnd('instant', true);
-            lateUnreadRef.current = null;
             revealedPagesRef.current.clear();
             const block = findWaitingPage(scrollNode, pageId);
             if (pageId === null || !block) {

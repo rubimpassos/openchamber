@@ -5,7 +5,7 @@ import { buildSettingsSearchResults } from './search';
 import { githubLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 
 describe('PR automation settings contracts', () => {
-  test('round-trips every fix-loop default and the conflict choice', () => {
+  test('round-trips every fix-loop default', () => {
     // Given
     const original = {
       prFixLoopDefaults: {
@@ -13,7 +13,6 @@ describe('PR automation settings contracts', () => {
         triggers: 'review', ignoreSelf: false, ignoreBots: false, allowAuthors: ['alice'],
         blockAuthors: ['bob'], mentionOnly: true, mentionText: '@review-helper', pushMode: 'approval',
       },
-      prStackConflictMode: 'agent',
     };
     // When
     const parsed = parseSettingsDocument(JSON.parse(JSON.stringify(original)));
@@ -30,13 +29,13 @@ describe('PR automation settings contracts', () => {
     expect(parsed).toEqual(saved);
   });
 
-  test('rejects malformed config independently of a valid conflict setting', () => {
+  test('rejects malformed fix-loop config', () => {
     // Given
-    const saved = { prFixLoopDefaults: { maxIterations: 51 }, prStackConflictMode: 'pause' };
+    const saved = { prFixLoopDefaults: { maxIterations: 51 } };
     // When
     const parsed = parseSettingsDocument(saved);
     // Then
-    expect(parsed).toEqual({ prStackConflictMode: 'pause' });
+    expect(parsed).toEqual({});
   });
 
   test('exposes fix-loop search controls on web and mobile but hides them in VS Code', () => {
@@ -44,7 +43,7 @@ describe('PR automation settings contracts', () => {
     const context = {
       isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
       isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-      routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false,
+      routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, accountsAvailable: false,
     };
     // When
     for (const runtime of [context, { ...context, isMobile: true }, { ...context, isVSCode: true }]) {

@@ -1,11 +1,11 @@
-import { publicEnterprisePolicy } from '../enterprise-mode.js';
+import { isEnterpriseMode, publicEnterprisePolicy } from '../enterprise-mode.js';
 import { isDoNotTrackSet } from '../usage-reporting.js';
 import { withUserEnv } from '../injected-env.js';
 import { isHostManagedInstall, requestHostUpdate } from '../host-install/managed.js';
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
 import { restartInPlace } from './restart-in-place.js';
 import { webPackagePaths } from '../web-package-paths.js';
-import type { Application, QueryValue } from '../shared/http-contracts.js';
+import type { Application, QueryValue, Request, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { UpdateCheckResult } from '../package-manager.js';
 import type { DesktopUpdater } from '../../index.js';
@@ -28,8 +28,8 @@ export interface OpenChamberRouteDependencies {
   desktopUpdater?: DesktopUpdater | null | undefined;
   getOpenCodeCompatibility: () => Promise<{ version: string | null }>;
   gracefulShutdown: (options: { exitProcess: boolean; keepOpenCode?: boolean }) => Promise<void>;
-  onUpdateAvailable?: (update: RouteUpdateInfo) => void;
   hostInstall?: { isManaged: () => boolean; requestUpdate: () => void };
+  isHubCaller: (req: Request) => Promise<boolean>;
 }
 
 type RouteUpdateInfo = Omit<UpdateCheckResult, 'currentVersion' | 'body'> & {
@@ -83,6 +83,7 @@ const escapeBatchEchoLine = (line: string) => {
 };
 
 const UPDATE_FAILED_MARK = 'update-install.failed';
+const REMOTE_UPDATE_ENTERPRISE_ERROR = 'Updates of this machine are managed by your organization. Update OpenChamber on the machine itself.';
 const UPDATE_SHUTDOWN_LIMIT_MS = 15_000;
 
 const quoteBatchPath = (value: string) => `"${value.replace(/%/g, '%%')}"`;
@@ -120,13 +121,16 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     desktopUpdater,
     getOpenCodeCompatibility,
     gracefulShutdown,
-    onUpdateAvailable = () => {},
     hostInstall = { isManaged: isHostManagedInstall, requestUpdate: requestHostUpdate },
+    isHubCaller,
   } = dependencies;
 
-  const checksThisServer = (appType: string | undefined) => (process.env.OPENCHAMBER_RUNTIME === 'desktop'
-    ? appType === 'desktop' || appType === 'web'
-    : appType === 'web');
+  const refuseHubInEnterprise = async (req: Request, res: Response) => {
+    if (!await isHubCaller(req).catch(() => false)) return { hub: false, refused: false };
+    if (!isEnterpriseMode()) return { hub: true, refused: false };
+    res.status(403).json({ code: 'enterprise_mode', error: REMOTE_UPDATE_ENTERPRISE_ERROR });
+    return { hub: true, refused: true };
+  };
 
   const failedMarkPath = path.join(openchamberDataDir, UPDATE_FAILED_MARK);
   let desktopRestartError: string | null = null;
@@ -176,6 +180,8 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
 
   app.get('/api/openchamber/update-check', async (req, res) => {
     try {
+      const caller = await refuseHubInEnterprise(req, res);
+      if (caller.refused) return;
       const parseString = (value: QueryValue | undefined) => (isString(value) && value.trim().length > 0 ? value.trim() : undefined);
       const parseReportUsage = (value: string | undefined) => {
         if (value === undefined) return true;
@@ -199,7 +205,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         instanceMode: parseString(req.query.instanceMode),
         currentVersion: parseString(req.query.currentVersion),
         installId: parseString(req.query.installId),
-        reportUsage: parseReportUsage(parseString(req.query.reportUsage)),
+        reportUsage: !caller.hub && parseReportUsage(parseString(req.query.reportUsage)),
       };
       let updateInfo: RouteUpdateInfo;
       if (process.env.OPENCHAMBER_RUNTIME === 'desktop' && updateRequest.appType === 'web') {
@@ -246,13 +252,6 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
           }
         }
       }
-      if (updateInfo?.available && updateInfo.version && checksThisServer(updateRequest.appType)) {
-        try {
-          onUpdateAvailable(updateInfo);
-        } catch (error) {
-          console.warn('[update-check] could not record the update:', error instanceof Error ? error.message : error);
-        }
-      }
       res.json(updateInfo);
     } catch (error) {
       console.error('Failed to check for updates:', error);
@@ -279,8 +278,10 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     res.json({ releases });
   });
 
-  app.post('/api/openchamber/update-install', async (_req, res) => {
+  app.post('/api/openchamber/update-install', async (req, res) => {
     try {
+      const caller = await refuseHubInEnterprise(req, res);
+      if (caller.refused) return;
       if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
         if (!desktopUpdater) {
           return res.status(503).json({
@@ -333,7 +334,10 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       } = await import('../package-manager.js');
 
       const hostManaged = hostInstall.isManaged();
-      const updateInfo = await checkForUpdates(hostManaged ? { appType: 'web', channel: 'stable' } : undefined);
+      const updateInfo = await checkForUpdates({
+        ...(hostManaged ? { appType: 'web', channel: 'stable' } : {}),
+        ...(caller.hub ? { reportUsage: false } : {}),
+      });
       if (!updateInfo.available) {
         return res.status(400).json({ error: 'No update available' });
       }

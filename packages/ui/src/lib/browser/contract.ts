@@ -1,10 +1,10 @@
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { spaceIdOfLocation } from '@/lib/locations/location';
 
 export const AGENT_BROWSER_PARTITION = 'persist:openchamber-browser-agent';
 const USER_BROWSER_PARTITION = 'persist:openchamber-browser';
 
 export const browserPartitionOf = (directory: string, ownerSessionId: string | null): string => {
-  const spaceId = spaceIdOfDirectory(directory);
+  const spaceId = spaceIdOfLocation(directory);
   if (spaceId) return `openchamber-space-preview:${spaceId}`;
   return ownerSessionId ? AGENT_BROWSER_PARTITION : USER_BROWSER_PARTITION;
 };

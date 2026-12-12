@@ -48,7 +48,7 @@ const descriptorSchema = z.object({ prepared: effectSchema.extend({
   authority: botServiceAuthoritySchema.pick({ service: true, identityId: true, identityRevision: true }).catchall(z.json()),
 }), input: routeInputSchema }).passthrough();
 const questionHistorySchema = z.record(z.string(), z.json());
-function fail(code: string): never { throw new BotServiceError(code, 'The bot question remains available in the notification center.'); }
+function fail(code: string): never { throw new BotServiceError(code, 'The bot question remains available in Bots.'); }
 
 export function createBotQuestions({ config, store, worktrees, context, services, attention, events, readPolicy = readRepositoryPolicy, readBlame, now = Date.now }: QuestionsOptions) {
   const required = [config?.read, store?.read, store?.update, store?.filePathFor, worktrees?.inspect,

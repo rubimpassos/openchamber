@@ -28,8 +28,6 @@ replayed compaction event from reinjecting the same summary. The runtime is
 owned by the OpenChamber web backend and therefore is not available in
 extension-only VS Code mode.
 
-Followed pull request stacks also live in instruction entries and survive
-compaction. Their membership is read again before the next ordinary send.
 A failed synthetic write leaves the pinned-message cursor unchanged for retry.
 
 ## Invariants

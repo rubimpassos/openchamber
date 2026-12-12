@@ -4,7 +4,8 @@ import { usePageAsk } from '@/hooks/usePageAsk';
 import type { BotArtifactRead } from '@/lib/bots/artifacts';
 import { useI18n } from '@/lib/i18n';
 import type { ToolPart } from '@/lib/opencode/model';
-import { renderedPage, type RenderedPageAsk, type RenderedPageShare } from '@/lib/opencode/tools';
+import { renderedPage, type RenderedPageAsk } from '@/lib/opencode/tools';
+import type { RenderedPageShare } from '@/lib/opencode/renderPageShare';
 import { RetainedMarkdownImagesContext } from '../../markdown/markdown-media-context';
 import { SharedPageCard } from '../../sharePages/SharedPageCard';
 import { HtmlRenderFrame } from './HtmlRenderFrame';
@@ -28,7 +29,7 @@ function unreachable(value: never): never {
 function LivePage({ part, origin, title, ask, html, ui }: Host & { readonly html: string; readonly ui?: string }) {
     return ui
         ? <UiPageFrame origin={origin} source={ui} ask={ask} />
-        : <HtmlRenderFrame part={part} html={html} title={title} ask={ask} />;
+        : html ? <HtmlRenderFrame part={part} html={html} title={title} ask={ask} /> : null;
 }
 
 function RetainedBody({ part, origin, title, ask, drawing }: Host & { readonly drawing: RetainedDrawing }) {

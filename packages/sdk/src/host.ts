@@ -9,7 +9,7 @@ import {
   type PlansAnnotateResultPayload,
 } from './plan-providers.ts';
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
-import { HostRequestError } from './host-errors.ts';
+import { HostRequestError, requireIdentity } from './host-errors.ts';
 import { createLoopbackClient, type LoopbackClient } from './loopback-client.ts';
 import type { LoopbackWatchRuntime } from './loopback-watch.ts';
 export { HostRequestError } from './host-errors.ts';
@@ -44,6 +44,7 @@ import {
   GUEST_GENERATE_TIMEOUT_MS,
   GUEST_REQUEST_TIMEOUT_MS,
   GUEST_RESOLVE_ERROR_MAX,
+  GUEST_TRACKER_TIMEOUT_MS,
   isGuestFilePath,
   guestFileScope,
   GUEST_FILE_WATCH_PATHS_MAX,
@@ -95,14 +96,12 @@ import {
 } from './contract.ts';
 import { guestWorkspaceCalls, type GuestWorkspaceClient } from './workspace-client.ts';
 import {
-  GUEST_MICROPHONE_OPEN_TIMEOUT_MS,
-  GUEST_MICROPHONE_SAMPLE_RATE_MAX,
-  GUEST_MICROPHONE_SAMPLE_RATE_MIN,
-  createSampleQueue,
+  createGuestMicrophoneHost,
   type GuestMicrophone,
-  type GuestMicrophoneEndReason,
 } from './microphone.ts';
 import { GUEST_SHELL_ID_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX, type GuestRunningShellsSnapshot, type GuestShellOutputResult, type GuestShellStopResult, type GuestShellsScope } from './shells.ts';
+import { guestKnowledgeCalls, type GuestKnowledgeClient } from './knowledge-client.ts';
+import { createGuestTrackerReadClient, type GuestTrackerClient } from './tracker-reads.ts';
 
 export type HostFrame = {
   addEventListener: Window['addEventListener'];
@@ -118,6 +117,7 @@ export type HostClientOptions = {
   requestTimeoutMs?: number;
   /** Test seam for loopback streams. Defaults to browser EventSource and timers. */
   readonly loopbackWatch?: LoopbackWatchRuntime;
+  trackerTimeoutMs?: number;
 };
 
 export type HostClient = LoopbackClient & {
@@ -194,6 +194,7 @@ export type HostClient = LoopbackClient & {
   request: (request: GuestRequest) => Promise<GuestRequestResult>;
   serviceRequest: GuestServiceRequestCall;
   serviceStatus: () => Promise<ServiceStatusResult>;
+  tracker: GuestTrackerClient;
   readFile: (path: string) => Promise<FileReadResult>;
   writeFile: (path: string, content: string) => Promise<FileWriteResult>;
   listDir: (path: string) => Promise<FileListResult>;
@@ -218,7 +219,7 @@ export type HostClient = LoopbackClient & {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & AnchoredModelPickerClient & GuestToastClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & AnchoredModelPickerClient & GuestToastClient & GuestKnowledgeClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -262,6 +263,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   }
   const acceptSource = options.acceptSource ?? ((source: MessageEvent['source']) => source === target.parent);
   const requestTimeoutMs = options.requestTimeoutMs ?? GUEST_REQUEST_TIMEOUT_MS;
+  const trackerTimeoutMs = options.trackerTimeoutMs ?? GUEST_TRACKER_TIMEOUT_MS;
 
   const readyListeners = new Set<(context: HostReadyContext) => void>();
   const directoryListeners = new Set<(directory: string | null) => void>();
@@ -296,11 +298,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   let popoverPointerActive = false;
   let popoverFocusActive = false;
   let popoverActivityReported: boolean | null = null;
-  let microphone: {
-    queue: ReturnType<typeof createSampleQueue>;
-    endedListeners: Set<(reason: GuestMicrophoneEndReason) => void>;
-    release: () => void;
-  } | null = null;
 
   const lifecycleFromSession = (session: SessionSnapshot | null): SessionLifecycleEvent | null => {
     if (!session) return null;
@@ -352,17 +349,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       return;
     }
 
-    if (message.type === 'microphone-audio') {
-      microphone?.queue.push(message.payload.samples);
-      return;
-    }
-
-    if (message.type === 'microphone-ended') {
-      const open = microphone;
-      if (!open) return;
-      microphone = null;
-      open.release();
-      emit(open.endedListeners, message.payload.reason);
+    if (message.type === 'knowledge') return knowledge.push(message);
+    if (message.type === 'microphone-audio' || message.type === 'microphone-ended') {
+      microphone.handleMessage(message);
       return;
     }
 
@@ -586,13 +575,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     waiter.reject(new HostRequestError(message.code, message.error));
   };
 
-  target.addEventListener('message', onMessage);
-  post({
-    channel: OPENCHAMBER_SDK_CHANNEL,
-    v: OPENCHAMBER_SDK_API_VERSION,
-    type: 'hello',
-  });
-
   type GuestCallMessage = Extract<GuestMessage, { id: string }>;
 
   const send = (
@@ -622,71 +604,14 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
   };
   const requestFileSave = (): void => notify({ ...envelope, type: 'file-save' });
 
-  const postMicrophoneClose = (): void => {
-    if (!disposed && target.parent !== target) post({ ...envelope, type: 'microphone-close', id: nextId(ids) });
-  };
+  const microphone = createGuestMicrophoneHost({
+    isEnabled: () => lastReady?.features?.microphone === true,
+    envelope,
+    nextId: () => nextId(ids),
+    send,
+    postClose: () => { if (!disposed && target.parent !== target) post({ ...envelope, type: 'microphone-close', id: nextId(ids) }); },
+  });
 
-  const openMicrophone = async (): Promise<GuestMicrophone> => {
-    if (microphone) throw new HostRequestError('HOST_REJECTED', 'The microphone is already open in this frame.');
-    if (lastReady?.features?.microphone !== true) {
-      throw new HostRequestError('UNSUPPORTED', 'This OpenChamber cannot share the microphone with extensions.');
-    }
-    const AudioContextCtor = globalThis.AudioContext;
-    if (typeof AudioContextCtor !== 'function') throw new HostRequestError('UNSUPPORTED', 'This frame has no Web Audio.');
-    const context = new AudioContextCtor();
-    if (context.sampleRate < GUEST_MICROPHONE_SAMPLE_RATE_MIN || context.sampleRate > GUEST_MICROPHONE_SAMPLE_RATE_MAX) {
-      void context.close().catch(() => undefined);
-      throw new HostRequestError('UNSUPPORTED', `Audio at ${context.sampleRate} Hz is not supported.`);
-    }
-    const resumed = context.state === 'suspended' ? context.resume().catch(() => undefined) : undefined;
-    const queue = createSampleQueue(Math.round(context.sampleRate / 4));
-    const processor = context.createScriptProcessor(1024, 1, 1);
-    processor.onaudioprocess = (event) => queue.pull(event.outputBuffer.getChannelData(0));
-    const destination = context.createMediaStreamDestination();
-    processor.connect(destination);
-    const endedListeners = new Set<(reason: GuestMicrophoneEndReason) => void>();
-    const open = {
-      queue,
-      endedListeners,
-      release: () => {
-        processor.onaudioprocess = null;
-        processor.disconnect();
-        queue.clear();
-        for (const track of destination.stream.getTracks()) track.stop();
-        void context.close().catch(() => undefined);
-      },
-    };
-    microphone = open;
-    try {
-      const result = await send(
-        { ...envelope, type: 'microphone-open', id: nextId(ids), payload: { sampleRate: context.sampleRate } },
-        GUEST_MICROPHONE_OPEN_TIMEOUT_MS,
-      );
-      if (!result || !('opened' in result) || result.opened !== true) {
-        throw new HostRequestError('HOST_REJECTED', 'Host did not open the microphone.');
-      }
-      await resumed;
-      if (microphone !== open) throw new HostRequestError('DISCONNECTED', 'The microphone closed while it was opening.');
-    } catch (error) {
-      if (microphone === open) microphone = null;
-      open.release();
-      postMicrophoneClose();
-      throw error;
-    }
-    return {
-      stream: destination.stream,
-      close: () => {
-        if (microphone !== open) return;
-        microphone = null;
-        open.release();
-        postMicrophoneClose();
-      },
-      onEnded: (listener) => {
-        endedListeners.add(listener);
-        return () => { endedListeners.delete(listener); };
-      },
-    };
-  };
   const onSaveShortcut = (event: Event): void => {
     if (!isKeyEvent(event) || !isSaveShortcut(event)) return;
     event.preventDefault();
@@ -724,9 +649,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     if (lastReady?.surface !== 'popover' || !popoverFocusActive) return;
     popoverFocusActive = false;
     reportPopoverActivity();
-  };
-  const requireIdentity = (value: string, maximum = 1024): void => {
-    if (!value.trim() || value.length > maximum) throw new HostRequestError('HOST_REJECTED', `Identity must contain 1 to ${maximum} characters.`);
   };
   const subscribeWorkspace = async (query: GuestWorkspaceQuery, listener: (snapshot: GuestWorkspaceSnapshot) => void): Promise<() => void> => {
     if (query.kind !== 'projects') requireIdentity(query.projectId);
@@ -788,6 +710,9 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       ? Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'))
       : request({ ...envelope, type: 'popover-anchor', id: nextId(ids), payload: { id, active } })
   );
+  const knowledge = guestKnowledgeCalls({ send, post, emit, nextId: () => nextId(ids), isDisposed: () => disposed });
+  target.addEventListener('message', onMessage);
+  post({ ...envelope, type: 'hello' });
   target.addEventListener('keydown', onPopoverEscape, true);
   target.addEventListener('pointerover', onPopoverPointerOver);
   target.addEventListener('pointermove', onPopoverPointerOver);
@@ -809,6 +734,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     onWorktrees: (projectId, listener) => subscribeWorkspace({ kind: 'worktrees', projectId }, (snapshot) => { if (snapshot.kind === 'worktrees') listener(snapshot); }),
     onSessions: (projectId, listener) => subscribeWorkspace({ kind: 'sessions', projectId }, (snapshot) => { if (snapshot.kind === 'sessions') listener(snapshot); }),
     onRunningShells: (scope, listener) => subscribeShells(scope, listener),
+    ...knowledge.calls,
     readShellOutput: async (shellId, options) => {
       requireIdentity(shellId, GUEST_SHELL_ID_MAX);
       const cursor = options?.cursor;
@@ -1144,6 +1070,11 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       id: nextId(ids),
       payload: { provider },
     }),
+    tracker: createGuestTrackerReadClient({
+      envelope,
+      nextId: () => nextId(ids),
+      send: (message) => send(message, trackerTimeoutMs),
+    }),
     readFile: (path) => (isGuestFilePath(path) ? send({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1237,7 +1168,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       listenForLateGenerate();
       return () => { lateGenerateListeners.delete(listener); };
     },
-    openMicrophone,
+    openMicrophone: microphone.open,
     setBadge: (count) => request({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
@@ -1292,11 +1223,8 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
         post({ ...envelope, type: 'files-unwatch', id: nextId(ids), payload: { subscriptionId } });
       }
       fileWatchListeners.clear();
-      if (microphone) {
-        postMicrophoneClose();
-        microphone.release();
-        microphone = null;
-      }
+      knowledge.dispose();
+      microphone.release();
       disposed = true;
       resolveHandler = null;
       actionHandler = null;

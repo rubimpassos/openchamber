@@ -89,6 +89,7 @@ The animated logo already indicates startup activity, so normal connection state
 - Quota reads leave rotating xAI and Claude refresh tokens to OpenCode, because refreshing without updating its credential store invalidates the token it still holds. Fixed-origin bearer requests refuse redirects, and Copilot Enterprise credentials require a valid bare origin before requesting its quota endpoint.
 - OpenCode Go prefers a renewable Console sign-in and falls back to an API key. Console sign-ins require a Console credential with a `wrk_` or legacy `org_` workspace id; an OAuth token and a service key are not interchangeable. The Console meters preserve fractions that the legacy usage API floors. A failed supplementary billing read drops the credits row without fabricating zero or failing the meters; one dollar is 100,000,000 micro-cents.
 - Go quota parsing isolates malformed meters, rejects unusable limits and resets, and treats `access: null` as no subscription. A Console key's 403 means no Go subscription; only `api_key_expired` identifies an expired key. When a connected Console account also fails, its failure supplies the actionable error.
+- Claude and Codex limit resets are a read of their own (`usageLimitResets.ts`, bridge message `api:quota:limitResets:get`, webview route `GET /api/quota/<provider>/limit-resets`), asked for only while the Work Status usage section is open. Only that read names itself Claude Code; the ordinary Claude usage read never does. VS Code shows the counts without the spend button.
 - Codex CLI fallback usage identifies the CLI account by email because OpenCode's token-sharing credential cannot establish whose quota the CLI returns. An access-enforcement 401 on that token is distinct from expiry; without a CLI sign-in the user needs the ChatGPT usage page. Claude tokens with no expiry remain unknown, expired tokens are checked before a 429 cooldown, and `Retry-After: 0` ends that cooldown.
 - Kimi ratio-based `usages` takes precedence over duplicated counted limits, omits the code-only share of the monthly total, and skips non-finite ratios. Legacy blocks can supply used or remaining counts. A pay-as-you-go Moonshot key reads balance because the Kimi Code usage endpoint refuses it.
 - OpenRouter quota uses the configured gateway base that receives chat credentials. Native and legacy config sections are read independently so a native entry without an address cannot hide a legacy address; a config failure still permits the default-endpoint lookup. Monthly spending from `usage_monthly` and `byok_usage_monthly` stays beside any cap as `monthly_total`, `monthly_credits`, and `monthly_byok`; the raw amounts are summed before display rounding, unreadable counters including blank strings stay unknown, and only exact-zero categories are omitted. A set cap whose `limit_remaining` is unreadable stays as a cap window with an unknown spent amount.
@@ -155,9 +156,9 @@ unchanged; raw global session records remain available for cleanup.
   - Manager operations run in order. Stop cancels in-flight readiness/health probes and invalidates older queued starts/restarts. A later explicit start can run after stop. Startup passes an explicit cwd to the child without changing the extension host's cwd.
   - Restart reports success only when the manager is connected. A managed child that fails to start and an external server that does not answer both return failure.
   - Shutdown targets owned processes rather than whichever process happens to listen on a remembered port. External OpenCode receives no spawn or termination request.
-  - External connection status comes from an authenticated, bounded OpenCode info request at startup, on restart and when the webview asks for health. Only concurrent probes share an answer. A failed probe reports an outage; the next successful probe reopens the readiness gate so streams can reconnect. The managed process keeps its existing readiness checks.
+  - External connection status comes from an authenticated, bounded OpenCode info request at startup, on restart and when the webview asks for health. Only concurrent probes share an answer. A failed probe reports an outage; the next successful probe reopens the readiness gate so streams can reconnect. A 401 or 403 reads the background service password through the OpenCode CLI once per probe; that read sits outside the probe's 3-second request timer and gives each CLI call 10 seconds, because a cold CLI start can take longer than the request timer. The managed process keeps its existing readiness checks.
   - An external server without the v2 info route can still answer the legacy compatibility probe under the configured URL prefix. A reachable unsupported server keeps forwarding closed and shows the version requirement.
-  - An authentication refusal can refresh service-owned credentials within the same health deadline. Discovery checks the service origin before reading its password, and an explicit environment password always wins.
+  - An authentication refusal can refresh service-owned credentials during the same probe. Discovery checks the service origin before reading its password, and an explicit environment password always wins.
   - `bridge-git-process-runtime.test.ts` and `managed-opencode-process.test.ts` use real subprocesses for repeated deadlines, signal exits, stdin EOF, large stderr, deactivation, startup failure, and resistant descendants. The manager was also exercised in an isolated macOS VS Code 1.137.0 extension host with a controlled server fixture. Before the fix, two restarts left two orphaned tool processes beside the active server and its tool. After the fix, only the active pair remained, and stop removed it. The complete fixed scenario created eight processes across startup, restarts, and cancellation, with none surviving. Native Windows process-tree behavior remains unverified on the macOS test host.
 
 - `opencodeCliDiscovery.ts`
@@ -502,12 +503,47 @@ by `GET /api/info` (OpenCode 2.0.8 removed `/api/health`). A 200 is the whole
 readiness answer; the payload carries `{ version, pid, urls, paths }` and no
 `healthy` field.
 
+### Why VS Code launches the shared service without `ensure`
+
+`opencodeCliSettings.ts` owns the extension host's CLI setting and policy
+lookup for both private and shared launches.
+`sharedOpenCodeService.ts` uses OpenCode's registration path and authentication.
+It checks the registered URL is loopback before making any request with the
+service password, and checks the responding PID matches the registration.
+The URL parser writes IPv4-mapped IPv6 addresses in hexadecimal, so the
+loopback check accepts that spelling too.
+Concurrent detached `serve --service` processes contend for OpenCode's service
+port. The client package's `ensure()` can terminate an unresponsive registered
+service, so VS Code never kills a registrant. It waits on one that answers with
+its registered PID but is not ready yet. A registration whose URL answers with
+another PID is stale: the registered PID was reused by an unrelated process, so
+VS Code launches at once. A live PID with nothing on its URL proving it is that
+process gets 5 seconds, the same delay `ensure()` gives Desktop before it starts
+a contender, and then counts as stale.
+If a contender exits cleanly and the winning process disappears before
+readiness, the extension can launch one more contender.
+Before starting a daemon, it reads the CLI's configured hostname and passes it
+explicitly after checking it is loopback. That keeps native port arbitration
+and prevents a saved LAN address from opening a listener.
+On Windows the extension unwraps a batch file itself only when it forwards
+arguments directly to the adjacent `opencode.exe`.
+Enterprise mode permits discovery only. A startup failure keeps shared mode
+selected so a private worker cannot compete for the same data.
+
+The manager publishes the endpoint and credentials together, clears both on
+stop, and rediscovers the service after a failed probe. Shared connections use the external
+compatibility and upgrade rules and have no per-instance plugin switches.
+
 ## Machine-specific settings
 
 `openchamber.apiUrl` and `openchamber.opencodeBinary` describe one machine. In a
 remote window a value set only in the local User settings never applies: both
 settings are read through `readMachineSetting` (`machine-settings.ts`), and a value
 for the server comes from the Remote or Workspace settings.
+
+`openchamber.useSharedOpenCodeService` is a machine setting read at activation.
+In a remote window it follows the remote User setting. A workspace cannot
+enable it. An explicit API URL takes precedence.
 
 ### Why `machine-overridable` and not `machine` or `window`
 

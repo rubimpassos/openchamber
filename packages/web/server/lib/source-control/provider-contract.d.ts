@@ -298,10 +298,6 @@ export interface ProviderImplementation<MutationInput = Json, ProviderTarget = J
     readChangeRequestPatch?(input: Omit<ReadInput, 'context'> & {
       number: number; sourceRepo?: { owner: string; repo: string } | null | undefined; revision?: string; linked?: true;
     }): Promise<Json>;
-    /** A successful read with no stack returns null; a failed read rejects. */
-    pullStack?(input: ReadInput & { readonly project: ProjectSelector; readonly number: number }): Promise<object | null>;
-    pullStackMembership?(input: ReadInput & { readonly project: ProjectSelector; readonly numbers: readonly number[] }): Promise<object>;
-    pullStackParent?(input: ReadInput & { readonly project: ProjectSelector; readonly branch: string }): Promise<object>;
     /** Host fix-loop admission: an open PR and its immutable head destination, under bound read authority. */
     fixLoopPull?(input: ReadInput & { readonly project: ProjectSelector; readonly number: number }): Promise<Pick<CreateLoop, 'owner' | 'repo' | 'number' | 'title' | 'url' | 'branch' | 'snapshot'>>;
     readChangeRequestFile?(input: Omit<ReadInput, 'context'> & {

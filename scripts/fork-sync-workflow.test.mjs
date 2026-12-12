@@ -16,7 +16,7 @@ test('clean and conflict-resolved merges share the full validation gate before p
   for (const command of ['bun run check:changed', 'bun run --cwd packages/sdk test', 'bun run --cwd packages/ui test', 'bun run --cwd packages/web test', 'bun run build:web']) {
     assert.ok(check.run.includes(command));
   }
-  for (const owner of ['auto-review', 'pr-watch', 'pr-fix-loop', 'session-automation', 'message-queue', 'tracked-items', 'notifications', 'session-interruption', 'opencode', 'pr-stacks', 'guests']) {
+  for (const owner of ['auto-review', 'pr-watch', 'pr-fix-loop', 'session-automation', 'message-queue', 'tracked-items', 'notifications', 'session-interruption', 'opencode', 'guests']) {
     assert.ok(check.run.includes(`server/lib/${owner}`));
   }
 });

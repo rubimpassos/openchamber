@@ -59,14 +59,14 @@ describe('user merge follows', () => {
     await runtime.stop();
   });
 
-  it.each(['enqueued', 'pending'])('follows stack status %s without rewriting its durable result', async (status) => {
+  it.each(['queued', 'merging'])('follows a stacked merge outcome %s without rewriting its durable result', async (outcome) => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-merge-follow-')); folders.push(dataDir);
     const tracked = service();
     let runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn(), now: () => 100 });
     await runtime.attach(tracked);
     const request = mutation();
-    request.input = { method: 'squash', stackOperation: 'stack-merge' };
-    request.record.result = { ok: true, merged: false, status, retargeted: null };
+    request.input = { method: 'squash' };
+    request.record.result = { merged: false, outcome, stacked: true };
     const result = structuredClone(request.record.result);
     await runtime.onMutationSucceeded({ ...request, replayed: true });
     expect(tracked.setServerInterest.mock.calls.at(-1)[1].size).toBe(0);
@@ -79,7 +79,7 @@ describe('user merge follows', () => {
     runtime = createMergeFollowRuntime({ dataDir, notify });
     await runtime.attach(service());
     await runtime.accept(update({ ...queued, isInMergeQueue: false }));
-    expect(notify.mock.calls.map(([entry]) => entry.event)).toEqual(status === 'enqueued' ? ['removed'] : []);
+    expect(notify.mock.calls.map(([entry]) => entry.event)).toEqual(outcome === 'queued' ? ['removed'] : []);
     await runtime.accept(update({ ...queued, state: 'merged', isInMergeQueue: false }));
     expect(notify.mock.calls.at(-1)[0].event).toBe('merged');
     await runtime.stop();

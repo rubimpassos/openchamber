@@ -1,4 +1,3 @@
-import { isCapacitorApp } from '@/lib/platform';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { isPluginContextPanelMode, type PluginContextPanelMode } from '@/lib/surfaces/modes';
 
@@ -8,11 +7,6 @@ export type BuiltInMobileWorkspaceTab = (typeof ALL_BUILT_IN_MOBILE_WORKSPACE_TA
 
 export type OfferedMobileWorkspaceTab = PluginContextPanelMode | 'preview';
 
-const builtInMobileWorkspaceTabs = (offered: readonly OfferedMobileWorkspaceTab[]): readonly BuiltInMobileWorkspaceTab[] => (
-  isCapacitorApp() || offered.includes('preview')
-    ? ALL_BUILT_IN_MOBILE_WORKSPACE_TABS
-    : ALL_BUILT_IN_MOBILE_WORKSPACE_TABS.filter((id) => id !== 'preview')
-);
 export type MobileWorkspaceTab = OrderedMobileWorkspaceTab | 'pages' | 'workflows';
 
 type OrderedMobileWorkspaceTab = BuiltInMobileWorkspaceTab | PluginContextPanelMode;
@@ -32,7 +26,7 @@ export const orderMobileWorkspaceTabs = (
   order: readonly string[],
   extensions: readonly OfferedMobileWorkspaceTab[] = NO_EXTENSION_TABS,
 ): OrderedMobileWorkspaceTab[] => {
-  const builtIns = builtInMobileWorkspaceTabs(extensions);
+  const builtIns = ALL_BUILT_IN_MOBILE_WORKSPACE_TABS;
   const known = (id: string): id is OrderedMobileWorkspaceTab => builtIns.some((builtIn) => builtIn === id)
     || (isPluginContextPanelMode(id) && extensions.includes(id));
   const ordered = order.filter(known).filter((id, index, all) => all.indexOf(id) === index);

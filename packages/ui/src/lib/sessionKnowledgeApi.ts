@@ -1,6 +1,5 @@
 
 import { z } from 'zod';
-import { waitForSessionCreation } from '@/sync/pending-session-creation';
 
 import { runtimeFetch } from './runtime-fetch';
 import { getRuntimeKey } from './runtime-switch';
@@ -23,23 +22,19 @@ export const syncSessionKnowledge = async (
   if (expectedRuntimeKey !== getRuntimeKey()) return;
   invalidateSummary(directory, sessionId);
   try {
-    const creation = waitForSessionCreation(sessionId);
-    const confirmed = creation ? await creation : undefined;
-    if (expectedRuntimeKey !== getRuntimeKey()) return;
-    const confirmedDirectory = confirmed?.directory ?? directory;
     if (isVSCodeRuntime()) {
       if (responseStyleInstruction !== undefined) {
-        await opencodeClient.setResponseStyleInstruction(confirmedDirectory, sessionId, responseStyleInstruction);
+        await opencodeClient.setResponseStyleInstruction(directory, sessionId, responseStyleInstruction);
       }
       return;
     }
-    const body: SessionKnowledgeSyncBody = { directory: confirmedDirectory, sessionId };
+    const body: SessionKnowledgeSyncBody = { directory, sessionId };
     if (responseStyleInstruction !== undefined) body.responseStyleInstruction = responseStyleInstruction;
     await runtimeFetch('/api/session-knowledge/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      directory: confirmedDirectory,
+      directory,
     });
   } catch {
     // Only means this message goes without its background.
@@ -87,9 +82,7 @@ const requestSessionKnowledgeSummary = async (
   sessionId?: string | null,
 ): Promise<SessionKnowledgeSummary> => {
   try {
-    const creation = sessionId ? waitForSessionCreation(sessionId) : undefined;
-    const confirmed = creation ? await creation : undefined;
-    const params = new URLSearchParams({ directory: confirmed?.directory ?? directory });
+    const params = new URLSearchParams({ directory });
     if (sessionId) params.set('sessionId', sessionId);
     const response = await runtimeFetch(
       `/api/session-knowledge/summary?${params.toString()}`,
@@ -124,16 +117,15 @@ export const setSessionProjectContextPin = async (
   kind: 'note' | 'plan',
   id: string,
   pinned: boolean,
+  copy?: { body: string; title: string },
 ): Promise<SessionProjectContextPins | null> => {
   invalidateSummary(directory, sessionId);
   try {
-    const creation = waitForSessionCreation(sessionId);
-    const confirmed = creation ? await creation : undefined;
     const response = await runtimeFetch('/api/session-knowledge/pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ directory: confirmed?.directory ?? directory, sessionId, kind, id, pinned }),
-      directory: confirmed?.directory ?? directory,
+      body: JSON.stringify({ directory, sessionId, kind, id, pinned, copy }),
+      directory,
     });
     if (!response.ok) return null;
     return sessionProjectContextPinsResponseSchema.parse(await response.json()).pins;

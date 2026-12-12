@@ -16,12 +16,13 @@ try {
   await createBotQuestions(fixture.dependencies).retry({ project: fixture.project, bot: fixture.bot, itemId: 'item' });
   assert.deepEqual((await fixture.journal.read('project', 'item')).operations, saved.operations);
   assert.equal(fixture.controls.approvedAtSend.length, 1);
-  assert.equal(fixture.central.get('item').botState, 'waiting-answer');
+  const storedItem = (await fixture.store.read(fixture.project.id)).items.find((item) => item.id === 'item');
+  assert.equal(storedItem.state, 'waiting-answer');
   assert.deepEqual(fixture.controls.sentBody.allowed_mentions, { parse: [], users: ['66666666'], roles: [], replied_user: false });
   assert.equal(fixture.controls.sentBody.content, '<@66666666>\n\nWhich behavior is expected?');
   console.log(JSON.stringify({ realGitBase: fixture.base, attribution: first.question.route.attribution,
     recipient: first.question.route.recipients, effectKey: first.question.key, writes: fixture.controls.approvedAtSend.length,
-    outcome: first.item.effects[0].state, central: fixture.central.get('item').botState, discordRequest: fixture.controls.sentBody }));
+    outcome: first.item.effects[0].state, state: storedItem.state, discordRequest: fixture.controls.sentBody }));
 } finally { await fixture.close(); }
 
 const jira = await questionsFixture({ source: 'jira' });

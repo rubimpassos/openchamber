@@ -423,7 +423,6 @@ export function registerSourceControlRoutes(app: Router, dependencies: SourceCon
     readChangeRequestPatch: shell.readChangeRequestPatch,
     readChangeRequestFile: shell.readChangeRequestFile,
     readLiveSummaries: shell.readLiveSummaries,
-    readGitHubPullStack: shell.readPullStack,
     readCurrentGitHubAccountId: shell.readCurrentGitHubAccountId,
     applyFixLoopReviewOperation: shell.applyFixLoopReviewOperation,
     readFixLoopPull: shell.readFixLoopPull,

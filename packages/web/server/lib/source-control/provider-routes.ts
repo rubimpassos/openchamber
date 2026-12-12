@@ -10,10 +10,10 @@ import { readBranchTip } from './change-id.js';
 import { createChangeRequestStatusCache } from './status-cache.js';
 import { allowsTopLevelProjects } from './project-path.js';
 import { isProviderUserId, isProviderUsername } from './provider-id.js';
-import { isSafeBranchName } from '../pr-stacks/own-commits.js';
 import { registerFixLoopRoutes } from '../pr-fix-loop/runtime.js';
 import type { FixLoopRouteRuntime, FixLoopPullRequest, FixLoopReviewRequest } from './provider-fix-loop-contracts.js';
 export type { FixLoopPullRequest, FixLoopReviewRequest } from './provider-fix-loop-contracts.js';
+import { insecureHttpGate, requestedInstance } from './request-instance.js';
 import { MUTATION_ROUTES } from './mutation-routes.js';
 import { assertMutationContextObject } from './binding-input.js';
 import { withStatusTimeout } from './status-timeout.js';
@@ -131,11 +131,6 @@ function requestIssueNumber(value: QueryValue | undefined) {
   return Number.isSafeInteger(number) ? number : null;
 }
 
-function requestStackNumbers(value: QueryValue | undefined) {
-  const entries = requestText(value).split(',').map(requestIssueNumber);
-  return entries.length <= 50 && entries.every((number) => number !== null) ? entries : null;
-}
-
 function readLabelFilter(value: QueryValue | undefined) {
   const raw = Array.isArray(value) ? value : value === undefined ? [] : [value];
   const names = raw
@@ -248,12 +243,6 @@ const unsupportedCapability = (res: Response) => res.status(501).json({
 const enabled = (capabilities: ProviderDescriptor['capabilities'], capability: string) => capability.split('.')
   .reduce<unknown>((value, key) => (hasCapabilityKey(value) ? value[key] : undefined), capabilities);
 
-const STACK_MUTATION_ROUTES = [
-  ['/pulls/stack/register', 'stacks'],
-  ['/pulls/stack/retarget', 'stacks'],
-  ['/pulls/stack/merge', 'stacks'],
-] as const;
-
 export function registerProviderRoutes(app: Router, {
 
   providers,
@@ -316,9 +305,7 @@ export function registerProviderRoutes(app: Router, {
     const { id, label } = descriptor;
     const base = `/api/source-control/${id}`;
     const statusCache = statusCacheFor(id);
-    const requestInstance = (req: QueryRequest) => descriptor.instance.normalize(
-      (isString(req.query?.instance) ? req.query.instance.trim() : '') || (descriptor.instances?.legacyFlow?.instance ?? ''),
-    );
+    const requestInstance = requestedInstance(descriptor);
 
     const aliases = descriptor.routeAliases ?? null;
     const extraNames = (suffix: string) => Object.entries(aliases?.extraAuthAliases ?? {})
@@ -442,6 +429,7 @@ export function registerProviderRoutes(app: Router, {
       }
       return resource;
     };
+    target.use([`${base}/capabilities`, `${base}/auth`], insecureHttpGate({ label, requestInstance, implementation: () => loadImplementation(id) }));
 
     target.get(`${base}/capabilities`, async (req, res) => {
       let impl;
@@ -799,7 +787,7 @@ export function registerProviderRoutes(app: Router, {
       if (!impl) return res.status(500).json({ error: failure?.message || `${label} resource request failed` });
       return sendResourceError(res, impl, cause);
     };
-    for (const [suffix, capability] of [...MUTATION_ROUTES, ...STACK_MUTATION_ROUTES]) {
+    for (const [suffix, capability] of MUTATION_ROUTES) {
       route('post', suffix, capability, async (req, res) => {
         let impl;
         try {
@@ -967,40 +955,6 @@ export function registerProviderRoutes(app: Router, {
         context: trustedContext, remote: trustedContext.primaryRemote,
       }));
     });
-
-    for (const [suffix, selector] of [
-      ['/pulls/stack', 'number'],
-      ['/pulls/stack/membership', 'numbers'],
-      ['/pulls/stack/parent', 'branch'],
-    ] as const) {
-      boundRead('stacks', suffix, async ({ req, res, impl, instance, directory, trustedContext }) => {
-        const project = optionalProject(req);
-        if (!project) return res.status(400).json({ error: 'a complete project selector is required' });
-        const session = await sessionFor(impl, instance, trustedContext.accountId);
-        const input = { session, context: trustedContext, directory, remote: trustedContext.primaryRemote, project };
-        switch (selector) {
-          case 'number': {
-            const number = requestIssueNumber(req.query?.number);
-            if (!number) throw invalidReadContext('number is required');
-            return res.json({ connected: true, stack: await requireResource(impl, 'pullStack')({ ...input, number }) });
-          }
-          case 'numbers': {
-            const numbers = requestStackNumbers(req.query?.numbers);
-            if (!numbers) throw invalidReadContext('numbers are required');
-            return res.json({ connected: true, members: await requireResource(impl, 'pullStackMembership')({ ...input, numbers }) });
-          }
-          case 'branch':
-            return res.json({ connected: true, result: await requireResource(impl, 'pullStackParent')({ ...input, branch: requestText(req.query?.branch) }) });
-        }
-      }, {
-        validate: (req) => {
-          const valid = selector === 'number' ? requestIssueNumber(req.query?.number)
-            : selector === 'numbers' ? requestStackNumbers(req.query?.numbers) : isSafeBranchName(requestText(req.query?.branch));
-          return !requestText(req.query?.directory) || !namesProject(req) || !valid
-            ? `directory, owner, repo and ${selector} are required` : null;
-        },
-      });
-    }
 
     if (id === 'github' && prFixLoopRuntime) {
       registerFixLoopRoutes<SourceControlJson | undefined>(target, {
@@ -1175,9 +1129,6 @@ export function registerProviderRoutes(app: Router, {
       const pull = await readWithBoundAccount(trusted, (resources) => resources.fixLoopPull, { context: trusted, project: { owner, name: repo }, number });
       return { context: trusted, pull };
     },
-    readPullStack: (input: Omit<FixLoopPullRequest, 'context'> & { readonly context?: ReadContextRequest }) => trustedRead(input, (resources) => resources.pullStack, () => ({
-      project: { owner: input.owner, name: input.repo }, number: input.number,
-    })),
     readCurrentGitHubAccountId: async () => (await loadImplementation('github')).auth.readCurrentAccountId({ instance: 'github.com' }),
     /** Host-owned coordinates and operation keys pass through the ordinary mutation service. */
     applyFixLoopReviewOperation: async ({ loop, receipt, operation, replayOnly = false }: FixLoopReviewRequest) => {

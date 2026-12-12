@@ -8,27 +8,20 @@ import { guestModelCatalogSchema, modelPickRequestSchema, modelPickResultSchema,
 import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
 import { serviceBytesResultPayloadSchema, serviceRequestPayloadSchema } from './service-bytes-schemas.ts';
 import { guestOpenSessionPayloadSchema, guestOpenSurfacePayloadSchema } from './navigation-schemas.ts';
+import { deviceContextSchema, hostFeaturesSchema } from './ready-schemas.ts';
 import { GUEST_MICROPHONE_END_REASONS, GUEST_MICROPHONE_FRAME_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MAX, GUEST_MICROPHONE_SAMPLE_RATE_MIN } from './microphone.ts';
 import { GUEST_SHELL_END_STATUSES, GUEST_SHELL_ID_MAX, GUEST_SHELLS_MAX, GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
+import { guestKnowledgeMessages, hostKnowledgeMessage, knowledgeResults } from './knowledge-schemas.ts';
+import { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
+import { attachPayloadSchema, guestActionItemSchema, guestItemSchema } from './item-schemas.ts';
 
-import { envelope } from './envelope-schema.ts';
+import { envelope } from './wire-schemas.ts';
 import {
   SERVICE_STATUS_VALUES,
-  ATTACH_PROVIDER_ID,
-  DEVICE_FORM_FACTORS,
-  DEVICE_POINTERS,
   GUEST_ACCOUNT_MAX,
-  GUEST_ATTACH_AUTHOR_MAX,
   GUEST_BADGE_MAX,
   GUEST_FRAME_HEIGHT_MAX,
-  GUEST_ITEM_MESSAGE_TEXT_MAX,
-  GUEST_ITEM_SESSION_MAX,
   GUEST_RESOLVE_ERROR_MAX,
-  GUEST_ATTACH_BRANCH_MAX,
-  GUEST_ATTACH_DATA_MAX,
-  GUEST_ATTACH_ID_MAX,
-  GUEST_ATTACH_TEXT_MAX,
-  GUEST_ATTACH_TITLE_MAX,
   GUEST_ATTACH_URL_MAX,
   GUEST_CLIPBOARD_TEXT_MAX,
   GUEST_COMPOSE_TEXT_MAX,
@@ -58,6 +51,8 @@ import {
   HOST_REQUEST_ERROR_CODES,
   type GuestMessage,
   type HostMessage,
+  type HostResultMessage,
+  type HostResultPayload,
   GUEST_BLOCK_ANSWER_MAX,
 } from './contract.ts';
 import { GUEST_FILE_EDITOR_CONTENT_MAX, GUEST_FILE_EDITOR_VERSION_MAX } from './file-editor.ts';
@@ -210,6 +205,7 @@ const hostResultPayloadSchema = z.union([
   loopbackRequestResultSchema,
   guestStorageResultSchema,
   guestWorkspaceSnapshotSchema, guestProjectIconSchema,
+  ...knowledgeResults,
   shellOutputResultPayloadSchema,
   shellStopResultPayloadSchema,
   startSessionResultPayloadSchema,
@@ -225,95 +221,10 @@ const hostResultPayloadSchema = z.union([
   fileStatResultPayloadSchema,
   generateResultPayloadSchema,
   microphoneOpenResultPayloadSchema,
+  guestTrackerResultSchema,
 ]);
 
 const linkTargetSchema = z.string().min(1).max(1024).optional();
-const attachPayloadSchema = z.object({
-  providerId: z.string().trim().regex(ATTACH_PROVIDER_ID),
-  id: z.string().trim().min(1).max(GUEST_ATTACH_ID_MAX),
-  title: z.string().trim().min(1).max(GUEST_ATTACH_TITLE_MAX),
-  url: z.string().trim().min(1).max(GUEST_ATTACH_URL_MAX),
-  text: z.string().trim().min(1).max(GUEST_ATTACH_TEXT_MAX).optional(),
-  kind: z.enum(['issue', 'pull']).optional(),
-  author: z.string().trim().min(1).max(GUEST_ATTACH_AUTHOR_MAX).optional(),
-  branches: z.object({
-    head: z.string().trim().min(1).max(GUEST_ATTACH_BRANCH_MAX),
-    base: z.string().trim().min(1).max(GUEST_ATTACH_BRANCH_MAX),
-  }).optional(),
-  data: z.json().refine((value) => JSON.stringify(value).length <= GUEST_ATTACH_DATA_MAX).optional(),
-});
-
-const guestItemRoleSchema = z.enum(['user', 'assistant']);
-
-const messageItemSchema = z.object({
-  kind: z.literal('message'),
-  action: z.string().trim().min(1).max(64),
-  sessionId: z.string().min(1),
-  sessionTitle: z.string(),
-  directory: z.string().nullable(),
-  messageId: z.string().min(1),
-  role: guestItemRoleSchema,
-  text: z.string().max(GUEST_ITEM_MESSAGE_TEXT_MAX),
-});
-
-const sessionItemSchema = z.object({
-  kind: z.literal('session'),
-  action: z.string().trim().min(1).max(64),
-  sessionId: z.string().min(1),
-  sessionTitle: z.string(),
-  directory: z.string().nullable(),
-  messages: z.array(z.object({
-    id: z.string().min(1),
-    role: guestItemRoleSchema,
-    text: z.string().max(GUEST_ITEM_MESSAGE_TEXT_MAX),
-    createdAt: z.number().int().min(0),
-  })).optional(),
-  truncated: z.boolean().optional(),
-}).refine((value) => JSON.stringify(value).length <= GUEST_ITEM_SESSION_MAX);
-
-const selectionItemSchema = z.object({
-  kind: z.literal('selection'),
-  action: z.string().trim().min(1).max(64),
-  sessionId: z.string().min(1),
-  directory: z.string().nullable(),
-  messageId: z.string().min(1),
-  text: z.string().max(GUEST_ITEM_MESSAGE_TEXT_MAX),
-});
-
-const fileItemSchema = z.object({
-  kind: z.literal('file'),
-  action: z.string().trim().min(1).max(64),
-  directory: z.string().nullable(),
-  path: z.string().min(1),
-  isDirectory: z.boolean(),
-});
-
-const diffItemSchema = z.object({
-  kind: z.literal('diff'),
-  action: z.string().trim().min(1).max(64),
-  directory: z.string().nullable(),
-  path: z.string().min(1),
-  startLine: z.number().int().min(0),
-  endLine: z.number().int().min(0),
-  side: z.enum(['additions', 'deletions']).optional(),
-});
-
-const linkItemSchema = z.object({
-  kind: z.literal('link'),
-  identifier: z.string().trim().min(1).max(GUEST_ATTACH_ID_MAX),
-  url: z.string().trim().min(1).max(GUEST_ATTACH_URL_MAX).optional(),
-}).strict();
-
-export const guestItemSchema = z.union([messageItemSchema, sessionItemSchema, selectionItemSchema, fileItemSchema, diffItemSchema, linkItemSchema, attachPayloadSchema]);
-
-const devicePixels = z.number().finite().min(0);
-
-const deviceContextSchema = z.object({
-  formFactor: z.enum(DEVICE_FORM_FACTORS),
-  pointer: z.enum(DEVICE_POINTERS),
-  insets: z.object({ top: devicePixels, right: devicePixels, bottom: devicePixels, left: devicePixels }),
-  keyboard: devicePixels,
-});
 
 const readyPayloadSchema = z.object({
   theme: z.object({
@@ -329,20 +240,7 @@ const readyPayloadSchema = z.object({
   item: guestItemSchema.nullable(),
   block: z.object({ name: z.string().min(1), args: z.record(z.string(), z.string()), answered: z.string().nullable() }).optional(),
   popover: z.object({ id: z.string().min(1).max(80), data: guestPopoverDataSchema }).strict().optional(),
-  features: z.object({
-    deviceStorage: z.literal(true).optional(),
-    statusControls: z.literal(true).optional(),
-    statusSummary: z.literal(true).optional(),
-    popovers: z.literal(true).optional(),
-    modelPicker: z.literal(true).optional(),
-    restartOpenCode: z.literal(true).optional(),
-    lateGenerateResults: z.literal(true).optional(),
-    microphone: z.literal(true).optional(),
-    tooltips: z.literal(true).optional(),
-    sessionLinks: z.literal(true).optional(),
-    serviceBytes: z.literal(true).optional(),
-    openSessionAnchor: z.literal(true).optional(),
-  }).optional(),
+  features: hostFeaturesSchema.optional(),
   device: deviceContextSchema.optional(),
 });
 
@@ -356,7 +254,7 @@ const hostResultSchema = z.object({
   payload: hostResultPayloadSchema.optional(),
 }).transform((message, ctx) => {
   if (message.ok) {
-    const result: Pick<typeof message, 'channel' | 'v' | 'id' | 'payload'> & { type: 'result'; ok: true } = {
+    const result: Extract<HostResultMessage, { ok: true }> = {
       channel: message.channel,
       v: message.v,
       type: 'result',
@@ -413,6 +311,7 @@ export const hostMessageSchema = z.union([
     type: z.literal('shells'),
     payload: z.object({ subscriptionId: z.string().min(1).max(128), snapshot: guestRunningShellsSnapshotSchema }),
   }),
+  hostKnowledgeMessage,
   z.object({
     ...envelope,
     type: z.literal('ready'),
@@ -492,7 +391,7 @@ export const hostMessageSchema = z.union([
     ...envelope,
     type: z.literal('action'),
     id: z.string().min(1),
-    payload: z.union([messageItemSchema, sessionItemSchema, selectionItemSchema, fileItemSchema, diffItemSchema]),
+    payload: guestActionItemSchema,
   }),
   z.object({
     ...envelope,
@@ -556,6 +455,7 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('workspace-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }) }),
   z.object({ ...envelope, type: z.literal('shells-subscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128), scope: guestShellsScopeSchema }).strict() }),
   z.object({ ...envelope, type: z.literal('shells-unsubscribe'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128) }).strict() }),
+  ...guestKnowledgeMessages,
   z.object({ ...envelope, type: z.literal('shell-output'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX), cursor: z.number().int().nonnegative().optional(), tailBytes: z.number().int().positive().max(GUEST_SHELL_OUTPUT_TAIL_MAX).optional() }).strict() }),
   z.object({ ...envelope, type: z.literal('shell-stop'), id: z.string().min(1), payload: z.object({ shellId: z.string().min(1).max(GUEST_SHELL_ID_MAX) }).strict() }),
   z.object({ ...envelope, type: z.literal('files-watch'), id: z.string().min(1), payload: z.object({ subscriptionId: z.string().min(1).max(128), paths: z.array(filePathSchema).min(1).max(GUEST_FILE_WATCH_PATHS_MAX) }) }),
@@ -578,7 +478,9 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('popover-anchor'), id: z.string().min(1), payload: z.object({ id: z.string().min(1).max(80), active: z.boolean() }).strict() }),
   z.object({ ...envelope, type: z.literal('tooltip-show'), id: z.string().min(1), payload: guestTooltipRequestSchema }),
   z.object({ ...envelope, type: z.literal('tooltip-hide'), id: z.string().min(1), payload: z.object({}).strict() }),
-  z.object({ ...envelope, type: z.literal('open-session'), id: z.string().min(1), payload: guestOpenSessionPayloadSchema }), z.object({ ...envelope, type: z.literal('project-icon'), id: z.string().min(1), payload: z.object({ projectId: z.string().min(1).max(1024) }) }),
+  z.object({ ...envelope, type: z.literal('open-session'), id: z.string().min(1), payload: guestOpenSessionPayloadSchema }),
+  z.object({ ...envelope, type: z.literal('project-icon'), id: z.string().min(1), payload: z.object({ projectId: z.string().min(1).max(1024) }) }),
+  z.object({ ...envelope, type: z.literal('tracker'), id: z.string().min(1), payload: guestTrackerRequestSchema }),
   z.object({
     ...envelope,
     type: z.literal('hello'),
@@ -826,14 +728,26 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
   z.object({ ...envelope, type: z.literal('pick-model'), id: z.string().min(1), payload: pickModelRequestSchema }),
 ]);
 
+export const guestTrackerEnvelopeSchema = z.object({
+  ...envelope,
+  type: z.literal('tracker'),
+  id: z.string().min(1),
+});
+
 type ParsedHostMessage = z.infer<typeof hostMessageSchema>;
 type ParsedGuestMessage = z.infer<typeof guestMessageSchema>;
 type HostWire = z.input<typeof hostMessageSchema>;
 type GuestWire = z.input<typeof guestMessageSchema>;
 
 
+type HostMessageWithResultPayloads = HostMessage extends infer Message
+  ? Message extends { type: 'result'; ok: true }
+    ? Omit<Message, 'payload'> | (Omit<Message, 'payload'> & { payload: HostResultPayload })
+    : Message
+  : never;
+
 const assertHostParsed: (value: ParsedHostMessage) => HostMessage = (value) => value;
-const assertHostContract: (value: HostMessage) => ParsedHostMessage = (value) => value;
+const assertHostContract: (value: HostMessageWithResultPayloads) => ParsedHostMessage = (value) => value;
 const assertGuestParsed: (value: ParsedGuestMessage) => GuestMessage = (value) => value;
 const assertGuestContract: (value: GuestMessage) => ParsedGuestMessage = (value) => value;
 void assertHostParsed; void assertHostContract; void assertGuestParsed; void assertGuestContract;

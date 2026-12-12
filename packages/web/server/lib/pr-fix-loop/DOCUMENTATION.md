@@ -194,7 +194,7 @@ A round runs from the PR leaving ready until it is ready again. `iterations` cou
 
 Approval mode follows the same path once publication and host replies finish; the worker keeps running while the loop watches, and the next feedback starts a turn in it.
 
-`notify(loop)` runs once per round when the loop enters `pr-ready` (`internal.readyAnnounced`). `server/index.js` titles it "Pull request is ready" and records it in the notification center as a `normal` `fix-loop` entry with the loop id as `requestId`; settled limits, budget, errors and the push-approval wait are `high`. `resolveNotifications(loop)` moves the loop's center entries to history (`notificationCenter.resolve({ sessionId, kinds: ['fix-loop'], requestId })`) when a new round starts, a receipt is published, or the loop is stopped, resumed or forgotten.
+`notify(loop)` runs once per round when the loop enters `pr-ready` (`internal.readyAnnounced`). `server/runtime.ts` titles it "Pull request is ready" and emits native/UI notifications and goal-settle push delivery under `notifyOnCompletion`. Settled limits, budget and errors use the same delivery; the push-approval wait has its own `notifyAwaitingApproval` callback. Bot-owned loops report settlement to the Bot host. `resolveNotifications(loop)` remains an optional lifecycle callback with a no-op default; server composition supplies no notification-center store.
 
 ## Iteration messages in the transcript
 

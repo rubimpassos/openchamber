@@ -29,6 +29,7 @@ import {
   GUEST_MESSAGE_BODIES,
   GUEST_MESSAGE_TONES,
   GUEST_TOOL_MATCH,
+  isAppUrlScheme,
   GUEST_TOOL_OUTPUTS,
   TRACKER_URL_TEMPLATES_MAX,
   isBuildableLinkTemplate,
@@ -41,7 +42,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestPlanProvidersSchema, guestToolCardSchema, loopbackContributionSchema } from '@openchamber/sdk/schemas';
+import { guestPlanProvidersSchema, guestToolCardSchema, guestToolInputCodeSchema, loopbackContributionSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -136,6 +137,7 @@ const publicTrackerSchema = z.object({
     createPath: z.string().trim().min(1).max(256).optional(),
   }).optional(),
   oauth: z.object({ scopes: z.array(z.string().trim().min(1).max(64)).max(32) }).optional(),
+  login: z.object({ hint: z.string().trim().min(1).max(2_000) }).optional(),
 });
 
 const publicQuotaSchema = z.object({
@@ -173,6 +175,8 @@ const guestToolSchema = z.object({
   icon: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).optional(),
   subtitle: z.string().trim().min(1).optional(),
+  inputCode: guestToolInputCodeSchema.optional().catch(undefined),
+  hideInputPreview: z.boolean().optional().catch(undefined),
   output: z.enum(GUEST_TOOL_OUTPUTS).optional(),
   language: z.string().trim().min(1).optional(),
   columns: z.array(z.string().trim().min(1)).optional(),
@@ -247,6 +251,7 @@ const installedGuestSchema = z.object({
   integration: publicIntegrationSchema.optional(),
   filesystem: z.array(z.string().trim().min(1)).optional(),
   origins: z.array(z.string().trim().min(1)).optional(),
+  urlSchemes: z.array(z.string().refine(isAppUrlScheme)).optional().catch(undefined),
   service: publicServiceSchema.optional(),
   loopback: publicLoopbackSchema.optional(),
   sourceControl: publicSourceControlSchema.optional().catch(undefined),

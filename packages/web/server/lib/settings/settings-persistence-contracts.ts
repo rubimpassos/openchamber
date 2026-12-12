@@ -2,6 +2,7 @@ import type { SettingsSurface } from './settings-files.js';
 
 export interface SettingsReadOptions {
   surface?: SettingsSurface | null;
+  client?: string | null;
   readonly seedPreferences?: boolean;
 }
 

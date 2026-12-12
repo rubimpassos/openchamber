@@ -42,13 +42,15 @@ export function createHostPayloadProcessor({ lifecycle, runtime, sessions, isola
     const properties: JsonObject = payload.properties;
     const info = isJsonObject(properties.info) ? properties.info : undefined;
     const time = info && isJsonObject(info.time) ? info.time : undefined;
-    const metadata = info && isJsonObject(info.metadata) ? info.metadata : undefined;
+    const metadata = payload.type === 'session.metadata.updated' && isJsonObject(properties.metadata)
+      ? properties.metadata : info && isJsonObject(info.metadata) ? info.metadata : undefined;
     const openchamber = metadata && isJsonObject(metadata.openchamber) ? metadata.openchamber : undefined;
     const status = isJsonObject(properties.status) ? properties.status : undefined;
     const completed = payload.type === 'message.updated' && info?.role === 'assistant' && time?.completed !== undefined;
-    const wake = payload.type === 'session.updated' && openchamber?.botToolPending;
-    const artifactWake = payload.type === 'session.updated' && isString(openchamber?.botArtifactCaptured) ? openchamber.botArtifactCaptured : null;
-    const deliveryWake = payload.type === 'session.updated' && isString(openchamber?.botConversationDeliveryPending) ? openchamber.botConversationDeliveryPending : null;
+    const metadataChanged = payload.type === 'session.updated' || payload.type === 'session.metadata.updated';
+    const wake = metadataChanged && openchamber?.botToolPending;
+    const artifactWake = metadataChanged && isString(openchamber?.botArtifactCaptured) ? openchamber.botArtifactCaptured : null;
+    const deliveryWake = metadataChanged && isString(openchamber?.botConversationDeliveryPending) ? openchamber.botConversationDeliveryPending : null;
     const reason = payload.type === 'session.idle' || payload.type === 'session.status' && status?.type === 'idle' ? 'idle'
       : payload.type === 'session.error' ? 'BOT_SESSION_ERROR' : null;
     if (!completed && !wake && !artifactWake && !deliveryWake && !reason) return;

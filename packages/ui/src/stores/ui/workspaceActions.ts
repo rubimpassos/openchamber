@@ -231,6 +231,9 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   moveContextSurfaceToZone: (mode, zone) => {
+    if (zoneOfMode(get().contextSurfaceZones, mode) === zone) {
+      return;
+    }
     set((state) => {
       const from = zoneOfMode(state.contextSurfaceZones, mode);
       if (from === zone) {
@@ -273,6 +276,9 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   setContextRailDock: (dock) => {
+    if (railDockOf(get().contextSurfaceZones) === dock) {
+      return;
+    }
     set((state) => {
       if (railDockOf(state.contextSurfaceZones) === dock) {
         return state;

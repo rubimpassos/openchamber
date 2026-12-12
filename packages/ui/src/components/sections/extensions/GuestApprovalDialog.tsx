@@ -23,6 +23,7 @@ const CAPABILITY_ROWS = {
   files: { icon: 'file-text', titleKey: 'settings.extensions.capability.files', detailKey: 'settings.extensions.capability.files.detail' },
   model: { icon: 'sparkling', titleKey: 'settings.extensions.capability.model', detailKey: 'settings.extensions.capability.model.detail' },
   shells: { icon: 'terminal-box', titleKey: 'settings.extensions.capability.shells', detailKey: 'settings.extensions.capability.shells.detail' },
+  knowledge: { icon: 'file-list-2', titleKey: 'settings.extensions.capability.knowledge', detailKey: 'settings.extensions.capability.knowledge.detail' },
   microphone: { icon: 'mic', titleKey: 'settings.extensions.capability.microphone', detailKey: 'settings.extensions.capability.microphone.detail' },
   conversation: { icon: 'chat-history', titleKey: 'settings.extensions.capability.conversation', detailKey: 'settings.extensions.capability.conversation.detail' },
   filesystem: { icon: 'hard-drive-2', titleKey: 'settings.extensions.capability.filesystem', detailKey: 'settings.extensions.capability.filesystem.detail' },
@@ -33,6 +34,7 @@ const CAPABILITY_ROWS = {
   origins: { icon: 'global', titleKey: 'settings.extensions.capability.origins', detailKey: 'settings.extensions.capability.origins.detail' },
   loopback: { icon: 'plug', titleKey: 'settings.extensions.capability.loopback', detailKey: 'settings.extensions.capability.loopback.detail' },
   plans: { icon: 'file-list-2', titleKey: 'settings.extensions.capability.plans', detailKey: 'settings.extensions.capability.plans.detail' },
+  urlSchemes: { icon: 'external-link', titleKey: 'settings.extensions.capability.urlSchemes', detailKey: 'settings.extensions.capability.urlSchemes.detail' },
   transcript: { icon: 'history', titleKey: 'settings.extensions.capability.transcript', detailKey: 'settings.extensions.capability.transcript.detail' },
   sessionControl: { icon: 'robot-2', titleKey: 'settings.extensions.capability.sessionControl', detailKey: 'settings.extensions.capability.sessionControl.detail' },
   sessionAnswers: { icon: 'shield-check', titleKey: 'settings.extensions.capability.sessionAnswers', detailKey: 'settings.extensions.capability.sessionAnswers.detail' },
@@ -56,8 +58,12 @@ type GuestApprovalDialogProps = {
 export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest, busy, onApprove, onDecline, onLater, onDismiss }) => {
   const { t } = useI18n();
   const requested = guest?.capabilities.requested ?? [];
-  const filesystemPatterns = guest?.filesystem ?? [];
-  const origins = guest?.origins ?? [];
+  const listedFor = (capability: GuestCapability): string[] => {
+    if (capability === 'filesystem') return guest?.filesystem ?? [];
+    if (capability === 'origins') return guest?.origins ?? [];
+    if (capability === 'urlSchemes') return (guest?.urlSchemes ?? []).map((scheme) => `${scheme}:`);
+    return [];
+  };
   const serviceExec = guest?.service?.permissions?.exec ?? [];
   const serviceSockets = guest?.service?.permissions?.sockets ?? [];
   const providesBrowser = serviceProvides(guest?.service, 'browser');
@@ -115,6 +121,7 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
         <ul className="space-y-3">
           {requested.map((capability) => {
             const row = CAPABILITY_ROWS[capability];
+            const listed = listedFor(capability);
             return (
               <li key={capability} className="flex items-start gap-3">
                 <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-[var(--surface-muted)]">
@@ -138,17 +145,10 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
                       </ul>
                     </>
                   ) : null}
-                  {capability === 'filesystem' && filesystemPatterns.length > 0 ? (
+                  {listed.length > 0 ? (
                     <ul className="mt-1 space-y-0.5">
-                      {filesystemPatterns.map((pattern) => (
-                        <li key={pattern} className="typography-meta break-all font-mono text-foreground">{pattern}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                  {capability === 'origins' && origins.length > 0 ? (
-                    <ul className="mt-1 space-y-0.5">
-                      {origins.map((origin) => (
-                        <li key={origin} className="typography-meta break-all font-mono text-foreground">{origin}</li>
+                      {listed.map((entry) => (
+                        <li key={entry} className="typography-meta break-all font-mono text-foreground">{entry}</li>
                       ))}
                     </ul>
                   ) : null}

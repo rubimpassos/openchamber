@@ -2,6 +2,7 @@ import { Fragment, useId } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
+import { hasSettingsCheckout } from '@/hooks/useSettingsDirectory';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { MCP_SCOPES, type McpScope } from '@/stores/mcpConfigResponse';
 import { getLocalMcpUnavailableReason, MCP_SCOPE_INFO_KEYS, MCP_SCOPE_LABEL_KEYS } from './mcpScope';
@@ -28,7 +29,7 @@ export function McpScopeSelect({ value, onChange, projectLocal, directory, prote
     <>
       <Select value={value} onValueChange={(candidate) => {
         const scope = MCP_SCOPES.find((option) => option === candidate);
-        if (!scope || unavailableReasons[scope]) return;
+        if (!scope || unavailableReasons[scope] || (scope !== 'user' && !hasSettingsCheckout(directory))) return;
         onChange(scope);
       }}>
         <SelectTrigger className="min-w-0 max-w-full" aria-label={t('settings.mcp.page.scope.label')}>
@@ -39,7 +40,7 @@ export function McpScopeSelect({ value, onChange, projectLocal, directory, prote
           {MCP_SCOPES.map((scope) => {
             const reason = unavailableReasons[scope];
             return <Fragment key={scope}>
-              <SelectItem value={scope} disabled={reason !== null} aria-describedby={reason ? `${reasonId}-${scope}` : undefined}>
+              <SelectItem value={scope} disabled={reason !== null || (scope !== 'user' && !hasSettingsCheckout(directory))} aria-describedby={reason ? `${reasonId}-${scope}` : undefined}>
                 {/* The item text renders as a block, so the icon needs its own row container to sit beside the label. */}
                 <span className="flex items-center gap-2">
                   <Icon name={scope === 'user' ? 'user-3' : 'folder'} className="size-3.5" />

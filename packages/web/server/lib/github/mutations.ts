@@ -1,7 +1,5 @@
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
-import { prepareStackMutation } from '../source-control/standard-mutations.js';
-import { performStackMutation, requireMergeStackOrder } from './stack-mutations.js';
 import { reviewCommentPosition } from '../source-control/review-position.js';
 import { cancelWaitingMerge, enableMergeWhenReady, mergeWhenReadyInQueue, readWaitingMerge } from './merge-when-ready.js';
 import { baseReconciled, normalizeChangeRequestWrite, performChangeRequestWrite, reconcileUpdateBranch } from './mutations-change-request.js';
@@ -54,7 +52,6 @@ export interface GitHubMutationInput {
   reviewId?: string | number;
   message?: string;
   action?: 'queue' | 'direct';
-  stackOperation?: 'stack-register' | 'stack-retarget' | 'stack-merge';
 }
 export interface GitHubMutationTarget {
   sourceProject?: Project | null;
@@ -105,14 +102,6 @@ const isNameList = (value: unknown): value is string[] => isArray(value)
   && !value.some((entry) => !isProviderString(entry) || !entry.trim() || entry.length > 256);
 const isDiscussionLabelList = (values: unknown): values is Discussion['labels'] => isArray(values)
   && !values.some((label) => !isProviderString(fieldAt(label, 'id')) || !isProviderString(fieldAt(label, 'name')));
-
-const STACK_ROUTE_OPERATIONS = Object.freeze({
-  '/pulls/stack/register': 'stack-register',
-  '/pulls/stack/retarget': 'stack-retarget',
-  '/pulls/stack/merge': 'stack-merge',
-});
-const MUTATION_ROUTE_OPERATIONS = Object.freeze({ ...ROUTE_OPERATIONS, ...STACK_ROUTE_OPERATIONS });
-const recordOperation = (kind: string, input: GitHubMutationInput) => input.stackOperation ?? operationOf(kind);
 
 const mutationError = (message: string, code = 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT', status = 400) => Object.assign(new Error(message), { code, status });
 const definiteFailure = (code: string): MutationCompletion => ({ state: 'failed', result: { failureStatus: 409, failureCode: code } });
@@ -827,15 +816,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
   };
 
   const reconcileExisting = async (octokit: ReturnType<GitHubMutationOptions['octokitOf']>, operation: string, target: MutationTarget, input: GitHubMutationInput): Promise<MutationCompletion> => {
-    if (operation === 'stack-register' || operation === 'stack-merge') return unknownOutcome();
-    if (operation === 'stack-retarget') {
-      const base = requireField(input.base, 'base');
-      const current = requireMutationPullRequest((await octokit.rest.pulls.get({
-        owner: target.project.owner, repo: target.project.name, pull_number: requireField(target.number, 'number'),
-      }))?.data, 'GitHub returned an invalid pull request', octokit);
-      return sameProject(pullTargetProject(current), target.project) && targetMatches({ ...target, base }, current)
-        ? { state: 'succeeded', result: { ok: true, base } } : unknownOutcome();
-    }
     if (['comment', 'review', 'issue-comment', 'thread-reply', 'discussion-comment'].includes(operation)) return unknownOutcome();
     if (REVIEW_DRAFT_OPERATIONS.has(operation)) return unknownOutcome();
     if (operation === 'update-branch' || operation === 'rebase') return reconcileUpdateBranch(octokit, target, { requireMutationPullRequest, unknownOutcome });
@@ -1003,7 +983,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       throw mutationError('GitHub pull request no longer matches the mutation target', 'SOURCE_CONTROL_MUTATION_TARGET_CHANGED', 409);
     }
     const target = { ...baseTarget(context, expectedProject), number: pr.number, head: pr.head.ref, base: pr.base.ref, headSha: pr.head.sha };
-    if (operation === 'merge' && !input.cancel) await requireMergeStackOrder({ octokit, project: expectedProject, pull: pr });
     if (operation === 'thread-reply' || operation === 'thread-resolve') {
       await readReviewThread(octokit, requireField(input.threadId, 'threadId'), expectedProject, target.number, mutationError);
     }
@@ -1077,25 +1056,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
           throw invalidProviderPayload('GitHub returned an updated pull request with an unexpected target');
         }
         return {};
-      }
-      case 'stack-retarget': {
-        const base = requireField(input.base, 'base');
-        const updated = requireMutationPullRequest((await octokit.rest.pulls.update({
-          owner: project.owner, repo: project.name, pull_number: number(), base,
-        }))?.data, 'GitHub returned an invalid retargeted pull request', octokit);
-        if (!sameProject(pullTargetProject(updated), project) || !targetMatches({ ...target, base }, updated)) {
-          throw invalidProviderPayload('GitHub returned a retargeted pull request with an unexpected target');
-        }
-        return { ok: true, base };
-      }
-      case 'stack-register':
-      case 'stack-merge': {
-        const result = await performStackMutation({ octokit, operation, input, target });
-        const status = fieldAt(result, 'status');
-        if (operation === 'stack-merge' && status !== 'merged' && status !== 'pending' && status !== 'enqueued') {
-          throw invalidProviderPayload('GitHub returned an invalid stack merge result');
-        }
-        return { ...result, ok: true };
       }
       case 'merge':
         if (input.cancel) {
@@ -1246,19 +1206,16 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
   };
 
   return Object.freeze({
-    routes: Object.freeze(Object.keys(MUTATION_ROUTE_OPERATIONS)),
+    routes: Object.freeze(Object.keys(ROUTE_OPERATIONS)),
     prepare: ({ route, input, context, actor, credential }: MutationPreparation) => {
-      const operation = fieldAt(MUTATION_ROUTE_OPERATIONS, route);
+      const operation = fieldAt(ROUTE_OPERATIONS, route);
       if (!operation) throw mutationError('Source control mutation is unsupported');
       if (!isProviderString(operation)) throw mutationError('Mutation kind is invalid');
-      if (operation === 'stack-register' || operation === 'stack-retarget' || operation === 'stack-merge') {
-        return prepareStackMutation({ operation, body: input ?? {}, context, actor, credential });
-      }
       const normalized = normalizeOperation(operation, input ?? {}, context, actor, credential, descriptor.limits);
       return { kind: recordKind(operation), input: normalized.input, digest: normalized.digest };
     },
     resolveTarget: async ({ session, context, kind, input, replayOf }: MutationResolution): Promise<MutationStep['resolved']> => {
-      const operation = recordOperation(kind, input);
+      const operation = operationOf(kind);
       const octokit = octokitOf(session);
       if (replayOf) {
         const { target } = replayOf;
@@ -1267,10 +1224,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         const sourceRepo = (await resolveRepo(context.directory, input.headRemote))?.repo;
         return { providerTarget: { sourceProject: sourceRepo ? repoProject(sourceRepo) : null }, target };
       }
-      if (input.stackOperation) {
-        const { isGitHubRateLimited } = await import('./rate-limit.js');
-        if (isGitHubRateLimited(session.instance)) throw mutationError('GitHub rate limited', 'SOURCE_CONTROL_MUTATION_REJECTED', 503);
-      }
       return rejected(() => resolveNew(octokit, context, operation, input));
     },
     afterSuccess: async ({ session, target }: { session: ProviderSession; target: MutationTarget }) => {
@@ -1278,11 +1231,11 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
       await invalidatePulls(target.project.owner, target.project.name, octokitOf(session));
     },
     perform: async ({ session, kind, input, resolved }: MutationStep) => {
-      const operation = recordOperation(kind, input);
+      const operation = operationOf(kind);
       return performOperation(octokitOf(session), operation, input, resolved);
     },
     reconcile: async ({ session, kind, input, resolved }: MutationStep) => {
-      const operation = recordOperation(kind, input);
+      const operation = operationOf(kind);
       const octokit = octokitOf(session);
       const { target, providerTarget } = resolved;
       return operation === 'create'

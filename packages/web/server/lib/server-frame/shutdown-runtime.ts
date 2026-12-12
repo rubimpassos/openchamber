@@ -2,6 +2,7 @@ import type { Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { isBoolean, isRecord } from '../shared/object-guards.js';
 import { stopActiveCommands } from '../fs/exec-command.js';
+import { finalWritesSettled } from '../nodes/final-writes.js';
 
 type Cleanup = () => void | Promise<void | object>;
 type Stop = { stop: Cleanup };
@@ -32,6 +33,7 @@ interface ShutdownDependencies {
   sessionWarmingRuntime?: OptionalStop;
   sessionTodosRuntime?: OptionalStop;
   usageHistoryRuntime?: OptionalStop;
+  openChamberAccountRuntime?: OptionalStop;
   autoReviewRuntime?: OptionalStop;
   prWatchRuntime?: OptionalStop;
   extensionWaitsRuntime?: OptionalStop;
@@ -69,10 +71,10 @@ interface ShutdownDependencies {
   getRealtimeProxyRuntime: () => Stop | null;
   getDictationRuntime: () => Stop | null;
   getRelayService: () => Stop | null;
+  getServerAccount: () => { dispose: Cleanup } | null;
   getRelayReconcileTimer: () => Timer | null;
   getSpacesHost?: () => Close | null;
   getBotsHost?: () => Stop | null;
-  getNotificationCenter?: () => Stop | null;
   disposeFeatureRoutes?: Cleanup;
   closeAgentTransport?: Cleanup;
   stopFolderWatches?: Cleanup;
@@ -99,6 +101,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     sessionWarmingRuntime,
     sessionTodosRuntime,
     usageHistoryRuntime,
+    openChamberAccountRuntime,
     autoReviewRuntime,
     prWatchRuntime,
     extensionWaitsRuntime = null,
@@ -137,10 +140,10 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     getRealtimeProxyRuntime,
     getDictationRuntime,
     getRelayService,
+    getServerAccount,
     getRelayReconcileTimer,
     getSpacesHost = () => null,
     getBotsHost = () => null,
-    getNotificationCenter = () => null,
     closeAgentTransport = () => undefined,
     stopFolderWatches = () => {},
     saveSessionsCutByShutdown = () => {},
@@ -200,10 +203,11 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
             ? failure.code : 'BOT_HOST_STOP_FAILED'));
         }
       },
-      () => getNotificationCenter()?.stop(),
       // The isolated-spaces host, when the switch is on: its connections into spaces end here.
       () => getSpacesHost()?.close(),
       closeAgentTransport,
+      () => getServerAccount()?.dispose(),
+      finalWritesSettled,
       () => getRelayService()?.stop(),
       () => getDictationRuntime()?.stop(),
       stopFolderWatches,
@@ -218,6 +222,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       () => sessionWarmingRuntime?.stop?.(),
       () => sessionTodosRuntime?.stop?.(),
       () => usageHistoryRuntime?.stop?.(),
+      () => openChamberAccountRuntime?.stop?.(),
       () => autoReviewRuntime?.stop?.(),
       () => prWatchRuntime?.stop?.(),
       () => mergeFollowRuntime?.stop?.(),

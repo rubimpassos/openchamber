@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
+import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
 import { loopbackContributionSchema } from './loopback-schemas.ts';
 import {
@@ -37,19 +38,10 @@ import {
   GUEST_ORIGINS_MAX,
   GUEST_PROVIDER_LOGOS_MAX,
   GUEST_SERVICE_PROVIDES,
-  GUEST_TOOLS_MAX,
   GUEST_TONES,
   GUEST_TOOL_CARD_FIELDS_MAX,
-  GUEST_TOOL_CARD_TEMPLATE_ROOTS,
   GUEST_TOOL_CARD_TONES_MAX,
-  GUEST_TOOL_CARD_TONE_KEY_MAX,
-  GUEST_TOOL_COLUMNS_MAX,
-  GUEST_TOOL_COLUMN_MAX,
-  GUEST_TOOL_LANGUAGE_MAX,
-  GUEST_TOOL_MATCH,
-  GUEST_TOOL_MATCH_MAX,
   GUEST_TOOL_NAME_MAX,
-  GUEST_TOOL_OUTPUTS,
   GUEST_GOAL_DRIVER,
   GUEST_MESSAGES_MAX,
   GUEST_MESSAGE_BODIES,
@@ -57,15 +49,12 @@ import {
   GUEST_MESSAGE_TONES,
   GUEST_TOOL_TEMPLATE_MAX,
   PANEL_ID,
-  guestToolLinkSettingIds,
-  guestToolPlaceholderPattern,
   hasGuestPage,
   isGuestFilesystemPattern,
-  isGuestPackageSvgIcon,
+  isGuestIcon,
   isGuestProviderLogoPath,
   isSafeAssetPath,
   resolveIntegrationAuth,
-  type GuestToolCard,
   type ServicePermissions,
   type ParseManifestErrorCode,
   type ParseManifestFailure,
@@ -98,7 +87,7 @@ import {
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
 } from './manifest.ts';
-import { isBuildableLinkTemplate, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
+import { isBuildableLinkTemplate, isHttpsUrl, isWildcardLinkOrigin, linkOriginValidator } from './links.ts';
 import { trackerCapabilitiesSchema } from './tracker-capabilities.ts';
 import { isGuestRequestPath, type JsonValue } from './contract.ts';
 import { sourceControlUrlsSchema } from './source-control-urls.ts';
@@ -123,40 +112,7 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
-
-const isPanelIcon = (value: string): boolean => (
-  PANEL_ID.test(value) || isGuestPackageSvgIcon(value)
-);
-
-export const isHttpsUrl = (value: string): boolean => {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:' && parsed.username === '' && parsed.password === '';
-  } catch {
-    return false;
-  }
-};
-
-const APPROVABLE_HOSTNAME = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
-const isApprovableOrigin = (value: string): boolean => {
-  if (!isHttpsOrigin(value)) return false;
-  return APPROVABLE_HOSTNAME.test(new URL(value).hostname);
-};
-
-const isHttpsOrigin = (value: string): boolean => {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'https:'
-      && parsed.username === ''
-      && parsed.password === ''
-      && parsed.pathname === '/'
-      && parsed.search === ''
-      && parsed.hash === ''
-      && value === parsed.origin;
-  } catch {
-    return false;
-  }
-};
+import { toolRuleIssues, toolsSchema } from './tool-presentation-schemas.ts';
 
 const isSafeApiPath = (value: string): boolean => {
   if (!value.startsWith('/') || value.includes('\0') || value.includes('\\') || value.includes('://')) {
@@ -180,7 +136,7 @@ const attachSchema = z.union([z.boolean(), attachModeSchema, attachObjectSchema]
 const panelSchema = z.object({
   id: z.string().trim().regex(PANEL_ID),
   name: z.string().trim().min(1),
-  icon: z.string().trim().refine(isPanelIcon),
+  icon: z.string().trim().refine(isGuestIcon),
   entry: z.string().trim().refine(isSafeAssetPath).optional(),
   dock: z.enum(GUEST_SURFACE_DOCKS).optional(),
   badge: z.enum(['unread', 'count']).optional(),
@@ -340,6 +296,7 @@ export const sourceControlServiceLoginSchema = z.object({
   kind: z.literal('service'),
   hint: z.string().min(1).max(2_000),
 });
+const manifestServiceLoginSchema = sourceControlServiceLoginSchema.extend({ hint: z.string().trim().pipe(sourceControlServiceLoginSchema.shape.hint) }).strict();
 
 const sourceControlSchema = z.object({
   wire: z.literal(1),
@@ -363,9 +320,7 @@ const sourceControlSchema = z.object({
     { message: 'without custom instances, defaultInstances names at least one' },
   ),
   capabilities: sourceControlCapabilitiesSchema,
-  login: sourceControlServiceLoginSchema.extend({
-    hint: z.string().trim().pipe(sourceControlServiceLoginSchema.shape.hint),
-  }).strict().optional(),
+  login: manifestServiceLoginSchema.optional(),
   token: z.object({
     header: z.enum(['authorization', 'private-token']),
     scheme: z.enum(['bearer', 'token', 'basic', 'none']),
@@ -497,7 +452,8 @@ const trackerSchema = z.object({
       tokenUrl: trackerOauthEndpointSchema,
       scopes: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
     }).strict().optional(),
-  }).strict().refine((auth) => auth.token !== undefined || auth.oauth !== undefined, { message: 'declare token, oauth or both' }),
+    login: manifestServiceLoginSchema.optional(),
+  }).strict().refine((auth) => auth.token !== undefined || auth.oauth !== undefined || auth.login !== undefined, { message: 'declare token, oauth, login or a combination' }),
   capabilities: trackerCapabilitiesSchema,
   stateFilters: z.array(z.string().trim().regex(TRACKER_STATE_FILTER)).min(TRACKER_BASE_STATE_FILTERS.length).max(TRACKER_STATE_FILTERS_MAX)
     .refine((filters) => new Set(filters).size === filters.length, { message: 'state filters must be unique' })
@@ -528,7 +484,7 @@ const quotaSchema = z.object({
 const actionSchema = z.object({
   id: z.string().trim().regex(PANEL_ID).max(64),
   label: z.string().trim().min(1).max(GUEST_ACTION_LABEL_MAX),
-  icon: z.string().trim().refine(isPanelIcon).optional(),
+  icon: z.string().trim().refine(isGuestIcon).optional(),
   where: z.enum(['message', 'session', 'selection', 'file', 'diff']),
   mode: z.enum(['open', 'background']).optional(),
   roles: z.array(z.enum(['user', 'assistant'])).min(1).max(2).optional(),
@@ -549,94 +505,6 @@ const commandSchema = z.object({
 const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
-const cardPlaceholders = (template: string): { text: string; root: string; path: string }[] => (
-  [...template.matchAll(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS))]
-    .map((match) => ({ text: match[0], root: match[1] ?? '', path: (match[2] ?? '').slice(1) }))
-);
-
-const cardTemplateSchema = z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).superRefine((template, ctx) => {
-  const placeholders = cardPlaceholders(template);
-  const foreign = placeholders.find((placeholder) => placeholder.root !== 'output');
-  if (foreign) {
-    ctx.addIssue({ code: 'custom', message: `a card reads the tool's output only: write {output.path} where it says ${foreign.text}.` });
-    return;
-  }
-  if (placeholders.length === 0) ctx.addIssue({ code: 'custom', message: 'needs at least one {output.path} placeholder.' });
-});
-
-const cardLinkUrlSchema = z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).superRefine((template, ctx) => {
-  const placeholders = cardPlaceholders(template);
-  const foreign = placeholders.find((placeholder) => placeholder.root === 'input' || placeholder.root === 'metadata');
-  if (foreign) {
-    ctx.addIssue({ code: 'custom', message: `a card link reads {output.path} and {settings.<id>} only, and it says ${foreign.text}.` });
-    return;
-  }
-  const setting = placeholders.find((placeholder) => placeholder.root === 'settings' && !PANEL_ID.test(placeholder.path));
-  if (setting) {
-    ctx.addIssue({ code: 'custom', message: `${setting.text} must name one contributes.integration.settings field, like {settings.site}.` });
-    return;
-  }
-  if (!placeholders.some((placeholder) => placeholder.root === 'output')) {
-    ctx.addIssue({ code: 'custom', message: 'needs at least one {output.path} placeholder.' });
-    return;
-  }
-  if (placeholders.length === 1 && placeholders[0]?.text === template) return;
-  if (!isHttpsUrl(template.replace(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS), 'x'))) {
-    ctx.addIssue({ code: 'custom', message: 'an address written around placeholders starts with https://, has no user name or password, and takes no placeholder as its port.' });
-    return;
-  }
-  const host = template.slice('https://'.length).split(/[/?#\\]/, 1)[0] ?? '';
-  const joined = [...host.matchAll(guestToolPlaceholderPattern(GUEST_TOOL_CARD_TEMPLATE_ROOTS))].find((match) => (
-    (host[match.index - 1] ?? '.') !== '.' || (host[match.index + match[0].length] ?? '.') !== '.'
-  ));
-  if (joined) {
-    ctx.addIssue({ code: 'custom', message: `in the host ${joined[0]} stands between dots or at either end, like https://{settings.site}/… or https://{output.team}.tracker.example/…; start the path with / before a placeholder.` });
-  }
-});
-
-export const guestToolCardSchema = z.object({
-  label: cardTemplateSchema.optional(),
-  title: cardTemplateSchema.optional(),
-  status: z.object({
-    value: cardTemplateSchema,
-    tones: z.record(z.string().min(1).max(GUEST_TOOL_CARD_TONE_KEY_MAX), z.enum(GUEST_TONES))
-      .refine((tones) => Object.keys(tones).length <= GUEST_TOOL_CARD_TONES_MAX)
-      .optional(),
-  }).strict().optional(),
-  fields: z.array(z.object({
-    label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
-    value: cardTemplateSchema,
-  }).strict()).min(1).max(GUEST_TOOL_CARD_FIELDS_MAX).optional(),
-  link: z.object({
-    label: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
-    url: cardLinkUrlSchema,
-  }).strict().optional(),
-}).strict().refine(
-  (card) => card.label !== undefined || card.title !== undefined || card.status !== undefined || card.fields !== undefined,
-  { message: 'needs label, title, status or fields; a link alone is not a card.' },
-);
-
-type ParsedToolCard = z.infer<typeof guestToolCardSchema>;
-const assertCardParsed: (value: ParsedToolCard) => GuestToolCard = (value) => value;
-const assertCardContract: (value: GuestToolCard) => ParsedToolCard = (value) => value;
-void assertCardParsed; void assertCardContract;
-
-const toolSchema = z.object({
-  match: z.string().trim().min(1).max(GUEST_TOOL_MATCH_MAX).regex(GUEST_TOOL_MATCH),
-  name: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX).optional(),
-  icon: z.string().trim().refine(isPanelIcon).optional(),
-  title: z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).optional(),
-  subtitle: z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).optional(),
-  output: z.enum(GUEST_TOOL_OUTPUTS).optional(),
-  language: z.string().trim().min(1).max(GUEST_TOOL_LANGUAGE_MAX).optional(),
-  columns: z.array(z.string().trim().min(1).max(GUEST_TOOL_COLUMN_MAX)).min(1).max(GUEST_TOOL_COLUMNS_MAX).optional(),
-  card: guestToolCardSchema.optional(),
-}).refine((value) => value.output === 'code' || value.language === undefined, { path: ['language'] })
-  .refine((value) => (value.output === 'table') === (value.columns !== undefined), { path: ['columns'] })
-  .refine((value) => (value.output === 'card') === (value.card !== undefined), { path: ['card'], message: 'card and output "card" come together: declare both or neither.' });
-
-const toolsSchema = z.array(toolSchema).min(1).max(GUEST_TOOLS_MAX);
-
 const compilesAsPattern = (source: string): boolean => {
   try {
     new RegExp(source, 'm');
@@ -650,7 +518,7 @@ const compilesAsPattern = (source: string): boolean => {
 const messageSchema = z.object({
   match: z.string().min(1).max(GUEST_MESSAGE_MATCH_MAX).refine(compilesAsPattern),
   name: z.string().trim().min(1).max(GUEST_TOOL_NAME_MAX),
-  icon: z.string().trim().refine(isPanelIcon).optional(),
+  icon: z.string().trim().refine(isGuestIcon).optional(),
   title: z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).optional(),
   subtitle: z.string().trim().min(1).max(GUEST_TOOL_TEMPLATE_MAX).optional(),
   tone: z.enum(GUEST_MESSAGE_TONES).optional(),
@@ -810,6 +678,9 @@ const contributesSchema = z.object({
   origins: z.array(z.string().trim().refine(isApprovableOrigin)).min(1).max(GUEST_ORIGINS_MAX)
     .refine((origins) => new Set(origins).size === origins.length, { message: 'origins must be unique' })
     .optional(),
+  urlSchemes: z.array(z.string().refine(isAppUrlScheme)).min(1).max(GUEST_URL_SCHEMES_MAX)
+    .refine((schemes) => new Set(schemes).size === schemes.length, { message: 'URL schemes must be unique' })
+    .optional(),
   actions: actionsSchema.optional(),
   commands: commandsSchema.optional(),
   tools: toolsSchema.optional(),
@@ -864,6 +735,7 @@ const runtimeContributions = (contributes: z.output<typeof contributesSchema>): 
   if (contributes.filesystem !== undefined) declared.push('filesystem');
   if (contributes.origins !== undefined) declared.push('origins');
   if (contributes.loopback !== undefined) declared.push('loopback');
+  if (contributes.urlSchemes !== undefined) declared.push('urlSchemes');
   if (contributes.actions !== undefined) declared.push('actions');
   if (contributes.commands !== undefined) declared.push('commands');
   // The extension describes its plans from a frame; without one the Plans
@@ -878,19 +750,7 @@ export const openChamberManifestSchema = z.object({
     openchamber: z.string().trim().regex(OPENCHAMBER_ENGINE_PATTERN),
   }).strict().optional(),
   contributes: contributesSchema.superRefine((contributes, ctx) => {
-    const settingFields = new Map((contributes.integration?.settings ?? []).map((field) => [field.id, field]));
-    contributes.tools?.forEach((tool, index) => {
-      for (const id of guestToolLinkSettingIds([tool])) {
-        const field = settingFields.get(id);
-        if (field && !field.secret) continue;
-        ctx.addIssue({
-          code: 'custom', path: ['tools', index, 'card', 'link', 'url'],
-          message: field
-            ? `{settings.${id}} names a secret field, and a link reads only a field without "secret".`
-            : `{settings.${id}} names no contributes.integration.settings field.`,
-        });
-      }
-    });
+    for (const issue of toolRuleIssues(contributes)) ctx.addIssue({ code: 'custom', ...issue });
     const providesSourceControl = contributes.service?.provides?.includes('source-control') === true;
     if (providesSourceControl !== (contributes.sourceControl !== undefined)) {
       ctx.addIssue({
@@ -1166,6 +1026,12 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
       `contributes.origins lists 1 to ${GUEST_ORIGINS_MAX} unique https origins like "https://fonts.example.com", without a path.`,
     );
   }
+  if (path.startsWith('contributes.urlSchemes')) {
+    return fail(
+      'invalid-url-schemes',
+      `contributes.urlSchemes lists 1 to ${GUEST_URL_SCHEMES_MAX} unique lowercase URL schemes without ":", like "slack". http, https, mailto, file, javascript and other schemes a browser or OpenChamber reserves are refused.`,
+    );
+  }
   if (path.startsWith('contributes.actions')) {
     return fail(
       'invalid-actions',
@@ -1179,9 +1045,12 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
     );
   }
   if (path.startsWith('contributes.tools')) {
+    if (segments.includes('inputCode') || segments.includes('hideInputPreview')) {
+      return fail('invalid-tools', `${fieldPath(issue.path)}: ${issue.message}`);
+    }
     return fail('invalid-tools', issue.code === 'custom' && segments.includes('card')
       ? `${fieldPath(issue.path)}: ${issue.message}`
-      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url } } with no other keys, where label, title, status.value, fields[].value and link.url are templates (1 to 200) and the other labels are text (1 to 40).`);
+      : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
   }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(

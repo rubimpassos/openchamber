@@ -7,11 +7,13 @@ import {
   isStandaloneBrowserPanelPartition, shouldCancelAgentBrowserRequest,
 } from './agent-browser-policy.mjs';
 import {
-  applyBrowserPanelUserAgent, browserPanelPermissionAuditDetails,
+  applyBrowserPanelUserAgent, browserPanelUserAgentOptions, browserPanelPermissionAuditDetails,
   shouldAllowBrowserPanelCertificateError, shouldAllowBrowserPanelPermission,
 } from './browser-panel-security.mjs';
 import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { spaceIdOfPreviewPartition } from './space-preview.mjs';
+import { createFileDownloadSink } from './file-download-sink.mjs';
+import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
 
 // Package precedent: evaluate main's real boundaries without starting Electron.
 // These tests cover wiring; Chromium interception still needs native QA.
@@ -62,7 +64,7 @@ const harness = () => {
     BrowserWindow: { getAllWindows: () => [window] }, isBrowserPanelPopup: () => false,
     process: { env: { OPENCHAMBER_SERVER_URL: 'https://env.example' }, versions: { electron: '45.0.0' } },
     session: { fromPartition }, app: { on() {} },
-    applyBrowserPanelUserAgent, shouldAllowBrowserPanelPermission,
+    applyBrowserPanelUserAgent, browserPanelUserAgentOptions, shouldAllowBrowserPanelPermission,
     shouldAllowBrowserPanelCertificateError, browserPanelPermissionAuditDetails,
     resolveBrowserPanelPreloadPath: () => '/synthetic/preload.cjs',
     log: { info() {}, warn() {} },
@@ -94,9 +96,9 @@ test('main installs the all-resource request filter only on the hardened agent s
     const panel = h.fromPartition(partition);
     assert.equal(panel.getUserAgent(), 'Chrome/140 Safari/537.36');
     const signIn = panel.webRequest.beforeSendHeaders;
-    assert.deepEqual(signIn.filter.urls, ['https://accounts.google.com/*', 'https://accounts.youtube.com/*']);
+    assert.deepEqual(signIn.filter.urls, ['http://*/*', 'https://*/*']);
     let sent;
-    signIn.handler({ requestHeaders: { Accept: '*/*', 'user-agent': 'stale', 'User-Agent': 'also stale' } },
+    signIn.handler({ url: 'https://accounts.google.com/login', requestHeaders: { Accept: '*/*', 'user-agent': 'stale', 'User-Agent': 'also stale' } },
       (response) => { sent = response.requestHeaders; });
     assert.deepEqual(sent, { Accept: '*/*', 'User-Agent': 'Chrome/140 Electron/45.0.0 Safari/537.36' });
     assert.equal(panel.devicePermission(), false);
@@ -156,7 +158,7 @@ test('clear-data, capture and favicon use the agent session without accessing ap
       if (partition === AGENT_BROWSER_PARTITION && h.cancel(url)) throw new Error('blocked');
       return { ok: true, headers: new Map([['content-type', 'image/png']]), arrayBuffer: async () => new Uint8Array([1]).buffer };
     };
-    views.set(id, { session: panel, isDestroyed: () => false, capturePage: async () => ({ toJPEG: () => Buffer.from('image'), getSize: () => ({ width: 10, height: 10 }) }) });
+    views.set(id, { session: panel, isDestroyed: () => false, capturePage: async () => ({ isEmpty: () => false, toJPEG: () => Buffer.from('image'), getSize: () => ({ width: 10, height: 10 }) }) });
   }
   const isPanelSession = (candidate) => h.context.panelSessions.has(candidate);
   const resolve = vm.runInNewContext(`${declaration('resolveBrowserPanelContents')}\nresolveBrowserPanelContents;`, {
@@ -165,6 +167,9 @@ test('clear-data, capture and favicon use the agent session without accessing ap
   const invoke = vm.runInNewContext(`${declaration('handleInvoke')}\nhandleInvoke;`, {
     ...shared, session: h.context.session, resolveBrowserPanelContents: resolve,
     contextWindows: { handles: () => false }, browserPanelChallenges: { handles: () => false },
+    fileDownloadSink: createFileDownloadSink({ showSaveDialog: () => { throw new Error('Unexpected file save'); } }),
+    remoteHosts: { intercepts: () => false },
+    browserPanelDriver: createBrowserPanelDriver(),
     isBrowsingSession: (candidate) => [BROWSER_PANEL_PARTITION, AGENT_BROWSER_PARTITION].some((partition) => candidate === h.fromPartition(partition)),
     FAVICON_MIME_TYPES: new Set(['image/png']), MAX_FAVICON_BYTES: 512 * 1024, Buffer, URL,
   });

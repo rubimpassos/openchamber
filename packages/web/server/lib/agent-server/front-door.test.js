@@ -4,6 +4,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentUpstream } from './agent-upstream.js';
 import { createFrontDoor, frontDoorRequestGate } from './front-door.js';
+import { createNodeSockets } from '../nodes/sockets.js';
+import { openRouteConnection } from '../nodes/transport.js';
 
 const cleanup = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -37,10 +39,41 @@ async function fixture(handle, { spaces = null } = {}) {
   server.on('upgrade', door.upgradeHandler);
   const url = await listen(server);
   const fetchDoor = (path, options = {}) => fetch(`${url}${path}`, { ...options, headers: { authorization: 'Bearer owner-only', ...options.headers } });
-  return { agent, upstream, url, fetchDoor };
+  return { agent, upstream, url, fetchDoor, server };
 }
 
 describe('agent forwarding through the space dispatcher', () => {
+  it('leaves a machine terminal upgrade to the machine router alone', async () => {
+    const { server, agent, url } = await fixture((_req, res) => res.end('{}'));
+    const remote = new WebSocketServer({ noServer: true });
+    agent.on('upgrade', (req, socket, head) => remote.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('message', (bytes) => ws.send(bytes));
+    }));
+    cleanup.push(() => { for (const ws of remote.clients) ws.terminate(); remote.close(); });
+    const connection = openRouteConnection({ kind: 'direct', url: `http://127.0.0.1:${agent.address().port}` }, { controlDirectory: null, relay: null });
+    const machines = createNodeSockets({
+      isBlocked: () => false, blockedMessage: 'blocked', isKnown: async () => true,
+      reachOf: () => 'online', want: () => undefined,
+      authorize: async () => ({ bind: () => true, release: () => undefined }),
+      openSocket: (_id, target) => connection.openSocket({ ...target, headers: {} }),
+    });
+    cleanup.push(() => { machines.close(); connection.close(); });
+    server.prependListener('upgrade', machines.upgradeHandler);
+
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/terminal/ws?directory=/nodes/a1b2c3d4e5f6/repo`, {
+      headers: { cookie: 'owner=authorized', origin: 'http://owner.test' },
+    });
+    cleanup.push(() => ws.terminate());
+    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+    const echoed = new Promise((resolve, reject) => {
+      ws.once('message', (bytes) => resolve(bytes.toString()));
+      ws.once('error', reject);
+      ws.once('close', () => reject(new Error('The machine socket closed before replying')));
+    });
+    ws.send('machine-input');
+    expect(await echoed).toBe('machine-input');
+  });
+
   it('keeps owner authentication ahead of forwarding', async () => {
     // Given an authenticated front door and an uncalled agent.
     const handle = vi.fn((_req, res) => res.end('{}'));

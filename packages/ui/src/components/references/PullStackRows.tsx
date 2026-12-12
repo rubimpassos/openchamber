@@ -23,9 +23,7 @@ export const PullStackRows: React.FC<{
     numberLabel: (number: number) => string;
     currentLook: LayerLook;
     onOpen?: (layer: PullRequestStackLayer) => void;
-    /** Live stack diagnostics and retargeting, without drawing a second membership list. */
-    renderDetails?: (layer: PullRequestStackLayer) => React.ReactNode;
-}> = ({ stack, current, numberLabel, currentLook, onOpen, renderDetails }) => {
+}> = ({ stack, current, numberLabel, currentLook, onOpen }) => {
     const { t } = useI18n();
     const layers = [...stack.layers].reverse();
     return (
@@ -56,7 +54,6 @@ export const PullStackRows: React.FC<{
                                 {content}
                             </span>
                         )}
-                        {renderDetails?.(layer)}
                     </li>
                 );
             })}

@@ -54,12 +54,13 @@ import { headerOfProvider, windowUpstreamOf } from './host-providers.js';
 import { createModelGrants, isProviderKnownByName, isSecretString } from './model-grants.js';
 import { permissionDefaultOf } from './space-permission-default.js';
 import { ROLE_GATEKEEPER, createSpaceId, hashProjectDirectory, spaceResourceName } from './labels.js';
-import { spaceProjectPath, spaceWindowUrl } from './layout.js';
+import { listedSpaceDirectory, spaceProjectPath, spaceWindowUrl } from './layout.js';
 import { activationSpecOf } from './manager.js';
 import { LOGIN_PROVIDERS, buildStartConfig, loginEndOf, loginEnded, loginGrantOf } from './space-opencode.js';
 import { domainSchema, grantSchema, mcpConnectionSchema, mcpNameSchema, networkSchema, providerIdSchema, secretSourceSchema } from './space-records.js';
 import { createSpaceToken } from './space-server.js';
 import { createSpaceCleanup } from './space-cleanup.js';
+import { rootActivationSchema } from './root-activation.js';
 import { createSpaceSetup, setupCommandsSchema } from './space-setup.js';
 import { botMigrationPathSchema, transferSourceSchema } from './transfer-bundle.js';
 import type { StoredLogin } from '../opencode/auth.js';
@@ -170,20 +171,6 @@ const createRequestSchema = z.object({
   spaceId: z.string().regex(/^[0-9a-f]{12}$/).optional(),
   rootActivation: z.lazy(() => rootActivationSchema).optional(),
 });
-// A WebAuthn assertion as the browser hands it over, bounded here and checked by the root component.
-const rootActivationSchema = z.object({
-  id: z.string().min(1).max(2048),
-  rawId: z.string().min(1).max(2048),
-  type: z.literal('public-key'),
-  response: z.object({
-    clientDataJSON: z.string().min(1).max(16_384),
-    authenticatorData: z.string().min(1).max(16_384),
-    signature: z.string().min(1).max(4096),
-    userHandle: z.string().max(1024).optional(),
-  }).strict(),
-  clientExtensionResults: z.record(z.string(), z.unknown()).default({}),
-  authenticatorAttachment: z.enum(['platform', 'cross-platform']).optional(),
-}).strict();
 const rootApprovalCodeSchema = z.object({ code: z.string().min(1).max(16) }).strict();
 const rootApprovalSchema = rootApprovalCodeSchema.extend({ response: rootActivationSchema, label: z.string().max(120).optional() }).strict();
 // The root component cannot be asked: not installed, not running, or gone during the request.
@@ -440,7 +427,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     entry.step = step;
     entry.state = step === 'failed' ? 'failed' : step === 'ready' ? 'running' : 'preparing';
     entry.failure = failure;
-    announce(entry.id, { type: 'openchamber:space-progress', properties: { spaceId: entry.id, step, failure, timestamp: now().getTime() } });
+    announce(entry.id, { type: 'openchamber:space-progress', properties: { spaceId: entry.id, step, directory: entry.directory, failure, timestamp: now().getTime() } });
   };
 
   /** Removes the space and everything the host kept for it, and says what did not go. */
@@ -551,7 +538,8 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
       progress(entry, 'bringing_code');
       const input = { repository: sourceDirectory, spaceId: entry.id, mode: start, source, trustedMigrationPath };
       const arrived = await codeIn.bringCodeIn(input);
-      records.update(entry.id, { spacePath: arrived.spacePath, base: arrived.base });
+      records.update(entry.id, { spacePath: arrived.spacePath, projectPath: arrived.projectPath, base: arrived.base });
+      entry.directory = arrived.projectPath;
       entry.identityCopied = arrived.identityCopied;
       await deliverSettings(entry.id);
       if (grants.length > 0) {
@@ -1011,7 +999,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
         kind: placeKindOf(space.placeId),
         machine: places.get(space.placeId)?.machine ?? null,
         projectDirectory,
-        directory: projectDirectory === null ? null : (record?.spacePath ?? spaceProjectPath(space.id, projectDirectory)),
+        directory: listedSpaceDirectory(space.id, projectDirectory, record),
         projectFolder: { path: projectPath, found: projectPath === null ? null : await folderExists(projectPath) },
         created: space.created,
         state: codeNeverArrived ? 'failed' : space.state,

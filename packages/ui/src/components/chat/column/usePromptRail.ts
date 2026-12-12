@@ -8,15 +8,17 @@ export const usePromptRail = ({
     renderedMessages,
     turnIds,
     activeTurnId,
+    sessionPromptsAreOwn,
 }: {
     renderedMessages: Array<{ info: Message; parts: Part[] }>;
     turnIds: string[];
     activeTurnId: string | null;
+    sessionPromptsAreOwn: boolean;
 }) => {
     const promptPreviewsByTurnIdRef = React.useRef<Map<string, Part[]>>(new Map());
     const guestCatalog = useGuestsStore((state) => state.guests);
     const promptPreviewsByTurnId = React.useMemo(() => {
-        const next = buildPromptPreviewsByTurnId(renderedMessages);
+        const next = buildPromptPreviewsByTurnId(renderedMessages, sessionPromptsAreOwn);
         // Filter after context folding so activity cannot donate context to the next prompt.
         for (const message of renderedMessages) {
             if (message.info.role === 'user' && isGuestMessageIn(guestCatalog, message.parts)) {
@@ -38,7 +40,7 @@ export const usePromptRail = ({
         }
         promptPreviewsByTurnIdRef.current = next;
         return next;
-    }, [guestCatalog, renderedMessages]);
+    }, [guestCatalog, renderedMessages, sessionPromptsAreOwn]);
     const promptTurnIds = React.useMemo(
         () => turnIds.filter((id) => promptPreviewsByTurnId.has(id)),
         [promptPreviewsByTurnId, turnIds],

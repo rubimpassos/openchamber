@@ -3,7 +3,9 @@ import { Icon } from '@/components/icon/Icon';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import type { ProjectEntry } from '@/lib/api/types';
 import { isChatDirectoryForHome } from '@/lib/chatDirectories';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
+import { useMachineHubProject } from './useMachineHubProject';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
 import { cn } from '@/lib/utils';
@@ -45,23 +47,26 @@ export function ProjectIcon({ project, className }: { project: ProjectIconSource
   );
 }
 
-export function SessionProjectIcon({ directory, className }: { directory: string | null; className?: string }): React.ReactNode {
+export function SessionProjectIcon({ directory, projectID = null, className }: { directory: string | null; projectID?: string | null; className?: string }): React.ReactNode {
   const projects = useProjectsStore((state) => state.projects);
   const worktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
 
   const spaceProject = useSpaceProjectDirectory(directory);
+  const nodeId = nodeIdOfLocation(directory);
+  const machineHubProject = useMachineHubProject(directory, projectID);
+  const anchorProject = spaceProject ?? machineHubProject;
   const isChat = isChatDirectoryForHome(directory, homeDirectory);
   const project = React.useMemo(
-    () => (isChat || !directory ? null : resolveProjectForSessionDirectory(projects, worktreesByProject, directory, spaceProject)),
-    [directory, isChat, projects, spaceProject, worktreesByProject],
+    () => (isChat || !directory ? null : resolveProjectForSessionDirectory(projects, worktreesByProject, directory, anchorProject)),
+    [anchorProject, directory, isChat, projects, worktreesByProject],
   );
 
   if (isChat) {
     return <Icon name="chat-4" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', className)} />;
   }
   if (!project) {
-    return null;
+    return nodeId ? <Icon name="server" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', className)} /> : null;
   }
   return <ProjectIcon project={project} className={className} />;
 }

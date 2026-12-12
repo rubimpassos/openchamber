@@ -581,14 +581,14 @@ describe('createWebSourceControlAPI', () => {
       // Null is an issue outside the bound repository network.
       .mockResolvedValueOnce(Response.json(null))
       .mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: false, viewerCanPush: true, upstream: null }))
+      .mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: false, upstream: null }))
       .mockResolvedValueOnce(Response.json({ branches: ['main'] }));
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
 
     await expect(api.issueGet(readContext, 17, { owner: 'openchamber', name: 'openchamber' })).resolves.toBeNull();
     await expect(api.issueComments(readContext, 17, { owner: 'openchamber', name: 'openchamber' })).resolves.toEqual([]);
     await expect(api.projectUpstream(readContext)).resolves.toEqual({
-      identity: { provider: 'github', instance: 'github.com' }, isFork: false, viewerCanPush: true, upstream: null,
+      identity: { provider: 'github', instance: 'github.com' }, isFork: false, upstream: null,
     });
     await expect(api.projectBranches(readContext, 'openchamber', 'openchamber')).resolves.toEqual(['main']);
 
@@ -694,32 +694,11 @@ describe('createWebSourceControlAPI', () => {
     runtimeFetchMock.mockResolvedValueOnce(Response.json({ items: [] }));
     await expect(api.issueComments(readContext, 1)).rejects.toThrow('invalid comments');
 
-    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: true, viewerCanPush: false, upstream: null }));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: true, upstream: null }));
     await expect(api.projectUpstream(readContext)).rejects.toThrow('invalid upstream');
 
     runtimeFetchMock.mockResolvedValueOnce(Response.json({ branches: ['main', 7] }));
     await expect(api.projectBranches(readContext, 'team', 'repo')).rejects.toThrow('invalid branches');
-  });
-
-  it.each([undefined, 'true', null])('rejects GitHub upstream reads with missing or malformed push evidence %j', async (viewerCanPush) => {
-    // Given
-    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: false, upstream: null, viewerCanPush }));
-    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
-
-    // When / Then
-    await expect(api.projectUpstream(readContext)).rejects.toThrow('invalid upstream');
-  });
-
-  it('preserves false push evidence from the upstream read', async () => {
-    // Given
-    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: githubIdentity, isFork: false, upstream: null, viewerCanPush: false }));
-    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
-
-    // When
-    const result = await api.projectUpstream(readContext);
-
-    // Then
-    expect(result.viewerCanPush).toBe(false);
   });
 
   it('preserves GitLab issue-list responses and applies trusted context identity', async () => {
@@ -1475,6 +1454,28 @@ describe('createWebSourceControlAPI', () => {
     await expect(createWebSourceControlAPI({ fetch: runtimeFetchMock }).changeRequestCreate({
       ...createMutationContext, title: 'Create',
     })).rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
+  });
+
+  it('keeps a confirmed plain-HTTP instance confirmed on capabilities, auth status and token save', async () => {
+    const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
+    const confirmed = { provider: 'gitlab', instance: 'http://192.168.1.20:8080/', insecureHttpConfirmed: true };
+    const confirmedQuery = new URLSearchParams({ instance: 'http://192.168.1.20:8080', allowInsecureHttp: '1' });
+    const status = { connected: false, accounts: [], cli: { available: false, disabled: true, active: false } };
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ identity: { provider: 'gitlab', instance: 'http://192.168.1.20:8080' } }));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ connected: true }));
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+
+    await api.capabilities(confirmed);
+    await expect(api.authStatus(confirmed)).resolves.toMatchObject({ instance: 'http://192.168.1.20:8080' });
+    await api.authSetToken(confirmed, 'secret-token');
+
+    expect(runtimeFetchMock.mock.calls.map(([path, init]) => [path, init?.query])).toEqual([
+      ['/api/source-control/gitlab/capabilities', confirmedQuery],
+      ['/api/source-control/gitlab/auth/status', confirmedQuery],
+      ['/api/source-control/gitlab/auth/token', confirmedQuery],
+      ['/api/source-control/gitlab/auth/status', confirmedQuery],
+    ]);
   });
 
   it('normalizes GitLab identities and uses GitLab auth routes', async () => {
