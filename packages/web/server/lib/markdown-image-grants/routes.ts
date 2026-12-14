@@ -192,9 +192,9 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
         } else {
     const markdown = messageContent(message).flatMap((part) =>
       isJsonRecord(part) && part.type === 'text' && isString(part.text) ? [part.text] : []);
-    const referenced = new Set([...markdownImageSources(markdown), ...renderPageSources(message)]);
+    const referenced = new Set([...markdownImageSources(markdown), ...renderPageSources(message)].map(decodeComparablePath));
           const generated = toolResultImageSources(message);
-          check = (source) => (referenced.has(source) || generated.has(comparablePath(source)) ? inspect(source) : { status: 'error' });
+          check = (source) => (referenced.has(decodeComparablePath(source)) || generated.has(comparablePath(source)) ? inspect(source) : { status: 'error' });
         }
         const results = [];
         for (const source of sources) {
