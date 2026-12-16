@@ -14,28 +14,30 @@ import { RetainedPageNotice } from './RetainedPageNotice';
 import { RetainedPageFailure, RetainedPagePending } from './RetainedPageStatus';
 import { UiPageFrame, type RenderedPageOrigin } from './UiPageFrame';
 import { useRetainedPage } from './useRetainedPage';
+import type { ShowToolPopup } from '../types';
 
 type Host = {
     readonly part: ToolPart;
     readonly origin: RenderedPageOrigin;
     readonly title: string;
     readonly ask: RenderedPageAsk;
+    readonly onShowPopup?: ShowToolPopup;
 };
 
 function unreachable(value: never): never {
     throw new TypeError(`Unknown retained page: ${JSON.stringify(value)}`);
 }
 
-function LivePage({ part, origin, title, ask, html, ui }: Host & { readonly html: string; readonly ui?: string }) {
+function LivePage({ part, origin, title, ask, html, ui, onShowPopup }: Host & { readonly html: string; readonly ui?: string }) {
     return ui
         ? <UiPageFrame origin={origin} source={ui} ask={ask} />
-        : html ? <HtmlRenderFrame part={part} html={html} title={title} ask={ask} /> : null;
+        : html ? <HtmlRenderFrame part={part} html={html} title={title} ask={ask} onShowPopup={onShowPopup} /> : null;
 }
 
-function RetainedBody({ part, origin, title, ask, drawing }: Host & { readonly drawing: RetainedDrawing }) {
+function RetainedBody({ part, origin, title, ask, drawing, onShowPopup }: Host & { readonly drawing: RetainedDrawing }) {
     switch (drawing.format) {
         case 'html':
-            return <HtmlRenderFrame part={part} html={drawing.document} title={title} ask={ask} retained />;
+            return <HtmlRenderFrame part={part} html={drawing.document} title={title} ask={ask} retained onShowPopup={onShowPopup} />;
         case 'ui':
             return (
                 <RetainedMarkdownImagesContext.Provider value={drawing.images}>
@@ -72,7 +74,7 @@ function RetainedPage({ data, sharing, ...host }: Host & {
     }
 }
 
-export function ShownPage({ part }: { part: ToolPart }) {
+export function ShownPage({ part, onShowPopup }: { part: ToolPart; onShowPopup?: ShowToolPopup }) {
     const { t } = useI18n();
     const page = React.useMemo(() => renderedPage(part.tool, part.state), [part.tool, part.state]);
     const ask = usePageAsk(part, page?.ask);
@@ -82,7 +84,7 @@ export function ShownPage({ part }: { part: ToolPart }) {
     }), [part.sessionID, part.callID, part.id, part.messageID]);
     if (!page || !ask) return null;
     const { share } = page;
-    const host: Host = { part, origin, title: page.title || t('chat.htmlRender.untitled'), ask };
+    const host: Host = { part, origin, title: page.title || t('chat.htmlRender.untitled'), ask, ...(onShowPopup ? { onShowPopup } : {}) };
     switch (retained.kind) {
         case 'live': {
             const plainPage = <LivePage {...host} html={page.html} ui={page.ui} />;

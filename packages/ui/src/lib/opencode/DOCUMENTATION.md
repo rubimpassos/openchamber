@@ -179,6 +179,18 @@ generic rendering.
 ### Transcript and result contracts
 
 - Message lookup walks cursor pages until a match or exhaustion. Callers that need proof of absence, such as `/fork`, follow the server cursor with the default page size. An explicit limit makes the SDK adapter drop the cursor on a short page, which cannot prove exhaustion. These lookups reject a repeated cursor or an empty page that promises more history. They also verify the anchor of an empty continuation: OpenCode returns an empty page both at the start of history and when a concurrent revert deletes the anchor. If that record no longer exists, the read fails. Other lookups stop at a repeated cursor. Evicted history resumes from the oldest retained message using OpenCode's cursor format.
+- Revert preflight reads past the shelled UI window through the exact stage
+  boundary, with full assistant snapshots. It checks the union of paths from
+  those snapshots and paths restored from an already staged revert's original
+  tree. A missing boundary fails the check. Restore without staging a new
+  boundary needs only the original snapshot paths.
+- Conversation-only rewind uses the bundled server's
+  `/api/session/:id/revert/conversation-only` route. The runtime transport carries it
+  through the normal OpenCode bridge; an unsupported response never falls back
+  to `session.revert.stage` with `files: false`. The OpenCode 2 wire format
+  preserves the legacy `partID` field across restarts and stock CLI reads.
+  The reserved `openchamber:conversation-revert:v1` value is distinct from
+  legacy `prt_` IDs and identifies a conversation-only boundary.
 - Context records are admitted before their prompt or slash command. Visible
   context IDs precede the prompt ID. A staged revert commits before any context
   is admitted because committing deletes records beyond its boundary. The

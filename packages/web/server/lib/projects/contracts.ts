@@ -115,6 +115,7 @@ export type ScheduledTaskState = {
   lastScheduledFor?: number | undefined;
   waitingForFolder?: number | undefined;
   sendRetry?: { due: number; attempts: number } | undefined;
+  runningOwner?: { pid: number; instance?: string | undefined } | undefined;
   lastSessionId?: string | undefined;
   lastError?: string | undefined;
   lastRunIsolated?: boolean | undefined;
@@ -150,7 +151,7 @@ export interface ScheduledTaskStateResult<Task = ScheduledTask> {
 export interface ScheduledTaskConfig<Task = ScheduledTask> {
   listScheduledTasks: (projectID: string) => Promise<Task[]>;
   updateScheduledTaskState: (projectID: string, taskID: string, patch: ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult<Task>>;
-  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: Task) => boolean, patch: ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult<Task>>;
+  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: Task) => boolean, patch: ScheduledTaskStatePatch, options?: { consumeOnce: (task: Task) => boolean }) => Promise<ScheduledTaskStateResult<Task>>;
 }
 
 export interface ScheduledWorktreeCleanup {
@@ -204,6 +205,7 @@ export interface ScheduledTaskStatePatch {
   lastScheduledFor?: unknown;
   waitingForFolder?: unknown;
   sendRetry?: unknown;
+  runningOwner?: unknown;
   lastSessionId?: unknown;
   lastError?: unknown;
   lastRunIsolated?: unknown;

@@ -83,6 +83,7 @@ var HOST_REQUEST_ERROR_CODES = [
   "DENIED",
   "NO_MODEL",
   "MODEL_FAILED",
+  "TOO_MANY_NOTIFICATIONS",
   "UNSUPPORTED"
 ];
 var SERVICE_STATUS_VALUES = ["stopped", "starting", "ready", "failed"];
@@ -94,11 +95,13 @@ var HOST_PUSH_TYPES = new Set([
   "shells",
   "files-changed",
   "knowledge",
+  "workflow-runs",
   "ready",
   "directory",
   "session",
   "connection",
   "settings",
+  "opencode-plugin-options",
   "session-lifecycle",
   "item",
   "resolve",
@@ -219,6 +222,8 @@ var GUEST_PLAN_STATUS_TONES = ["neutral", "info", "success", "warning", "error"]
 var GUEST_PLAN_PLACEHOLDERS = ["plan.path", "plan.name"];
 var PLACEHOLDER_NAMES = new Set(GUEST_PLAN_PLACEHOLDERS);
 var STATUS_TONES = new Set(GUEST_PLAN_STATUS_TONES);
+// packages/sdk/src/opencode-plugin.ts
+var RESERVED_OPTION_KEYS = new Set(["prototype", "constructor"]);
 // packages/sdk/src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",

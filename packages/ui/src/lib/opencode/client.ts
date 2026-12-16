@@ -71,6 +71,7 @@ import { subagentCancellationNote } from "./subagent-run"
 import { toJsonRecord } from "./json"
 import { projectProviderCatalog, type ProviderCatalog } from "./provider-catalog"
 import { readMessageThroughAncestors } from "./message-ownership"
+import { readRevertRestorePaths } from "./revert-restore-paths"
 import {
   mergeConfigDocuments,
   projectAgent,
@@ -521,13 +522,14 @@ export type SyntheticContextInput = {
 const pageCursor = (cursor: { previous?: string | null; next?: string | null }) =>
   compact({ previous: cursor.previous ?? undefined, next: cursor.next ?? undefined })
 
-const dedupeById = <T extends { id: string }>(lists: T[][]): T[] => {
+const dedupeSessionRequests = <T extends { id: string; sessionID: string }>(lists: T[][]): T[] => {
   const merged: T[] = []
   const seen = new Set<string>()
   for (const list of lists) {
     for (const item of list) {
-      if (!item?.id || seen.has(item.id)) continue
-      seen.add(item.id)
+      const key = `${item?.sessionID}\0${item?.id}`
+      if (!item?.id || seen.has(key)) continue
+      seen.add(key)
       merged.push(item)
     }
   }
@@ -896,7 +898,7 @@ class OpencodeService {
     const marks = options.global ? sessionPageMarksSchema.safeParse(response).data : undefined
     const projected = response.data.map(projectSession)
     return {
-      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session)) : projected,
+      sessions: rootsOnly ? projected.filter((session) => !isWindowedChildSession(session) || Boolean(session.time?.archived)) : projected,
       cursor: pageCursor(response.cursor),
       ...marks,
     }
@@ -1437,6 +1439,7 @@ class OpencodeService {
     return id
   }
 
+  readRevertRestorePaths = readRevertRestorePaths
   async stageRevert(sessionId: string, messageId: string, options?: { files?: boolean; directory?: string | null }): Promise<SessionRevert> {
     return call("session.revert.stage", () =>
       this.clientFor(options?.directory).session.revert.stage({
@@ -1446,11 +1449,9 @@ class OpencodeService {
       }),
     )
   }
-
   async clearRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.clear", () => this.clientFor(directory).session.revert.clear({ sessionID: sessionId }))
   }
-
   async commitRevert(sessionId: string, directory?: string | null): Promise<void> {
     await call("session.revert.commit", () => this.clientFor(directory).session.revert.commit({ sessionID: sessionId }))
   }
@@ -1580,9 +1581,8 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
-
 
   async replyToForm(sessionID: string, formID: string, answer: FormAnswer, directory?: string | null): Promise<boolean> {
     await call("session.form.reply", () => this.clientFor(directory).session.form.reply({ sessionID, formID, answer }))
@@ -1603,7 +1603,7 @@ class OpencodeService {
         ),
       ),
     )
-    return dedupeById(lists)
+    return dedupeSessionRequests(lists)
   }
 
 

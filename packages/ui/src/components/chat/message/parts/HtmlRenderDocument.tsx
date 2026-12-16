@@ -11,20 +11,13 @@ import {
 import {
   buildHtmlRenderDocument, htmlRenderAnswerStateMessage, htmlRenderClearSelectionMessage,
   htmlRenderMarksMessage, htmlRenderPointerMessage, htmlRenderRevealMessage, htmlRenderSubmitReply,
-  htmlRenderThemeMessage, readHtmlRenderFrameMessage,
-  type HtmlRenderAnswerState, type HtmlRenderKeyChord, type HtmlRenderSubmission,
+  htmlRenderThemeMessage, isHtmlRenderOpenImageMessage, readHtmlRenderFrameMessage,
+  type HtmlRenderAnswerState, type HtmlRenderSubmission,
 } from './htmlRender';
 import { useHtmlRenderTheme } from './useHtmlRenderTheme';
 
 const NO_ANSWER: HtmlRenderAnswerState = { waiting: false, answer: null };
 const NO_RECT = { top: 0, left: 0, width: 0, height: 0 };
-
-function replayKeyChord(frame: HTMLIFrameElement, chord: HtmlRenderKeyChord) {
-  if (chord.key === 'Escape' && !chord.metaKey && !chord.ctrlKey && !frame.closest('[role="dialog"]')) return;
-  for (const type of ['keydown', 'keyup'] as const) {
-    frame.dispatchEvent(new KeyboardEvent(type, { ...chord, bubbles: true, cancelable: true, composed: true }));
-  }
-}
 
 interface HtmlRenderDocumentProps {
   partId: string;
@@ -121,13 +114,14 @@ export function HtmlRenderDocument({
     const handleMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (!frame || event.source !== frame.contentWindow) return;
+      // useRenderedPageImages owns open-image and reads its images only past the focus and activation gate.
+      if (isHtmlRenderOpenImageMessage(event)) return;
       const message = readHtmlRenderFrameMessage(event);
       if (message?.kind === 'size') {
         setShown(true);
         onContentHeight?.(message.height === 0 ? frame.clientHeight : message.height);
       }
       if (message?.kind === 'open-link') void openExternalUrl(message.url);
-      if (message?.kind === 'key') replayKeyChord(frame, message.chord);
       if (message?.kind === 'scroll') dispatchFrameScroll(frame, message.direction);
       if (message?.kind === 'submit') {
         const reply = (error?: string) => frame.contentWindow?.postMessage(htmlRenderSubmitReply(message.id, error), '*');

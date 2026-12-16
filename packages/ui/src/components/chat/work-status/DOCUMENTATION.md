@@ -64,7 +64,7 @@ own data fetching and reconciliation; the layout's right slot owns column width.
 - A total is shown only when every session under it has a known cost. A child
   the server's index lists and the window has not loaded, and a record restored
   from the saved session list (it carries no cost), make the total unknown
-  (`isSubtreeCostKnown`): the readouts then show no cost, as for a session with
+  (`computeRollup`): the readouts then show no cost, as for a session with
   no spend, until the child window has read those children
   (`sync/DOCUMENTATION.md`, *Child sessions on demand*). A subagent row whose
   own subtree is unknown shows no cost either. Summing the unread children as
@@ -1383,9 +1383,11 @@ store that never needs refreshing. A repository row opens its link in the
 Tracker. Its live colour comes from the same repository thread the sidebar
 follows (`getRepositoryThreadRef`, `repositoryThread`), whatever the provider,
 and the heading speaks a provider's word for change requests only when every
-attached change shares it, else pull requests. A tracker row (a Linear issue)
-wears its tracker's mark and, once the server follows it, the tracker's own
-state name in the colour of its category (`getTrackerItemStateLook`). It opens
+attached change shares it, else pull requests. Repository rows share compact
+status labels with session and group references, leaving more room for titles.
+A tracker row (a Linear issue) wears its tracker's mark and, once the server
+follows it, the tracker's own state name in the colour of its category
+(`getTrackerItemStateLook`). It opens
 as a Tracker tab beside the chat on desktop and web, on the issues and PRs
 board on the phone, and in the browser otherwise (VS Code, a tracker the
 server does not serve, or one that is disconnected).

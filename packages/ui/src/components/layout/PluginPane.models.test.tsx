@@ -118,6 +118,7 @@ const mountPage = async (installed: InstalledGuest = guest) => {
   send = async (data = request) => {
     await act(async () => { window.dispatchEvent(new MessageEvent('message', { source: frameWindow, data })); });
   };
+  await send({ channel: 'openchamber.sdk', v: 1, type: 'hello' });
   return frame;
 };
 

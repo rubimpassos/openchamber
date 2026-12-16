@@ -147,6 +147,16 @@ function generateUiPassword(length = 16) {
   return password;
 }
 
+function resolveTunnelAutoStartPassword(hasUiPassword: boolean) {
+  if (process.env.OPENCHAMBER_UI_PASSWORD_FILE !== undefined) {
+    throw new TunnelCliError(
+      'Tunnel start cannot auto-start a server with OPENCHAMBER_UI_PASSWORD_FILE. Run `openchamber serve`, sign in, and start the tunnel from the UI.',
+      EXIT_CODE.AUTH_CONFIG_ERROR,
+    );
+  }
+  return hasUiPassword ? null : generateUiPassword();
+}
+
 function resolveServeUiPassword({ uiPassword, explicitUiPassword }: { uiPassword?: unknown; explicitUiPassword?: boolean }) {
   if (hasUiPasswordConfigured(uiPassword)) {
     return { password: uiPassword, generated: false };
@@ -180,6 +190,10 @@ function assertAuthenticatedNetworkExposure({ host, uiPassword, uiPasswordHash }
   if (!isNetworkExposedBindHost(bindHost)) {
     return;
   }
+  const envPassword = process.env.OPENCHAMBER_UI_PASSWORD;
+  if (envPassword !== undefined && !envPassword.trim() && !injectedEnvKeys(process.env).has('OPENCHAMBER_UI_PASSWORD')) {
+    throw new TunnelCliError('OPENCHAMBER_UI_PASSWORD is blank. Set a password or unset the variable.', EXIT_CODE.AUTH_CONFIG_ERROR);
+  }
   if (isUnsafeUnauthenticatedLanAllowed(process.env)) {
     return;
   }
@@ -198,6 +212,7 @@ export {
   assertSafeBrowserPort,
   hasUiPasswordConfigured,
   generateUiPassword,
+  resolveTunnelAutoStartPassword,
   resolveServeUiPassword,
   resolveServeUiPasswordHash,
   assertAuthenticatedNetworkExposure,

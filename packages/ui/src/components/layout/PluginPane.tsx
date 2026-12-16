@@ -12,15 +12,12 @@ import {
   type GuestMicrophoneEndReason,
   type GuestPopoverClosedEvent,
   type GuestPopoverRequest,
-  type GuestMessage,
-  type HostMessage,
   type HostReadyContext,
   type ResolveResultPayload,
 } from '@openchamber/sdk';
 import { guestMessageSchema } from '@openchamber/sdk/schemas';
-
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useEffectiveDirectory, useVisibleDirectory } from '@/hooks/useEffectiveDirectory';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
@@ -49,6 +46,7 @@ import { useHostDevice } from '@/lib/guests/useHostDevice';
 import { useHostTheme } from '@/lib/guests/useHostTheme';
 import { guestGenerate } from '@/lib/guests/generate';
 import { readGuestModels } from '@/lib/guests/models';
+import { guestNotifyEffect } from '@/lib/guests/notify';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { guestNavigationEffects } from '@/lib/guests/navigation';
@@ -62,11 +60,13 @@ import { registerGuestPlanAnnotator, type GuestPlanAnnotateOutcome } from '@/lib
 import { findGuestPlanProvider, invalidateGuestPlans } from '@/lib/guests/plans/catalog';
 import { readGuestPlanFile } from '@/lib/guests/plans/api';
 import { useGuestFrameUrl } from '@/lib/guests/useGuestFrameUrl';
+import { useGuestFrameShell } from './guestFrameShell';
 import { usePanelItem } from './usePanelItem';
 import { isGuestFileMessage } from '@/lib/guests/file-editor-channel';
 import { GuestFrameTooltip } from './GuestFrameTooltip';
 import { placeGuestTooltip, type GuestFrameTooltipState } from '@/lib/guests/tooltip';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
+import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from '@/lib/guests/opencode-plugin-effects';
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from '@/lib/guests/service';
 import { getSurfaceViewerId } from '@/lib/guests/surface-viewers';
 import {
@@ -84,8 +84,10 @@ import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '
 import { useGuestsStore } from '@/lib/guests/store';
 import { openGuestSessionFromFrame } from '@/lib/guests/workspace';
 import { observeGuestShells, readGuestShellOutput } from '@/lib/guests/shells';
-import { guestKnowledgeEffects } from '@/lib/guests/knowledge-effects';
-import { canCaptureGuestMicrophone, markGuestListening, startGuestMicrophone, type GuestMicrophoneCapture } from '@/lib/guests/microphone';
+import { guestReadEffects } from '@/lib/guests/workflows-effects';
+import { markGuestListening, startGuestMicrophone, type GuestMicrophoneCapture } from '@/lib/guests/microphone';
+import { buildGuestReadyFeatures, canUseGuestPageDirtyGuard } from '@/lib/guests/ready-features';
+import { useGuestPageDirtyToken } from '@/hooks/useGuestPageDirtyToken';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
 import { createGuestStatusControls } from '@/lib/guests/status-controls';
@@ -100,7 +102,7 @@ import { useBackgroundShellsStore } from '@/sync/background-shells';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { opencodeClient } from '@/lib/opencode/client';
-import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
+import { usePluginPaneActionBinding } from '@/hooks/usePluginPaneActionBinding';
 import { isForegroundShellStopping } from '@/components/chat/message/parts/foregroundShellStop';
 import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from '@/sync/sync-context';
 import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from '@/lib/guests/session-usage';
@@ -112,21 +114,9 @@ import type { PluginPaneProps } from './PluginPane.types';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
-// external: https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage Opaque-origin frames require a wildcard target and receive-side contentWindow identity checks.
-const OPAQUE_FRAME_TARGET_ORIGIN = '*';
-
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
 
-const withOwnProviderId = (message: GuestMessage, guestId: string): GuestMessage => {
-  if (message.type === 'attach' || message.type === 'start-session' || message.type === 'session-link') {
-    return message.payload.providerId === guestId
-      ? message
-      : { ...message, payload: { ...message.payload, providerId: guestId } };
-  }
-  return message;
-};
-
-export const PluginPane: React.FC<PluginPaneProps> = ({
+export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?: string }> = ({
   mode,
   surface = 'panel',
   item: itemProp,
@@ -142,7 +132,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   onStatusSummary,
   statusDirectory,
   fileEditor,
-  pinnedDirectory,
+  pinnedDirectory, pinnedSessionId,
   popover,
   popoverHost,
   isActive,
@@ -153,14 +143,14 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const { t, locale } = useI18n();
   const { currentTheme } = useThemeSystem();
   const effectiveDirectory = useEffectiveDirectory();
+  const visibleDirectory = useVisibleDirectory();
   const showChat = useMobileAppActions()?.showChat;
   const showTrackerItem = useShowTrackerItem();
-  const { sessionId: selectedSessionId } = useChatSessionSelection();
   const directory = popoverHost?.directory ?? pinnedDirectory ?? (backgroundAction ? backgroundAction.item.directory ?? ''
     : surface === 'status' && statusDirectory !== undefined ? statusDirectory ?? '' : effectiveDirectory);
   const statusContextKey = surface === 'status' ? directory : null;
   const actionItem = backgroundAction?.item;
-  const currentSessionId = actionItem && 'sessionId' in actionItem ? actionItem.sessionId : selectedSessionId;
+  const { currentSessionId, bindingKey } = usePluginPaneActionBinding(actionItem, pinnedDirectory, pinnedSessionId);
   const session = useSessionSelector(currentSessionId, directory || undefined, frameSessionFields, sameFrameSessionFields);
   const sessionStatus = useSessionStatus(currentSessionId ?? '', directory || undefined);
   const contextReading = useSessionMessagesSelector(currentSessionId ?? '', directory || undefined, selectFrameContextReading, sameFrameContextReading);
@@ -185,7 +175,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
   const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
   const connection = tracker.connection;
-  const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen });
+  const { item: railItem, postItem } = usePanelItem({ guestId, guest, directory, surface, headless, itemProp, panelOpen, bindingKey });
   const item = headless ? null : itemProp !== undefined ? itemProp : railItem;
   const clearBadge = useGuestBadgeStore((state) => state.panelOpened);
   React.useEffect(() => {
@@ -207,24 +197,11 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     () => (baseSessionSnapshot ? { ...baseSessionSnapshot, context, tokens: sessionTokens } : null),
     [baseSessionSnapshot, context, sessionTokens],
   );
-
   const theme = useHostTheme();
   const device = useHostDevice();
-  const ready = React.useMemo<HostReadyContext>(() => {
-    const features: NonNullable<HostReadyContext['features']> = { tooltips: true, openSessionAnchor: true, serviceBytes: true, urlSchemes: true };
-    if (guest?.storageId && globalThis.indexedDB) features.deviceStorage = true;
-    if (surface === 'status' && onStatusControls) features.statusControls = true;
-    if (surface === 'status' && onStatusSummary) features.statusSummary = true;
-    if (!popoverHost && !popover && !headless && !isVSCodeRuntime()
-      && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
-    if (!headless) features.lateGenerateResults = true;
-    if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
-    if (!isVSCodeRuntime()) {
-      features.restartOpenCode = true;
-      features.sessionLinks = true;
-      if (!headless && ((!popoverHost && !popover) || anchoredModelPickerSurface)) features.modelPicker = true;
-    }
-    return {
+  const isPopover = Boolean(popoverHost || popover);
+  const canUsePageDirtyGuard = canUseGuestPageDirtyGuard({ surface, headless, isPopover });
+  const ready = React.useMemo<HostReadyContext>(() => ({
     theme,
     locale,
     directory: directory || null,
@@ -235,10 +212,17 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     item,
     ...(block ? { block: block.call } : {}),
     popover: popoverHost?.context ?? popover,
-    features,
+    features: {
+      ...buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls) }),
+      tooltips: true,
+      ...(surface === 'status' && onStatusSummary ? { statusSummary: true } : {}),
+      ...(!isVSCodeRuntime() ? {
+        restartOpenCode: true,
+        ...(!headless && (!isPopover || anchoredModelPickerSurface) ? { modelPicker: true } : {}),
+      } : {}),
+    },
     device,
-    };
-  }, [anchoredModelPickerSurface, block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, onStatusSummary, popover, popoverHost, baseSessionSnapshot, surface]);
+  }), [anchoredModelPickerSurface, block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, isPopover, item, locale, oauthStatus, onStatusControls, onStatusSummary, popover, popoverHost, baseSessionSnapshot, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
@@ -259,7 +243,6 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const { src, srcDoc, status: frameStatus, retry: retryFrame, recoverExpiredNavigation, acknowledgeHandshake } = useGuestFrameUrl({
     guestId, entry: guestEntry, instanceKey: frameKey, enabled: guestEnabled, origins: approvedOrigins, reuseDocument: surface === 'block' || headless,
   });
-
   const readyRef = React.useRef(hostState);
   readyRef.current = hostState;
   const postItemRef = React.useRef(postItem);
@@ -271,6 +254,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   themeRef.current = currentTheme;
   const effectiveDirectoryRef = React.useRef(effectiveDirectory);
   effectiveDirectoryRef.current = effectiveDirectory;
+  const visibleDirectoryRef = React.useRef(visibleDirectory);
+  visibleDirectoryRef.current = visibleDirectory;
   const showTrackerItemRef = React.useRef(showTrackerItem);
   showTrackerItemRef.current = showTrackerItem;
   const sessionIdRef = React.useRef(currentSessionId);
@@ -324,17 +309,15 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
   const resolveWaitersRef = React.useRef(new Map<string, (outcome: GuestResolveOutcome) => void>());
   const resolveIdsRef = React.useRef(0);
   const annotateWaitersRef = React.useRef(new Map<string, (outcome: GuestPlanAnnotateOutcome) => void>());
-  const frameDocumentRef = React.useRef(Symbol());
+  const { shell, connectedFrame, retiredFrame, frameDocumentRef, postToGuest, acceptMessage } = useGuestFrameShell(iframeRef, src, srcDoc);
+  const pageDirty = useGuestPageDirtyToken({ enabled: canUsePageDirtyGuard, guestEnabled, guestId, frameKey, src, srcDoc });
+  const pageDirtyRef = React.useRef(pageDirty); pageDirtyRef.current = pageDirty;
 
   const stopOauthPoll = React.useCallback(() => {
     if (oauthPollRef.current != null) {
       window.clearInterval(oauthPollRef.current);
       oauthPollRef.current = null;
     }
-  }, []);
-
-  const postToGuest = React.useCallback((message: HostMessage, transfer?: Transferable[]) => {
-    iframeRef.current?.contentWindow?.postMessage(message, OPAQUE_FRAME_TARGET_ORIGIN, transfer);
   }, []);
 
   const sendBackgroundAction = React.useCallback(() => {
@@ -376,10 +359,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           resolveWaitersRef.current.delete(id);
           resolve(outcome);
         });
-        iframeRef.current?.contentWindow?.postMessage(buildResolveMessage(id, request.command, request.args), OPAQUE_FRAME_TARGET_ORIGIN);
+        postToGuest(buildResolveMessage(id, request.command, request.args));
       });
     });
-  }, [headless, surface]);
+  }, [headless, postToGuest, surface]);
   const unregisterAnnotatorRef = React.useRef<(() => void) | null>(null);
   const registerAnnotator = React.useCallback(() => {
     if (!planHostDirectory || unregisterAnnotatorRef.current) return;
@@ -404,10 +387,10 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           annotateWaitersRef.current.delete(id);
           resolve(outcome);
         });
-        iframeRef.current?.contentWindow?.postMessage(buildPlansAnnotateMessage(id, request), OPAQUE_FRAME_TARGET_ORIGIN);
+        postToGuest(buildPlansAnnotateMessage(id, request));
       });
     });
-  }, [planHostDirectory]);
+  }, [planHostDirectory, postToGuest]);
   React.useEffect(() => () => {
     unregisterAnnotatorRef.current?.();
     unregisterAnnotatorRef.current = null;
@@ -431,7 +414,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     pushGuestHostState(postToGuest, ready, directoryRef.current || null);
     sentSessionRef.current = ready.session;
     postItemRef.current(ready.item, frameDocumentRef.current, postToGuest);
-  }, [postToGuest]);
+  }, [frameDocumentRef, postToGuest]);
 
   const clearPopoverCloseTimer = React.useCallback(() => {
     if (popoverCloseTimerRef.current != null) {
@@ -456,13 +439,13 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     popoverOverlayActiveRef.current = false;
     setActivePopover(null);
     if (reason === 'escape') iframeRef.current?.focus();
-    iframeRef.current?.contentWindow?.postMessage({
+    postToGuest({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: OPENCHAMBER_SDK_API_VERSION,
       type: 'popover-closed',
       payload: { id: active.request.id, reason },
-    }, OPAQUE_FRAME_TARGET_ORIGIN);
-  }, [clearPopoverCloseTimer]);
+    });
+  }, [clearPopoverCloseTimer, postToGuest]);
   closeActivePopoverRef.current = closeActivePopover;
   React.useEffect(() => () => closeActivePopover('owner'), [closeActivePopover]);
   React.useLayoutEffect(() => {
@@ -481,11 +464,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     tracker.refresh();
   }, [tracker.refresh]);
 
-  React.useEffect(() => {
-    if (guest && !guestEnabled) {
-      onDismiss?.();
-    }
-  }, [guest, guestEnabled, onDismiss]);
+  React.useEffect(() => { if (guest && !guestEnabled) { pageDirtyRef.current.clear(); onDismiss?.(); } }, [guest, guestEnabled, onDismiss]);
 
   React.useEffect(() => {
     const subscriptions = createGuestFrameSubscriptions();
@@ -518,6 +497,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         && catalog.status === 'ready' && Boolean(current && installation && isGuestActive(current)
           && authorizationSignature(current) === installationAuthorization)
         && iframeRef.current === ownerFrame
+        && ownerFrame !== retiredFrame.current
         && (!isActiveRef.current || isActiveRef.current())
         && (!backgroundAction || backgroundAction.isActive());
     };
@@ -554,18 +534,37 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
     });
     const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
+      if (event.type === 'guest-plugin-options-changed' && event.guestId === requestingGuestId && ownsFrame()) return pushGuestOpenCodePluginOptions({ guestId: requestingGuestId, currentGuest, canDeliver: () => ownsFrame() && iframeRef.current === ownerFrame, postToGuest });
       if (event.type !== 'guest-service-event' || event.guestId !== requestingGuestId || !ownsFrame()) return;
       postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'service-event', payload: { topic: event.topic, data: event.data } });
     });
-    const requireSessions = () => {
-      if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
-    };
-    const requireShells = () => {
-      if (!guestMay(currentGuest(), 'shells')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
-    };
+    const requireSessions = () => { if (!guestMay(currentGuest(), 'sessions')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE); };
+    const requireShells = () => { if (!guestMay(currentGuest(), 'shells')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE); };
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
-      if (!frame || event.source !== frame.contentWindow) return;
+      if (!frame || frame !== ownerFrame || frame === retiredFrame.current || event.source !== frame.contentWindow) return;
+      if (event.data === 'oc:guest-retired') {
+        retiredFrame.current = frame;
+        disposed = true;
+        dismissModelPicker();
+        frameDocumentRef.current = Symbol();
+        pageDirtyRef.current.clear();
+        clearSubscriptions();
+        stopMicrophone();
+        stopLateGenerateListening();
+        stopOauthPoll();
+        fileChannelRef.current?.disconnect();
+        unregisterResolverRef.current?.();
+        unregisterResolverRef.current = null;
+        for (const waiter of resolveWaitersRef.current.values()) waiter({ ok: false, reason: 'unavailable' });
+        unregisterAnnotatorRef.current?.();
+        unregisterAnnotatorRef.current = null;
+        for (const waiter of annotateWaitersRef.current.values()) waiter({ ok: false, reason: 'unavailable' });
+        annotateWaitersRef.current.clear();
+        closeActivePopover('owner');
+        statusControls.dispose();
+        return;
+      }
       const parsed = guestMessageSchema.safeParse(event.data);
       if (!parsed.success) {
         const refusal = refuseTrackerMessage(event.data);
@@ -574,7 +573,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       }
       if (disposed || getRuntimeKey() !== runtimeKey || (backgroundAction && !backgroundAction.isActive())
         || (isActiveRef.current && !isActiveRef.current())) return;
-      const message = withOwnProviderId(parsed.data, guestIdRef.current);
+      const message = acceptMessage(frame, parsed.data, guestIdRef.current);
+      if (!message) return;
       const activeGuest = currentGuest();
       if (!activeGuest || !isGuestActive(activeGuest)) {
         clearSubscriptions();
@@ -587,7 +587,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
 
       if (message.type === 'hello') {
         dismissModelPicker();
+        connectedFrame.current = frame;
         frameDocumentRef.current = Symbol();
+        pageDirtyRef.current.handleHello();
         stopLateGenerateListening();
         acknowledgeHandshake();
         clearSubscriptions();
@@ -623,6 +625,8 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         fileChannelRef.current?.receive(message);
         return;
       }
+
+      if (message.type === 'page-dirty') { pageDirtyRef.current.report(runtimeKey, requestingGuestId, message.payload.dirty, message.payload.reason); return; }
 
       const requestOwner = message.type === 'generate' && !headless ? generateOwner() : null;
       const requestDocument = frameDocumentRef.current;
@@ -689,7 +693,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           });
           return { stopped: true as const };
         },
-        ...guestKnowledgeEffects({ currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef }),
+        ...guestReadEffects({ currentGuest, ownsFrame, isCurrentDocument, postToGuest, subscribeTo, unsubscribeFrom, directoryRef, effectiveDirectoryRef, visibleDirectoryRef, workflowIdentity: installation?.storageId ? { guestId: requestingGuestId, storageId: installation.storageId } : null }),
         microphoneOpen: async (sampleRate) => {
           if (!guestMay(currentGuest(), 'microphone')) throw new HostRequestError('NOT_GRANTED', NOT_GRANTED_MESSAGE);
           if (headless) throw new HostRequestError('UNSUPPORTED', 'A hidden frame cannot open the microphone.');
@@ -823,6 +827,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
             if (context) onPopoverClosedRef.current?.({ id: context.id, reason: 'closed' });
             return;
           }
+          pageDirtyRef.current.clear();
           onDismissRef.current?.();
         },
         oauthStart: async () => {
@@ -929,7 +934,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
               modelID: useConfigStore.getState().currentModelId || null,
             },
           );
-        },
+        }, ...guestNotifyEffect(() => ({ guestId: guestIdRef.current, enabled: guestEnabledRef.current, guest: guestRef.current })),
         setBadge: (count) => {
           if (!guestEnabledRef.current) return;
           useGuestBadgeStore.getState().setBadge(guestIdRef.current, count);
@@ -1048,6 +1053,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           const frame = iframeRef.current;
           setGuestTooltip(request && frame ? placeGuestTooltip(request, frame) : null);
         },
+        ...guestOpenCodePluginEffects({ guestId: requestingGuestId, currentGuest }),
       }).then((reply) => {
         if (!reply) return;
         const current = currentGuest();
@@ -1078,7 +1084,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       unsubscribeEvents?.();
       window.removeEventListener('message', onMessage);
     };
-  }, [acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectFileChannel, dismissModelPicker, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface, tracker.read]);
+  }, [acceptMessage, acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectedFrame, connectFileChannel, dismissModelPicker, frameDocumentRef, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, retiredFrame, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => {
     statusControlsRef.current?.retire();
     onStatusSummaryRef.current?.([]);
@@ -1243,8 +1249,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       ref={iframeRef}
       key={frameKey}
       title={guest.name}
-      src={src || undefined}
-      srcDoc={srcDoc}
+      srcDoc={shell}
       sandbox="allow-scripts"
       style={{ colorScheme: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light', zoom: frameZoom }}
       className={cn(
@@ -1259,12 +1264,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         setGuestTooltip(null);
         if (!popoverHost && !popover) closeActivePopover('owner');
         if (popoverHost?.focus && isActiveRef.current?.()) iframeRef.current?.focus();
-        if (recoverExpiredNavigation()) return;
-        pushHostState();
-        connectFileChannel();
-        registerResolver();
-        registerAnnotator();
-        sendBackgroundAction();
+        if (!recoverExpiredNavigation()) pageDirty.handleLoad();
       }}
       />
       {popoverOverlay}

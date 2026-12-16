@@ -62,6 +62,18 @@ openchamber update                   # Update to latest version
 
 On Linux the snapshot also leaves out login-session values such as `DISPLAY`, `WAYLAND_DISPLAY` and input-method settings. If you enabled the service on Linux with an earlier version, run `openchamber startup enable` again with your original flags, and `OPENCHAMBER_UI_PASSWORD` again if you set it inline, from the shell whose environment the service should use. That rewrites the snapshot; restarting the service alone keeps the old one.
 
+### LAN without a UI password
+
+The web server refuses a LAN bind without a UI password unless
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`. With that opt-in, the server
+warns after it starts listening. The warning goes to the server log in daemon
+and quiet foreground modes. The daemon CLI also reports the exposure in its
+startup output, including a `UI_PASSWORD_MISSING` message with `--json`.
+
+Desktop keeps its local server on loopback when no Desktop UI password is set.
+The VS Code extension runs a separate runtime. The mobile app connects to an
+existing server and does not start a listener.
+
 When OpenChamber launches the local OpenCode server, it also registers a native
 `openchamber` agent tool for project, session, and scheduled-task orchestration.
 The tool is not injected when connecting to an external OpenCode server.
@@ -123,6 +135,7 @@ OPENCODE_HOST=https://myhost:4096 OPENCODE_SKIP_START=true openchamber
 | `OPENCODE_HOST` | Full base URL of external server (overrides `OPENCODE_PORT`) |
 | `OPENCODE_PORT` | Port of external server |
 | `OPENCODE_SKIP_START` | Skip starting embedded OpenCode server |
+| `OPENCHAMBER_PLUGIN_KEY_FILE` | Absolute path to a private credential mounted by the service manager for [encrypted plugin options](#plugin-secrets-on-a-server). |
 | `OPENCHAMBER_OPENCODE_HOSTNAME` | Bind hostname for managed OpenCode server (default: `127.0.0.1`, use `0.0.0.0` for LAN/remote access — trusted networks only). Invalid values are rejected with an error and fall back to loopback |
 | `OPENCHAMBER_HOST` | Bind hostname for the OpenChamber web server (default: `127.0.0.1`; use `0.0.0.0` for LAN/remote access — trusted networks only) |
 | `OPENCHAMBER_VERBOSE_REQUEST_LOGS` | Set to `true` to log every HTTP request; disabled by default to keep user logs small |
@@ -150,10 +163,49 @@ OPENCHAMBER_OPENCODE_HOSTNAME=0.0.0.0 openchamber --port 3000
 **Optional env vars:**
 ```yaml
 environment:
-  UI_PASSWORD: your_secure_password
+  OPENCHAMBER_UI_PASSWORD: your_secure_password
   OPENCHAMBER_TUNNEL_MODE: quick # quick | managed-remote | managed-local
   OPENCHAMBER_TUNNEL_PROVIDER: cloudflare
 ```
+
+To keep the UI password in a file, create `./data/secrets/openchamber_ui_password`
+with the password on the Docker host. Git and the Docker build both exclude
+`./data`. The image runs as UID and GID 1000:
+
+```bash
+sudo chown 1000:1000 ./data/secrets/openchamber_ui_password
+sudo chmod 0400 ./data/secrets/openchamber_ui_password
+```
+
+In `docker-compose.yml`, remove the required `OPENCHAMBER_UI_PASSWORD` line,
+set `OPENCHAMBER_UI_PASSWORD_FILE` and add the read-only bind mount to the
+existing `openchamber` service:
+
+```yaml
+services:
+  openchamber:
+    environment:
+      OPENCHAMBER_UI_PASSWORD_FILE: /run/secrets/openchamber_ui_password
+    volumes:
+      - type: bind
+        source: ./data/secrets/openchamber_ui_password
+        target: /run/secrets/openchamber_ui_password
+        read_only: true
+        bind:
+          create_host_path: false
+```
+
+The file takes precedence over `--ui-password` and the password environment
+variables. With no file, Docker uses `OPENCHAMBER_UI_PASSWORD`, or the legacy
+`UI_PASSWORD` if the canonical variable is unset or empty. The server reads the
+file at startup, trims surrounding whitespace, and keeps the value out of
+process arguments and the environment. A configured file that is missing,
+unreadable or blank stops startup, even with
+`OPENCHAMBER_ALLOW_UNAUTHENTICATED_LAN=true`.
+
+With a password file, start OpenChamber first, then sign in to the UI and start
+the tunnel there. `openchamber tunnel start` cannot auto-start a file-backed
+server.
 
 For `managed-remote` mode, also set:
 
@@ -246,6 +298,19 @@ systemctl --user enable --now opencode openchamber
 `--host 0.0.0.0` is required to listen on all interfaces (the default is `127.0.0.1`). Use `--host <ip>` or `OPENCHAMBER_HOST=<ip>` to bind to a specific interface instead.
 
 </details>
+
+## Plugin secrets on a server
+
+Settings → Extensions saves plugin secrets across restarts using macOS Keychain, Windows DPAPI or Linux Secret Service with `secret-tool`. A background service needs access to the store as its own user. The bundled OpenCode server reads each secret when it loads the plugin. Pausing keeps the values. Clearing a field or uninstalling the extension removes it.
+
+For a server without a system store, supply a dedicated random 32-byte key as 64 hexadecimal characters through a private, memory-backed credential mount. Set `OPENCHAMBER_PLUGIN_KEY_FILE` in the **OpenChamber service environment** to the absolute path of the mount outside the data directory. Only the path goes in the environment. Give only the service user read access, mode `0400`.
+
+- Docker Swarm: mount a Docker secret at `/run/secrets/plugin-key` with the service user's UID and mode `0400`. Persist the OpenChamber data directory on its own volume.
+- systemd: use `LoadCredentialEncrypted=plugin-key:…` and `Environment=OPENCHAMBER_PLUGIN_KEY_FILE=%d/plugin-key` in the service unit. Restart the service after configuring it.
+
+OpenChamber encrypts each value with AES-256-GCM under `plugin-secrets-vault/`. Keep the same key and data volume through restarts and container replacements. Back up the key separately with your secret manager. Losing it makes the saved secrets unreadable. Changing storage backends does not migrate secrets.
+
+Without protected storage, ordinary options still save. Secret writes fail and existing records stay intact. If the mounted key is missing, invalid or changed, restore the original mount and restart OpenChamber. Restoring the file alone does not unlock a running server. If only a single encrypted record is missing or damaged, Settings identifies that field. Re-enter it or clear it without changing the other fields. To replace a lost key, configure a new key, restart OpenChamber, clear the affected fields explicitly and enter the secrets again.
 
 ## What makes the web version special
 

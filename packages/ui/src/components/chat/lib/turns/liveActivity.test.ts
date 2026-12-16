@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssistantMessage, Part, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { attachSyntheticContext } from '../attachSyntheticContext';
+import { leadConversation, withLeadStream } from '@/lib/leadConversation';
+import { markPartAppend } from '@/sync/part-appends';
+import { compareLeadStream } from '../../column/leadStream';
+import { loadProgramCheck, replyBlockFences } from '../../uiBlocks/taggedBlocks';
+import { buildLiveStreamingEntry } from './streamingTailEntry';
 import { getLiveFinalMessage, getShownPages, getTurnsWithLaterAssistant, hasLiveActivity } from './liveActivity';
 import { projectTurnRecords } from './projectTurnRecords';
 import { summarizeLiveActivity } from './liveActivitySummary';
@@ -37,6 +42,77 @@ function notice(id: string, role: 'system' | 'idle'): ChatMessageEntry {
 function text(content: string): Part {
     return { type: 'text', id: content, messageID: 'message', sessionID: 'session', text: content };
 }
+
+test('an interrupted lead keeps pages and only drawn blocks between the original prompts', async () => {
+    const check = await loadProgramCheck();
+    const blocks = (value: string) => replyBlockFences(value, check);
+    const page = (id: string) => tool(id, 'openchamber_render', {
+        input: { parameters: { html: '<h1>Work in progress</h1>' } }, metadata: { openchamber: { ok: true } },
+    });
+    const first = '```openui-lang\nroot = Stack([Text("one")])\n```';
+    const second = '~~~openui-lang\nroot = Stack([Text("two")])\n~~~';
+    const mixed = text(`private\n${first}\ninternal\n${second}\n\`\`\`\`md\n${first}\n\`\`\`\`\n> ${first.replaceAll('\n', '\n> ')}\n${first.slice(0, -3)}`);
+    const step = assistant('shown', [page('a'), tool('other', 'shell'), mixed, page('b')], { finish: 'error', closedLocally: true });
+    const wake: ChatMessageEntry = {
+        info: { role: 'synthetic', id: 'wake', sessionID: 'session', time: { created: 1 }, text: 'done', metadata: { source: 'openchamber-session' } },
+        parts: [],
+    };
+    const answer: ChatMessageEntry = {
+        info: { role: 'synthetic', id: 'choice', sessionID: 'session', time: { created: 4 }, text: 'selected',
+            metadata: { openchamberUiBlockAnswer: { messageId: 'shown', block: 'key', answer: { picks: [], values: { tone: 'Green' }, skipped: [] } } } },
+        parts: [],
+    };
+    const records = [user(), assistant('reply', [text('OK')], { finish: 'stop' }), wake, step, answer,
+        assistant('confirmation', [text('Green')], { finish: 'stop' }), user('interrupt')];
+    const { messages } = leadConversation(records, undefined, blocks);
+    const { turns } = projectTurnRecords(attachSyntheticContext(messages));
+    expect(turns.map((turn) => turn.assistantMessageIds)).toEqual([['reply'], ['shown'], ['confirmation'], []]);
+    const turn = turns[1];
+    const entry = buildLiveStreamingEntry({ kind: 'turn', key: 'shown', turn, isLastTurn: true }, {
+        livePartsByMessageId: { shown: step.parts }, showTurnChangedFiles: false,
+    });
+    expect(entry.turn.assistantMessages[0].parts).toEqual([page('a'), { ...mixed, text: `${first}\n\n${second}` }, page('b')]);
+    expect(step.parts).toHaveLength(4);
+    const suspended = records.map((entry) => entry === step ? { ...entry, parts: [] } : entry);
+    const base = leadConversation(suspended, undefined, blocks, 'shown');
+    expect(withLeadStream(base, step.parts, blocks).messages).toEqual(messages);
+    expect(withLeadStream(base, [], blocks).messages.some(({ info }) => info.id === 'shown')).toBe(false);
+});
+
+test('the background tail updates at a split closing fence, not on prose or private suffixes', async () => {
+    const check = await loadProgramCheck();
+    const same = compareLeadStream('step', true);
+    const direct = compareLeadStream('step', false);
+    let value = '```openui-lang\nroot = Stack([Text("one")])\n';
+    const snapshot = () => ({ step: [{ ...text(value), id: 'body' }] });
+    let last = snapshot();
+    let shown = last;
+    const append = (chunk: string) => {
+        value += chunk;
+        const next = snapshot();
+        markPartAppend(last.step, next.step, 0);
+        expect(direct(shown, next, last)).toBe(true);
+        if (!same(shown, next, last)) shown = next;
+        last = next;
+    };
+    const initial = shown;
+    for (let index = 0; index < 100; index++) append(' ');
+    append('\n``');
+    expect(shown).toBe(initial);
+    append('`');
+    const complete = shown;
+    expect(complete).not.toBe(initial);
+    expect(replyBlockFences(value, check)).toContain('one');
+    append('not a closer');
+    expect(shown).not.toBe(complete);
+    append('\n```');
+    const restored = shown;
+    append('\n');
+    for (let index = 0; index < 100; index++) append(' private');
+    expect(shown).toBe(restored);
+    value = 'replacement';
+    expect(same(shown, snapshot(), last)).toBe(false);
+});
 
 function tool(id: string, name: string, options: {
     status?: 'completed' | 'error' | 'running';
@@ -290,6 +366,9 @@ describe('getShownPages', () => {
         const stopped = tool('stopped', 'openchamber_render', { status: 'error', input: form, error: 'aborted' });
         const shown = tool('shown', 'openchamber_render', { input: page, metadata: { openchamber: { ok: true } } });
         const step = assistant('step', [waiting, answered, inChat, stopped, shown], { finish: 'tool-calls' });
+        expect(getShownPages([step]).map((part) => part.id)).toEqual(['waiting', 'shown']);
+        const chat = leadConversation([user(), step]).messages;
+        expect(getShownPages(chat).map((part) => part.id)).toEqual(step.parts.map((part) => part.id));
         expect(getShownPages([step]).map((part) => part.id)).toEqual(['waiting', 'shown']);
     });
 

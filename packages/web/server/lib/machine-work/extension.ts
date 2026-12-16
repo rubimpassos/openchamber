@@ -76,7 +76,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions,
         answerAccountsOff(app, MACHINE_ACCESS_ROUTE);
         answerAccountsOff(app, ENROLMENT_CLAIM_ROUTE);
         work?.registerRoutes(app, express);
-        if (work) registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
+        if (work) registerMachineIntakeRoutes(app, { express, registerProject });
         return;
       }
       app.get(`${NODES_ROUTE}/account-machines`, async (_req, res) => {
@@ -103,7 +103,7 @@ export const machineWorkExtension = ({ accountKeys, validateDirectory, sessions,
       registerEnrolmentClaimRoute(app, { express, keys: accountKeys, identity: hub.getRelayIdentity, hubOf: identifyHubCaller, hubConsents: consent.hubConsents });
       machineAccess.registerRoutes(app, express, clientOfToken);
       work?.registerRoutes(app, express);
-      if (work) registerMachineIntakeRoutes(app, { express, registerProject, readProjects: hub.readProjectPaths });
+      if (work) registerMachineIntakeRoutes(app, { express, registerProject });
     },
   };
 };

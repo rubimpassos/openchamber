@@ -1,7 +1,7 @@
 import { OpenCode, isCommandNotFoundError } from '@opencode/client';
 import { randomUUID } from 'node:crypto';
 import { DateTime } from '../shared/luxon.js';
-import { TASK_DUE_SLACK_MS, computeNextRunAt as computeProjectNextRunAt, unstartedRunAt } from './next-run.js';
+import { TASK_DUE_SLACK_MS, computeNextRunAt as computeProjectNextRunAt, imminentFutureRunAt, unstartedRunAt } from './next-run.js';
 import type { ScheduleInput } from './next-run.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
@@ -16,19 +16,19 @@ import { readProcessInstance as readProcessInstanceDefault } from './process-ins
 import { AUTO_MODEL_REF, isAutoModel } from '../routing/defaults.js';
 import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ExistingSessionDependencies, ExistingSessionTaskRunEvent } from './existing-session.js';
-import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStore, ScheduledWorktreeCleanup, ScheduledTaskStateResult } from '../projects/contracts.js';
+import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStore, ScheduledTaskConfig, ScheduledWorktreeCleanup, ScheduledTaskStateResult } from '../projects/contracts.js';
 import type { ScheduledWorktree, ScheduledWorktreeBridge, RemoveScheduledWorktreeInput } from './worktree-bridge.js';
 import { readModelCatalog, type resolveSessionDefaults } from './session-defaults.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { isString } from '../shared/object-guards.js';
-import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import type { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
 import type { BotScheduledTask } from '../bots/owner-config.js';
 import { isProjectTask, patchTaskState, persistedNextRunAt, type ScheduledRuntimeTask } from './runtime-task-state.js';
 import { TaskCheckSkipped, checkBeforeNewSession, withCheckContext } from './run-check.js';
 import { createSessionRunWait } from './session-run-wait.js';
 export type { ScheduledRuntimeTask } from './runtime-task-state.js';
+import { createRunningTaskRecovery } from './running-recovery.js';
 
 // A Bot task's schedule is parsed by its own schema; the next run reads it the
 // same way as a project task's.
@@ -57,7 +57,6 @@ interface ProjectScheduledTasksDependencies extends Omit<ExistingSessionDependen
   messageQueueRuntime?: ExistingSessionDependencies['messageQueueRuntime'] | undefined;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  waitForOpenCodeReady?: ReturnType<typeof createOpenCodeLifecycleRuntime>['waitForOpenCodeReady'] | null;
   emitTaskRunEvent?: (event: ScheduledTaskRunEvent) => void;
   setSessionAutoAccept?: ReturnType<typeof createPermissionAutoAcceptRuntime>['setSessionMode'] | null;
   sessionKnowledgeRuntime?: { sync: (sessionID: string, directory: string, prompt: string) => Promise<boolean> } | null;
@@ -285,6 +284,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     };
     if (resolvePrimaryWorktreeRoot !== undefined) existingDependencies.resolvePrimaryWorktreeRoot = resolvePrimaryWorktreeRoot;
     if (isSessionArchived !== undefined) existingDependencies.isSessionArchived = isSessionArchived;
+    if (waitForOpenCodeReady !== undefined) existingDependencies.waitForOpenCodeReady = waitForOpenCodeReady;
     if (emitTaskRunEvent !== undefined) existingDependencies.emitTaskRunEvent = emitTaskRunEvent;
     existingDependencies.runCheckCommand = runCheckCommand;
     existingDependencies.assertCheckAllowed = assertLoopCheckApproved;
@@ -441,27 +441,35 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     return projectScheduling;
   };
 
-  const nextRunFor = (task: ScheduledRuntimeTask, live: boolean) => {
-    if (!projectScheduling || !isProjectTask(task)) return { nextRunAt: computeNextRunAt(task, Date.now()), stalePatch: {} };
+  const runningRecovery = deps.mode === 'bots-only' ? null : createRunningTaskRecovery({
+    store: deps.projectConfigRuntime, readProcessInstance, maxRunDurationMs, logger,
+    isRunningLocally: (projectID, taskID) => runningTaskKeys.has(buildTaskKey(projectID, taskID)),
+    remember: updateInMemoryTask,
+  });
+
+  const nextRunFor = (task: ScheduledRuntimeTask, wasArmed: boolean, nowMs: number) => {
+    if (!projectScheduling || !isProjectTask(task)) return { nextRunAt: computeNextRunAt(task, nowMs), stalePatch: {} };
     const { folderWait, onceDelivery } = projectScheduling;
-    const nextRunAt = onceDelivery.pendingFor(task) !== null ? task.state.nextRunAt : (live ? unstartedRunAt(task) : null) ?? computeNextRunAt(task, Date.now());
+    const nextRunAt = onceDelivery.pendingFor(task) !== null ? task.state.nextRunAt
+      : (wasArmed ? unstartedRunAt(task, nowMs) : null) ?? imminentFutureRunAt(task, nowMs) ?? computeNextRunAt(task, nowMs);
     return { nextRunAt, stalePatch: { ...folderWait.staleWaitPatch(task), ...onceDelivery.staleRetryPatch(task) } };
   };
 
-  const syncTaskSchedule = async (projectID: string, task: ScheduledRuntimeTask, live: boolean) => {
-    if (!task) {
-      return;
-    }
-    const { nextRunAt, stalePatch } = nextRunFor(task, live);
+  const makeSyncTaskSchedule = <Task extends ScheduledRuntimeTask>(
+    config: Pick<ScheduledTaskConfig<Task>, 'updateScheduledTaskState' | 'updateScheduledTaskStateIf'>,
+    reconcile: (projectID: string, task: Task, nowMs: number, owners: Map<number, Promise<string | null>>) => Promise<Task>,
+  ) => async (projectID: string, task: Task, wasArmed: boolean, nowMs: number, owners: Map<number, Promise<string | null>>): Promise<Task> => {
+    const currentTask = await reconcile(projectID, task, nowMs, owners);
+    const { nextRunAt, stalePatch } = nextRunFor(currentTask, wasArmed, nowMs);
     const statePatch = {
       ...stalePatch,
       nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
-      updatedAt: Date.now(),
+      updatedAt: nowMs,
     };
     const result = mode !== 'all'
-      ? await projectConfigRuntime.updateScheduledTaskStateIf(projectID, task.id,
-        (candidate) => acceptsTask(candidate) && candidate.botId === task.botId, statePatch)
-      : await projectConfigRuntime.updateScheduledTaskState(projectID, task.id, statePatch);
+      ? await config.updateScheduledTaskStateIf(projectID, currentTask.id,
+        (candidate) => acceptsTask(candidate) && candidate.botId === currentTask.botId, statePatch)
+      : await config.updateScheduledTaskState(projectID, currentTask.id, statePatch);
     if (result.task) {
       updateInMemoryTask(projectID, result.task);
       const projectTask = isProjectTask(result.task) ? result.task : null;
@@ -471,7 +479,10 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         && acceptsTask(result.task) && result.task.enabled && isFiniteNumber(result.task.state?.nextRunAt)) {
         scheduleTask(projectID, result.task.id, result.task.state.nextRunAt);
       }
+      return isProjectTask(task) && task.loopApproval && isProjectTask(result.task)
+        ? { ...result.task, loopApproval: task.loopApproval } : result.task;
     }
+    return currentTask;
   };
 
   const isChatsScope = (projectID: string) => Boolean(chatsScope) && projectID === chatsScope?.id;
@@ -505,56 +516,59 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
 
   const makeSyncProject = <Task extends ScheduledRuntimeTask>(
     load: (projectID: string, projectPath: string | null) => Promise<Task[]>,
-  ) => async (projectID: string): Promise<Task[]> => {
+    syncTaskSchedule: (projectID: string, task: Task, wasArmed: boolean, nowMs: number, owners: Map<number, Promise<string | null>>) => Promise<Task>,
+  ) => async (projectID: string, owners = new Map<number, Promise<string | null>>()): Promise<Task[]> => {
     await ensureProjectPath(projectID);
     const projectPath = projectPathByID.get(projectID) || null;
     const tasks = (await load(projectID, projectPath)).filter(acceptsTask);
-    const live = tasksByProject.has(projectID);
+    const loadedAt = Date.now();
+    const previousTasks = tasksByProject.get(projectID);
+    const armed = new Set(tasks.filter((task) => timersByTaskKey.has(buildTaskKey(projectID, task.id))
+      && previousTasks?.get(task.id)?.state?.nextRunAt === task.state?.nextRunAt).map((task) => task.id));
     setProjectTasks(projectID, tasks);
-    for (const task of tasks) await syncTaskSchedule(projectID, task, live);
-    return tasks;
+    const syncedTasks: Task[] = [];
+    for (const task of tasks) syncedTasks.push(await syncTaskSchedule(projectID, task, armed.has(task.id), loadedAt, owners));
+    return syncedTasks.filter(acceptsTask);
   };
   const synchronization = (() => {
     if (deps.mode === 'bots-only') {
       const config = deps.projectConfigRuntime;
-      return { kind: 'bots', syncProject: makeSyncProject<BotScheduledTask>((id) => config.listScheduledTasks(id)) } as const;
+      const syncTaskSchedule = makeSyncTaskSchedule(config, async (_projectID, task) => task);
+      return { kind: 'bots', syncProject: makeSyncProject<BotScheduledTask>((id) => config.listScheduledTasks(id), syncTaskSchedule) } as const;
     }
     const config = deps.projectConfigRuntime;
+    const syncTaskSchedule = makeSyncTaskSchedule(config, (projectID, task, nowMs, owners) => (
+      runningRecovery && isProjectTask(task) ? runningRecovery.reconcile(projectID, task, nowMs, owners) : Promise.resolve(task)
+    ));
     return { kind: 'project', syncProject: makeSyncProject<ScheduledTask>(async (id, projectPath) => {
       const loops = projectPath && !isChatsScope(id) ? await readProjectLoops(projectPath, logger) : null;
       if (loops) return config.reconcileLoopTasks(id, loops);
       return config.listScheduledTasks(id);
-    }) } as const;
+    }, syncTaskSchedule) } as const;
   })();
   const syncProject = synchronization.syncProject;
 
   const syncAllProjects = async () => {
+    const owners = new Map<number, Promise<string | null>>();
     const projects = await listScopes();
     const activeProjectIDs = new Set<string>();
     projectPathByID.clear();
     for (const project of projects) {
-      if (!project?.id || !project?.path) {
-        continue;
-      }
+      if (!project?.id || !project?.path) continue;
       activeProjectIDs.add(project.id);
       projectPathByID.set(project.id, project.path);
     }
-
     for (const existingProjectID of Array.from(tasksByProject.keys())) {
       if (!activeProjectIDs.has(existingProjectID)) {
         clearProjectTimers(existingProjectID);
         tasksByProject.delete(existingProjectID);
       }
     }
-
     for (const projectID of activeProjectIDs) {
       try {
-        await syncProject(projectID);
+        await syncProject(projectID, owners);
       } catch (error) {
-        logger.warn?.('[ScheduledTasks] failed to sync project', {
-          projectID,
-          error: controlErrorFields(error)?.message ?? String(error),
-        });
+        logger.warn?.('[ScheduledTasks] failed to sync project', { projectID, error: controlErrorFields(error)?.message ?? String(error) });
       }
     }
   };
@@ -1049,6 +1063,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
 
     try {
       const runStartedAt = Date.now();
+      const runningOwner = await runningRecovery?.readOwnOwner();
 
       if (reason === 'scheduled') {
         if (!isFiniteNumber(scheduledFor)) {
@@ -1060,6 +1075,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           lastScheduledFor: Math.round(scheduledFor),
           lastRunAt: runStartedAt,
           lastStatus: 'running',
+          runningOwner,
           waitingForFolder: undefined,
           lastError: undefined,
           lastSessionId: undefined,
@@ -1170,6 +1186,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           const patch = {
             lastRunAt: runStartedAt,
             lastStatus: 'running',
+            runningOwner,
             lastError: undefined,
             lastSessionId: undefined,
             updatedAt: runStartedAt,
@@ -1291,6 +1308,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         lastRunBranch: runIsolation && task.cleanupWorktree === false && runIsolation.branch
           ? String(runIsolation.branch)
           : undefined,
+        runningOwner: undefined,
         nextRunAt: Number.isFinite(nextRunAt) ? nextRunAt : undefined,
         updatedAt: finishedAt,
       };
@@ -1323,6 +1341,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           lastDurationMs: durationMs,
           lastError: status === 'sent' ? undefined : errorMessage,
           lastSessionId: sessionID ?? createdSessionID,
+          runningOwner: undefined,
           nextRunAt: isFiniteNumber(nextRunAt) ? nextRunAt : undefined,
           updatedAt: finishedAt,
         });

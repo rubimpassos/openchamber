@@ -23,6 +23,8 @@ import { resolveSidebarGrouping, useSessionDisplayStore } from '@/stores/useSess
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { useHasPairedMachines } from '@/hooks/useMachines';
+import { toggleSidebarMachines } from '../list/useMachineProjects';
 import { SessionSearchInput } from '@/components/session/SessionSearchInput';
 import { markAllSessionsViewed } from '@/sync/notification-store';
 import { useHasUnreadSession } from '@/sync/session-unread';
@@ -96,6 +98,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
 
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+  const hasMachines = useHasPairedMachines();
+  const showOtherMachines = useSessionDisplayStore((state) => state.showOtherMachines);
   const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
   const setDetailedZoneRows = useSessionDisplayStore((state) => state.setDetailedZoneRows);
   const worktreeNameByBranch = useSessionDisplayStore((state) => state.worktreeNameByBranch);
@@ -104,6 +108,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
   const setProjectSortOrder = useSessionDisplayStore((state) => state.setProjectSortOrder);
   const sidebarGrouping = useSessionDisplayStore(resolveSidebarGrouping);
   const setSidebarGrouping = useSessionDisplayStore((state) => state.setSidebarGrouping);
+  const splitByComputer = useSessionDisplayStore((state) => state.splitByComputer);
+  const setSplitByComputer = useSessionDisplayStore((state) => state.setSplitByComputer);
   const projectDisplayMode = useSessionDisplayStore((state) => state.projectDisplayMode);
   const setProjectDisplayMode = useSessionDisplayStore((state) => state.setProjectDisplayMode);
   const timeGrouping = showProjectDisplayControls && sidebarGrouping === 'time';
@@ -179,6 +185,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
       setProjectDisplayMode(mode);
       void updateDesktopSettings({ sidebarProjectDisplayMode: mode });
     }) : null}
+    {showProjectDisplayControls && hasMachines && !isSingleProjectMode ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.splitByComputer', icon: 'computer' }, splitByComputer, () => {
+      setSplitByComputer(!splitByComputer);
+      void updateDesktopSettings({ sidebarSplitByComputer: !splitByComputer });
+    }) : null}
   </>);
   if (showSectionControls) {
     displayMenuSections.push(<>
@@ -190,6 +200,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
         setShowSubagentSessions(!showSubagentSessions);
         void updateDesktopSettings({ sidebarShowSubagentSessions: !showSubagentSessions });
       })}
+      {hasMachines ? toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showOtherMachines', icon: 'server' }, showOtherMachines, toggleSidebarMachines) : null}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.worktreeNameByBranch', icon: 'git-branch' }, worktreeNameByBranch, () => {
         setWorktreeNameByBranch(!worktreeNameByBranch);
         void updateDesktopSettings({ sidebarWorktreeNameByBranch: !worktreeNameByBranch });

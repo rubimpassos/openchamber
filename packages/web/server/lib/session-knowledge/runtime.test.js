@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import { BOT_LEAD_GUIDANCE } from '../session-lead/bot-guidance.js';
-import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, TABLE_SPEECH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance, measureMemoryIndex } from './runtime.js';
-import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, TABLE_SPEECH_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance, measureMemoryIndex } from './runtime.js';
+import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
 
 const DIRECTORY = '/work/project';
@@ -266,7 +266,9 @@ describe('when to link', () => {
     });
     const entries = await entriesFor(runtime, NO_PINS);
 
-    expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
+    expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
+    expect(entries[GUIDANCE]).toContain('A background subagent or an ownWork session that reports back wakes you with its result.');
+    expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
     expect(entries[PINNED]).toBe('');
     expect(entries[MEMORY]).toBe('');
   });
@@ -328,7 +330,7 @@ describe('which tools the answering agent may use', () => {
     await createRuntime({ ...createMetadataStub(), ...everyToolOn, instructionEntries, readAgentRules: async () => rules }).sync('ses_a', DIRECTORY);
     return instructionEntries.held;
   };
-  const everything = [SESSION_LINK_GUIDANCE, DISPATCH_GUIDANCE, UI_BLOCKS_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE];
+  const everything = [SESSION_LINK_GUIDANCE, WAIT_GUIDANCE, DISPATCH_GUIDANCE, UI_BLOCKS_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE];
 
   test('an agent that denies a tool hears nothing about it and everything about the rest', async () => {
     const cases = [
@@ -336,7 +338,7 @@ describe('which tools the answering agent may use', () => {
       ['openchamber_secret', [SECRET_REQUEST_GUIDANCE]],
       ['openchamber_workflow', [WORKFLOW_GUIDANCE]],
       ['openchamber_actions', [PROJECT_ACTIONS_GUIDANCE]],
-      ['openchamber', [SESSION_LINK_GUIDANCE, DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE]],
+      ['openchamber', [SESSION_LINK_GUIDANCE, WAIT_GUIDANCE, DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE]],
     ];
     for (const [tool, untold] of cases) {
       const held = await toldWith([allow, deny(tool)]);
@@ -936,6 +938,8 @@ describe('lead', () => {
     expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You are a lead');
     const leadGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })[KNOWLEDGE_ENTRY_KEYS.guidance];
     const plainGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    expect(leadGuidance).toContain(WAIT_GUIDANCE);
+    expect(plainGuidance).toContain(WAIT_GUIDANCE);
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);
       expect(plainGuidance).toContain(general);
@@ -947,6 +951,18 @@ describe('lead', () => {
       expect(entries[KNOWLEDGE_ENTRY_KEYS.lead]).toBe('');
       expect(entries[KNOWLEDGE_ENTRY_KEYS.leadBrief]).toBe('');
     }
+  });
+
+  test('gives a lead one way to ask and everyone else the general forms', () => {
+    const guidanceFor = (lead) => buildKnowledgeEntries({ ...base, linking: true, rendering: true, lead })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    const lead = guidanceFor({ brief: null });
+    expect(lead).toContain(LEAD_ASKING_GUIDANCE);
+    expect(lead).not.toContain(UI_BLOCKS_ASKING_GUIDANCE);
+    expect(lead).not.toContain('awaitAnswer');
+    const plain = guidanceFor(null);
+    expect(plain).toContain(UI_BLOCKS_GUIDANCE);
+    expect(plain).toContain(RENDER_PAGE_GUIDANCE);
+    expect(plain).not.toContain(LEAD_ASKING_GUIDANCE);
   });
 
   test('leaves the lead entries as they are when the session or its brief cannot be read', () => {

@@ -126,9 +126,9 @@ async function scheduler(mode) {
   await fs.mkdir(loopDirectory, { recursive: true });
   await fs.writeFile(path.join(loopDirectory, 'project.md'), '---\nname: Project loop\nschedule: "0 9 * * *"\nmodel: controlled/model\n---\nRun project loop\n');
   const listed = vi.spyOn(fsSync, 'readdirSync');
-  const tasks = [row(), { ...row('normal'), botId: undefined, botManaged: undefined },
-    { ...row('scan'), botId: undefined, botManaged: undefined, suggestedScan: true },
-    { ...row('target'), botId: undefined, botManaged: undefined, targetSessionId: 'ses_a' }];
+  const tasks = [row(), { ...row('normal'), botId: undefined, botManaged: undefined, state: {} },
+    { ...row('scan'), botId: undefined, botManaged: undefined, suggestedScan: true, state: {} },
+    { ...row('target'), botId: undefined, botManaged: undefined, targetSessionId: 'ses_a', state: {} }];
   const updateScheduledTaskStateIf = vi.fn(async (_project, id, predicate, patch) => {
     const task = tasks.find((task) => task.id === id);
     if (!predicate(task)) return { task, updated: false };

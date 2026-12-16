@@ -120,9 +120,11 @@ Object.assign(globalThis, {
 });
 
 // Nothing typed here reaches a server; bootstrap reads use the pinned v2 wire shapes.
-const respond = async (input: RequestInfo | URL): Promise<Response> => {
+// A settings save's answer can land mid-test, and the client applies it to the stores; a 204 applies nothing.
+const respond = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
   if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
+  if (path === '/api/config/settings' && init?.method === 'PUT') return new Response(null, { status: 204 });
   if (path === '/api/config/settings') return Response.json({ projects: [{ id: 'project', path: '/workspace' }] });
   if (path.endsWith('/location')) {
     return Response.json({ directory: '/workspace', project: { id: 'project', directory: '/workspace', canonical: '/workspace' } });

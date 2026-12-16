@@ -123,6 +123,7 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   nativeNotificationsEnabled?: JsonField;
   notifyOnSubtasks?: JsonField;
   notifyOnCompletion?: JsonField;
+  suppressMobilePushWhileDesktopActive?: JsonField;
   notifyOnWorkDone?: JsonField;
   notifyOnWaitingOnYou?: JsonField;
   notifyOnError?: JsonField;
@@ -141,7 +142,7 @@ export interface NotificationTriggerDependencies extends TurnPushDependencies, T
   sendApnsToAllUiSessions?: ReturnType<typeof createApnsRuntime>['sendApnsToAllUiSessions'];
   clearApnsNotifications?: ReturnType<typeof createApnsRuntime>['clearApnsNotifications'] | null;
   openPushTagsStore?: PushTagsStore | null;
-  isAnyInteractiveClientVisible?: () => boolean;
+  isAnyInteractiveClientVisible?: (includeDesktopActivity?: boolean) => boolean;
   isAnyUiVisible?: () => boolean;
   readSessionMetadata?: ((sessionId: string, options?: { signal?: AbortSignal }) => Promise<StoredSessionMetadata | undefined>) | null;
   isInAutoReview?: (sessionId: string, turnEndedAt: number) => boolean;
@@ -285,8 +286,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     if (viewed) await clearDescendantPushNotifications(sessionId);
   };
 
-  const fanoutPush = createPushFanout({ pushTags, isAnyInteractiveClientVisible, sendPushToAllUiSessions, sendApnsToAllUiSessions });
-
+  const fanoutPush = createPushFanout({ pushTags, isAnyInteractiveClientVisible, readSettings: readSettingsFromDisk, sendPushToAllUiSessions, sendApnsToAllUiSessions });
   const phoneBodyOf = (prefix: PermissionPrefixes[string], text: string) => {
     const detail = truncateNotificationText((text ?? '').trim());
     if (!detail) return '';
@@ -1251,7 +1251,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
   const pushPluginNotification = createPluginPush({
     pushTags,
     fanoutPush,
-    isPushSuppressed: async () => (await readSettingsFromDisk()).notificationMode !== 'always' && getIsWindowFocused?.() === true,
+    readSettings: readSettingsFromDisk, isWindowFocused: () => getIsWindowFocused?.() === true,
     readSessionSummary,
     phoneBodyOf,
     buildSessionDeepLinkUrl,

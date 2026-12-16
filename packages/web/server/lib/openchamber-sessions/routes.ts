@@ -11,7 +11,6 @@ import {
   getWorktreeBootstrapStatus as getWorktreeBootstrapStatusDefault,
   listStashes as listStashesDefault,
   listWorktreeArchives as listWorktreeArchivesDefault,
-  removeWorktree as removeWorktreeDefault,
   resolvePrimaryWorktreeRoot,
   resolveWorktreeTopLevel as resolveWorktreeTopLevelDefault,
   stashApply as stashApplyDefault,
@@ -33,7 +32,7 @@ import { createOpenCodeClient as defaultCreateOpenCodeClient } from './opencode-
 import { createSessionMetadataStore, createOpenCodeSessionMetadata, isSessionNotFound, type SessionMetadata, type MetadataDecider } from './session-metadata-store.js';
 import { compareAndSetSessionMetadata, registerConditionalMetadataRoute, setSessionMetadata } from './session-metadata-route.js';
 import { createSession, type CreateSessionOptions } from './create-session.js';
-import { dispatchInitialPrompt, type InitialPromptResult } from './initial-prompt.js';
+import { dispatchInitialPrompt, promptReceipt, type InitialPromptResult } from './initial-prompt.js';
 import { mayBeReloading, readCatalogListing } from './catalog-reload.js';
 import { findCatalogModel, isMissingFromCatalog, isModelHidden, requireListedDefault, resolveFallbackModel } from './catalog-models.js';
 import type { ModelSelection } from './catalog-models.js';
@@ -133,7 +132,6 @@ export interface SessionServiceDependencies {
   createWorktree?: typeof createWorktreeDefault;
   getWorktreeBootstrapStatus?: typeof getWorktreeBootstrapStatusDefault;
   waitForActiveWorktreeBootstrap?: typeof waitForActiveWorktreeBootstrapDefault;
-  removeWorktree?: typeof removeWorktreeDefault;
   getBranches?: typeof getBranchesDefault;
   isExistingBranchAvailableLocally?: typeof isExistingBranchAvailableLocallyDefault;
   stashPush?: typeof stashPushDefault;
@@ -561,7 +559,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     createWorktree = createWorktreeDefault,
     getWorktreeBootstrapStatus = getWorktreeBootstrapStatusDefault,
     waitForActiveWorktreeBootstrap = waitForActiveWorktreeBootstrapDefault,
-    removeWorktree = removeWorktreeDefault,
     getBranches = getBranchesDefault,
     isExistingBranchAvailableLocally = isExistingBranchAvailableLocallyDefault,
     stashPush = stashPushDefault,
@@ -1082,8 +1079,7 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
     const result: CreateResult = {
       sessionId: sessionID,
       directory: sessionDirectory,
-      promptDispatched: dispatch.promptDispatched,
-      dispatchedAsCommand: dispatch.dispatchedAsCommand,
+      ...promptReceipt(dispatch),
     };
     if (resolvedDirectory.projectId) result.projectId = resolvedDirectory.projectId;
     if (title) result.title = title;
@@ -1226,9 +1222,8 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
         action,
         sessionId: targetSessionID,
         directory,
+        ...promptReceipt(dispatch),
         model: dispatch.model,
-        promptDispatched: dispatch.promptDispatched,
-        dispatchedAsCommand: dispatch.dispatchedAsCommand,
       };
       if (action === 'send' && dispatch.promptDispatched && await restoreAfterSend(client, sessionArchive, targetSessionID, senderSessionId)) {
         result.resumedOwnWork = true;
@@ -1289,7 +1284,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
   const worktreeMover = createSessionWorktreeMover({
     createWorktree,
-    removeWorktree,
     getBranches,
     stashPush,
     getPathsWithoutChanges,

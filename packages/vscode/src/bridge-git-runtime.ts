@@ -268,7 +268,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/stage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -279,7 +279,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/unstage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -308,7 +308,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      return { id, type, success: true, data: { stashes: await gitService.listGitStashes(directory!) } };
+      return { id, type, success: true, data: await gitService.listGitStashes(directory!) };
     }
 
     case 'api:git/stashes/file-counts': {
@@ -331,12 +331,11 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory, ref } = (payload || {}) as { directory?: string; ref?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const stashRef = ref || 'stash@{0}';
       const data = type === 'api:git/stash/apply'
-        ? await gitService.applyGitStash(directory!, { ref: stashRef })
+        ? await gitService.applyGitStash(directory!, { ref })
         : type === 'api:git/stash/pop'
-          ? await gitService.popGitStash(directory!, { ref: stashRef })
-          : await gitService.dropGitStash(directory!, { ref: stashRef });
+          ? await gitService.popGitStash(directory!, { ref })
+          : await gitService.dropGitStash(directory!, { ref });
       return { id, type, success: true, data };
     }
 

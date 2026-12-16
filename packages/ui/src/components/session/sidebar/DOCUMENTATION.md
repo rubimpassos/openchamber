@@ -435,7 +435,7 @@ A ready event that arrives while the page is hidden waits for the first visible 
 
 The shared project tree checks parent presence against the global active and archived cache plus the merged active session list. Child expansion uses the lifecycle-ordered global graph. A child whose parent is known renders only beneath that parent, even when its own directory belongs to another project or worktree. An archived parent or intermediate never allows an active descendant to become an independent root. Project buckets contain roots only, so children do not consume root pagination or make a child-only worktree expandable. Temporary `/btw` forks and archived children remain hidden. Workflow agents (`metadata.openchamber.kind === 'workflow-agent'`) stay in the tree but get no rows, and neither does what they started (`listedChildren`): one run can start a hundred, and the run's card and Workflows panel list them. Their pending requests and activity still count for the row above, so an expanded parent's badge scope includes them (`selectBlockingBadgeSessionScopes`). The display option `showSubagentSessions` (sidebar display menu, Settings → Sessions) withholds the same way: every session an agent spawned (`parentID`, `isSubagentSession`) loses its row, and a parent left with no listed children loses the expander, while reviews and promoted btw sessions keep their rows; under a hidden subagent its whole branch goes with it, folders and Pinned included. A row's badge covers its own session and every descendant without a row of its own (`collectRowBadgeNodes`), so a hidden subagent's permission or question shows on the nearest visible parent, expanded or not, on desktop and phone alike, and a listed child still reports its own. Clicking the badge opens the session that holds a request of that kind, in tree order: the row's own session first, then its descendants without a row (`findBlockingRequestTarget` reads the same stores the badge reads). It opens that session in its own directory, which for a worker in another worktree differs from the parent's, and brings the request (`revealRequest`) or the waiting page (`revealWaitingPage`) into view, as a request toast does. While multi-select is on, the badges stay plain marks and a click on them toggles the row. When the open session has no row of its own (a hidden subagent, or a child under a collapsed row), the nearest visible row above it takes the selected look, as a folded work does (`useShowsOpenHiddenSession`); the row's own unread mark and hover prefetch still go by its own session, and the phone's drawer scrolls to that row when it opens, ahead of the worktree header above it; the header stands in only while its group is folded (`apps/mobileSidebar/mobileCurrentRow.ts`). Selection still uses each session's own directory. VS Code applies the same rule after its exact workspace filter.
 
-Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. When children are windowed (`sync/DOCUMENTATION.md`, *Child sessions on demand*) the server's child index counts as a source too: a parent the window does not hold, such as an archived run whose workflow agents stay active, is still a parent while the index lists it, and until the list load has decided windowing and the index has loaded, a held child of an unknown parent is no root either (`nestedSessionIds` in `list/sessionCollection.ts`, `isChildPlacementPending`). That wait ends when the index read has used up its retries, so an index that stays unavailable gives such a child the missing-parent fallback instead of hiding it until the next list load. Before that, the agents of a run archived while another project was open showed as top-level rows, through every reload, because no list carries an archived child. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections.
+Bucket-local lineage promoted cross-project subagents to independent rows and left their parent without an expansion control. The missing-parent fallback applies only while both active and archived sources lack the parent, and clears when either parent arrives. When children are windowed (`sync/DOCUMENTATION.md`, *Child sessions on demand*) the server's child index counts as a source too: a parent the window does not hold, such as an archived run whose workflow agents stay active, is still a parent while the index lists it, and until the list load has decided windowing and the index has loaded, a held child of an unknown parent is no root either (`nestedSessionIds` in `list/sessionCollection.ts`, `isChildPlacementPending`). That wait ends when the index read has used up its retries, so an index that stays unavailable gives such a child the missing-parent fallback instead of hiding it until the next list load. Before that, the agents of a run archived while another project was open showed as top-level rows, through every reload, because no list carries an archived child. The project-section cache tracks each project's visible ancestors and descendants, including their order and record identity, so a lineage or same-ID semantic change rebuilds the affected trees without replacing unrelated project sections. The tracked list repeats a child it already holds, such as a review that comes before its origin in the project's session list, at its place under its parent, so a reorder of a parent's children rebuilds the tree too.
 
 ### Why hiding spawned sessions keeps them in the tree
 
@@ -929,7 +929,10 @@ the same Mark all as read.
   the lifecycle order the lists use, newest activity first, a pinned child
   first; a list that mixes subagents with reviews or `/btw` sessions nested
   under their origin is sorted again in `orderSidebarSessionStructure`
-  (`list/sessionCollection.ts`), since those come from the roots' order. A
+  (`list/sessionCollection.ts`), since those come from the roots' order. That
+  sort compares them as siblings, lifecycle ranks included: a review or `/btw`
+  session has no `parentID`, so the shared rule would compare it with a
+  subagent by baseline times only and drop the activity rank of either. A
   child past the limit that is the open session, or holds it further down,
   stays listed after the batch and before Show more, so the user always sees
   where they are under the parent (`openNestedSessionId`); the project and
@@ -2250,6 +2253,19 @@ group order reads those ranks too.
 
 ## Machines
 
+The display menu offers "Show other machines" when a machine is paired, even
+if it is offline or the list is empty. `sidebarShowOtherMachines` defaults to
+on for each surface. Turning it off hides other machines throughout the sidebar,
+including search, drafts and pins or folder entries reported by account sync.
+The saved choice paints from local storage before settings sync. Connecting to
+the same saved server on launch keeps it; switching to a different server
+resets it until that server's preference arrives.
+The sidebar filters its inputs before grouping and pagination. The session
+cache and machine list still serve open tabs, notifications and the machine
+picker. Switching the window to a server makes that server's own work local.
+Hidden sessions leave the bulk selection. Folder moves still check every
+matching checkout because a local session can belong to a folder there.
+
 The Projects tree lists registered projects. Sessions of a matching machine
 checkout are ordinary rows of their project's root group, ordered by time with
 the local sessions and capped by the same Show more. If the preferred hub
@@ -2317,6 +2333,31 @@ filter would otherwise drop every machine session before ownership sees it.
 
 A machine that is offline uses the existing read-only session behavior. VS Code
 shows no machine sessions or groups.
+
+### Separate by machine
+
+The display menu's Separate by machine (`splitByComputer`,
+`sidebarSplitByComputer`, off by default) shows while a machine is paired. It
+gives each computer a heading with its own list below: this computer with its
+sections first, then each machine that has projects
+(`sections/sidebarComputers.ts`). It works while all projects are listed by
+project (`isSplitByComputer`); the list by time, one project at a time and a
+focused section stay as they are.
+With other machines hidden, their headings and projects stay out of the list,
+and showing them again restores the selected layout.
+
+A machine's list holds every project it has, with the icon and color set there.
+A repository both computers have is then listed under each, so no hub root
+takes it (`useMergedHubRoots`). The sections are the machine's own: it reports
+them to the hub with its projects, and a section with nothing to show is left
+out. An older machine reports none and gets the default ones. Their ids carry
+the machine's id (`<node>/<section>`), so folding one leaves this computer's
+section of the same name alone; they cannot be dragged or edited here. Folders
+are this computer's: the ones made on the machine do not show.
+
+Rows below a machine's heading carry `underMachine`, which drops the server
+icon and the machine's name the heading already says (`works/underMachine.ts`).
+A folded heading shows what runs below it, as a folded section does.
 
 ### Why a machine's own project is a project header and not only a row in Settings
 

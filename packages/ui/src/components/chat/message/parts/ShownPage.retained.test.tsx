@@ -67,7 +67,7 @@ afterEach(() => { for (const view of mounted) view.unmount(); mounted = []; repo
 afterAll(async () => { await stand.restore(); });
 
 describe('a page the bot drew, in its conversation', () => {
-  for (const modal of [true, false]) test(`relays Escape from a retained frame only inside a dialog: ${modal}`, async () => {
+  for (const modal of [true, false]) test(`a retained frame cannot replay Escape into the host: ${modal}`, async () => {
     const page = retainedCase(modal ? 'e1' : 'e2');
     const keys: string[] = [];
     stand.serve((url) => url.pathname === page.path
@@ -82,7 +82,7 @@ describe('a page the bot drew, in its conversation', () => {
       type: 'openchamber:html-render:key', key: 'Escape', code: 'Escape',
       metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, repeat: false,
     } }));
-    expect(keys).toEqual(modal ? ['Escape'] : []);
+    expect(keys).toEqual([]);
   });
 
   for (const { status, digit } of [

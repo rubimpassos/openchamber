@@ -39,6 +39,7 @@ the native webview and iframe navigation lifecycles in `BrowserPane`.
 - A rendered page in a pinned chat attaches its comment and screenshot to that column's composer and returns focus there. The main chat and standalone panels use the published main composer address, including its expanded `/btw` fork.
 - A sign-in request the shell forwards for a tab's page shows as a form over that tab's page, one at a time, and the page waits for its answer. A navigation the page commits cancels the requests still open, because the page went on without them; closing the tab cancels them too.
 - A Server Browser view that is not on screen holds no picture socket, no state polling and no typing field: its host passes no tab (`tabID` null), as the desktop zone does for a tab of another kind and the phone's workspace drawer does for a hidden Browser tab.
+- A certificate warning belongs to the webview with the pending load. It takes focus on Cancel when shown in the active tab. Trust requires 500 ms of tab visibility and window focus. Stopping the load or starting a new cross-document main-frame navigation dismisses the warning. Electron main owns certificate decisions; display-only iframe runtimes have no prompt.
 - Iframe tunnel resolutions are generation-scoped. A later navigation, return to discovery or teardown invalidates an older resolution so it cannot replace the selected page.
 
 ## Decisions
@@ -108,6 +109,10 @@ Lazy chunks can replace a splash after loading completes, so agent answers wait 
 ### Why hidden actions reveal the stage through styles
 
 Hidden, clipped and off-window webviews can lack a composited surface and fail capture with `UnknownVizError`. A fixed, transparent stage inside the window provides a drawable surface without moving the node, which would reload its webview; input additionally enables pointer events underneath app content so cross-origin presses reach the page without exposing it to the user's pointer.
+
+### Why macOS fixed viewport screenshots hold the last preview frame
+
+A fitted preset can shrink the guest raster before capture on macOS. There, a visible fixed viewport holds a decoded frame at the live fitted scale while Chromium draws the guest at native scale and captures the full viewport. The capture override and the preview scale are separate properties, so a resize updates the visible frame without changing capture scale. The frame stays until the guest redraws at the current fit. Windows uses the regular fitted capture: unscaling can clip or repeat viewport edges even when the JPEG dimensions are correct. Other platforms retain the regular path as well. Switching viewport or closing the guest aborts the capture; fixed viewport captures also abort when their tab is shown or hidden, since the original stage setup no longer applies. An aborted capture cannot return a late JPEG.
 
 ### Why frame waits distinguish a stopped compositor from a busy thread
 

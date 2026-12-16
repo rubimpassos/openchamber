@@ -2480,6 +2480,7 @@ describe('routeMessage skill invocation', () => {
       const stageGate = new Promise((resolve) => { releaseStage = resolve; });
       let started = () => {};
       const stageStarted = new Promise((resolve) => { started = resolve; });
+      const readRestorePaths = spyOn(opencodeClient, 'readRevertRestorePaths').mockResolvedValue({ directory: '/skills/project', files: [] });
       const stage = spyOn(opencodeClient, 'stageRevert').mockImplementation(async () => {
         started();
         await stageGate;
@@ -2499,6 +2500,7 @@ describe('routeMessage skill invocation', () => {
         expect(commitRevertCalls).toEqual([['session-command', '/skills/project']]);
       } finally {
         releaseStage();
+        readRestorePaths.mockRestore();
         stage.mockRestore();
         setActionRefs(new ChildStoreManager(), () => '');
       }

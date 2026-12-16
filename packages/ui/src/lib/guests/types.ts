@@ -14,6 +14,7 @@ import type {
   GuestToolContribution,
   LoopbackContribution,
   PanelContribution,
+  OpenCodePluginOptionField,
   PublicService,
   PublicGuestCapabilities,
   PublicIntegration,
@@ -77,6 +78,7 @@ export type InstalledGuest = {
   marks?: true;
   skills?: true;
   opencodePlugin?: true;
+  opencodePluginOptions?: OpenCodePluginOptionField[];
   providerLogos?: Record<string, string>;
   mentions?: { label: string };
   links?: PublicGuestLinks;
@@ -98,6 +100,7 @@ export type InstalledGuest = {
   source?: GuestSource;
   path?: string | null;
   enabled?: boolean;
+  notifyEnabled?: boolean;
   folders?: string[];
   origin?: GuestGitOrigin;
   update?: GuestUpdate;

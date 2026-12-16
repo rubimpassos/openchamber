@@ -33,6 +33,9 @@ import { useChatColumnControls } from './column/useChatColumnControls';
 import { useChatSearch } from './column/useChatSearch';
 import { useColumnAutoReadAloud } from './column/useColumnAutoReadAloud';
 import { useColumnHistory } from './column/useColumnHistory';
+import { useSeekLeadConversation } from '@/hooks/useLeadView';
+import { LivePartsVisible } from '@/sync/session-message-hooks';
+import { MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
 import { useColumnMessages } from './column/useColumnMessages';
 import { useColumnPromptReadOnly } from './column/useColumnPromptReadOnly';
 import { useColumnQuoteNavigation } from './column/useColumnQuoteNavigation';
@@ -54,6 +57,12 @@ type ChatContainerProps = {
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
+
+const documentVisible = () => !document.hidden;
+const subscribeVisibility = (notify: () => void) => {
+    document.addEventListener('visibilitychange', notify);
+    return () => document.removeEventListener('visibilitychange', notify);
+};
 
 export const ChatContainer: React.FC<ChatContainerProps> = ({
     active = true,
@@ -104,19 +113,26 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         setPinnedSelection,
     });
 
+    const workspace = React.useContext(MobileWorkspaceContext);
+    const visible = React.useSyncExternalStore(subscribeVisibility, documentVisible) && active && !workspace;
     const {
         streamingMessageId,
         activeStreamingPhase,
         hasRenderableSessionSnapshot,
+        projection,
+        allMessages,
         sessionMessages,
         sessionMessageLoadState,
         historyMeta,
-    } = useColumnMessages({ active, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    } = useColumnMessages({ active: visible, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    useSeekLeadConversation(visible && projection?.hasHuman === false ? currentSessionId : null, effectiveSessionDirectory,
+        sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
+            ? sessionMessageLoadState.cursor : undefined, messageLoader);
     const { sessionStatusForCurrent, sessionPermissions, sessionIsWorking } = useColumnSessionActivity({
         active,
         currentSessionId,
         effectiveSessionDirectory,
-        sessionMessages,
+        sessionMessages: allMessages,
         sync,
     });
     const lastIdleAt = useSessionSelector(currentSessionId, effectiveSessionDirectory, selectSessionLastIdleAt);
@@ -224,6 +240,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         effectiveSessionDirectory,
         messageLoader,
         sessionMessages,
+        conversation: projection !== null,
         historyMeta,
         sessionIsWorking,
         scrollRef,
@@ -289,6 +306,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         useCompactDraftLayout,
         clearMaterializedDraftSession,
+        working: sessionIsWorking && !projection?.background,
     });
     const scrollNodeRef = React.useMemo(() => ({ current: scrollNode }), [scrollNode]);
     useScrollShadow(scrollNodeRef, {
@@ -315,7 +333,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         useCompactDraftLayout,
         isDesktopExpandedInput,
         isSessionHydrating,
-        messageCount: sessionMessages.length,
+        messageCount: allMessages.length,
         showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
@@ -352,10 +370,10 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             messageListRef={messageListRef}
             renderedMessages={timelineController.renderedMessages}
             isLoadingOlder={timelineController.isLoadingOlder}
-            sessionIsWorking={sessionIsWorking}
+            sessionIsWorking={sessionIsWorking && !projection?.background}
             streamingMessageId={streamingMessageId}
             activeStreamingPhase={activeStreamingPhase}
-            retryOverlay={retryOverlay}
+            retryOverlay={projection?.background ? null : retryOverlay}
             scrollToBottom={resumeToLatestInstant}
             onScrollbarDrag={onManualNavigation}
             endPinningReleased={userOwnsScroll}
@@ -410,8 +428,8 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
-                    {(!pinned || leadDigest) && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} sessionId={currentSessionId} directory={effectiveSessionDirectory} /> : null}
-                    {sessionSurface}
+                    {(!pinned || leadDigest) && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
+                    <LivePartsVisible.Provider value={visible}>{sessionSurface}</LivePartsVisible.Provider>
                     {chatSearch.open && currentSessionId && messageSearchEnabled ? (
                         <div className="pointer-events-none absolute inset-e-3 top-2 z-20">
                             <ChatSearchBar

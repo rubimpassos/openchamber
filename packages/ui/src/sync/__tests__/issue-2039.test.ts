@@ -115,6 +115,7 @@ mock.module("@/stores/utils/safeStorage", () => ({
 }))
 
 mock.module("@/lib/opencode/client", () => ({
+  OpencodeApiError: Error,
   opencodeClient: {
     getSdkClient: () => sdkClient,
     getDirectory: () => null,

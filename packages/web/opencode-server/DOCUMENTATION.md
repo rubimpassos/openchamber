@@ -13,7 +13,8 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - `http1-fetch.mjs`: puts every outbound request on HTTP/1.1 (see *Invariants*).
 - `args.mjs`: the command line, `serve [--stdio] [--hostname] [--port] [--cors]...` and `--version`.
 - `assets.mjs`: points OpenCode at the staged natives (`OPENCODE_NODE_PTY_PATH`, `OPENCODE_PARCEL_WATCHER_PATH`, `OPENCODE_PHOTON_WASM_PATH`, `FFF_BINARY_PATH`, `OPENCODE_FFF_FFI_PATH`, `OPENCODE_PTY_BIN`, `OPENCODE_RIPGREP_PATH`) from `assets/manifest.json`.
-- `plugin-runtime.mjs`: publishes OpenCode's plugin SDK so plugins that import `@opencode/plugin` get the host's copy, and loads the `.ts` and `.mts` plugin files under `node_modules` that Node refuses: it transforms their types and resolves the relative imports an npm plugin written for Bun's resolver uses — an extensionless one, or a `.js` suffix naming a `.ts` file. Resolution also covers a plugin loaded from a local checkout outside `node_modules`, which is how a symlinked plugin install points at its source.
+- `plugin-secrets.mjs`: exports the module-local resolver imported directly by the bundled OpenCode loader; it publishes no global. It looks up the host-written authoritative binding for the exact plugin directory, declared option field, current installation id, and active record version in `guest-plugin-secret-bindings.json` under `OPENCHAMBER_PLUGIN_SECRETS_DIR`, reads the value from `PluginSecretVault` in `../server/lib/guests/plugin-secret-vault.ts`, and returns resolved options only in memory plus a hash revision so rotation reloads the plugin. Unavailable vaults, missing bindings, or missing values omit the marker instead of leaking it or failing the plugin.
+- `plugin-runtime.mjs`: publishes OpenCode's plugin SDK (`@opencode/plugin`) and shared host `effect` modules so plugins get the host's copies instead of nested `node_modules` duplicates, and loads the `.ts` and `.mts` plugin files under `node_modules` that Node refuses: it transforms their types and resolves the relative imports an npm plugin written for Bun's resolver uses — an extensionless one, or a `.js` suffix naming a `.ts` file. Resolution also covers a plugin loaded from a local checkout outside `node_modules`, which is how a symlinked plugin install points at its source.
 - `bun-sqlite.mjs`: the part of `bun:sqlite` OpenCode's 1.x session import reads `opencode-next.db` with, over `node:sqlite`.
 - `server.mjs`: `opencode serve` in `default` and `stdio` modes. Service mode, the upstream web UI and the remote tunnel remain outside the desktop's server contract.
 
@@ -35,6 +36,10 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - The bundle carries the JavaScript of the Claude Agent SDK, at the version `@opencode/core` names as its optional peer, so OpenCode's Claude Agent provider works. The SDK's platform package (a Claude Code binary) stays out: the provider runs the user's `claude`.
 
 ## Decisions
+
+### Why plugin secrets resolve inside the bundled OpenCode loader
+
+OpenCode originally only passes plugin `ctx.options` from config text, which forced a secret into a `{file:…}` reference and a plaintext file on disk. The bundler's `pluginOptionsPlugin` now wraps the loader's option handoff with a module-local import: minimal markers stay in `opencode.managed.json`, the plugin directory identity and plugin id do not change, and the values live only in OpenChamber and OpenCode memory and the OS-protected vault. The marker carries no identity or grant; the resolver requires the host's authoritative binding for the loaded directory, declared field, and current installation. Resolving in the child rather than streaming a map from the parent also keeps rotation working after managed process adoption and across a separate desktop `server-service`, where no parent IPC survives. External OpenCode builds are not patched and the managed config strips markers for a non-bundled binary, so they receive no secret.
 
 ### Why a script on Electron's Node and not OpenCode's CLI binary
 
@@ -83,6 +88,26 @@ FFF reports itself unavailable without its native binding, and OpenCode falls ba
 ### Why plugins resolve the host's SDK
 
 User-installed plugins can import `@opencode/plugin` without a copy installed beside them. Following OpenCode's Node build, the server publishes its Promise and Effect SDKs on `globalThis` and resolves plugin SDK specifiers to modules that re-export those copies.
+
+Plugins and their transitive dependencies (such as provider plugins built on `@opencode/ai`) also exchange `effect` values — notably `Schema` instances — directly with the server. Under Bun's compiled `opencode` binary, OpenCode redirects `effect` and `effect/*` to the host's copies; without the same redirect in the Node bundle, an npm plugin resolves its own nested `node_modules/effect`, creating a second `effect` instance whose schemas fail to decode on the server (#8599). `plugin-runtime.mjs` publishes the server's core `effect` barrels (`effect`, `effect/ai`, `effect/crypto`, `effect/encoding`, `effect/http`, `effect/net`, `effect/observability`, `effect/process`, `effect/schema`, `effect/socket`) and their subpath namespaces on `globalThis` and redirects `effect` / `effect/*` imports from plugin importers (files under `node_modules` or local plugins marked with `__opencode_reload`) to virtual ESM wrappers generated with `export { local as "name" }` (which preserves reserved-word exports such as `Effect.try` and `Effect.catch` and works for both `import` and Node 24's `require(esm)`). Unused heavy barrels (`effect/cluster`, `effect/graphql`, `effect/cli`, `effect/workflow`, etc.) are omitted to avoid adding ~5.5 MB to the bundle, and non-plugin files outside `node_modules` keep Node's default resolution.
+
+### Why conversation rewind has a bundled endpoint
+
+OpenCode 2.5.1 stages a revert with `files: false` by first replaying the prior
+file rewind from its original snapshot. The bundler adds
+`POST /api/session/:id/revert/conversation-only` to stage, move or clear a
+transcript boundary without reaching the snapshot service. It stores the mode
+in OpenCode's legacy `partID` field so an authoritative read can identify a
+conversation-only rewind after reload, even through the stock CLI. A local
+projection guard checks for a staged file rewind on initial stage and checks
+the expected conversation boundary on move or clear. This check runs inside
+the same transaction as the mutation; replay uses the recorded boundary.
+Stock routes retain their behavior. A stock or older bundled server rejects
+the distinct path. Bundling fails when a required rewrite stops matching.
+
+The route operates on one session. The client refuses a conversation rewind
+that would stage a subagent too, because the OpenCode bus cannot atomically
+publish across different session aggregates.
 
 ### Why the loader transforms TypeScript plugin entrypoints
 
@@ -133,3 +158,7 @@ A plugin installed from a private Git repository first downloads the hosted tarb
 ### Why outbound requests stay on HTTP/1.1
 
 undici 8, bundled in Node 26 and imported by OpenCode on every runtime, uses HTTP/2 by default. An aborted request on an established HTTP/2 session leaves a stream with no `error` listener, and when the session's idle timer fires (4 s) it throws `InformationalError: socket idle timeout` (`UND_ERR_INFO`) as an uncaught exception, so the server dies and the lifecycle restarts it every few minutes (#7997, nodejs/undici#6143). OpenCode's MCP client aborts its requests whenever it closes a remote MCP connection. Node 24 escaped only because loading `node:http` installs Node's own undici 7 agent, which has HTTP/2 off, as the global dispatcher. Turning HTTP/2 off fixes the cause; catching `UND_ERR_INFO` would hide every other informational error with it. Measured on 2026-12-09: undici 8.14 no longer crashes on any Node, and Node 26.15.0 no longer crashes even with undici 8.12, while Electron's Node 24.23 with OpenCode's undici 8.12.3 still does, as does Node 26.14 (so the test expects the crash only below Node 26.15). Drop the dispatcher once OpenCode pins undici 8.14 or newer and the oldest supported Node 26 is 26.15.
+
+### Why `/api/experimental/generate/*` honors `x-opencode-directory`
+
+Upstream OpenCode's `GenerateHandler` binds every `/api/experimental/generate/*` route to `global.config` (`~/.config/opencode`) regardless of `x-opencode-directory` or `location[directory]`, so a custom provider declared only in a project's `opencode.json` (or a project plugin) works in regular chat and appears in OpenChamber's model pickers, yet fails every Walkthrough and Small Model call with `ModelNotFoundError`. `generateLocationPlugin` in `prepare-opencode-server.mjs` rewrites `GenerateHandler` to resolve `locations.get(ref)` from `location[directory]` or `x-opencode-directory` when the request names one, falling back to `global.config` when neither is present (which preserves upstream's `process.cwd()` independence). Bundling fails when the handler's anchor changes: port the rewrite, or drop it if upstream OpenCode honors the request directory itself.

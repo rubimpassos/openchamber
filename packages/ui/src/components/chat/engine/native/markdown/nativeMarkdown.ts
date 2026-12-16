@@ -16,7 +16,7 @@ import { isRunnableLanguage } from '@/lib/opencode/reply-command';
 import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
 import { claimGuestIdentifier, guestLinksVersion } from '@/lib/guests/links';
 import { useGuestScopeStore } from '@/lib/guests/folders';
-import { useGuestsStore } from '@/lib/guests/store';
+import { guestInWindow, subscribeGuests } from '@/lib/guests/machine-store';
 import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
 import { buildAgentMentionUrl, INLINE_REFERENCE_CHIP_CLASS, INTERACTIVE_REFERENCE_CHIP_CLASS, REFERENCE_CHIP_LABEL_CLASS } from '@/lib/messages/inlineMessageLinks';
 import { useUIStore } from '@/stores/useUIStore';
@@ -43,7 +43,7 @@ import { hastString } from '../../../markdown/hastProperty';
 import { plainCodeLines, singleCodeBlock, syncCodeLines, type LiveCode } from './nativeCodeBlock';
 import { createCodeActions, syncCommandHosts } from './nativeCodeActions';
 import { markdownAlertKind } from '../../../markdown/remarkAlerts';
-import { fenceUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
+import { fenceReplyUiBlocks, loadProgramCheck, needsProgramCheck } from '../../../uiBlocks/taggedBlocks';
 import { el, iconElement, isInsideIsland, islandHost, setAttributes, syncAttribute } from '../dom';
 import type { IslandHandle, IslandSink } from '../islandHub';
 import {
@@ -198,7 +198,7 @@ export class NativeMarkdownView {
       }
     });
     const refreshGuests = () => this.syncGuests();
-    const unsubscribeGuests = options.guestLinks?.length ? useGuestsStore.subscribe(refreshGuests) : undefined;
+    const unsubscribeGuests = options.guestLinks?.length ? subscribeGuests(refreshGuests) : undefined;
     const unsubscribeGuestScope = options.guestLinks?.length ? useGuestScopeStore.subscribe(refreshGuests) : undefined;
     this.unsubscribe = () => { unsubscribeAppearance(); unsubscribeRuntime(); unsubscribeGuests?.(); unsubscribeGuestScope?.(); };
   }
@@ -238,11 +238,11 @@ export class NativeMarkdownView {
     this.mode ??= streaming || this.options.unsettledPart ? 'streaming' : 'static';
     const previousFileReferences = this.root.getAttribute('data-oc-file-references');
     if (streamChanged) this.state = this.presentation(streaming);
-    const prepared = this.uiBlocks ? fenceUiBlocks(content) : content;
+    const prepared = this.uiBlocks ? fenceReplyUiBlocks(content) : content;
     this.content = prepared;
     if (this.uiBlocks && needsProgramCheck(content)) {
       void loadProgramCheck().then(() => {
-        if (this.source !== content || this.disposed || fenceUiBlocks(content) === this.content) return;
+        if (this.source !== content || this.disposed || fenceReplyUiBlocks(content) === this.content) return;
         this.rebuildingUiBlock = true;
         if (this.update(content, this.state?.streaming ?? false)) this.options.onAsyncUpdate?.();
         this.rebuildingUiBlock = false;
@@ -661,8 +661,7 @@ export class NativeMarkdownView {
     let action: ReturnType<typeof markdownGuestIdentifier> = null;
     let current: Text | HTMLAnchorElement = fallback;
     const apply = () => {
-      const guest = useGuestsStore.getState().guests.find(({ id }) => id === claim.guestId);
-      action = markdownGuestIdentifier(claim, guest, useGuestScopeStore.getState().paths, translate);
+      action = markdownGuestIdentifier(claim, guestInWindow(claim.guestId), useGuestScopeStore.getState().paths, translate);
       if (action) setAttributes(link, { title: action.label, 'aria-label': action.label });
       const next = action ? link : fallback;
       if (next === current) return;
@@ -670,7 +669,7 @@ export class NativeMarkdownView {
       current = next;
     };
     const activate = (event: MouseEvent | KeyboardEvent) => {
-      if (action && this.actions) activateMarkdownGuestIdentifier(event, action, this.directory, this.actions.openChatLink, this.actions.t);
+      if (action && this.actions) activateMarkdownGuestIdentifier(event, action, this.actions.openChatLink, this.actions.t, this.actions.guestAttachTarget);
     };
     link.addEventListener('click', activate);
     link.addEventListener('keydown', activate);

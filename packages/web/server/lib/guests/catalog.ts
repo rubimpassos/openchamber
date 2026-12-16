@@ -2,7 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
+import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolveOpenCodePluginEntry, resolveOpenCodePluginOptionFields, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
   toPublicQuota, toPublicTracker, toPublicService, toPublicSessionEvents, toPublicSourceControl, toPublicIntegration, toPublicWaits } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
@@ -12,11 +12,12 @@ import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { recoverGuestCheckouts, recoverIdleGuestCheckouts } from './checkout-swap.js';
 import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore, type ExtensionStore } from './persist.js';
+import { pinLegacyInstallations } from './installation-owners.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
 import { resolveOpenCodePluginFolder } from './opencode-plugin.js';
 import { toPublicLinks } from './links.js';
-import type { GuestCapability } from '@openchamber/sdk';
+import type { GuestCapability, OpenCodePluginOptionField } from '@openchamber/sdk';
 import type { GuestPackage, GuestRecord } from './contracts.js';
 import { withSource, copyPublicGuestFolders, withCurrentGrants } from './catalog-installation.js';
 import { hasErrorCode, hasErrorMessage, isString } from './input-guards.js';
@@ -106,20 +107,7 @@ export const resolveGuestServedFile = async (packageRoot: string, relativePath: 
   if (contentType && !hasRuntime && isGuestFrameContentType(contentType)) {
     return null;
   }
-  if (filePath && contentType) {
-    return { filePath, contentType };
-  }
-  if (!hasRuntime || !relativePath.endsWith('.js')) {
-    return null;
-  }
-  const tsPath = await resolveGuestAssetPath(packageRoot, `${relativePath.slice(0, -3)}.ts`);
-  if (!tsPath) {
-    return null;
-  }
-  return {
-    filePath: `${tsPath.slice(0, -3)}.js`,
-    contentType: MIME_BY_EXT['.js'],
-  };
+  return filePath && contentType ? { filePath, contentType } : null;
 };
 
 export const resolveGuestPackageRoot = async (rawPath: string | null | undefined) => {
@@ -405,7 +393,8 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
     guest.skills = parsed.manifest.contributes.skills;
   }
   if (parsed.manifest.contributes.opencodePlugin) {
-    if (!await resolveOpenCodePluginFolder(fs, packageRoot, parsed.manifest.contributes.opencodePlugin)) {
+    const pluginEntry = resolveOpenCodePluginEntry(parsed.manifest.contributes.opencodePlugin);
+    if (!pluginEntry || !await resolveOpenCodePluginFolder(fs, packageRoot, pluginEntry)) {
       return { ok: false, code: 'invalid-opencode-plugin' };
     }
     guest.opencodePlugin = parsed.manifest.contributes.opencodePlugin;
@@ -438,6 +427,7 @@ export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service'
   source: string | undefined;
   path: string | null;
   enabled: boolean;
+  notifyEnabled?: boolean;
   service?: NonNullable<ReturnType<typeof toPublicService>>;
   loopback?: NonNullable<GuestRecord['loopback']> & (
     | { status: 'ready'; resolvedPort: number }
@@ -454,6 +444,7 @@ export type PublicGuest = Omit<GuestRecord, 'source' | 'packageRoot' | 'service'
   capabilities?: { requested: GuestCapability[]; granted: GuestCapability[] };
   skills?: true;
   opencodePlugin?: true;
+  opencodePluginOptions?: OpenCodePluginOptionField[];
   sessionControl?: { content: boolean };
   mentions?: { label: string };
   toolLinkSettings?: Record<string, string>;
@@ -470,6 +461,9 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
     path: guest.path ?? null,
     enabled: guest.enabled !== false,
   };
+  if (guest.notifyEnabled === true) {
+    row.notifyEnabled = true;
+  }
   if (guest.enterpriseBlocked?.length) {
     row.enterpriseBlocked = [...guest.enterpriseBlocked];
   }
@@ -605,6 +599,16 @@ export const toPublicGuest = (guest: GuestRecord, toolLinkSettings: Record<strin
   }
   if (guest.opencodePlugin) {
     row.opencodePlugin = true;
+    const optionFields = resolveOpenCodePluginOptionFields(guest.opencodePlugin);
+    if (optionFields.length > 0) {
+      row.opencodePluginOptions = optionFields.map((field) => {
+        const copy = { ...field };
+        if (field.choices) {
+          copy.choices = field.choices.map((choice) => ({ ...choice }));
+        }
+        return copy;
+      });
+    }
   }
   if (guest.mentions) {
     row.mentions = { label: guest.mentions.label };
@@ -697,6 +701,10 @@ export const listInstalledGuests = async ({ persistPath, underCheckoutLock = fal
   if (recovered.length > 0) invalidateGuestCatalog(persistPath);
   for (const id of recovered) recoveryListeners.get(persistPath)?.(id);
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
+  if (stored.paths.some((root) => !stored.installedIds?.[root])) {
+    await pinLegacyInstallations(persistPath);
+    stored = await readExtensionStore(persistPath);
+  }
   const guests = await listInstalledGuestsUncached(persistPath, stored);
   if (!repairPins && persistPath && catalogVersionOf(persistPath) === version) {
     catalogCache.set(persistPath, { guests, publication, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
@@ -729,18 +737,25 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
         ...withSource(guest, 'bundled', { path: null, folders: stored.guestFolders?.[guest.id] }),
         capabilityGrants: requestedGuestCapabilities(guest),
         enabled: !stored.disabledGuests?.[guest.id],
+        notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
         socketBindings,
         storageDescriptor: { id: guest.id, storedPath: null, builtIn: true },
       });
     }
   }
   for (const storedPath of stored.paths) {
+    const installedId = stored.installedIds?.[storedPath];
+    if (!installedId) continue;
     const root = await resolveGuestPackageRoot(storedPath);
     if (!root) {
       continue;
     }
     const loaded = await loadGuestFromPackageRoot(root, { skipEngineCheck: true });
     const previous = lastLoadedGuests.get(root);
+    if ((loaded ?? previous?.guest)?.id !== installedId) {
+      lastLoadedGuests.delete(root);
+      continue;
+    }
     if (loaded) lastLoadedGuests.set(root, { guest: loaded, unloaded: false });
     else if (previous) lastLoadedGuests.set(root, { guest: previous.guest, unloaded: true });
     const guest = loaded ?? previous?.guest;
@@ -765,6 +780,7 @@ const listInstalledGuestsUncached = async (persistPath: string, stored: Extensio
       capabilityGrants: pendingPin ? [] : stored.capabilityGrants?.[guest.id] ?? [],
       capabilityScope: stored.capabilityScopes?.[guest.id],
       enabled: !stored.disabledGuests?.[guest.id],
+      notifyEnabled: stored.notifyEnabledGuests?.[guest.id] === true,
       socketBindings,
       revision: packageRevisions.get(persistPath)?.get(guest.id) ?? 0,
       storageDescriptor: { id: guest.id, storedPath, builtIn: false },

@@ -1,9 +1,14 @@
 import { directoryMayHaveActiveProjectAction, useTerminalStore } from '@/stores/useTerminalStore';
+import { clearGuestPendingItem } from '@/lib/guests/item-store';
+import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { useFilesViewTabsStore } from '../useFilesViewTabsStore';
 import { discardFileDrafts, readFileDraft } from '@/lib/fileDrafts';
 import { commentComparisonScope } from '@/lib/commentLocation';
 import { forgetBrowserTabOpenedWithAddress } from '@/lib/browser/devServerWait';
-import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
+import { CONTEXT_ZONES, getZoneView, resolveZoneActiveTab, resolveZoneActiveTabId, shownContextModes, withZoneView, zoneOfMode } from '@/lib/workspace/zones';
+import { openMobileWorkspaceAfterLeave } from '@/lib/mobileWorkspaceTabs';
+import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { useWorkflowPanelStore } from '@/lib/workflows/panel-selection';
 import type { UIStore, UIStoreSlice } from './types';
 import {
   normalizeDirectoryPath,
@@ -44,6 +49,7 @@ const openFileTab = (state: UIStore, directory: string, filePath: string, previe
 export const createContextTabActions: UIStoreSlice<
   | 'openContextSurface'
   | 'openContextPanelTab'
+  | 'openWorkflowRunInPanel'
   | 'openTrackerItem'
   | 'openContextDiff'
   | 'openCommentLocation'
@@ -64,6 +70,23 @@ export const createContextTabActions: UIStoreSlice<
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     if (!normalizedDirectory) {
       return;
+    }
+
+    if (isPluginContextPanelMode(mode)) {
+      clearGuestPendingItem(pluginIdFromMode(mode));
+      const current = get();
+      const currentPanel = current.contextPanelByDirectory[normalizedDirectory];
+      if (currentPanel?.tabs.some((tab) => tab.mode === mode && (tab.targetDirectory !== null || tab.targetSessionId !== null))) {
+        set({
+          contextPanelByDirectory: {
+            ...current.contextPanelByDirectory,
+            [normalizedDirectory]: {
+              ...currentPanel,
+              tabs: currentPanel.tabs.map((tab) => (tab.mode === mode ? { ...tab, targetDirectory: null, targetSessionId: null } : tab)),
+            },
+          },
+        });
+      }
     }
 
     const state = get();
@@ -122,6 +145,24 @@ export const createContextTabActions: UIStoreSlice<
     }
 
     state.openContextPanelTab(normalizedDirectory, { mode }, { recordReturn: false });
+  },
+
+  openWorkflowRunInPanel: async (directory, selectionKey, runId, scope, revalidate) => {
+    const key = normalizeDirectoryPath(directory.trim());
+    if (!key) return false;
+    const opening = get().isMobile ? openMobileWorkspaceAfterLeave({ tab: 'workflows' }, revalidate) : null;
+    if (opening) {
+      if (!await opening) return 'cancelled';
+    } else {
+      if (isMobileSurfaceRuntime()) return false;
+      get().openContextPanelTab(directory, { mode: 'workflows' });
+      const state = get();
+      if (!shownContextModes(state.contextPanelByDirectory[key], state.contextSurfaceZones).has('workflows')) return false;
+    }
+    const workflow = useWorkflowPanelStore.getState();
+    workflow.select(selectionKey, runId);
+    workflow.reveal(scope);
+    return true;
   },
 
   openContextPanelTab: (directory, tab, options) => {

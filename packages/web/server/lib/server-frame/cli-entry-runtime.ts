@@ -8,7 +8,11 @@ interface CliEntryDependencies {
   cloudflareProvider: string;
   managedLocalMode: string;
   setExitOnShutdown: (enabled: boolean) => void;
-  startServer: (options: ServeCliOptions & { attachSignals: boolean; exitOnShutdown: boolean }) => Promise<object>;
+  startServer: (options: ServeCliOptions & {
+    attachSignals: boolean;
+    exitOnShutdown: boolean;
+    uiPasswordFile: string | undefined;
+  }) => Promise<object>;
 }
 
 export const runCliEntryIfMain = (dependencies: CliEntryDependencies) => {
@@ -50,6 +54,7 @@ export const runCliEntryIfMain = (dependencies: CliEntryDependencies) => {
     exitOnShutdown: true,
     uiPassword: cliOptions.uiPassword,
     uiPasswordHash: cliOptions.uiPasswordHash,
+    uiPasswordFile: process.env.OPENCHAMBER_UI_PASSWORD_FILE,
     apiOnly: cliOptions.apiOnly,
   }).catch((error) => {
     console.error('Failed to start server:', error);

@@ -47,6 +47,7 @@ export interface DispatchResult extends Selection {
   promptDispatched: boolean;
   dispatchedAsCommand: boolean;
   promptError?: string;
+  assignmentId?: string;
 }
 type DispatchSelection = ModelSelection & { agent?: string; variant?: string };
 type DispatchOwners = Pick<SessionServiceDependencies, 'resolveAutoSelection' | 'sessionKnowledgeRuntime'> & {
@@ -132,6 +133,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
       }
     }
     let dispatchedAsCommand = false;
+    let landedMessageID: string | null = null;
     if (parsedCommand) {
       try {
         await client.session.command({ sessionID, name: parsedCommand.command, text: parsedCommand.arguments || '' });
@@ -141,7 +143,6 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
       }
     }
     if (!dispatchedAsCommand) {
-      let landedMessageID = null;
       try {
         let promptInput: SessionPromptInput = { sessionID, text: expandedPrompt };
         if (promptedBySessionId) promptInput = { ...promptInput, metadata: { openchamber: { promptedBy: await readPromptOrigin(client, promptedBySessionId) } } };
@@ -162,6 +163,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
         }
       }
     }
-    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand };
+    return { model, agent, variant, promptDispatched: true, dispatchedAsCommand,
+      ...(landedMessageID && { assignmentId: landedMessageID }) };
   };
 }

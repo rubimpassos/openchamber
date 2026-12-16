@@ -62,7 +62,7 @@ for (const retirement of ['runtime switch', 'unmount'] as const) {
       const requests: string[] = [];
       const requestSchema = z.object({ path: z.string() });
       const serverA = await serveTestHttp(async (request, response) => {
-        if (!request.url?.endsWith('/service/request')) { response.writeHead(404).end(); return; }
+        if (!new URL(request.url ?? '/', 'http://fixture.test').pathname.endsWith('/service/request')) { response.writeHead(404).end(); return; }
         let body = '';
         for await (const chunk of request) body += String(chunk);
         const { path } = requestSchema.parse(JSON.parse(body));
@@ -78,7 +78,7 @@ for (const retirement of ['runtime switch', 'unmount'] as const) {
       });
       const requestsB: string[] = [];
       const serverB = await serveTestHttp(async (request, response) => {
-        if (!request.url?.endsWith('/service/request')) { response.writeHead(404).end(); return; }
+        if (!new URL(request.url ?? '/', 'http://fixture.test').pathname.endsWith('/service/request')) { response.writeHead(404).end(); return; }
         let body = '';
         for await (const chunk of request) body += String(chunk);
         requestsB.push(requestSchema.parse(JSON.parse(body)).path);

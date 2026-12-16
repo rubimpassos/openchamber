@@ -38,6 +38,7 @@ export type GuestRecord = GuestPackage & {
   source?: string;
   path?: string | null;
   enabled?: boolean;
+  notifyEnabled?: boolean;
   capabilityGrants?: GuestCapability[];
   capabilityScope?: CapabilityScope | undefined;
   loopbackTarget?: ReturnType<typeof resolveLoopbackTarget>;

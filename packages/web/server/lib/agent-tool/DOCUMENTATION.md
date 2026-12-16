@@ -11,6 +11,9 @@ item and fixing session before each operation. Public control actions cannot
 substitute for that authority. Disabling optional session-control tools does not
 disable an active bot's item-only tool.
 
+`watch.*` controls the current tool session's incoming reports. The owner is
+the actual invoking session, even if the call carries another context session.
+
 This module exposes OpenChamber to agents as typed OpenCode custom tools. There
 are two, because controlling sessions and driving a page are separate intents
 the user can want independently:
@@ -28,6 +31,11 @@ the user can want independently:
   whose machines all have agents off must not advertise them. How to use
   another machine is session guidance, given only while one allows agents
   (`../session-knowledge/DOCUMENTATION.md`, *Other machines*).
+  `session.create`, `session.send` and `session.fork` share the dispatch
+  allowlist, including `directionId`. The control service validates the
+  calling lead and the open direction before routing the prompt. The nested
+  `lead.digest` track schema accepts `assignmentIds` for earlier work and
+  `reportIds` for citations without importing usage.
 - `openchamber_schedule` — the `schedule.*` actions of the same control
   service, for scheduled tasks. Enabled while `agentScheduleToolEnabled` is not
   `false`. It used to be part of `openchamber`; reading settings sets it to
@@ -218,7 +226,9 @@ the user can want independently:
   default: enabled only while `agentWorkflowToolEnabled` is `true`, and the
   workflow runtime refuses every action while it is not. How to write a script is the `script`
   input's description, read while the agent writes one, for the same reason
-  render's page rules sit on `html`.
+  render's page rules sit on `html`. With `roundPlan` or `workflow.advance`,
+  the managed callback takes the calling session ID and resolves its directory
+  itself. A context override cannot redirect a round to another owner.
 - `openchamber_workflow_answer` — `workflow.answer`, how a workflow agent
   asked for a schema answer hands it over. The `answer` input is a JSON object
   rather than JSON text in a string: as text, models escaped JSON inside JSON
@@ -585,6 +595,9 @@ note in place of the raw fetch error, which an agent read as a reason to ask
 again.
 
 ## Security invariants
+
+- `pool.*` uses the calling `sessionID` even when a payload supplies another
+  context. Worker claims and outcomes belong to the server execution channel.
 
 - The callback accepts same-machine requests only and requires the current
   per-child bearer token using a timing-safe comparison. Same-machine means a

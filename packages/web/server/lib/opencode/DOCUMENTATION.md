@@ -67,6 +67,9 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - A managed OpenCode, in the web server and the VS Code extension alike, starts with `OPENCODE_CLIENT=openchamber` (`managed-opencode-env.ts`), so its model requests carry `x-opencode-client: openchamber` and the `openchamber` user-agent suffix, and OpenCode can tell OpenChamber's traffic apart. An external OpenCode keeps its own name.
 - A managed OpenCode started with `HTTP_PROXY` or `HTTPS_PROXY` in its environment (either case, from the process, the login shell or Settings) goes through that proxy, and its calls back to OpenChamber stay direct (`managed-proxy-env.ts`). The child gets one value per proxy variable in both spellings, uppercase winning, because Node reads the lowercase one first and an inherited `https_proxy` would otherwise beat a Settings `HTTPS_PROXY`; an empty variable does not hide the other spelling. `NO_PROXY` gains `localhost`, `127.0.0.1`, `::1` and `[::1]` (Node matches the bracketed IPv6 form), and `*` stays bypass-all. A native OpenCode binary reads these variables itself; Node's `fetch` ignores them unless `NODE_USE_ENV_PROXY=1`, honored from Node 22.21 and 24.5, so every Node launcher (`bundled-server`, `node-launcher`, `node-shebang`) gets the flag. The desktop app ships Electron 45 with Node 24.22, so the desktop's bundled OpenCode always uses the proxy. The web CLI on an older Node (we accept 22.16) starts bundled OpenCode anyway, logs that it cannot use the proxy and reports `openCodeProxy: { state: 'unsupported-node' }` on `/health`, local and remote callers alike; the UI warns once per server (`packages/ui/src/lib/openCodeProxyNotice.ts`), because a quiet direct fallback looks like random model failures. The npm launchers start a native binary, so they get the flag but no warning. Adoption of a surviving worker compares the proxy variables of the final spawn environment, so a worker started without the proxy is replaced, and an adopted one publishes its proxy state. The VS Code extension's managed OpenCode gets the same variables (`withManagedOpenCodeProxy`). External and shared OpenCode servers keep their own environment, and `/health` reports no proxy state for them.
 - An external connection requires explicit host, port, or skip-start configuration. Skip-start mode requires an explicit external target; a missing target disables startup and restart with a configuration error. Automatic attachment to a default port can take over a user's independent OpenCode instance and couple unrelated lifecycles.
+- Revert's filesystem check runs only against a ready managed worker on the local
+  filesystem or a locally discovered shared service. An external endpoint can
+  forward to another machine even when its address is on loopback.
 - A pending restart with a stopped-process task runs that task in its own restart, even if another restart is already in flight. Task failure is reported after the managed server starts again so a failed upgrade does not leave it stopped.
 - Registry ownership is scoped to the runtime's own directory. Linux web and desktop and macOS Electron record a process birth identity for the worker and its current owner. Only the matching worker can be signaled, and startup can do so only after its recorded owner exits or that owner's PID is reused. An unreadable live identity stays untouched.
 - Instance-directory cleanup assumes a shared PID namespace. All web and desktop scopes may protect a live worker's assets from deletion. They can only adopt or reap workers in their own scope.
@@ -161,7 +164,21 @@ Startup stops verified incompatible workers. An inconclusive probe leaves the pr
 
 Restart waits for initial recovery and resolves a pending orphan before spawning. It keeps the old handle and credentials when it cannot confirm a stop. A switch to the shared service publishes its credentials together with its address after the managed worker stops. Once that worker is gone, a registry cleanup failure can wait for the next startup. If Electron cannot finish shutdown on a recovery-enabled runtime, the registry remains available for recovery and the detached fallback does not signal a bare PID or port.
 
-External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS web does not ship the native probe. VS Code uses its own scoped registry and extension-host lifecycle; it keeps its orphan cleanup and leaves workers from web and Electron alone.
+External and shared-service connections keep their existing selection rules. Hosted mobile and Capacitor reconnect through their chosen backend. Windows managed web and desktop workers use a stdin lease, so losing the parent normally ends them. Standalone macOS Web and VS Code use an inherited stdin pipe to a per-launch supervisor when system Ruby and Fiddle are available. The supervisor holds its worker unreaped until its last group signal, including on observation errors when the child relationship is still known. Without the supervisor, OpenCode starts directly and the host can stop only its live child. OpenCode shell commands can start detached groups. The supervisor cannot claim those groups, and the registry retains the record without counting the stop as a complete reap, even after the supervisor exits.
+
+### Why the cleanup without recovery still needs proof of the process's start
+
+A recorded PID can belong to another process at startup, including the user's own `opencode`. Linux records the `/proc` boot ID and start ticks at spawn, and the packaged macOS recovery path uses its native process probe. Windows records the boot ID and kernel process sequence for both the live child and its owner. It checks the stored identity on the same Windows process handle it uses to terminate and wait for exit. It does not infer ownership of descendants from PID ancestry or accept a creation time, image name or command line as identity. If the kernel cannot supply an identity, the record cannot authorize a stop. The macOS fallback without the native probe cannot use `ps -o lstart=` because it has one-second resolution.
+
+Those fallbacks leave live records and their processes alone, including when a recorded worker may be holding the configured port. They report the unverifiable process and recorded port rather than trying to reclaim it. The sweep does not launch PowerShell or attempt descendant cleanup based on a reused PID. Older timestamp records and sidecars cannot authorize a stop.
+
+The Web startup sweeps share one ten-second budget after the HTTP listener and its setup are ready. The macOS lease record can delay startup while its supervisor exits, but does not authorize a signal. Cancellation or expiry leaves unprocessed records and any stop that could not be confirmed for a later sweep. Native recovery that times out defers managed startup. A claim rename already submitted to the filesystem can finish late; it is rolled back under the registry lock before a retry can claim or replace that worker. The lease supervisor uses macOS system Ruby inline so Web and the VS Code bundle can share it without a build-time native helper.
+
+Non-native recovery stores each launch as `<pid>-<launch UUID>.json` and still scans older PID-only and PID-plus-timestamp records. Shutdown removes the file registered for that launch, even if another launch reuses the same PID and wall time. Native adoption retains its PID-keyed record so it can replace or restore ownership under the registry lock.
+
+### Why a cold start on a fixed port sweeps before it probes the port
+
+With a fixed OpenCode port, bootstrap first reuses a tracked child that is still healthy. Otherwise recovery or the sweep runs, then an OpenCode that answers on that port is used as an external server, and only then does it spawn one. So a leftover the sweep can prove is ours is stopped before the port is probed, while one it cannot prove, or whose check timed out within the hour, keeps the port and is used as an external server.
 
 ### Why conversion inputs keep unchecked fields
 
@@ -247,7 +264,7 @@ OpenCode can add heavy session fields without a client change. An allowlist boun
 
 ### Why a roots-only list is filtered here and not with `parentID=null`
 
-A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`). It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
+A client that holds only root sessions sends `x-openchamber-roots-only: 1` (capability `api.session-roots-only.v1`). OpenCode's `parentID=null` filter keeps metadata-linked children (workflow agents and operator children, which carry their parent in `metadata.openchamber`), so the proxy drops every record with a parent by `sessionParentId` (`session-list-records.ts`), except archived ones: nothing later demands an archived child, so dropping it would remove a subsession archived on its own from the Archive. It filters the host page before the isolated-spaces merge: the session index does not cover spaces, so a space's list stays complete and its children stay visible.
 
 ### Why proxy records retain unchecked fields
 
@@ -574,6 +591,27 @@ routes the same way, matched by `isCredentialListRequest` in
 generic proxy, in and out of enterprise mode: anyone signed in to the UI,
 over a tunnel or a paired phone too, would otherwise read every key. Renaming,
 switching and removing an account still reach OpenCode.
+
+The managed config never carries an extension plugin secret value: it carries a
+minimal marker that the bundled OpenCode resolves from protected storage into
+memory while loading that plugin (`plugin-secret-vault.ts` and
+`opencode-server/plugin-secrets.mjs`). The loader imports the resolver
+module-locally; there is no public global resolver, and a marker grants no
+access. Resolution requires the host-written authoritative binding for the
+exact plugin directory, declared field, current installation id, and active
+secret record version in `guest-plugin-secret-bindings.json`. When the managed OpenCode is a non-bundled binary, the managed config strips
+those markers so the third-party server sees only non-secret options. The
+managed child env receives only the data directory path
+(`OPENCHAMBER_PLUGIN_SECRETS_DIR`), never the values. Once
+`agent-context.ts` has listed a plugin with secrets, `machine-config-view.ts`
+still reads `GET /api/config` itself (any spelling OpenCode routes the same way,
+matched with `routeSegments`) and leaves those secret keys out of the plugin's
+`options`, so an older or external OpenCode that echoes a resolved option never
+hands it to the UI, which reads `/api/config` at bootstrap. An answer that is
+not a list of documents is a 502, never passed on unread. The list of secret
+keys only grows while the server runs, because a running OpenCode may keep a
+removed key until it reloads or restarts. The vault and marker contract are in
+`packages/sdk/DOCUMENTATION.md`.
 
 `POST /api/vcs/init` (OpenCode 2.0.23, runs `git init`) answers 400 with an
 `InvalidRequestError` body when it would create a repository in the home
@@ -906,6 +944,9 @@ out. Callers retain their own policy for unknown activity.
   - `getRunningTurnStart(sessionId)`: the running turn's start, or null.
   - `getSessionActivitySnapshot()`
   - `getActiveSessionCount()`
+  - `hasRunnableSession()` checks the active IDs for a local turn with no pending question, permission or page. `onWorkChanged` lets the desktop recheck when a turn starts, stops or changes its waiting state. Remote activity still counts for the stream watchdog.
+  - The desktop work feed reconciles permissions and forms by active local session ID using OpenCode's session-scoped request lists. Idle local sessions with cached forms also get a form-only read so a settlement missed during disconnect cannot block their next turn. OpenCode can list forms without starting an idle location. The snapshot leaves waiting pages alone because OpenChamber owns them. Live asks and replies observed during the read win by request ID. A failed read leaves that session's previous requests in place.
+  - Deletion removes the status but retains its timestamp long enough to reject an active-session read that started before the deletion, including a deletion of a session the server had not tracked.
   - `getSessionStateSnapshot()`
   - `resetAllSessionActivityToIdle()`
   - `interruptBusySessionsAfterRestart()`: settles busy/retry sessions, broadcasts idle status and an OpenCode-shaped `session.error`, clears pending requests and turn starts, and resets activity. Returns `{ sessionIds, autoResumeSessionIds }` in stable order; only host sessions with an unused recovery budget and injected OpenCode access enter `autoResumeSessionIds`.
@@ -985,18 +1026,10 @@ the body. Shutdown and endpoint changes invalidate an in-flight answer.
   - `scheduleBootstrapRetry(bootstrap, onAlreadyRunning)`: when the last bootstrap left no managed OpenCode, runs `bootstrap` again after 5, 15, 30 and then every 60 seconds, or `onAlreadyRunning` if a restart has started OpenCode by then, and answers whether it scheduled a run
   - `startHealthMonitoring(healthCheckIntervalMs)`
   - `waitForPortRelease(port, timeoutMs, hostname?)`
-  - `killProcessOnPort(port)`
 
-### Why Windows frees the OpenCode port with netstat and not PowerShell
+### Why stopping OpenCode never frees its port by force
 
-Starting PowerShell hangs while a mapped drive is offline (*Why the Windows
-snapshot reads the registry*), so the port lookup blocked the thread for its whole
-timeout and then stopped nothing. `windows-port-processes.ts` runs `netstat` and
-`taskkill` asynchronously, and callers await it. It picks the same processes
-`Get-NetTCPConnection -State Listen` did: those listening on the port, never this one.
-A listener is recognised by remote port 0, because Windows translates the state
-column. Quitting during a restart joins the cleanup already running for that port:
-a second one could hold a PID Windows has since given to another process.
+A restart, a switch to the shared service and shutdown stop the managed OpenCode through its own handle: its process group on macOS and Linux, or its stdin lease and process tree on Windows. A port lookup cannot establish ownership. It can include an OpenCode client or a program that took the port after OpenCode stopped. Restart and shutdown wait for the port to become free and log a timeout if it stays taken. A restart can allocate a new port automatically; a fixed `OPENCODE_PORT` reports a port conflict.
 
 ### Why lifecycle errors retain unchecked fields
 
@@ -2117,9 +2150,12 @@ under a running child.
   agent tools.
   The file's `plugins` list is `-opencode.browser` first, then the absolute
   directory of every OpenChamber plugin currently switched on, then the plugin
-  folders of active extensions (`contributes.opencodePlugin`, listed by
-  `guests/agent-context.js` `pluginDirectories`): OpenCode loads in list
-  order, so an extension never shadows a managed tool. OpenCode's
+  entries of active extensions (`contributes.opencodePlugin`, listed by
+  `guests/agent-context.ts` `pluginEntries` as either a directory path string
+  or `{ package, options }` when effective plugin options are non-empty):
+  OpenCode loads in list order, so an extension never shadows a managed tool,
+  and `isDeepStrictEqual` on `writtenExtensionPlugins` schedules the reload
+  touch whenever an extension's options change. OpenCode's
   built-in browser tools need OpenCode's own desktop app to attach a browser;
   OpenChamber does not, so they would always fail with `browser.disconnected`
   and steer agents away from `openchamber_web`. A project config listing
@@ -2169,8 +2205,10 @@ under a running child.
   next catalog event. A folder listed here and in the user's global config at
   once is loaded once by OpenCode 2.2.5 (checked live), so nothing is filtered.
 - A changed extension plugin list schedules one file touch after 5 seconds to
-  recover a missed watcher notification (file delivery only). A newer list
-  replaces the pending touch. When the list is already loaded, OpenCode
+  recover a missed watcher notification (file delivery only). So does an
+  extension's plugin options save (`refreshManagedConfigFile({ pluginOptions:
+  true })`): a new secret value changes a file the config references, not the
+  list. A newer list replaces the pending touch. When the list is already loaded, OpenCode
   rereads the unchanged file without reloading plugins or restarting any
   location. The touch and the list it compares against belong to the
   directory the write went to: after adoption that is the adopted OpenCode's
@@ -2298,9 +2336,13 @@ does not spawn OpenCode and cannot pass `OPENCODE_CONFIG` or callback env vars.
     `opencode_models`) dynamically without writing `-opencode.*` entries into
     the user's global `opencode.json`.
   - Watching `<dataDir>` for `runtime-bridge.json` changes and checking `pid`
-    liveness triggers `ctx.tool.reload()` and `ctx.agent.reload()` when
-    OpenChamber starts, updates tool settings, or exits, so built-in OpenCode
-    tools and native session titles return when OpenChamber closes.
+    liveness refreshes the tools when OpenChamber starts, updates tool
+    settings, or exits: a registration that returns `dispose` is unregistered
+    and the transform is registered again with `ctx.tool.transform`;
+    `ctx.tool.reload()` is the fallback when the host returns no disposable
+    registration. Skills, commands and agents reload through their own
+    `reload()` when they change, so built-in OpenCode tools and native session
+    titles return when OpenChamber closes.
   - OpenChamber never silently edits the user's global `opencode.json`:
     `GET/POST/DELETE /api/config/external-opencode-plugin(/global-config)` and
     `ExternalOpenCodePluginBanner` in Settings let the user explicitly add or

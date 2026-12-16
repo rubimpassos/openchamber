@@ -53,6 +53,10 @@
     "projects": {
       "scope": "instance"
     },
+    "projectMembershipRevision": {
+      "scope": "instance",
+      "computed": true
+    },
     "activeProjectId": {
       "scope": "instance",
       "adopt": "bootstrap-only"
@@ -395,6 +399,10 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sidebarSplitByComputer": {
+      "scope": "profile",
+      "perSurface": true
+    },
     "sessionWorkIncludesPinned": {
       "scope": "profile"
     },
@@ -421,6 +429,10 @@
       "perSurface": true
     },
     "sidebarShowSubagentSessions": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "sidebarShowOtherMachines": {
       "scope": "profile",
       "perSurface": true
     },
@@ -516,7 +528,13 @@
     "copyMessagesAsPlainText": {
       "scope": "profile"
     },
+    "imageExportTarget": {
+      "scope": "profile"
+    },
     "selectionApprovalText": {
+      "scope": "profile"
+    },
+    "selectionQuickReplies": {
       "scope": "profile"
     },
     "keepEarlierReplies": {
@@ -689,7 +707,7 @@
     "documentAttachBehavior": {
       "scope": "profile"
     },
-    "savePastedImagesAsFiles": {
+    "attachmentSaveMode": {
       "scope": "profile"
     },
     "snippetPickerEnabled": {
@@ -887,6 +905,22 @@
         "mobile"
       ]
     },
+    "sessionGoalAuditTimeout": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
+    "sessionGoalAuditTimeoutSeconds": {
+      "scope": "profile",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
+    },
     "sessionGoalDefaultBudgetEnabled": {
       "scope": "profile"
     },
@@ -930,6 +964,14 @@
     },
     "notificationMode": {
       "scope": "profile"
+    },
+    "suppressMobilePushWhileDesktopActive": {
+      "scope": "instance",
+      "surfaces": [
+        "web",
+        "desktop",
+        "mobile"
+      ]
     },
     "notifyOnSubtasks": {
       "scope": "profile"
@@ -1213,6 +1255,10 @@
       "scope": "device",
       "local": true
     },
+    "lastSelectedModelOrigin": {
+      "scope": "device",
+      "local": true
+    },
     "desktopSplashColors": {
       "scope": "instance",
       "owner": "desktop-shell",
@@ -1235,6 +1281,13 @@
       ]
     },
     "desktopInstallId": {
+      "scope": "instance",
+      "owner": "desktop-shell",
+      "surfaces": [
+        "desktop"
+      ]
+    },
+    "desktopKeepAwakeMode": {
       "scope": "instance",
       "owner": "desktop-shell",
       "surfaces": [

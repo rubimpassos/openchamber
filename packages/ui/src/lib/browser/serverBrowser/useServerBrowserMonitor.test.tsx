@@ -35,18 +35,19 @@ for (const change of ['provider', 'runtime']) {
     const state = { generation: 1, viewId: null, controller: 'none', scopes: [], selectedScopeId: null, help: null, chrome: { status: 'ready' } };
     const server = await serveTestHttp(async (request, response) => {
       response.setHeader('Content-Type', 'application/json');
-      if (request.url?.endsWith('/service/status')) {
+      const pathname = new URL(request.url ?? '/', 'http://fixture.test').pathname;
+      if (pathname.endsWith('/service/status')) {
         response.end(JSON.stringify({ status: 'stopped' }));
         return;
       }
-      if (!request.url?.endsWith('/service/request') || request.method !== 'POST') {
+      if (!pathname.endsWith('/service/request') || request.method !== 'POST') {
         response.writeHead(404).end();
         return;
       }
       let body = '';
       for await (const chunk of request) body += String(chunk);
       const command = commandSchema.parse(JSON.parse(body));
-      if (command.path === '/browser/close-scope') closes.push(request.url);
+      if (command.path === '/browser/close-scope') closes.push(pathname);
       response.end(JSON.stringify({ status: 200, body: JSON.stringify(state) }));
     });
     const win = new Window({ url: server.url.toString() });

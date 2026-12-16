@@ -14,7 +14,7 @@ let mobileOpens = 0;
 const handlers = { openBots: () => { mobileOpens += 1; } };
 
 function Harness({ ready }: { readonly ready: boolean }) {
-  useDeepLinkSource({ ready });
+  useDeepLinkSource(ready ? 'initialized' : 'offline');
   useDeepLinkHandlers(handlers);
   return null;
 }

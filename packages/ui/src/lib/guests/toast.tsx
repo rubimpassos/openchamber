@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ToastRequest } from '@openchamber/sdk';
+import { HostRequestError, type ToastRequest } from '@openchamber/sdk';
 import { toast, type ExternalToast } from 'sonner';
 
 import { GuestToastActions } from '@/components/layout/GuestToastActions';
@@ -16,17 +16,20 @@ export const allowGuestToast = (guestId: string, now: number): boolean => {
   return allowed;
 };
 
-export const showGuestToast = (request: ToastRequest, guestId: string): void => {
+export const showGuestToast = (request: ToastRequest, guestId: string, from?: { name: string }): void => {
+  if (from && request.action) throw new HostRequestError('UNSUPPORTED', 'An extension of another machine cannot restart this OpenCode.');
   if (!allowGuestToast(guestId, Date.now())) return;
   const copyText = request.copy === true ? request.message : request.copy ? request.copy.text : undefined;
   const dismiss = request.dismiss === true || request.persistent === true;
   if (copyText === undefined && !dismiss && !request.action) {
-    toast[request.kind](request.message);
+    if (from) toast[request.kind](request.message, { description: from.name });
+    else toast[request.kind](request.message);
     return;
   }
   const id = generateUuid();
   const options: ExternalToast = {
     id,
+    description: from?.name,
     action: <GuestToastActions copyText={copyText} dismiss={dismiss} action={request.action} onDismiss={() => toast.dismiss(id)} />,
   };
   if (request.persistent) options.duration = Infinity;

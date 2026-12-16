@@ -9,6 +9,7 @@ import { createExclusiveSettingsSave } from './settings-exclusive-save.js';
 import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
 import { createSettingsFileReplace } from './settings-file-replace.js';
 import { publishSettingsFile } from './settings-publication.js';
+import { cleanupOrphanedSettingsTempFiles } from './settings-temp-cleanup.js';
 import { withSettingsRecoveryLock } from './settings-lock.js';
 import { createRuntimeSettingsApplier, type SettingsChangeHandlers } from './settings-reconciliation.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
@@ -18,6 +19,7 @@ import type { PreferenceReadResult, SettingsSurface } from './settings-files.js'
 import type { SettingsReadOptions, SettingsPersistOptions, SettingsWriteOptions as PersistenceWriteOptions } from './settings-persistence-contracts.js';
 import { directoryReachability } from '../directory-reachability/index.js';
 import { createProjectValidation } from './project-validation.js';
+import { projectMembershipPaths, readProjectMembershipChanges } from './settings-projects.js';
 import { createMigratedSettingsReader } from './settings-migrated-reader.js';
 import { isBoolean, isString } from '../shared/object-guards.js';
 import type fsModule from 'node:fs/promises';
@@ -25,7 +27,6 @@ import type pathModule from 'node:path';
 import type cryptoModule from 'node:crypto';
 import {
   buildPreferencesFields,
-  isAbandonedSettingsTempFile,
   flattenPreferences,
   instancePartOf,
   legacySettingsDocumentOf,
@@ -48,7 +49,7 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   | 'normalizeManagedRemoteTunnelPresetTokens'> & Pick<Helpers,
   'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & SettingsChangeHandlers & {
   refreshCanonicalPaths?: (...documents: SettingsDocument[]) => Promise<void>;
-  fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'open' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'copyFile' | 'chmod'>;
+  fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'open' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'lstat' | 'readlink' | 'copyFile' | 'chmod'>;
   path: Pick<typeof pathModule, 'join' | 'dirname' | 'relative' | 'isAbsolute' | 'resolve' | 'basename'>;
   crypto: Pick<typeof cryptoModule, 'createHash'>;
   SETTINGS_FILE_PATH: string;
@@ -683,18 +684,6 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const { replaceFile, flushToDisk } = createSettingsFileReplace(fsPromises);
 
-  const cleanupOrphanedSettingsTempFiles = async (directory: string) => {
-    try {
-      const entries = await fsPromises.readdir(directory, { withFileTypes: true });
-      const cleanupTasks = entries
-        .filter((entry) => entry.isFile() && isAbandonedSettingsTempFile(entry.name, Date.now()))
-        .map((entry) => fsPromises.rm(path.join(directory, entry.name), { force: true }).catch(() => {}));
-      await Promise.all(cleanupTasks);
-    } catch {
-      return;
-    }
-  };
-
   const writeJsonFileAtomic = async (filePath: string, text: string, { acknowledge = true, expectedRevision = null }: {
     acknowledge?: boolean;
     expectedRevision?: number | null;
@@ -1069,13 +1058,14 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const exclusive = createExclusiveSettingsSave({ settingsFileState, sanitizeSettingsUpdate, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
 
   const { readSettingsFromDiskMigrated, enqueue, updateSettingsFromDisk } = createMigratedSettingsReader({
-    cleanupTempFiles: () => cleanupOrphanedSettingsTempFiles(path.dirname(SETTINGS_FILE_PATH)),
+    cleanupTempFiles: () => cleanupOrphanedSettingsTempFiles({ fsPromises, path, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH }),
     readSettings: readSettingsFromDisk, readMigratedSettings, writeSettings: writeSettingsToDisk, exclusive,
   });
   const applyChanges = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, surface: SettingsSurface | null, replaceKeys: readonly string[]) => {
     const { settings: current, profileUnreadable } = await readSettingsWithStatus({ surface });
     const changes = resolveChanges(current);
     console.log('[persistSettings] Updating fields:', Object.keys(changes || {}).join(', ') || '(none)');
+    const projectMembership = readProjectMembershipChanges(changes);
     const sanitized = sanitizeSettingsUpdate(changes);
     const refusedKeys: string[] = [];
     for (const key of Object.keys(sanitized)) {
@@ -1097,22 +1087,15 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       delete base[key];
       removedKeys.push(key);
     }
-    let next = mergePersistedSettings(base, sanitized);
+    let next = mergePersistedSettings(base, sanitized, projectMembership);
 
     const normalizedState = normalizeSettingsPaths(next);
-    if (normalizedState.changed) {
-      next = normalizedState.settings;
-    }
-
+    if (normalizedState.changed) next = normalizedState.settings;
     const deterministicProjectIdMigration = frontDoor ? { settings: next, changed: false } : await migrateSettingsToDeterministicProjectIds(next);
-    if (deterministicProjectIdMigration.changed) {
-      next = deterministicProjectIdMigration.settings;
-    }
+    if (deterministicProjectIdMigration.changed) next = deterministicProjectIdMigration.settings;
 
     const approvedDirectoriesMigration = migrateSettingsRemoveApprovedDirectories(next);
-    if (approvedDirectoriesMigration.changed) {
-      next = approvedDirectoriesMigration.settings;
-    }
+    if (approvedDirectoriesMigration.changed) next = approvedDirectoriesMigration.settings;
 
     if (!frontDoor && Object.prototype.hasOwnProperty.call(sanitized, 'projects') && isList(next.projects)) {
       const validated = await validateProjectEntries(next.projects);
@@ -1170,6 +1153,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     }
 
     const changedKeys = [...new Set([...Object.keys(sanitized), ...removedKeys])];
+    if ((projectMembership.removedProjectIds.length > 0 || Object.keys(projectMembership.projectRemovals).length > 0) && !changedKeys.includes('projects')) changedKeys.push('projects');
     await writeSettingsFiles(next, { surface, changedKeys, profileUnreadable });
     return { current, next, changedKeys, refusedKeys };
   };
@@ -1177,7 +1161,11 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   const profileSync = createProfileSync({ enqueue, exclusive, settingsFileState, readPreferenceFields, writeJsonFileAtomic, applyRuntimeSettings, settingsFilePath: SETTINGS_FILE_PATH, preferencesFilePath: PREFERENCES_FILE_PATH });
   const persistResolvedSettings = async (resolveChanges: (current: SettingsDocument) => SettingsDocument, { surface = null, client = null, replaceKeys = [] }: SettingsPersistOptions = {}, pathsIn: SettingsDocument = {}) => {
     return enqueue(async () => {
-      await refreshCanonicalPaths(await readSettingsFromDisk({ surface }), pathsIn);
+      await refreshCanonicalPaths(
+        await readSettingsFromDisk({ surface }),
+        pathsIn,
+        { projects: projectMembershipPaths(pathsIn) },
+      );
       const { current, next, changedKeys, refusedKeys, retried } = await exclusive.exclusiveSave(async (attempt) => ({ ...await applyChanges(resolveChanges, surface, replaceKeys), retried: attempt > 1 }));
       await applyRuntimeSettings(retried ? {} : current, next, changedKeys);
       profileSync.notify(changeOfSave(changedKeys, client));

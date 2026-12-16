@@ -4,6 +4,7 @@ import path from 'path';
 import { z } from 'zod';
 
 import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
+import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import { readPageAnswer } from './render-page.js';
 import { readRecoveredPageProgress } from './page-recovery.js';
@@ -162,13 +163,16 @@ export function createLaterPages({
   let revision = 0;
   let loadPromise: Promise<void> | null = null;
   let writePromise = Promise.resolve();
+  let stopped = false;
+  const hub = createHubSubscription();
   const deliveryTimers = new Map<string, NodeJS.Timeout>();
   const delivering = new Set<string>();
   const deliveryFailures = new Map<string, number>();
   const activityRevisions = new Map<string, number>();
+  const undeliveredPages = new WeakSet<LaterPage>();
 
   const pagesOf = (sessionId: string) => Array.from(pages.values()).filter((page) => page.sessionId === sessionId);
-  const publicPage = (page: LaterPage) => toPublicPage(page, Boolean(page.messageID) && deliveryFailures.has(keyOf(page.sessionId, page.callId)));
+  const publicPage = (page: LaterPage) => toPublicPage(page, Boolean(page.messageID) && undeliveredPages.has(page));
 
   const readFile = async () => {
     let raw;
@@ -353,6 +357,7 @@ export function createLaterPages({
   };
 
   const arm = (key: string, delayMs: number) => {
+    if (stopped || !hub.isConnected()) return;
     const existing = deliveryTimers.get(key);
     if (existing) timers.clearTimeout(existing);
     const timer = timers.setTimeout(() => {
@@ -373,9 +378,11 @@ export function createLaterPages({
   }, [page.sessionId]);
 
   const retry = (key: string, page: LaterPage, reason: ControlErrorFields['message']) => {
+    if (stopped) return;
     const count = (deliveryFailures.get(key) ?? 0) + 1;
     deliveryFailures.set(key, count);
-    if (count === 1) {
+    if (!undeliveredPages.has(page)) {
+      undeliveredPages.add(page);
       revision += 1;
       broadcast([page.sessionId]);
     }
@@ -393,6 +400,7 @@ export function createLaterPages({
   };
 
   async function deliver(key: string) {
+    if (stopped || !hub.isConnected()) return;
     const page = pages.get(key);
     if (!page?.messageID) {
       deliveryFailures.delete(key);
@@ -402,6 +410,7 @@ export function createLaterPages({
     delivering.add(key);
     try {
       const archive = await readArchive(page.sessionId);
+      if (stopped || !hub.isConnected()) return;
       if (archive === 'unknown') {
         retry(key, page, 'the archive state of the session could not be read');
         return;
@@ -418,17 +427,24 @@ export function createLaterPages({
         return;
       }
       deliveryFailures.delete(key);
-      await markDelivered(page).catch((error) => retry(key, page, `the delivery could not be saved: ${controlErrorFields(error)?.message ?? error}`));
+      try {
+        await markDelivered(page);
+        undeliveredPages.delete(page);
+      } catch (error) {
+        retry(key, page, `the delivery could not be saved: ${controlErrorFields(error)?.message ?? error}`);
+      }
     } finally {
       delivering.delete(key);
     }
   }
 
   const deliverPending = () => {
+    if (stopped || !hub.isConnected()) return;
     for (const [key, page] of pages) if (page.messageID) arm(key, 0);
   };
 
   const processPayload = (payload: Parameters<typeof deletedEventSchema.safeParse>[0]) => {
+    if (stopped) return;
     const progress = readRecoveredPageProgress(payload);
     if (progress) {
       const sessionId = progress.sessionId;
@@ -457,20 +473,26 @@ export function createLaterPages({
   };
 
   const start = (globalEventHub: PrWatchEventHub | null | undefined) => {
-    const unsubscribeEvent = globalEventHub?.subscribeEvent((event) => {
-      for (const payload of event?.translated?.() ?? []) processPayload(payload);
-    });
-    const unsubscribeStatus = globalEventHub?.subscribeStatus((status) => {
-      if (status?.type === 'connect') deliverPending();
+    stopped = false;
+    const unsubscribe = hub.attach(globalEventHub, {
+      onPayload: processPayload,
+      onConnect: () => {
+        deliveryFailures.clear();
+        deliverPending();
+      },
     });
     void load().then(deliverPending).catch((error) => warn('[render.page] failed to load later pages:', controlErrorFields(error)?.message ?? error));
-    return () => {
-      unsubscribeEvent?.();
-      unsubscribeStatus?.();
-    };
+    return unsubscribe;
   };
 
-  return { load, snapshot, open, recover, answer, processPayload, start, flush: () => writePromise,
+  const stop = () => {
+    stopped = true;
+    hub.stop();
+    for (const timer of deliveryTimers.values()) timers.clearTimeout(timer);
+    deliveryTimers.clear();
+  };
+
+  return { load, snapshot, open, recover, answer, processPayload, start, stop, flush: () => writePromise,
     find: async (sessionId: string, callId: string) => {
       await load();
       const page = pages.get(keyOf(sessionId, callId));

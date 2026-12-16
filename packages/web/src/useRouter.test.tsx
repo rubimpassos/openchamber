@@ -11,6 +11,8 @@ import { useDirectoryStore } from '@openchamber/ui/stores/useDirectoryStore';
 import type { Session } from '@openchamber/ui/lib/opencode/model';
 
 vi.hoisted(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
   vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => new Response(null, { status: 503 })));
 });
 
@@ -26,7 +28,6 @@ function Router() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   window.history.replaceState({}, '', '/?session=ses_A');
   useSessionUIStore.setState({ currentSessionId: 'ses_A', currentSessionDirectory: '/project' });
   useUIStore.setState({ isSettingsDialogOpen: false, settingsPage: 'home' });

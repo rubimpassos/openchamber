@@ -2,7 +2,6 @@ import type { ReactElement, RefObject } from 'react';
 import type { Message, Part, ReasoningPart as ReasoningData, TextPart } from '@/lib/opencode/model';
 import { readSessionNoticePart, readSessionReportPart } from '@/lib/opencode/session-notices';
 import { isShownInPlace } from '@/lib/opencode/tools';
-import { isInvisibleText } from '@/lib/invisibleText';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useMessageSelectionStore } from '@/stores/useMessageSelectionStore';
 import { isToolRowShown } from '../../../lib/turns/activityRows';
@@ -25,6 +24,7 @@ import { createPartMotions } from './partMotion';
 
 type PartsInput = {
     slice?: MessageSlice | null;
+    rollingPreview?: boolean;
     parts: readonly Part[];
     messageId: string;
     sessionId: string;
@@ -118,7 +118,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 const key = `${messageId}:${id}`;
                 seen.add(key);
                 // SAFETY: Each key starts with a distinct renderer kind; that renderer owns its entry until disposal.
-                let view = (parts.get(key) ?? motions.revive(key)) as T | undefined;
+                let view = parts.get(key) as T | undefined;
                 if (!view) {
                     view = create();
                     motions.enter(view.node);
@@ -189,17 +189,14 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     continue;
                 }
                 if (part.type === 'reasoning') {
-                    const ended = part.time?.end !== undefined || (streamPhase !== 'streaming' && streamPhase !== 'cooldown');
-                    if (!(ended && isInvisibleText(part.text))) {
-                        if (context.settings?.collapsibleThinkingBlocks ?? true) {
-                            const view = place(`reasoning:${part.id || index}`, () => createReasoningPart(messageId, part.id));
-                            if (!view.update(part, streamPhase, context)) {
-                                answer.pop();
-                                view.node.remove();
-                            }
-                        } else {
-                            reasoningText(`reasoning-text:${part.id || index}`, part);
+                    if (context.settings?.collapsibleThinkingBlocks ?? true) {
+                        const view = place(`reasoning:${part.id || index}`, () => createReasoningPart(messageId, part.id));
+                        if (!view.update(part, streamPhase, context)) {
+                            answer.pop();
+                            view.node.remove();
                         }
+                    } else {
+                        reasoningText(`reasoning-text:${part.id || index}`, part);
                     }
                     continue;
                 }
@@ -255,11 +252,11 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
             for (const [id, view] of parts) {
                 if (seen.has(id)) continue;
                 parts.delete(id);
-                motions.leave(id, view);
+                motions.leave(view);
             }
             if (!placedActions && input.actions?.parentNode === content) input.actions.remove();
-            patchChildren(content, motions.keepPlace(content, answer), end);
-            motions.settle();
+            patchChildren(content, answer, end);
+            motions.settle(input.rollingPreview);
             textRef.current = lastText;
             return lastTextIndex;
         },

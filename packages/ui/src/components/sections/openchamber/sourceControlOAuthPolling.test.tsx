@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import * as React from 'react';
 import { gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 import type { GitTransportBindingIntent, GitTransportBindingRemovalIntent, GitTransportBindingRemovalResult, GitTransportBindingResult, SourceControlAuthStatus, SourceControlBindingRead, SourceControlIdentity, SourceControlProviderBindingMutation, SourceControlRepositoryBindingResetIntent } from '@/lib/api/types';
@@ -128,7 +129,7 @@ function useSyncExternalStore<Value>(subscribe: (listener: () => void) => () => 
 }
 
 const memo = <Props extends object>(component: Component<Props>): Component<Props> => component;
-const ReactMock = { useCallback, useEffect, useLayoutEffect: useEffect, useRef, useState, useMemo, useSyncExternalStore, memo, useDebugValue: () => {} };
+const ReactMock = { ...React, useCallback, useEffect, useLayoutEffect: useEffect, useRef, useState, useMemo, useSyncExternalStore, memo, useDebugValue: () => {} };
 const jsxRuntime = { Fragment: fragment, jsx, jsxs: jsx, jsxDEV: jsx };
 
 let runtimeKey = 'runtime-a';
@@ -314,7 +315,7 @@ const authStoreState = {
 
 mock.module('react/jsx-runtime', () => jsxRuntime);
 mock.module('react/jsx-dev-runtime', () => jsxRuntime);
-mock.module('react', () => ({ __esModule: true, default: ReactMock, ...ReactMock }));
+mock.module('react', () => ({ ...ReactMock, __esModule: true, default: ReactMock }));
 mock.module('@/components/ui/button', () => ({
   Button: (props: ElementProps) => jsx('button', props),
 }));

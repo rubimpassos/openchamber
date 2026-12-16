@@ -14,6 +14,7 @@ import {
   GUEST_LINK_ACTIONS,
   GUEST_LINK_KEY,
   GUEST_LINK_KEYS_MAX,
+  GUEST_OPENCODE_PLUGIN_OPTIONS_MAX,
   GUEST_SERVICE_PROVIDES,
   GUEST_SESSION_EVENT_TYPES,
   GUEST_STATUS_SECTION_HEIGHT_MAX,
@@ -42,7 +43,7 @@ import {
   isOpenCodeProviderId,
   linkOriginValidator,
 } from '@openchamber/sdk';
-import { guestPlanProvidersSchema, guestToolCardSchema, guestToolInputCodeSchema, loopbackContributionSchema } from '@openchamber/sdk/schemas';
+import { guestBlockArgNamesSchema, guestPlanProvidersSchema, guestToolCardSchema, guestToolInputCodeSchema, loopbackContributionSchema, openCodePluginOptionFieldSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
 
 import type { GuestCatalog, InstalledGuest } from './types.ts';
@@ -164,6 +165,7 @@ const guestBlockSchema = z.object({
   name: z.string().regex(GUEST_BLOCK_NAME),
   description: z.string().trim().min(1),
   args: z.array(z.string().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX),
+  jsonArgs: guestBlockArgNamesSchema.optional().catch(undefined),
   entry: z.string().trim().min(1),
   height: z.number().int().positive().optional(),
   answers: z.boolean().optional(),
@@ -268,6 +270,7 @@ const installedGuestSchema = z.object({
   marks: z.literal(true).optional().catch(undefined),
   skills: z.literal(true).optional().catch(undefined),
   opencodePlugin: z.literal(true).optional().catch(undefined),
+  opencodePluginOptions: z.array(openCodePluginOptionFieldSchema).max(GUEST_OPENCODE_PLUGIN_OPTIONS_MAX).optional().catch(undefined),
   mentions: z.object({ label: z.string().trim().min(1) }).optional().catch(undefined),
   links: publicLinksSchema.optional().catch(undefined),
   needsConfiguration: z.string().trim().min(1).optional().catch(undefined),
@@ -289,6 +292,7 @@ const installedGuestSchema = z.object({
   source: z.enum(['bundled', 'path', 'zip', 'git']).optional(),
   path: z.string().nullable().optional(),
   enabled: z.boolean().optional(),
+  notifyEnabled: z.boolean().optional(),
   folders: z.array(z.string().min(1)).optional(),
   origin: z.object({
     url: z.string().trim().min(1),

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
+import { blocksSchema } from './block-contribution-schema.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
@@ -25,10 +26,7 @@ import {
   GUEST_ACTION_LABEL_MAX,
   GUEST_BLOCKS_MAX,
   GUEST_BLOCK_ARGS_MAX,
-  GUEST_BLOCK_ARG_NAME,
   GUEST_BLOCK_DESCRIPTION_MAX,
-  GUEST_BLOCK_HEIGHT_MAX,
-  GUEST_BLOCK_NAME,
   GUEST_COMMANDS_MAX,
   GUEST_COMMAND_DESCRIPTION_MAX,
   GUEST_COMMAND_NAME,
@@ -112,7 +110,8 @@ import {
   GUEST_FILE_EDITOR_TITLE_MAX,
   isFileEditorPattern,
 } from './file-editor.ts';
-import { toolRuleIssues, toolsSchema } from './tool-presentation-schemas.ts';
+import { guestToolsSchema, toolRuleIssues } from './tool-presentation-schemas.ts';
+import { openCodePluginContributionSchema, openCodePluginIssueMessage, type ManifestIssue } from './opencode-plugin-schemas.ts';
 
 const isSafeApiPath = (value: string): boolean => {
   if (!value.startsWith('/') || value.includes('\0') || value.includes('\\') || value.includes('://')) {
@@ -494,7 +493,7 @@ const actionSchema = z.object({
   .refine((value) => value.where === 'session' || value.payload === undefined, { path: ['payload'] })
   .refine((value) => value.where === 'selection' || value.display === undefined, { path: ['display'] });
 
-const actionsSchema = z.array(actionSchema).min(1).max(GUEST_ACTIONS_MAX)
+export const actionsSchema = z.array(actionSchema).min(1).max(GUEST_ACTIONS_MAX)
   .refine((actions) => uniqueBy(actions, (action) => action.id), { message: 'action ids must be unique' });
 
 const commandSchema = z.object({
@@ -502,7 +501,7 @@ const commandSchema = z.object({
   description: z.string().trim().min(1).max(GUEST_COMMAND_DESCRIPTION_MAX).optional(),
 });
 
-const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
+export const commandsSchema = z.array(commandSchema).min(1).max(GUEST_COMMANDS_MAX)
   .refine((commands) => uniqueBy(commands, (command) => command.name), { message: 'command names must be unique' });
 
 const compilesAsPattern = (source: string): boolean => {
@@ -527,7 +526,7 @@ const messageSchema = z.object({
 
 const messagesSchema = z.array(messageSchema).min(1).max(GUEST_MESSAGES_MAX);
 
-const providerLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
+export const guestProviderLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
   .refine((logos) => {
     const count = Object.keys(logos).length;
     return count >= 1 && count <= GUEST_PROVIDER_LOGOS_MAX;
@@ -572,20 +571,10 @@ const planProviderSchema = z.object({
 export const guestPlanProvidersSchema = z.array(planProviderSchema).min(1).max(GUEST_PLAN_PROVIDERS_MAX)
   .refine((providers) => uniqueBy(providers, (provider) => provider.id), { message: 'plan provider ids must be unique' });
 
-const blockSchema = z.object({
-  name: z.string().trim().regex(GUEST_BLOCK_NAME),
-  description: z.string().trim().min(1).max(GUEST_BLOCK_DESCRIPTION_MAX),
-  args: z.array(z.string().trim().regex(GUEST_BLOCK_ARG_NAME)).max(GUEST_BLOCK_ARGS_MAX)
-    .refine((args) => new Set(args).size === args.length, { message: 'argument names must be unique' }),
-  entry: z.string().trim().refine((value) => isSafeAssetPath(value) && value.toLowerCase().endsWith('.html')),
-  height: z.number().int().min(24).max(GUEST_BLOCK_HEIGHT_MAX).optional(),
-  answers: z.boolean().optional(),
-}).strict();
-
 const IPV4_HOSTNAME = /^\d+(?:\.\d+){3}$/;
 const isLinkOrigin = linkOriginValidator((value) => isApprovableOrigin(value) && !IPV4_HOSTNAME.test(new URL(value).hostname));
 
-const linksSchema = z.object({
+export const guestLinksSchema = z.object({
   action: z.enum(GUEST_LINK_ACTIONS),
   identifier: z.object({
     keys: z.array(z.string().trim().regex(GUEST_LINK_KEY)).min(1).max(GUEST_LINK_KEYS_MAX)
@@ -624,8 +613,6 @@ const linksSchema = z.object({
   }
 });
 
-const blocksSchema = z.array(blockSchema).min(1).max(GUEST_BLOCKS_MAX)
-  .refine((blocks) => uniqueBy(blocks, (block) => block.name), { message: 'block names must be unique' });
 const waitSchema = z.object({
   id: z.string().regex(GUEST_WAIT_ID),
   title: z.string().trim().min(1).max(GUEST_WAIT_TITLE_MAX),
@@ -638,7 +625,7 @@ const waitSchema = z.object({
       required: z.literal(true).optional(),
     }).strict(),
   ).refine((params) => Object.keys(params).length <= GUEST_WAIT_PARAMS_MAX, { message: `at most ${GUEST_WAIT_PARAMS_MAX} params` }).optional(),
-  interval: z.number().int().min(WAIT_CHECK_INTERVAL_MIN).max(WAIT_CHECK_INTERVAL_MAX).optional(),
+  interval: z.number().int().min(WAIT_CHECK_INTERVAL_MIN).max(WAIT_CHECK_INTERVAL_MAX).optional(), stop: z.literal(true).optional(),
 }).strict();
 
 const waitsSchema = z.array(waitSchema).min(1).max(GUEST_WAITS_MAX)
@@ -668,7 +655,7 @@ const contributesSchema = z.object({
     requiresProject: z.boolean().optional(),
     keepAlive: z.boolean().optional(),
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
-  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(8).optional(),
+  capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
   service: serviceSchema.optional(),
   loopback: loopbackContributionSchema.optional(),
@@ -683,10 +670,10 @@ const contributesSchema = z.object({
     .optional(),
   actions: actionsSchema.optional(),
   commands: commandsSchema.optional(),
-  tools: toolsSchema.optional(),
+  tools: guestToolsSchema.optional(),
   messages: messagesSchema.optional(),
   goal: z.object({ driver: z.string().regex(GUEST_GOAL_DRIVER) }).strict().optional(),
-  providerLogos: providerLogosSchema.optional(),
+  providerLogos: guestProviderLogosSchema.optional(),
   fileEditors: fileEditorsSchema.optional(),
   plans: guestPlanProvidersSchema.optional(),
   sourceControl: sourceControlSchema.optional(),
@@ -704,10 +691,10 @@ const contributesSchema = z.object({
   marks: z.literal(true).optional(),
   providerAccounts: z.literal(true).optional(),
   skills: z.string().trim().refine(isSafeAssetPath).optional(),
-  opencodePlugin: z.string().trim().refine(isSafeAssetPath).optional(),
+  opencodePlugin: openCodePluginContributionSchema.optional(),
   mentions: z.object({ label: z.string().trim().min(1).max(GUEST_MENTIONS_LABEL_MAX) }).strict().optional(),
   blocks: blocksSchema.optional(),
-  links: linksSchema.optional(),
+  links: guestLinksSchema.optional(),
 });
 
 const hasStatusSource = (contributes: z.output<typeof contributesSchema>): boolean => (
@@ -943,7 +930,7 @@ const fail = (code: ParseManifestErrorCode, message: string): ParseManifestFailu
 const fieldPath = (issuePath: ReadonlyArray<PropertyKey>): string => (issuePath[0] === 'openchamber' ? issuePath.slice(1) : issuePath)
   .reduce<string>((field, segment) => (Number.isInteger(segment) ? `${field}[${String(segment)}]` : `${field ? `${field}.` : ''}${String(segment)}`), '');
 
-const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: string; message: string }): ParseManifestFailure => {
+const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
   const segments = issue.path.map(String);
   const path = (segments[0] === 'openchamber' ? segments.slice(1) : segments).join('.');
   const isPackageEnvelope = segments[0] === 'openchamber';
@@ -1098,13 +1085,12 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path === 'contributes.skills') {
     return fail('invalid-skills', 'contributes.skills is a folder inside the package.');
   }
-  if (path === 'contributes.opencodePlugin') {
-    return fail('invalid-opencode-plugin', 'contributes.opencodePlugin is a plugin folder inside the package: a directory with a package.json whose entry OpenCode loads.');
-  }
+  if (path === 'contributes.opencodePlugin' || path.startsWith('contributes.opencodePlugin.')) return fail('invalid-opencode-plugin', openCodePluginIssueMessage(issue, fieldPath));
   if (path === 'contributes.mentions' || path.startsWith('contributes.mentions.')) {
     return fail('invalid-mentions', issue.code === 'custom' ? issue.message : `contributes.mentions is { label: 1 to ${GUEST_MENTIONS_LABEL_MAX} characters }.`);
   }
   if (path === 'contributes.blocks' || path.startsWith('contributes.blocks')) {
+    if (path.endsWith('.jsonArgs')) return fail('invalid-blocks', `${path} must list unique names from args.`);
     return fail(
       'invalid-blocks',
       `contributes.blocks lists 1 to ${GUEST_BLOCKS_MAX} components, each with a unique PascalCase name, a description of 1 to ${GUEST_BLOCK_DESCRIPTION_MAX} characters, up to ${GUEST_BLOCK_ARGS_MAX} unique camelCase args, an entry ending in .html inside the package, and an optional height.`,
@@ -1119,7 +1105,7 @@ const failureFromIssue = (issue: { path: ReadonlyArray<PropertyKey>; code: strin
   if (path === 'contributes.waits' || path.startsWith('contributes.waits.')) {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'
       ? issue.message
-      : `${fieldPath(issue.path)} is invalid: contributes.waits lists 1 to ${GUEST_WAITS_MAX} entries with a unique kebab-case id, a title of 1 to ${GUEST_WAIT_TITLE_MAX} characters, a description of 1 to ${GUEST_WAIT_DESCRIPTION_MAX}, up to ${GUEST_WAIT_PARAMS_MAX} params of type ${GUEST_WAIT_PARAM_TYPES.map((type) => `"${type}"`).join(', ')}, and an optional interval of ${WAIT_CHECK_INTERVAL_MIN} to ${WAIT_CHECK_INTERVAL_MAX} ms.`);
+      : `${fieldPath(issue.path)} is invalid: contributes.waits lists 1 to ${GUEST_WAITS_MAX} entries with a unique kebab-case id, a title of 1 to ${GUEST_WAIT_TITLE_MAX} characters, a description of 1 to ${GUEST_WAIT_DESCRIPTION_MAX}, up to ${GUEST_WAIT_PARAMS_MAX} params of type ${GUEST_WAIT_PARAM_TYPES.map((type) => `"${type}"`).join(', ')}, an optional interval of ${WAIT_CHECK_INTERVAL_MIN} to ${WAIT_CHECK_INTERVAL_MAX} ms, and optional stop: true.`);
   }
   if (path.startsWith('contributes.integration')) {
     return fail(

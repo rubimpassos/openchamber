@@ -18,7 +18,7 @@ import { hasMessage, isNonEmptyString, isOpenChamberMetadata, isSessionMetadata,
 import { z } from 'zod';
 import type { PinCopy } from './contracts.js';
 
-import { UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
+import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { LEAD_GUIDANCE, leadBriefEntry } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
 import { BOT_LEAD_GUIDANCE, BOT_MAIN_GUIDANCE, isBotConversationMetadata, isBotMainMetadata } from '../session-lead/bot-guidance.js';
@@ -107,6 +107,9 @@ export const WORK_NAME_GUIDANCE = "Name the task with work.name (tools.openchamb
   + " becomes a different task; finishing a step, fixing something on the way or a follow-up within the"
   + " same task is no reason. A name the user gave stays.";
 
+export const WAIT_GUIDANCE = 'To check a condition without a model and wake this session once, use tools.openchamber inside execute (if execute is unavailable, call openchamber directly): action "wait.start", parameters {source:"script",args:{code,minutes,hours}}. Check wait.list for script availability and a Pool example. In Code Mode JSON.parse the string from tools.openchamber and check ok before reading data.'
+  + ' End the turn after registration. The wait manages its own automation. Skip polling loops and recurring model calls. Use a separate OpenCode automation for this check only if explicitly requested.';
+
 export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.openchamber inside execute; if execute is unavailable, call openchamber directly:"
   + " session.create starts a new session, session.send gives a task to an existing one (session.list finds it by title)."
   + " A session the user wants for themselves, to follow and talk to, is theirs: create it without ownWork. A session you start"
@@ -114,7 +117,9 @@ export const DISPATCH_GUIDANCE = "To hand work to another session, call tools.op
   + " ownWork: true: it nests under you, the user does not talk to it, and its answer comes back to you."
   + " Nesting and ownership come only from session.create with ownWork: true. To get back the answer to a turn you"
   + " give through session.send or session.fork, pass returnResult: true with the prompt. Smaller pieces"
-  + " of your own task go to your subagent tool.";
+  + " of your own task go to your subagent tool. A background subagent or an ownWork session that reports back wakes you with its result."
+  + " Use wait.start only for pending work that will not wake you itself."
+  + " Leave ordinary returns immediate. For noisy reports use watch.start with childIds and mode batch or overview plus minutes, then watch.read for detail. Only for an explicitly requested standing team, use pool.create with user-approved models and check pool.result evidence.";
 
 export const WAKE_REPLY_GUIDANCE = "When a background result or another session wakes you, the chat folds your earlier replies to the same user message into one line each."
   + " So the reply you end such a turn with repeats what still waits on the user: an unanswered question, a decision, a step only they can take.";
@@ -123,12 +128,14 @@ export const directToolsGuidance = (names: string[]) => (names.length === 1
   ? `${names[0]} is a direct tool call: never call it from inside a Code Mode execute script, where it does not exist.`
   : `${names.join(', ')} are direct tool calls: never call them from inside a Code Mode execute script, where they do not exist.`);
 
-export const RENDER_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
+const SHOW_PAGE_GUIDANCE = "The openchamber_render tool draws an HTML page inline in the chat, above your reply."
   + " Use it for what UI blocks cannot show: how something looks (a proposed interface change, before and after, layout options),"
   + " or a custom drawing the block components do not cover. Never for data: charts, tables and comparisons are UI blocks, even when the user asks to see them."
   + " At most one page per answer."
   + " A mockup of the user's own project takes its look from that project's code (theme tokens, CSS variables, styles), not from OpenChamber's theme."
-  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show."
+  + " Draw a page that only shows right before your final reply, and keep the reply to what the page does not show.";
+
+export const RENDER_PAGE_GUIDANCE = SHOW_PAGE_GUIDANCE
   + " A choice that sets the direction of the work goes through ui with awaitAnswer (see UI blocks);"
   + " a choice between visual designs, through an html page with awaitAnswer."
   + " When the rest of the task does not wait on the choice, send answerLater instead of awaitAnswer and keep working: the answer arrives later as a message.";
@@ -146,6 +153,12 @@ export const TABLE_SPEECH_GUIDANCE = "The user may listen to your replies read a
   + ' [oc-tts]: # "<one short spoken sentence, in the language of your reply, saying what the table shows and its main takeaway>"'
   + " The chat hides that line and the voice speaks it in place of the table. Use straight double quotes around the sentence"
   + " and none inside it, and never mention the line in your reply.";
+
+export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.digest question card, never in a block of your reply or the question tool.'
+  + ' When the answer needs what a card cannot hold, such as a visual comparison or typed fields, use openchamber_render with answerLater:'
+  + ' the call returns at once, so reports keep reaching you while the page is open.';
+
+const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
 
 /**
  * Titles only for memory, never bodies: an index carrying full text grows
@@ -273,11 +286,12 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
     linking ? SESSION_LINK_GUIDANCE : '',
+    linking ? WAIT_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
     linking && !lead ? WAKE_REPLY_GUIDANCE : '',
-    rendering ? UI_BLOCKS_GUIDANCE : '',
-    rendering ? RENDER_PAGE_GUIDANCE : '',
+    rendering ? (lead ? LEAD_UI_BLOCKS_GUIDANCE : UI_BLOCKS_GUIDANCE) : '',
+    rendering ? (lead ? SHOW_PAGE_GUIDANCE : RENDER_PAGE_GUIDANCE) : '',
     rendering ? REPLY_COMMAND_GUIDANCE : '',
     secrets ? SECRET_REQUEST_GUIDANCE : '',
     workflows && !lead ? WORKFLOW_GUIDANCE : '',

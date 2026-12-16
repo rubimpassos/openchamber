@@ -95,7 +95,8 @@ test('mounts one background without claiming commands or clearing the badge when
   await mount();
   // Then
   expect(frames()).toHaveLength(1);
-  expect(frames()[0]?.src).toContain('/background/index.html');
+  const shell = new window.DOMParser().parseFromString(frames()[0]?.srcdoc ?? '', 'text/html');
+  expect(shell.querySelector('iframe')?.getAttribute('src')).toContain('/background/index.html');
   expect(frames()[0]?.closest('[inert]')).not.toBeNull();
   expect(useGuestBadgeStore.getState().countByGuest[guest.id]).toBe(5);
   expect(getGuestResolver(guest.id)).toBeNull();

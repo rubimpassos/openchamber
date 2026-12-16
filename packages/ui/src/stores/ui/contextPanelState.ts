@@ -106,6 +106,7 @@ export const upsertContextPanelTab = (
           mode: nextTab.mode,
           targetPath: nextTab.targetPath || tab.targetPath,
           targetDirectory: nextTab.targetDirectory,
+          targetSessionId: nextTab.targetSessionId,
           dedupeKey: nextTab.dedupeKey,
           label: nextTab.label,
           sessionTitleFallback: nextTab.sessionTitleFallback || tab.sessionTitleFallback,
@@ -295,6 +296,7 @@ export const sanitizeContextPanelByDirectory = (
       mode?: unknown;
       targetPath?: unknown;
       targetDirectory?: string | null;
+      targetSessionId?: string | null;
       dedupeKey?: unknown;
       label?: unknown;
     };
@@ -307,6 +309,7 @@ export const sanitizeContextPanelByDirectory = (
         mode: candidate.mode === 'diff' && !candidate.targetDirectory ? 'git' : candidate.mode,
         targetPath: typeof candidate.targetPath === 'string' ? candidate.targetPath : null,
         targetDirectory: candidate.targetDirectory,
+        targetSessionId: candidate.targetSessionId,
         dedupeKey: typeof candidate.dedupeKey === 'string' ? candidate.dedupeKey : null,
         label: typeof candidate.label === 'string' ? candidate.label : null,
       })];

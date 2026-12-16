@@ -9,6 +9,7 @@ import {
 import {
   applyBrowserPanelUserAgent, browserPanelUserAgentOptions, browserPanelPermissionAuditDetails,
   shouldAllowBrowserPanelCertificateError, shouldAllowBrowserPanelPermission,
+  resolveBrowserPanelContents as requireBrowserPanelContents,
 } from './browser-panel-security.mjs';
 import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { spaceIdOfPreviewPartition } from './space-preview.mjs';
@@ -21,6 +22,8 @@ const main = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8');
 const declaration = (name) => {
   const start = main.indexOf(`const ${name} = `);
   assert.notEqual(start, -1, name);
+  const firstLineEnd = main.indexOf('\n', start);
+  if (main[firstLineEnd - 1] === ';') return main.slice(start, firstLineEnd);
   const end = main.indexOf('\n};', start);
   assert.notEqual(end, -1, name);
   return main.slice(start, end + 3);
@@ -162,7 +165,7 @@ test('clear-data, capture and favicon use the agent session without accessing ap
   }
   const isPanelSession = (candidate) => h.context.panelSessions.has(candidate);
   const resolve = vm.runInNewContext(`${declaration('resolveBrowserPanelContents')}\nresolveBrowserPanelContents;`, {
-    webContents: { fromId: (id) => views.get(id) }, isPanelSession,
+    webContents: { fromId: (id) => views.get(id) }, isPanelSession, requireBrowserPanelContents,
   });
   const invoke = vm.runInNewContext(`${declaration('handleInvoke')}\nhandleInvoke;`, {
     ...shared, session: h.context.session, resolveBrowserPanelContents: resolve,

@@ -1,5 +1,9 @@
 export {
   guestPlanProvidersSchema,
+  actionsSchema,
+  commandsSchema,
+  guestLinksSchema,
+  guestProviderLogosSchema,
   openChamberManifestSchema,
   PACKAGE_VERSION_PATTERN,
   packageManifestSchema,
@@ -8,12 +12,22 @@ export {
   sourceControlServiceLoginSchema,
 } from './parse.ts';
 export type { ManifestDocument } from './parse.ts';
-export { guestToolCardSchema, guestToolInputCodeSchema } from './tool-presentation-schemas.ts';
+export { guestBlockArgNamesSchema } from './block-contribution-schema.ts';
+export { guestToolCardSchema, guestToolInputCodeSchema, guestToolsSchema } from './tool-presentation-schemas.ts';
 export { guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 export { guestStatusControlsSchema, guestStatusControlEventSchema, guestStatusSummarySchema } from './status-control-schemas.ts';
 export { guestPopoverClosedEventSchema, guestPopoverRequestSchema, guestTooltipRequestSchema } from './popover-schemas.ts';
 export { guestStatusViewSchema } from './status-view-schemas.ts';
 export { mentionItemSchema, mentionsResolveResultSchema, serviceHostCallSchema } from './service-host-schemas.ts';
+export {
+  openCodePluginContributionObjectSchema,
+  openCodePluginContributionSchema,
+  openCodePluginOptionFieldSchema,
+  openCodePluginOptionsObjectSchema,
+  openCodePluginOptionsResultSchema,
+  openCodePluginOptionsSetPayloadSchema,
+  openCodePluginOptionsSnapshotSchema,
+} from './opencode-plugin-schemas.ts';
 export type { ServiceHostCall } from './service-host-schemas.ts';
 export { loopbackContributionSchema, loopbackRequestSchema, loopbackRequestResultSchema, loopbackUrlRequestSchema, loopbackUrlResultSchema } from './loopback-schemas.ts';
 export { guestTrackerRequestSchema, guestTrackerResultSchema } from './tracker-reads-schemas.ts';
@@ -28,6 +42,8 @@ export {
 export type { ServiceTransferRequestHead } from './service-bytes-schemas.ts';
 export {
   guestMessageSchema,
+  guestNotifyRequestSchema,
+  guestNotifyResultSchema,
   guestTrackerEnvelopeSchema,
   hostMessageSchema,
   parseGuestMessage,

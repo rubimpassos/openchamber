@@ -2,7 +2,8 @@ import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
 import { parseRoute, updateBrowserURL, hasRouteParams } from '@/lib/router';
-import { pushRouteEntry } from '@/lib/router/backGuard';
+import { hasActiveDirtyGuestPage, requestGuestPageLeave, type GuestPageLeaveDecision } from '@/lib/guests/page-dirty';
+import { initializeRouteHistoryPosition, pushRouteEntry, routeHistoryPosition } from '@/lib/router/backGuard';
 import { isSessionOpenRedirect, openSession } from '@/lib/router/openSessionFromRoute';
 import { openGuestPanelFromRoute } from '@/lib/router/openGuestPanelFromRoute';
 import { listenForNotificationNavigation, type BrowserHandoff } from '@/lib/router/notificationNavigation';
@@ -32,10 +33,19 @@ export function useRouter(openMobileBots?: () => void): void {
 
   const initializedRef = React.useRef(false);
   const isApplyingRouteRef = React.useRef(false);
-  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined } | null>(null);
+  const currentRouteRef = React.useRef<{ href: string; position: number | undefined } | undefined>(undefined);
+  const restoringPositionRef = React.useRef<number | undefined>(undefined);
+  const popRevisionRef = React.useRef(0);
+  const pendingRouteRef = React.useRef<{ route: RouteState; initial: boolean; normalize: boolean; handoff?: BrowserHandoff | undefined; leaveDecision?: GuestPageLeaveDecision } | null>(null);
   const routeGenerationRef = React.useRef(0);
   const routeAbortRef = React.useRef<AbortController | null>(null);
   const routeLoopRef = React.useRef(0);
+
+  const routeLeavesDirtyGuestPage = React.useCallback((route: RouteState): boolean => {
+    if (!hasActiveDirtyGuestPage()) return false;
+    if (route.workflowRunId && route.workflowRunDirectory) return true;
+    return false;
+  }, []);
 
   const setSettingsDialogOpen = useUIStore((state) => state.setSettingsDialogOpen);
   const setSettingsPage = useUIStore((state) => state.setSettingsPage);
@@ -53,7 +63,7 @@ export function useRouter(openMobileBots?: () => void): void {
   }), []);
 
   const applyRouteState = React.useCallback(
-    async (route: RouteState, handoff?: BrowserHandoff, initial = false) => {
+    async (route: RouteState, handoff?: BrowserHandoff, initial = false, leaveDecision?: GuestPageLeaveDecision) => {
       const generation = routeGenerationRef.current;
       const runtime = getBotsRuntime();
       const controller = new AbortController();
@@ -62,12 +72,15 @@ export function useRouter(openMobileBots?: () => void): void {
         setSettingsDialogOpen(false);
       }
 
+      const runWithLeave = <T,>(fn: () => T): T => (leaveDecision?.allowed ? leaveDecision.run(fn) : fn());
+
       if (route.sessionId) {
-        await openSession(route.sessionId, { messageId: route.messageId, signal: controller.signal });
+        await runWithLeave(() => openSession(route.sessionId!, { messageId: route.messageId, signal: controller.signal }));
         if (runtime.signal.aborted || generation !== routeGenerationRef.current) return false;
-        if (route.workflowRunId) openWorkflowRunFromLink(route.sessionId, route.workflowRunId);
+        if (route.workflowRunId) runWithLeave(() => openWorkflowRunFromLink(route.sessionId!, route.workflowRunId!));
       } else if (route.workflowRunId && route.workflowRunDirectory) {
-        openTriggeredRunFromLink(route.workflowRunDirectory, route.workflowRunId);
+        if (leaveDecision?.allowed) runWithLeave(() => useUIStore.getState().setOpenGuestPage(null));
+        runWithLeave(() => openTriggeredRunFromLink(route.workflowRunDirectory!, route.workflowRunId!));
       }
 
       if (route.trackerItem) {
@@ -115,7 +128,7 @@ export function useRouter(openMobileBots?: () => void): void {
     };
   }, []);
 
-  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff) => {
+  const applyRoute = React.useCallback(async (route: RouteState, initial = false, handoff?: BrowserHandoff, leaveDecision?: GuestPageLeaveDecision) => {
     routeGenerationRef.current += 1;
     routeAbortRef.current?.abort();
     pendingRouteRef.current?.handoff?.release();
@@ -131,7 +144,7 @@ export function useRouter(openMobileBots?: () => void): void {
       }
       return;
     }
-    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff };
+    pendingRouteRef.current = { route, initial, normalize: hasRouteParams(), handoff, leaveDecision };
     if (isApplyingRouteRef.current) return;
     const loop = ++routeLoopRef.current;
     isApplyingRouteRef.current = true;
@@ -139,8 +152,10 @@ export function useRouter(openMobileBots?: () => void): void {
       while (pendingRouteRef.current) {
         const request = pendingRouteRef.current;
         pendingRouteRef.current = null;
-        const applied = await applyRouteState(request.route, request.handoff, request.initial);
+        const popRevision = popRevisionRef.current;
+        const applied = await applyRouteState(request.route, request.handoff, request.initial, request.leaveDecision);
         if (loop !== routeLoopRef.current) return;
+        if (popRevision !== popRevisionRef.current) continue;
         if (!applied) {
           request.handoff?.release();
           continue;
@@ -152,6 +167,9 @@ export function useRouter(openMobileBots?: () => void): void {
             sessionId: state.sessionId ?? request.route.sessionId,
             settingsPath: request.route.settingsPath ?? state.settingsPath,
           } : state, { replace: true, force: request.initial });
+        }
+        if ('window' in globalThis) {
+          currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
         }
       }
     } finally {
@@ -167,6 +185,9 @@ export function useRouter(openMobileBots?: () => void): void {
 
       const state = getCurrentAppState();
       updateBrowserURL(state, options);
+      if ('window' in globalThis) {
+        currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+      }
     },
     [isVSCode, getCurrentAppState]
   );
@@ -176,6 +197,10 @@ export function useRouter(openMobileBots?: () => void): void {
       return;
     }
     initializedRef.current = true;
+    if (!isVSCode && typeof window !== 'undefined') {
+      initializeRouteHistoryPosition();
+      currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+    }
 
     if (!hasRouteParams()) {
       syncURLFromState({ replace: true });
@@ -185,7 +210,7 @@ export function useRouter(openMobileBots?: () => void): void {
     const route = parseRoute();
 
     void applyRoute(route, true);
-  }, [applyRoute, syncURLFromState]);
+  }, [applyRoute, isVSCode, syncURLFromState]);
 
   React.useEffect(() => {
     if (isVSCode) return;
@@ -193,13 +218,28 @@ export function useRouter(openMobileBots?: () => void): void {
     return listenForNotificationNavigation((target, handoff) => {
       if (isApplyingRouteRef.current) return false;
       const route = parseRoute(target.searchParams);
+      if (routeLeavesDirtyGuestPage(route)) {
+        void requestGuestPageLeave().then((decision) => {
+          if (!decision.allowed) {
+            handoff?.release();
+            return;
+          }
+          pushRouteEntry({}, target.href);
+          currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
+          void applyRoute(route, false, handoff, decision).catch((error) => {
+            console.error('[PWA] notification navigation failed:', error);
+          });
+        });
+        return true;
+      }
       pushRouteEntry({}, target.href);
+      currentRouteRef.current = { href: window.location.href, position: routeHistoryPosition() };
       void applyRoute(route, false, handoff).catch((error) => {
         console.error('[PWA] notification navigation failed:', error);
       });
       return true;
     });
-  }, [applyRoute, isVSCode]);
+  }, [applyRoute, isVSCode, routeLeavesDirtyGuestPage]);
 
   React.useEffect(() => {
     if (isVSCode) {
@@ -255,8 +295,33 @@ export function useRouter(openMobileBots?: () => void): void {
     }
 
     const handlePopState = () => {
+      const revision = ++popRevisionRef.current;
+      const position = routeHistoryPosition();
+      const restoring = restoringPositionRef.current;
+      restoringPositionRef.current = undefined;
+      if (restoring !== undefined && restoring === position) return;
       const route = parseRoute();
+      if (routeLeavesDirtyGuestPage(route)) {
+        const previous = currentRouteRef.current;
+        const href = window.location.href;
+        void requestGuestPageLeave().then((decision) => {
+          if (revision !== popRevisionRef.current || position !== routeHistoryPosition() || href !== window.location.href) return;
+          if (!decision.allowed) {
+            if (previous?.position !== undefined && position !== undefined && previous.position !== position) {
+              restoringPositionRef.current = previous.position;
+              window.history.go(previous.position - position);
+            } else if (previous && previous.href !== href) {
+              window.history.pushState({}, '', previous.href);
+              currentRouteRef.current = { href: previous.href, position: undefined };
+            }
+            return;
+          }
+          void applyRoute(route, false, undefined, decision);
+        });
+        return;
+      }
 
+      currentRouteRef.current = { href: window.location.href, position };
       void applyRoute(route);
     };
 
@@ -265,5 +330,5 @@ export function useRouter(openMobileBots?: () => void): void {
     return () => {
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [applyRoute, isVSCode]);
+  }, [applyRoute, isVSCode, routeLeavesDirtyGuestPage]);
 }

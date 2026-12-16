@@ -55,7 +55,7 @@ import { useSessionRowRename } from './useSessionRowRename';
 import { useSessionRowWork } from './useSessionRowWork';
 import { useLiveSessionNode } from './useLiveSessionNode';
 import { useShowsOpenHiddenSession } from './useShowsOpenHiddenSession';
-import { rowPlaceMark } from './rowPlace';
+import { useRowPlaceMark } from './rowPlace';
 
 export type { SessionNodeItemProps } from './sessionNodeItemProps';
 
@@ -245,6 +245,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     openBlockingRequestTarget(target, handleSessionSelect);
   };
   const isHighlighted = isActive || showsOpenHiddenSession;
+  const placeMark = useRowPlaceMark(branchPlace, machineName);
   const sessionRecapEnabled = useUIStore((state) => state.sessionRecapEnabled);
 
   const sessionTimestamp = getSessionActivityTime(session) || Date.now();
@@ -291,7 +292,6 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     ? <SessionLeadToggle expanded={isExpanded} onToggle={toggleSubsessions} />
     : null;
   const leadAvatar = getLeadAvatar(session);
-  const placeMark = rowPlaceMark(branchPlace, { space: t('sessions.sidebar.group.space'), machine: machineName ? t('sessions.sidebar.group.machineNamed', { machine: machineName }) : t('sessions.sidebar.group.machine') });
   const treeSlot = isTwoLineRow
     ? null
     : leadAvatar

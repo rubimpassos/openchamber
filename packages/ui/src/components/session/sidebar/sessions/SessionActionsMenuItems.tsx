@@ -61,6 +61,7 @@ import {
 } from '../sessionWorktreeMenu';
 import { normalizePath } from '../utils';
 import { getWorkFolderScope } from './sessionFolderIdentity';
+import { isSplitByComputer, useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { machineCheckoutScopesOf as machineCheckoutScopesOfNodes } from '../list/machineProjects';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled } from './sessionNodeItemUtils';
 import { collectSessionMoveDescendants } from './sessionSubtreeActions';
@@ -169,7 +170,7 @@ export function SessionActionsMenuItems({
   const project = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId) ?? null);
   const projectPath = project?.path ?? null;
   const guestActionEntries = useGuestActions([directory, projectPath]);
-  const guestSessionActionEntries = React.useMemo(() => guestSessionActions(guestActionEntries), [guestActionEntries]);
+  const guestSessionActionEntries = React.useMemo(() => guestSessionActions(guestActionEntries, isCurrentSession), [guestActionEntries, isCurrentSession]);
   const runGuestAction = (entry: GuestActionEntry) => {
     void runGuestSessionAction({
       entry,
@@ -336,13 +337,11 @@ export function SessionActionsMenuItems({
     );
   };
 
-  const machineCheckoutScopesOf = (projectRoot: string): string[] => (
-    machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot)
-  );
-
   const renderFolderMenu = (placement: SessionMenuFolders, sessionDirectory: string) => {
     const workScope = getWorkFolderScope(placement.ownerKey);
+    const display = useSessionDisplayStore.getState();
     const scopes: string[] = [];
+    let machineScopes: string[] = [];
     const pushScope = (candidate: string | null | undefined) => {
       const normalized = normalizePath(candidate ?? null);
       if (normalized && !scopes.includes(normalized)) scopes.push(normalized);
@@ -354,12 +353,16 @@ export function SessionActionsMenuItems({
     if (workScope) pushScope(workScope);
     else if (projectRoot) {
       pushScope(projectRoot);
-      machineCheckoutScopesOf(projectRoot).forEach(pushScope);
+      if (!display.showOtherMachines || !isSplitByComputer(display)) {
+        machineScopes = machineCheckoutScopesOfNodes(useNodesStore.getState().nodes, useProjectsStore.getState().projects.map((entry) => entry.path), projectRoot);
+        if (display.showOtherMachines) machineScopes.forEach(pushScope);
+      }
     } else {
       pushScope(getChatsRootFromDirectory(sessionDirectory));
       pushScope(sessionDirectory);
     }
     const offeredScopes = [...scopes];
+    machineScopes.forEach(pushScope);
     pushScope(projectRoot);
     pushScope(sessionDirectory);
     if (projectRoot) {
@@ -370,7 +373,8 @@ export function SessionActionsMenuItems({
       getFoldersForScope(scope).map((folder) => ({ scope, folder })));
     const currentEntry = allEntries.find(({ scope, folder }) =>
       getSessionFolderId(scope, session.id) === folder.id) ?? null;
-    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope) || entry === currentEntry);
+    const folderEntries = allEntries.filter((entry) => offeredScopes.includes(entry.scope)
+      || (entry === currentEntry && (display.showOtherMachines || nodeIdOfLocation(entry.scope) === null)));
     const defaultScope = offeredScopes[0] ?? sessionDirectory;
     const fileInNewFolder = (folderId: string): void => {
       for (const scope of scopes) {
