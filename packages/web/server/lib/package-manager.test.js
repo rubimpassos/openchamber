@@ -33,6 +33,21 @@ afterAll(() => {
   if (windowsShimDir) fs.rmSync(windowsShimDir, { recursive: true, force: true });
 });
 
+// getUpdateCommand prefers the npm beside the running Node; tests point
+// process.execPath at a folder they control.
+const realExecPath = process.execPath;
+function runFromNodeFolder({ withNpm }) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-node-bin-'));
+  if (withNpm) fs.writeFileSync(path.join(directory, process.platform === 'win32' ? 'npm.cmd' : 'npm'), '');
+  process.execPath = path.join(directory, process.platform === 'win32' ? 'node.exe' : 'node');
+  return directory;
+}
+function restoreExecPath() {
+  const directory = path.dirname(process.execPath);
+  process.execPath = realExecPath;
+  if (directory !== path.dirname(realExecPath)) fs.rmSync(directory, { recursive: true, force: true });
+}
+
 const {
   checkForUpdates,
   detectPackageManager,
@@ -863,6 +878,19 @@ describe('fetchRequiredOpenCodeVersion', () => {
 });
 
 describe('getUpdateCommand', () => {
+  beforeEach(() => { runFromNodeFolder({ withNpm: false }); });
+  afterEach(restoreExecPath);
+
+  it('runs the npm beside the server\'s Node, ahead of whatever npm PATH finds first', () => {
+    restoreExecPath();
+    const directory = runFromNodeFolder({ withNpm: true });
+    const tarball = 'https://example.test/openchamber-web-2.10.3.tgz';
+    expect(getUpdateCommand('npm', { targetVersion: '2.10.3', target: tarball })).toBe(process.platform === 'win32'
+      ? `${path.join(directory, 'npm.cmd')} install -g ${tarball}`
+      : `PATH=${directory}:"$PATH" ${path.join(directory, 'npm')} install -g ${tarball}`);
+    expect(getUpdateCommand('pnpm', { targetVersion: '2.10.3' })).toBe('pnpm add -g @openchamber/web@2.10.3');
+  });
+
   it('pins the exact target version instead of re-resolving the latest dist-tag', () => {
     expect(getUpdateCommand('npm', { targetVersion: '1.24.1' })).toBe('npm install -g @openchamber/web@1.24.1');
     expect(getUpdateCommand('pnpm', { targetVersion: 'v1.24.1' })).toBe('pnpm add -g @openchamber/web@1.24.1');
@@ -1053,9 +1081,14 @@ describe('detectPackageManagerDetails', () => {
       reason: 'hinted-visible-install',
       globalNodeModulesRoot: null,
     });
-    expect(getUpdateCommand()).toBe(packageManager === 'pnpm'
-      ? 'pnpm add -g @openchamber/web@latest'
-      : 'npm install -g @openchamber/web@latest');
+    runFromNodeFolder({ withNpm: false });
+    try {
+      expect(getUpdateCommand()).toBe(packageManager === 'pnpm'
+        ? 'pnpm add -g @openchamber/web@latest'
+        : 'npm install -g @openchamber/web@latest');
+    } finally {
+      restoreExecPath();
+    }
   });
 
   it('keeps reporting a copy no package manager installed after the first detection', async () => {

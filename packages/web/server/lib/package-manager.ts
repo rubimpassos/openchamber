@@ -783,6 +783,20 @@ function resolvePackageManagerCommand(pm: string) {
   return pm;
 }
 
+/**
+ * The npm installed beside the Node running this server. `npm install -g`
+ * installs into the prefix of the Node that runs npm, and native packages build
+ * for that Node, so the update has to use this one. A login shell can put
+ * another Node first on PATH (mise, a second nvm version), and a bare `npm`
+ * then installs the new version where the service never looks.
+ */
+function runningNodeNpm() {
+  if (process.versions.bun) return null;
+  const directory = path.dirname(process.execPath);
+  const npm = path.join(directory, process.platform === 'win32' ? 'npm.cmd' : 'npm');
+  return fs.existsSync(npm) ? { directory, npm } : null;
+}
+
 function quoteCommand(command: string) {
   if (!command) return command;
   if (!/\s/.test(command)) return command;
@@ -899,8 +913,13 @@ export function getUpdateCommand(pm: string = detectPackageManager(), options: U
       return `${pmCommand} global add ${quotedTarget}`;
     case 'bun':
       return `${pmCommand} add -g ${quotedTarget}`;
-    default:
-      return `${pmCommand} install -g ${quotedTarget}`;
+    default: {
+      const own = pm === 'npm' ? runningNodeNpm() : null;
+      if (!own) return `${pmCommand} install -g ${quotedTarget}`;
+      // npm.cmd runs the node.exe beside it; the POSIX npm finds node on PATH.
+      if (process.platform === 'win32') return `${quoteCommand(own.npm)} install -g ${quotedTarget}`;
+      return `PATH=${quoteCommand(own.directory)}:"$PATH" ${quoteCommand(own.npm)} install -g ${quotedTarget}`;
+    }
   }
 }
 
