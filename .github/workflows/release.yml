@@ -97,7 +97,6 @@ jobs:
       # full release, so nothing installs this one until finalize-release has
       # checked that desktop, server and Android are all attached.
       - name: Create GitHub Release
-        if: ${{ github.event.inputs.dry_run != 'true' }}
         id: create_release
         if: ${{ github.event.inputs.dry_run != 'true' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
@@ -655,7 +654,7 @@ jobs:
   # public. A failed image build does not hold back the release.
   build-container-image:
     needs: create-release
-    if: ${{ github.repository == 'openchamber/openchamber' && github.event.inputs.finish_published_release != 'true' }}
+    if: ${{ github.repository == 'openchamber/openchamber' }}
     strategy:
       fail-fast: false
       matrix:
