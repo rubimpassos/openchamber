@@ -19,6 +19,7 @@ import {
   type SessionAccountMode,
 } from '@/lib/limit-failover/client';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
+import { isSameUpstream } from '@/lib/locations/location';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useDraftSessionAccountStore } from '@/stores/useDraftSessionAccountStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -30,15 +31,16 @@ import { useProviderAccounts } from '@/hooks/useProviderAccounts';
  * provider with several stored accounts, beside the model picker, in a session
  * and in a new session's draft (the choice is stored when the draft is sent).
  */
-export const SessionAccountControl: React.FC<{ sessionId: string | null }> = ({ sessionId }) => {
+export const SessionAccountControl: React.FC<{ sessionId: string | null; directory: string | null }> = ({ sessionId, directory }) => {
   const { t } = useI18n();
   const providerId = useConfigStore((state) => state.currentProviderId);
   const modelId = useConfigStore((state) => state.currentModelId);
   const draftId = useSessionUIStore((state) => (!sessionId && state.newSessionDraft.open ? state.newSessionDraft.draftId : null));
-  const draftChoice = useDraftSessionAccountStore((state) => (draftId !== null && state.choice?.draftId === draftId ? state.choice : null));
+  const draftChoice = useDraftSessionAccountStore((state) => (draftId !== null && state.choice?.draftId === draftId
+    && isSameUpstream(state.choice.directory, directory) ? state.choice : null));
   const setDraftChoice = useDraftSessionAccountStore((state) => state.setChoice);
   const enabled = providerId === ACCOUNT_PROVIDER && (sessionId !== null || draftId !== null);
-  const accounts = useProviderAccounts(ACCOUNT_PROVIDER, enabled, sessionId);
+  const accounts = useProviderAccounts(ACCOUNT_PROVIDER, enabled, sessionId, directory);
 
   const [sessionPin, setSessionPin] = React.useState<{ mode: SessionAccountMode; credentialId: string | null; accountId: string | null } | null>(null);
   const [saving, setSaving] = React.useState(false);
@@ -55,7 +57,7 @@ export const SessionAccountControl: React.FC<{ sessionId: string | null }> = ({ 
     setSessionPin(null);
     if (!enabled || !sessionId) return undefined;
     let active = true;
-    void fetchSessionAccount({ sessionId, providerId: ACCOUNT_PROVIDER, modelId })
+    void fetchSessionAccount({ sessionId, providerId: ACCOUNT_PROVIDER, modelId, directory })
       .then(({ pin, accountId }) => {
         if (active) setSessionPin({ mode: pin?.mode ?? 'global', credentialId: pin?.credentialID ?? null, accountId });
       })
@@ -63,7 +65,7 @@ export const SessionAccountControl: React.FC<{ sessionId: string | null }> = ({ 
     return () => {
       active = false;
     };
-  }, [enabled, sessionId, modelId, revision]);
+  }, [directory, enabled, sessionId, modelId, revision]);
 
   if (!enabled || accounts.length < 2) return null;
 
@@ -81,12 +83,12 @@ export const SessionAccountControl: React.FC<{ sessionId: string | null }> = ({ 
       if (draftId === null) return;
       setDraftChoice(next.mode === 'global' || !next.credentialId
         ? null
-        : { draftId, providerId: ACCOUNT_PROVIDER, mode: next.mode, credentialId: next.credentialId });
+        : { draftId, providerId: ACCOUNT_PROVIDER, mode: next.mode, credentialId: next.credentialId, directory });
       return;
     }
     setSaving(true);
     try {
-      const saved = await setSessionAccount({ sessionId, providerId: ACCOUNT_PROVIDER, mode: next.mode, credentialId: next.credentialId });
+      const saved = await setSessionAccount({ sessionId, providerId: ACCOUNT_PROVIDER, mode: next.mode, credentialId: next.credentialId, directory });
       setSessionPin({ mode: saved?.mode ?? 'global', credentialId: saved?.credentialID ?? null, accountId: saved?.credentialID ?? null });
       setRevision((value) => value + 1);
     } catch {

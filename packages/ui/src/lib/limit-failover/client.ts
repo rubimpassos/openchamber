@@ -4,6 +4,9 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 import type { UsageWindow } from '@/types';
 
 /**
+ * Every call takes the directory it acts for: a paired machine's directory
+ * sends it to that machine, whose accounts and failover are its own.
+ *
  * The limit failover's account list, per-session pin and the provider's
  * preferred account, as the server keeps them. The plugin sweeps each stored
  * Claude account's plan usage and reports the windows it has seen run out;
@@ -85,8 +88,8 @@ const parseBody = async <T>(response: Response, schema: z.ZodType<T>): Promise<T
 };
 
 /** The provider's accounts with their last swept usage and live exhaustion marks. */
-export const fetchLimitAccounts = async (providerId: string): Promise<LimitAccount[]> => {
-  const response = await runtimeFetch(`${ROUTE}/accounts?providerID=${encodeURIComponent(providerId)}`);
+export const fetchLimitAccounts = async (providerId: string, directory: string | null): Promise<LimitAccount[]> => {
+  const response = await runtimeFetch(`${ROUTE}/accounts?providerID=${encodeURIComponent(providerId)}`, { directory });
   return (await parseBody(response, accountsResponseSchema)).accounts;
 };
 
@@ -99,10 +102,11 @@ export const fetchSessionAccount = async (input: {
   sessionId: string;
   providerId: string;
   modelId?: string | null;
+  directory: string | null;
 }): Promise<{ pin: SessionAccountPin | null; accountId: string | null }> => {
   const query = new URLSearchParams({ sessionID: input.sessionId, providerID: input.providerId });
   if (input.modelId) query.set('modelID', input.modelId);
-  const response = await runtimeFetch(`${ROUTE}/session-account?${query.toString()}`);
+  const response = await runtimeFetch(`${ROUTE}/session-account?${query.toString()}`, { directory: input.directory });
   const body = await parseBody(response, z.object({ config: sessionAccountSchema.nullable(), account: z.string().nullable().default(null) }));
   return { pin: body.config, accountId: body.account };
 };
@@ -113,8 +117,10 @@ export const setSessionAccount = async (input: {
   providerId: string;
   mode: SessionAccountMode;
   credentialId?: string;
+  directory: string | null;
 }): Promise<SessionAccountPin | null> => {
   const response = await runtimeFetch(`${ROUTE}/session-account`, {
+    directory: input.directory,
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -128,14 +134,15 @@ export const setSessionAccount = async (input: {
 };
 
 /** The account the provider's global "preferred" mode returns to, or null. */
-export const fetchPreferredAccount = async (providerId: string): Promise<string | null> => {
-  const response = await runtimeFetch(`${ROUTE}/provider-account?providerID=${encodeURIComponent(providerId)}`);
+export const fetchPreferredAccount = async (providerId: string, directory: string | null): Promise<string | null> => {
+  const response = await runtimeFetch(`${ROUTE}/provider-account?providerID=${encodeURIComponent(providerId)}`, { directory });
   return (await parseBody(response, z.object({ config: providerAccountSchema.nullable() }))).config?.credentialID ?? null;
 };
 
 /** Sets the provider's preferred account; null clears it. */
-export const setPreferredAccount = async (providerId: string, credentialId: string | null): Promise<void> => {
+export const setPreferredAccount = async (providerId: string, credentialId: string | null, directory: string | null): Promise<void> => {
   const response = await runtimeFetch(`${ROUTE}/provider-account`, {
+    directory,
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ providerID: providerId, credentialID: credentialId }),

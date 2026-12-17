@@ -1830,8 +1830,8 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             markSessionStatus(sessionId, createdDirectory, "busy")
             await applyArmedGoal(sessionId, createdDirectory)
             if (!isCurrentRuntimeInstance() || capturedRuntimeKey !== getRuntimeKey()) throw new Error("runtime changed")
-            if (draftAccount && draftAccount.providerId === providerID) {
-              await setSessionAccount({ sessionId, providerId: draftAccount.providerId, mode: draftAccount.mode, credentialId: draftAccount.credentialId })
+            if (draftAccount && draftAccount.providerId === providerID && isSameUpstream(draftAccount.directory, createdDirectory)) {
+              await setSessionAccount({ sessionId, providerId: draftAccount.providerId, mode: draftAccount.mode, credentialId: draftAccount.credentialId, directory: createdDirectory })
               useDraftSessionAccountStore.getState().take(draft.draftId)
               if (!isCurrentRuntimeInstance() || capturedRuntimeKey !== getRuntimeKey()) throw new Error("runtime changed")
             }

@@ -57,7 +57,6 @@ import { ProviderAccounts } from './ProviderAccounts';
 import { ProviderAccountModeField } from './ProviderAccountMode';
 import { useAccountLimits, useProviderAccountMode } from './useProviderAccountMode';
 import { preferredAccountActions } from './preferredAccountActions';
-import { ProviderAccountSwitchToggle } from './ProviderAccountSwitchToggle';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { CustomProviderForm, type CatalogProviders } from './CustomProviderForm';
@@ -291,10 +290,11 @@ export const ProvidersPage: React.FC = () => {
 
   const selectedProvider = providers.find((provider) => provider.id === selectedProviderId);
   const machineLogo = useMachineProviderLogo(selectedProvider?.id ?? '', remote ? settingsDirectory : null, runtimeKey);
-  // The account mode and usage come from the managed OpenCode plugin; VS Code runs its own OpenCode without it.
-  const accountFailoverAvailable = Boolean(selectedProvider) && !isVSCodeRuntime() && !remote;
-  const accountMode = useProviderAccountMode(selectedProviderId, accountFailoverAvailable);
-  const accountLimits = useAccountLimits(selectedProviderId, accountFailoverAvailable);
+  // The account mode and usage come from the managed OpenCode plugin of the machine these settings are for;
+  // VS Code runs its own OpenCode without it.
+  const accountFailoverAvailable = Boolean(selectedProvider) && !isVSCodeRuntime();
+  const accountMode = useProviderAccountMode(selectedProviderId, settingsDirectory, accountFailoverAvailable);
+  const accountLimits = useAccountLimits(selectedProviderId, settingsDirectory, accountFailoverAvailable);
   const selectedSources = selectedProviderId ? providerSources[selectedProviderId] : undefined;
 
   const { logoBusyId, applyLogoPlan } = useLocalProviderLogoPlan();
@@ -394,6 +394,7 @@ export const ProvidersPage: React.FC = () => {
     handleReplacedAccount,
   } = useProviderAccountRenewal({
     providerId: selectedProviderId,
+    directory: settingsDirectory,
     refreshIntegrations,
     refreshProviderSources,
     ...preferredAccountActions(accountMode),
@@ -736,8 +737,6 @@ export const ProvidersPage: React.FC = () => {
 
         {usedCredentials.length > 0 && accountFailoverAvailable ? (
           <ProviderAccountModeField state={accountMode} accountCount={usedCredentials.length} activeId={activeAccountId} borrows={borrowsAccountsOnLimit(usedIntegrationId)} />
-        ) : usedCredentials.length > 0 && remote && !isVSCodeRuntime() ? (
-          <ProviderAccountSwitchToggle key={JSON.stringify([runtimeKey, settingsDirectory, selectedProvider.id])} directory={settingsDirectory} providerId={selectedProvider.id} accountCount={usedCredentials.length} borrows={borrowsAccountsOnLimit(usedIntegrationId)} />
         ) : null}
 
         {enterpriseLocked ? (

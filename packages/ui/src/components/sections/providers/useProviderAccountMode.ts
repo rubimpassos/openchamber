@@ -1,4 +1,5 @@
 import React from 'react';
+import { z } from 'zod';
 import {
   fetchLimitAccounts,
   fetchPreferredAccount,
@@ -7,7 +8,9 @@ import {
 } from '@/lib/limit-failover/client';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { subscribeCredentialChanges } from '@/lib/opencode/integration-catalog';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 
 /**
  * What the provider does when its active account hits its usage limit, the
@@ -34,7 +37,37 @@ const withProvider = (list: string[], providerId: string, included: boolean) => 
   ? Array.from(new Set([...list, providerId]))
   : list.filter((id) => id !== providerId));
 
-export const useProviderAccountMode = (providerId: string, enabled: boolean): ProviderAccountModeState => {
+const switchAnswer = z.object({ enabled: z.boolean() });
+
+/**
+ * Whether the provider switches accounts on a limit. This computer keeps it in
+ * its own settings; a paired machine's settings are reached through the
+ * machine's provider-account-switch route, since the hub never forwards its
+ * settings file.
+ */
+const readSwitching = async (providerId: string, directory: string | null): Promise<boolean> => {
+  if (!nodeIdOfLocation(directory)) return ((await loadDesktopSettings())?.accountSwitchProviders ?? []).includes(providerId);
+  const response = await runtimeFetch(`/api/config/provider-account-switch/${encodeURIComponent(providerId)}`, { directory });
+  if (!response.ok) throw new Error(`Account switching could not be read (${response.status})`);
+  return switchAnswer.parse(await response.json()).enabled;
+};
+
+const writeSwitching = async (providerId: string, directory: string | null, enabled: boolean): Promise<void> => {
+  if (!nodeIdOfLocation(directory)) {
+    // The list is shared by every provider page and every window, so the
+    // write starts from the stored list, not the one read when this page opened.
+    const stored = (await loadDesktopSettings())?.accountSwitchProviders ?? [];
+    const result = await updateDesktopSettings({ accountSwitchProviders: withProvider(stored, providerId, enabled) });
+    if (!result.ok) throw new Error('Settings were not saved');
+    return;
+  }
+  const response = await runtimeFetch(`/api/config/provider-account-switch/${encodeURIComponent(providerId)}`, {
+    directory, method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+  });
+  if (!response.ok) throw new Error(`Account switching was not saved (${response.status})`);
+};
+
+export const useProviderAccountMode = (providerId: string, directory: string | null, enabled: boolean): ProviderAccountModeState => {
   const [switching, setSwitching] = React.useState<boolean | null>(null);
   const [preferredId, setPreferredId] = React.useState<string | null>(null);
 
@@ -44,19 +77,20 @@ export const useProviderAccountMode = (providerId: string, enabled: boolean): Pr
     if (!enabled) return undefined;
     let cancelled = false;
     void Promise.all([
-      loadDesktopSettings().then((settings) => (settings?.accountSwitchProviders ?? []).includes(providerId)),
-      fetchPreferredAccount(providerId).catch(() => null),
+      readSwitching(providerId, directory),
+      fetchPreferredAccount(providerId, directory).catch(() => null),
     ]).then(([nextSwitching, nextPreferred]) => {
       if (cancelled) return;
       setSwitching(nextSwitching);
       setPreferredId(nextPreferred);
     }).catch(() => {
-      if (!cancelled) setSwitching(false);
+      // An unread setting is not "fixed": the field stays hidden until a read succeeds.
+      if (!cancelled) setSwitching(null);
     });
     return () => {
       cancelled = true;
     };
-  }, [enabled, providerId]);
+  }, [directory, enabled, providerId]);
 
   const setMode = React.useCallback(async (mode: ProviderAccountMode, credentialId: string | null) => {
     const previous = { switching, preferredId };
@@ -65,17 +99,15 @@ export const useProviderAccountMode = (providerId: string, enabled: boolean): Pr
     setSwitching(nextSwitching);
     setPreferredId(nextPreferred);
     try {
-      // The list is shared by every provider page and every window, so the
-      // write starts from the stored list, not the one read when this page opened.
-      const stored = (await loadDesktopSettings())?.accountSwitchProviders ?? [];
-      const result = await updateDesktopSettings({ accountSwitchProviders: withProvider(stored, providerId, nextSwitching) });
-      if (!result.ok) throw new Error('Settings were not saved');
-      await setPreferredAccount(providerId, nextPreferred);
+      // The preferred account goes first: a machine without the failover routes
+      // refuses it before its switching setting changes.
+      await setPreferredAccount(providerId, nextPreferred, directory);
+      await writeSwitching(providerId, directory, nextSwitching);
     } catch {
       setSwitching(previous.switching);
       setPreferredId(previous.preferredId);
     }
-  }, [preferredId, providerId, switching]);
+  }, [directory, preferredId, providerId, switching]);
 
   const mode: ProviderAccountMode | null = switching === null
     ? null
@@ -84,8 +116,8 @@ export const useProviderAccountMode = (providerId: string, enabled: boolean): Pr
 };
 
 /** Each stored account's swept usage and live limit marks, by credential id. */
-export const useAccountLimits = (providerId: string, enabled: boolean): ReadonlyMap<string, LimitAccount> => {
-  const [read, setRead] = React.useState<{ providerId: string; accounts: LimitAccount[] } | null>(null);
+export const useAccountLimits = (providerId: string, directory: string | null, enabled: boolean): ReadonlyMap<string, LimitAccount> => {
+  const [read, setRead] = React.useState<{ providerId: string; directory: string | null; accounts: LimitAccount[] } | null>(null);
   const [revision, setRevision] = React.useState(0);
 
   React.useEffect(() => {
@@ -101,20 +133,21 @@ export const useAccountLimits = (providerId: string, enabled: boolean): Readonly
     };
   }, [enabled]);
 
+
   React.useEffect(() => {
     if (!enabled) return undefined;
     let active = true;
-    void fetchLimitAccounts(providerId)
+    void fetchLimitAccounts(providerId, directory)
       .then((next) => {
-        if (active) setRead({ providerId, accounts: next });
+        if (active) setRead({ providerId, directory, accounts: next });
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [enabled, providerId, revision]);
+  }, [directory, enabled, providerId, revision]);
 
-  const accounts = enabled && read?.providerId === providerId ? read.accounts : null;
+  const accounts = enabled && read?.providerId === providerId && read.directory === directory ? read.accounts : null;
   return React.useMemo(() => new Map((accounts ?? []).map((account) => [account.id, account])), [accounts]);
 };
 

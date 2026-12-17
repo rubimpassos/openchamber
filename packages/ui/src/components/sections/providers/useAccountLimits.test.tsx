@@ -31,7 +31,7 @@ let limitIds: string[] = [];
 let sessionLabel: string | null = null;
 
 const Limits: React.FC = () => {
-  limitIds = [...useAccountLimits('anthropic', true).keys()];
+  limitIds = [...useAccountLimits('anthropic', null, true).keys()];
   return null;
 };
 

@@ -1,7 +1,7 @@
 import React from 'react';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { opencodeClient } from '@/lib/opencode/client';
+import { getIntegrationClient } from '@/lib/opencode/integration-catalog';
 import {
   renewProviderAccount,
   type AccountRenewState,
@@ -10,13 +10,15 @@ import {
 
 export function useProviderAccountRenewal(options: {
   providerId: string;
+  /** The settings directory: a paired machine's directory acts on that machine's accounts. */
+  directory: string | null;
   refreshIntegrations: () => void;
   refreshProviderSources: () => void;
   onActivated?: (account: CredentialConnection) => Promise<void>;
   onRemoved?: (account: CredentialConnection) => Promise<void>;
 }) {
   const { t } = useI18n();
-  const { providerId, refreshIntegrations, refreshProviderSources, onActivated, onRemoved } = options;
+  const { providerId, directory, refreshIntegrations, refreshProviderSources, onActivated, onRemoved } = options;
   const [accountBusyId, setAccountBusyId] = React.useState<string | null>(null);
   const [renewing, setRenewing] = React.useState<{ providerId: string; accountId: string } | null>(null);
   const [statesByProvider, setStatesByProvider] = React.useState<Record<string, Record<string, AccountRenewState>>>({});
@@ -45,27 +47,27 @@ export function useProviderAccountRenewal(options: {
   const handleActivateAccount = React.useCallback((account: CredentialConnection) => runAccountAction(
     account,
     async () => {
-      await opencodeClient.getSdkClient().credential.activate({ credentialID: account.id });
+      await getIntegrationClient(directory).credential.activate({ credentialID: account.id });
       await onActivated?.(account);
     },
     {
       success: t('settings.providers.accounts.toast.switched', { account: account.label }),
       failure: t('settings.providers.accounts.toast.switchFailed'),
     },
-  ), [onActivated, runAccountAction, t]);
+  ), [directory, onActivated, runAccountAction, t]);
 
   const handleRenameAccount = React.useCallback((account: CredentialConnection, label: string) => runAccountAction(
     account,
     async () => {
-      await opencodeClient.getSdkClient().credential.update({ credentialID: account.id, label });
+      await getIntegrationClient(directory).credential.update({ credentialID: account.id, label });
     },
     { failure: t('settings.providers.accounts.toast.renameFailed') },
-  ), [runAccountAction, t]);
+  ), [directory, runAccountAction, t]);
 
   const handleRemoveAccount = React.useCallback((account: CredentialConnection) => runAccountAction(
     account,
     async () => {
-      await opencodeClient.getSdkClient().credential.remove({ credentialID: account.id });
+      await getIntegrationClient(directory).credential.remove({ credentialID: account.id });
       await onRemoved?.(account);
       refreshProviderSources();
     },
@@ -73,7 +75,7 @@ export function useProviderAccountRenewal(options: {
       success: t('settings.providers.accounts.toast.removed'),
       failure: t('settings.providers.accounts.toast.removeFailed'),
     },
-  ), [onRemoved, refreshProviderSources, runAccountAction, t]);
+  ), [directory, onRemoved, refreshProviderSources, runAccountAction, t]);
 
   const updateProviderStates = React.useCallback(
     (targetProviderId: string, updater: (prev: Record<string, AccountRenewState>) => Record<string, AccountRenewState>) => {
@@ -134,7 +136,7 @@ export function useProviderAccountRenewal(options: {
 
   const handleReplacedAccount = React.useCallback(async (oldAccount: CredentialConnection, previousActiveId: string | null) => {
     const targetProviderId = providerId;
-    const sdk = opencodeClient.getSdkClient();
+    const sdk = getIntegrationClient(directory);
     const wasActive = oldAccount.id === previousActiveId;
     try {
       await sdk.credential.remove({ credentialID: oldAccount.id });
@@ -156,7 +158,7 @@ export function useProviderAccountRenewal(options: {
     });
     refreshProviderSources();
     refreshIntegrations();
-  }, [providerId, refreshIntegrations, refreshProviderSources, t, updateProviderStates]);
+  }, [directory, providerId, refreshIntegrations, refreshProviderSources, t, updateProviderStates]);
 
   return {
     accountBusyId,

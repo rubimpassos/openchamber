@@ -3150,7 +3150,6 @@ async function main(options: WebUiServerOptions = {}) {
       registerBotConversationGuards(app, () => botsHost,
         FRONT_DOOR ? () => requireLocalRuntime(agentUpstream, 'Agent upstream').json('/api/message-queue') : null);
       if (AGENT_SERVER && !isInsideBotSpace) botExecutionServices?.artifacts.registerRoutes(app, 'agent');
-      limitFailoverRuntime?.registerUiRoutes(app, express);
       if (AGENT_SERVER) registerSpaceTransferRoutes(app, { agent: true, readSettings: readSettingsFromDiskMigrated, dataDir: OPENCHAMBER_DATA_DIR, resolveGitPath: resolveGitBinaryForSpawn,
         resolveTransferSource: (source, options) => requireLocalRuntime(botExecutionServices, 'Bot execution').worktrees.resolveTransferSource(source, options) });
       registerBotServiceRoutes(app, { agentServer: AGENT_SERVER && !isInsideBotSpace, services: botExecutionServices });
@@ -3298,7 +3297,11 @@ async function main(options: WebUiServerOptions = {}) {
   uiAuthController = bootstrapResult.uiAuthController;
   desktopWork.registerRoute(app, { hasDesktopRuntimeConfig: Boolean(getDesktopRuntimeConfig), isAuthorized: (req, res) => isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }) });
   app.use(spaceArchive.guard);
-  if (!FRONT_DOOR) app.use(machines.routeRemotes((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next())));
+  if (!FRONT_DOOR) {
+    app.use(machines.routeRemotes((req, res, next) => (spacesHost ? spacesHost.middleware(req, res, next) : next())));
+    // Registered after the machine router so a request naming a paired machine reads and sets that machine's accounts.
+    limitFailoverRuntime?.registerUiRoutes(app, express);
+  }
   server.prependListener('upgrade', machines.routeUpgrades({ uiAuthController, tunnelAuthController, isRequestOriginAllowed }, (req, ...args) => {
     if (!FRONT_DOOR || classify(req) === 'space') spacesHost?.upgradeHandler(req, ...args);
   }));

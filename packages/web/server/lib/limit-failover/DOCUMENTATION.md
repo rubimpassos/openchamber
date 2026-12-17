@@ -128,6 +128,13 @@ account out it switched accounts first.
 - A session with `metadata.openchamber.poolId` or `metadata.openchamber.roundId` keeps its owner-approved model.
   A model switch ticket is settled as unapplied before changing the session.
 
+- Each machine keeps its own accounts, pins and preferred account. The UI
+  routes are registered after the machine router, so a request naming a
+  paired machine's directory reaches that machine; registered earlier, the
+  hub answered with its own accounts and an account switch failed there. The
+  UI passes the directory it acts for on every call: the settings directory
+  on the provider page, the session's directory in the composer.
+
 - The plugin's error filter is generated from `LIMIT_ERROR_TYPES` in
   `policy.ts`, the list `classifyLimitFailure` checks. When OpenCode gives a
   limit its own error type, it goes there, or failover silently stops for it.

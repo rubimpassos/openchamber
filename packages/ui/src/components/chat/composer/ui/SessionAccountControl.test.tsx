@@ -14,8 +14,10 @@ let shown: string[] = [];
 const originalGlobals = new Map<string, PropertyDescriptor | undefined>();
 let restoreFetch: (() => void) | undefined;
 
-const Accounts: React.FC<{ sessionId: string; load: (providerId: string) => Promise<SignIn[]> }> = ({ sessionId, load }) => {
-  shown = useProviderAccounts('anthropic', true, sessionId, load).map((account) => account.label);
+type Load = (providerId: string, directory: string | null) => Promise<SignIn[]>;
+
+const Accounts: React.FC<{ sessionId: string; directory: string | null; load: Load }> = ({ sessionId, directory, load }) => {
+  shown = useProviderAccounts('anthropic', true, sessionId, directory, load).map((account) => account.label);
   return null;
 };
 
@@ -31,8 +33,8 @@ const source = (answers: Array<SignIn[] | Error>) => {
   return { load, count: () => count };
 };
 
-const render = (sessionId: string, load: (providerId: string) => Promise<SignIn[]>) => (
-  act(async () => root?.render(<Accounts sessionId={sessionId} load={load} />))
+const render = (sessionId: string, load: Load, directory: string | null = null) => (
+  act(async () => root?.render(<Accounts sessionId={sessionId} directory={directory} load={load} />))
 );
 
 const mount = () => {
@@ -88,5 +90,27 @@ describe('useProviderAccounts', () => {
     await render('ses_2', accounts.load);
 
     expect(shown).toEqual(['Ultra', 'Team Premium']);
+  });
+
+  test('a session on a paired machine lists that machine\'s accounts, never the ones read here before', async () => {
+    const asked: Array<string | null> = [];
+    const vps: SignIn[] = [{ id: 'cred_vps_team', label: 'Team' }];
+    const load: Load = async (_providerId, directory) => {
+      asked.push(directory);
+      if (directory?.startsWith('/nodes/')) throw new Error('machine unreachable');
+      return signIns;
+    };
+    mount();
+    await render('ses_1', load);
+    expect(shown).toEqual(['Ultra', 'Team Premium']);
+
+    // The machine does not answer: the list stays empty rather than offering this computer's accounts.
+    await render('ses_vps', load, '/nodes/17d6fa8dafc2/home/dev');
+    expect(asked.at(-1)).toBe('/nodes/17d6fa8dafc2/home/dev');
+    expect(shown).toEqual([]);
+
+    const answering: Load = async (_providerId, directory) => (directory?.startsWith('/nodes/') ? vps : signIns);
+    await render('ses_vps_2', answering, '/nodes/17d6fa8dafc2/home/dev');
+    expect(shown).toEqual(['Team']);
   });
 });
