@@ -55,6 +55,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -362,6 +363,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['pt-BR'],
   ...consoleBudgetsI18n['pt-BR'],
   ...imageToolI18n['pt-BR'],
+  ...openCodeVoiceI18n['pt-BR'],
   ...sharePagesI18n['pt-BR'],
   ...receivedPagesI18n['pt-BR'],
   ...accountPagesI18n['pt-BR'],
@@ -1168,6 +1170,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Caminho de worktree não disponível.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "As alterações sem commit serão perdidas.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Não foi possível verificar as alterações sem commit. Elas serão perdidas.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Os commits sem push de {paths} serão perdidos.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Excluir branch remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Informações de branch remota indisponíveis",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Excluir branch local",
@@ -2157,6 +2160,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Iniciando...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'O diretório da sessão está indisponível',
   'diffView.reviewDialog.toast.startFailed': 'Falha ao iniciar o fluxo de revisão',
+  'voice.chat.mode': 'Conversa',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Você está falando',
+  'voice.chat.reading': 'O agente fala',
+  'voice.chat.working': 'O agente trabalha',
+  'voice.chat.failed': 'Falha de áudio. Tente novamente.',
+  'voice.chat.paused': 'Microfone desligado',
+  'voice.chat.listening': 'Ouvindo · Envio automático',
+  'voice.chat.stop': 'Parar agente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Retomar',
+  'voice.chat.end': 'Encerrar',
+  'voice.chat.switchHere': 'Falar aqui',
   'chat.dictation.start': 'Iniciar ditado',
   'chat.dictation.overlayAria': 'Ditado',
   'chat.dictation.downloadingModel': 'Baixando o modelo de fala...',
@@ -2785,7 +2801,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Defina uma tarefa agendada por meio de um diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Não foi possível iniciar a criação do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Não foi possível iniciar a configuração da tarefa agendada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Retome o contexto: o que você estava fazendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Em um novo chat, veja o trabalho em andamento. Em um chat existente, o agente pode enviar alterações, fechar PRs e issues e marcar o chat como concluído.",
   "chat.commandAutocomplete.command.debugDescription": "Investigação guiada da causa raiz de um bug antes de propor uma correção.",
   "chat.commandAutocomplete.command.weighDescription": "Compare 2-3 abordagens com seus prós e contras e uma recomendação antes de decidir.",
   'chat.commandAutocomplete.command.btwDescription': 'Faça uma pergunta paralela em uma sessão filha temporária sem desviar este chat.',
@@ -2935,12 +2951,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.generatedResult.pullRequest.titleLabel": "Título",
   "chat.generatedResult.pullRequest.bodyLabel": "Descrição",
   "chat.messageBody.tts.stopSpeaking": "Parar de falar",
-  "chat.messageBody.tts.gemini.keyMissing": "O Gemini precisa de uma chave de API: adicione uma nas configurações de voz.",
-  "chat.messageBody.tts.gemini.keyRejected": "O Gemini recusou a chave de API: confira nas configurações de voz.",
-  "chat.messageBody.tts.gemini.quotaExceeded": "A cota gratuita do Gemini de hoje acabou. Ela renova à meia-noite do horário do Pacífico.",
-  "chat.messageBody.tts.gemini.noCredit": "O projeto do Gemini está sem crédito pré-pago: adicione crédito no AI Studio.",
-  "chat.messageBody.tts.gemini.enterpriseMode": "O modo empresarial mantém a leitura em voz alta nesta máquina, então o Gemini fica desligado.",
-  "chat.messageBody.tts.gemini.unavailable": "O Gemini não conseguiu ler isto agora.",
   "chat.messageBody.tts.readAloud": "Ler em voz alta",
   "chat.messageBody.tts.readAloudWithProvider": "Ler em voz alta (voz {provider})",
   "planView.tts.readAloud": "Ler plano em voz alta",

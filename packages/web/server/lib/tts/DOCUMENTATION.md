@@ -10,6 +10,10 @@ paths answer 410 locally.
 
 ## Entrypoints and structure
 
+For macOS `say`, automatic language matching accepts `languageVoices` entries
+with `language` and `voice`. Use a preferred name only when an installed voice
+with that name has the detected language. Otherwise keep normal selection.
+
 - `packages/web/server/lib/tts/index.ts`: Public entrypoint loaded lazily by the speech routes. Relative imports keep `.js` specifiers.
 - `packages/web/server/lib/tts/routes.ts`: Express route registration for `/api/voice/*` and `/api/tts/*`. `/api/tts/speak` takes an optional JSON `endpointPath` and answers 400 for an invalid path before contacting the upstream server. `POST /api/tts/voices` takes `{ baseURL }` and answers the custom server's voice ids, or a `code` saying why it could not; beside either it carries `keyId` only while a typed `openaiCompatible` key is stored, never an OpenCode provider's. `POST /api/tts/voices/approval` takes `{ baseURL, keyId, keyProvider? }` and answers `{ approval: 'added' | 'kept' | 'refused' }`; it contacts no voice server. With `keyProvider` it approves that provider's current key and nothing else, so a typed key with the same bytes never stands in for it, and it asks OpenCode for that provider's key to name it in the approval; without `keyProvider` it approves only the typed `openaiCompatible` key. `added` and `kept` are answered only when the grant exists. `GET /api/voice/key-providers?baseURL=` answers the OpenCode providers that have a key, as `{ providers: [{ id, name, keyId, matches, approved }] }`: `matches` is only the preselection (the provider's base URL has that address's origin), `approved` is whether the user has approved this provider's current key for that origin, and never a key; it answers 503 when OpenCode cannot be asked, which Settings shows as an error and not as an empty list. `POST /api/tts/speak` and `POST /api/tts/voices` take an optional `keyProvider`, and dictation an optional `openaiCompatible.keyProvider`: the user's choice of provider key (a provider id, `''` for none, absent while they have not chosen).
 - `packages/web/server/lib/tts/capability-runtime.ts`: runtime helper for probing local macOS `say` TTS voice capability.
@@ -17,8 +21,7 @@ paths answer 410 locally.
 - `packages/web/server/lib/text/summarization.js`: Shared text summarization stub and sanitization utilities. It performs no external Zen calls.
 - `packages/web/server/lib/tts/stt.ts`: STT proxy for OpenAI-compatible transcription endpoints.
 - `packages/web/server/lib/tts/routes.ts`: `/api/tts/speak` keeps every synthesized reply in `<data-dir>/cache/tts` (200 MB, least recently used out, `../disk-cache.js`), keyed by server (OpenAI or the custom URL), endpoint path, model, voice, speed, instructions and text. A replay answers from disk with `X-TTS-Cache: hit` and calls no provider; pitch and volume are applied in the browser and are not part of the key. A miss logs how long the provider took. The key never includes an API key. Audio made under an OpenCode provider key is neither stored nor replayed, because that key is approved per server and each answer made with it is checked. A changed endpoint path gets a separate entry because it may select a different speech service on the same server.
-- `packages/web/server/lib/tts/voice-keys.ts`: the API keys typed in Voice settings (`openai`, `openaiCompatible`, `gemini`, `stt`), stored in `voice-keys.json` in the data dir, mode 0600. Beside the keys it holds the origins the stored `openaiCompatible` key may be sent to without a user action, and the `providerApprovals` (`{ provider, origin, entry?, digest }`) that do the same for an OpenCode provider's key, with the random `identitySecret` that keys every `digest`. `GET /api/voice/keys` answers only which are set, plus `openaiCompatibleKeyId`; `PUT /api/voice/keys` sets (string) or removes (null) them, and its `speechServer` query names the server an `openaiCompatible` key is saved for. `/api/tts/speak` and dictation fill a request's key from here, so the UI never holds or sends one. A key in a request body still wins: older clients sent theirs that way. Keys earlier builds kept in the browser's localStorage are moved here by the UI on first read (`packages/ui/src/lib/voiceKeysApi.ts`).
-- `packages/web/server/lib/tts/gemini.ts`: read-aloud through Google's Gemini speech model (`gemini-3.8-flash-lite-tts`, voice `Kore` by default). Gemini has no OpenAI-style `/audio/speech` endpoint, so this calls `generateContent` with an audio response and wraps the returned PCM in a WAV header. `POST /api/tts/gemini/speak` takes `{ text, voice?, languageSample? }`, reads the `gemini` key from `voice-keys.ts`, detects the language of `languageSample` (else `text`) and passes its BCP-47 code (`pt` → `pt-BR`). It sends only the text: an instruction placed before it is read aloud too. One request per reading, never per sentence: the free tier allows about ten requests a day. Failures keep Gemini's HTTP status and add a stable `code` (`key_missing`, `key_rejected`, `quota_exceeded`, `no_credit`, `enterprise_mode`, `upstream_error`); the UI (`packages/ui/src/hooks/useGeminiTTS.ts`, `useMessageTTS.ts`) shows the reason and reads the message with the local voice instead.
+- `packages/web/server/lib/tts/voice-keys.ts`: the API keys typed in Voice settings (`openai`, `openaiCompatible`, `stt`), stored in `voice-keys.json` in the data dir, mode 0600. Beside the keys it holds the origins the stored `openaiCompatible` key may be sent to without a user action, and the `providerApprovals` (`{ provider, origin, entry?, digest }`) that do the same for an OpenCode provider's key, with the random `identitySecret` that keys every `digest`. `GET /api/voice/keys` answers only which are set, plus `openaiCompatibleKeyId`; `PUT /api/voice/keys` sets (string) or removes (null) them, and its `speechServer` query names the server an `openaiCompatible` key is saved for. `/api/tts/speak` and dictation fill a request's key from here, so the UI never holds or sends one. A key in a request body still wins: older clients sent theirs that way. Keys earlier builds kept in the browser's localStorage are moved here by the UI on first read (`packages/ui/src/lib/voiceKeysApi.ts`).
 - `packages/web/server/lib/tts/provider-keys.ts`: lists eligible OpenCode provider keys and resolves which ones can be sent to a given origin. A voice request skips this lookup when a typed key takes priority, the user chose None, or no provider approval applies to the requested origin. Settings still reads providers so the user can choose and approve one. If the provider list, the stored credentials or the environment connections cannot be read, Settings receives 503 (a failed environment read is not taken as "no connections", since it could hide a second provider at the same origin) and no provider key is sent for speech or transcription, even if a provider was chosen.
 - `packages/web/server/lib/tts/keyed-call.ts`: fixed error messages and the check for an echoed OpenCode provider key.
 - The server's own `OPENAI_API_KEY` is used only for OpenAI itself, never sent to a custom server URL (`service.js`, `stt.ts`).
@@ -118,7 +121,8 @@ Returns object with:
 Returns Buffer containing MP3 audio data.
 
 ## Enterprise mode
-With enterprise mode on (`../enterprise-mode.js`), speech and transcription stay on this machine: `normalizeCustomOpenAIBaseURL` refuses any non-local host whatever `OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS` or the desktop runtime would allow, `/api/tts/speak` without a custom server (OpenAI's cloud) and `/api/tts/gemini/speak` answer 403, and `/api/tts/status` reports `available: false, enterpriseMode: true` so Settings can say why. The voice list goes through the same check, so in enterprise mode it is read only from a server on this machine, and a refused host answers 403 with `code: 'enterprise_mode'`. macOS `say` and the local dictation models are unaffected.
+
+With enterprise mode on (`../enterprise-mode.js`), speech and transcription stay on this machine: `normalizeCustomOpenAIBaseURL` refuses any non-local host whatever `OPENCHAMBER_ALLOW_REMOTE_OPENAI_COMPAT_URLS` or the desktop runtime would allow, `/api/tts/speak` without a custom server (OpenAI's cloud) answers 403, and `/api/tts/status` reports `available: false, enterpriseMode: true` so Settings can say why. The voice list goes through the same check, so in enterprise mode it is read only from a server on this machine, and a refused host answers 403 with `code: 'enterprise_mode'`. macOS `say` and the local dictation models are unaffected.
 
 ## API key resolution
 
@@ -151,6 +155,7 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 - The endpoint-path fetch rewrites a string or `URL` input whose pathname ends in the default resource path, and leaves a `Request` untouched: a `Request` carries its own body, which a URL rewrite would drop.
 - Every `STOPWORDS` list in `language-detect.js` has the same length, so scores are comparable across languages.
 - For Cyrillic text the letter markers decide Ukrainian or Russian; function words only settle text that shows neither marker set, and a tie with no Russian-only letter goes to Ukrainian.
+- Long English names can outnumber Ukrainian letters. Keep the Ukrainian voice when at least two Cyrillic words and a Ukrainian marker appear without Latin language markers or function words.
 - `X-Speech-Voice` is percent-encoded: HTTP header values must be printable latin1, Node rejects non-latin1 header content, and macOS voice names can be localized (`Milena (Русский (Россия))`).
 - The startup `say` capability probe is a promise shared with `/api/tts/say/status`; an early status request awaits that result rather than starting another probe.
 - `/api/tts/speak` ignores the historical summarization request fields; the model-backed summarization provider is retired.
@@ -173,6 +178,33 @@ The server-side TTS approach bypasses mobile Safari's audio context restrictions
 - `normalizeCustomOpenAIBaseURL` errors carry a `code` (`invalid_base_url`, `enterprise_mode`, `remote_disabled`) beside the message.
 
 ## Decisions
+
+### Why OpenCode voice uses a separate route
+
+The `/api/voice/opencode/models` catalog and `/api/voice/opencode/speech`
+generation route use the running host OpenCode's SDK, configuration and
+credentials. The catalog requires OpenCode 2.6 and lists enabled speech and
+transcription models separately. The catalog and generation use the managed
+process's base configuration directory. Voice settings are instance-wide,
+so a project-specific override cannot change the destination of a recording
+or reading. An external OpenCode server does not report its configuration
+directory, and an unpatched 2.6 server always generates in that directory
+regardless of a request's directory header. OpenChamber declines the voice
+source when it cannot establish the catalog for that location.
+
+Settings stores the provider and catalog
+model IDs together; the upstream model name can differ when the model is
+configured with an alias. The OpenAI and custom server routes keep their own
+settings and key approvals.
+
+The selected voice provider need not be the session's provider. The app keeps
+the existing enterprise speech boundary: its OpenCode option cannot send text
+or audio in enterprise mode. The server checks this on every generation.
+
+OpenCode 2.6 only supports explicit PCM output for Gemini. When the route
+refuses MP3 for that reason, the request asks for PCM and wraps the raw
+samples in WAV. Other unknown audio formats fail. The app applies speech
+rate in playback so it works for providers with no synthesis speed setting.
 
 ### Why request fields that are the wrong type count as absent
 

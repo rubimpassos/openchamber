@@ -21,6 +21,8 @@ Vite can bind the next available port if its preferred port is occupied. The sta
 
 ## Running it
 
+On a local Mac outside CI, a running `check:changed --fast` delays verification before tool preparation or slot allocation. The runner excludes fast checks through shutdown, including `--keep` and `--attach`. Listing and empty selections return immediately. This coordination leaves both stand slots available to compatible runs.
+
 ```bash
 bun run verify -- --changed                      # the scenarios the change touches (see below)
 bun run verify -- --changed --base A..B --list   # what the commits between A and B select, no run
@@ -31,6 +33,8 @@ bun run verify -- --retry-failed                 # play a failed scenario once m
 bun run verify -- --shard 2/4                     # the second of four equal parts, for several machines
 bun run verify -- diff --keep                    # keep the stand up after the run
 bun run verify -- diff --attach tmp/verify/<run>/stand.json   # reuse a kept stand
+bun run verify -- diff.layout.side-by-side      # one local fixture scenario
+bun run verify -- diff.layout.side-by-side --cold   # start without a Babel snapshot
 ```
 
 Each run writes `tmp/verify/<time>/`: per scenario a folder with `result.json` (the failing step and its message, page errors), its screenshots and `failure.png` or `end.png`; `summary.json` for the run; `logs/dev.log` and `logs/fixture.log` of the stand. A failure prints the step, what was expected and what the page showed:
@@ -40,7 +44,9 @@ FAIL composer.send.shift-enter (21.8s)
      step 7 editor: the editor is "line two", expected "line one\nline two"
 ```
 
-A fresh stand warms up for about 40 s (Vite's first compile of the chat, Changes and Files) before the first scenario; a full run of about 200 scenarios takes about 25 minutes. With `--keep` the stand runs until Ctrl-C, and `--attach` runs against it in seconds, which is the loop for writing scenarios. Vite serves the checkout's UI source, so a UI edit shows in the next scenario without restarting the stand. The server runs the code it started with: a change under `packages/web/server` needs a new stand.
+Every fresh stand warms up the chat, Changes and Files before the first scenario. With `--keep` the stand runs until Ctrl-C. `--attach` reuses the running server and Vite modules. Vite serves the checkout's UI source, so a UI edit shows in the next scenario without restarting the stand. The server runs the code it started with: a change under `packages/web/server` needs a new stand.
+
+On a local POSIX machine the runner prints `Babel snapshot:` with its private directory in the OS temporary folder. To clear it, stop runs for this checkout and remove just that printed directory. `--cold` ignores the previous snapshot, then replaces it on a clean run. It cannot be used with `--attach`. A kept stand can read a snapshot, but does not publish one. CI and platforms without a POSIX owner check always start cold.
 
 A scenario with `"isolation": "stand"` starts a fresh stand and browser for each attempt, including retries and repeats. The following ordinary scenario also starts fresh; later ordinary scenarios reuse that stand and its warmup as usual. Replacements stop the previous browser and stand before admitting another, while the run holds one slot. Their logs go under `logs/stand-2/`, `logs/stand-3/` and so on. `stand.json` always describes the current stand.
 
@@ -210,6 +216,20 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 Native Bot conversations belong to their server owner and generic session deletion intentionally returns 403. A scenario that creates one opts into full stand isolation so retries and later ordinary scenarios use fresh storage. Resetting ownership journals or deleting the conversation through another identity would bypass the behavior the net must preserve.
 
 The runner replaces the browser with the stand, updates the kept descriptor and reuses its existing slot lease. Ordinary scenarios continue sharing a warmed stand; attaching a kept stand cannot authorize replacing or deleting its resources.
+
+### Why a private copy of React transforms
+
+The first UI visit spends most of its time compiling React modules. Each stand starts with a private copy of completed entries from the same user, physical checkout and tool. The web plugin still keys each result by module, input code, compiler versions and options. Vite's dependency cache stays in the stand. Only use this in a trusted checkout: the digests catch damaged files, not a malicious process running as the same OS user.
+
+On macOS a linked worktree with no generation of its own can read the main checkout's last successful generation for the same tool. The `.git` pointer, `commondir` and the registration's `gitdir` must agree in owner-controlled directories. The generation records the physical common directory and publisher role, Node version, lockfile, Vite and React transform inputs, including installed Babel dependencies. An older generation without this information costs one cold start. Only single-source maps with matching local source bytes and portable module paths qualify. Optimized dependencies and externally resolved files stay cold. The worktree publishes to its own directory, so neither the main checkout nor a sibling reads its results. `--cold` bypasses both sources. This assumes trusted local processes: anyone able to run arbitrary code under the same account can already write that account's files.
+
+The runner stages at most 8,000 entries totaling 512 MiB, up to 32 MiB per entry and seven days since last use. It publishes by directory rename after a clean warm-up, clean scenario results, shutdown and the last network guard check. Failed and retried scenarios leave the previous generation in place. Concurrent readers can lose entries to retirement and recompile them. A killed writer's unfinished directory is ignored and removed by a later run.
+
+### Why the local Mac stand adjusts Vite and esbuild memory together
+
+On a local Mac, zero restored entries select the cold path, including the first ordinary run. One worker shares React Babel cache misses with Vite. Both use the installed React plugin. Vite keeps cache ownership and reruns failed transforms itself to report the original diagnostic. The worker takes at most two outstanding jobs, retires after the first quiet interval and stays off for the rest of the stand. A restored generation, including one inherited from another worktree, keeps the warm path. The cold Vite process uses two background threads and a 12 MiB semi-space to limit the CPU cost of running two compiler heaps.
+
+With a warm snapshot on a 16 GB Mac, esbuild's dependency optimization overlapped Vite's transforms during warm-up. During the scenario the largest overlap was Vite and the page renderer. Snapshot-enabled Mac stands tune V8 heap growth and young-generation size in the Vite child and give its esbuild process four Go execution threads and a soft GC target. A tighter 384 MiB target with V8's size optimization nearly doubled tree CPU time. The runner reuses a scratch buffer to keep file copies out of the browser's working interval. CI keeps its existing settings. Every stand still optimizes dependencies from scratch: lockfile and configuration hashes alone cannot detect every edit to installed dependencies.
 
 ### Why the stand has no network and not only fixture models
 

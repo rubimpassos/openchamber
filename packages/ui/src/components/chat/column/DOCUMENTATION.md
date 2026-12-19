@@ -126,6 +126,12 @@ The focused editor retains its own search; an unfocused page routes the shortcut
 
 Automatic speech uses the reply message ID so its message button shows playback and can stop it. Busy and retry status keep the automatic-reading baseline active during permission waits even when `sessionIsWorking` pauses; pinned columns do not start automatic speech.
 
+### Voice conversations
+
+The primary column keeps the voice session live while the user looks at files, diffs or another chat. A background conversation retains its own history, activity, permissions, forms and reply stream. Only the explicit transfer action changes the recipient, between turns. A new chat adopts the session ID minted for its first voice turn. Leaving an unsubmitted draft or switching runtimes ends capture. Permissions and forms in the voice session pause capture. Only Stop agent aborts work.
+
+Voice turns send plain prompts with a per-turn synthetic style instruction and use steering during work. They bypass draft submission, including its attachments and goal. Both foreground and background columns feed the voice session the same transcript as the selected view. Lead Chat exposes direct replies and published results, while Activity includes background steps. Switching to Chat drops hidden speech by matching the actual text parts, since a visible card can share a message ID with hidden text. Local synthesis can prepare the first sentence during streaming.
+
 ### Why retain timelines by session ID and not the full session key
 
 The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline and hidden timelines with live session or background activity. Once a hidden timeline is idle, it is disposed and stays unmounted until reopened. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
@@ -192,9 +198,11 @@ Rendered pages and complete UI blocks are addressed to the reader even when the 
 
 The ordered pass decides who owns the streaming message at its own position. A newer input may have changed who owns the end of the transcript. Direct text streams through the regular live tail. A page change or a possible closing fence updates the background slot without classifying the history again. Compare appends with the last **read**, not the last displayed text: several private chunks may separate two visible changes. Markdown still decides whether the candidate really draws. A replacement snapshot has no append guarantee, even with the same ID.
 
-### Why ArrowUp and ArrowDown step over prompts and not over every turn
+### Why Alt+Up and Alt+Down step between prompts
 
-A background report, a dispatched session's result or a workflow report opens a turn of its own, and a prompt another session sent (`metadata.openchamber.promptedBy`, `readPromptOrigin`) arrives as a `user` message, so stepping over `turnIds` stopped at deliveries the user never wrote. The keyboard step and the prompt navigator therefore read one list, `usePromptRail`'s `promptTurnIds` (built by `buildPromptPreviewsByTurnId`), while the timeline keeps grouping by every turn. A delivered prompt stays in the list when the session's prompts are its lead's (`isOperatorChildSession`) or when it is the first prompt loaded, the same rule `planExchanges` uses for the "from session" exchange break, so a session an agent started still has its opening task to jump to. The marker is the server's metadata, never the prompt's text. Reading inside a non-prompt turn counts as sitting between the prompt above and the one below: ArrowUp goes to the prompt above, ArrowDown to the next one, and ArrowDown below the last prompt does nothing instead of jumping back up.
+Plain arrows keep native scrolling so the reader can move a few lines within a long answer. The focused transcript handles Alt+Up and Alt+Down before the window shortcut can step files in an open diff panel.
+
+A background report, a dispatched session's result or a workflow report opens a turn of its own, and a prompt another session sent (`metadata.openchamber.promptedBy`, `readPromptOrigin`) arrives as a `user` message, so stepping over `turnIds` stopped at deliveries the user never wrote. The keyboard step and the prompt navigator therefore read one list, `usePromptRail`'s `promptTurnIds` (built by `buildPromptPreviewsByTurnId`), while the timeline keeps grouping by every turn. A delivered prompt stays in the list when the session's prompts are its lead's (`isOperatorChildSession`) or when it is the first prompt loaded, the same rule `planExchanges` uses for the "from session" exchange break, so a session an agent started still has its opening task to jump to. The marker is the server's metadata, never the prompt's text. Reading inside a non-prompt turn counts as sitting between the prompt above and the one below: Alt+Up goes to the prompt above, Alt+Down to the next one, and Alt+Down below the last prompt does nothing instead of jumping back up.
 
 ### Why preserve layout capacity and not measure the visible work-status card
 

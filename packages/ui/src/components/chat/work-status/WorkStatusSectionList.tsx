@@ -38,7 +38,7 @@ export const WorkStatusSectionList: React.FC<{
     browsers: <ServerBrowsersSection visible={visible} sessionId={sessionId} directory={directory} />,
     mcp: <WorkStatusMcpSection sessionId={sessionId} directory={directory} />,
     pinned: <WorkStatusPinnedSection sessionId={sessionId} directory={directory} />,
-    contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} />,
+    contextSources: <WorkStatusContextSection sessionId={sessionId} directory={directory} visible={visible} />,
   } satisfies Record<Exclude<WorkStatusSectionId, 'session' | 'repository'>, React.ReactNode>;
 
   return (

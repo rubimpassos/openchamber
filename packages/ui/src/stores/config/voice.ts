@@ -1,4 +1,4 @@
-import { type ConfigSlice, type VoiceProvider } from './types';
+import type { ConfigSlice, SttProvider, VoiceProvider } from './types';
 import { EMPTY_VOICE_API_KEYS, updateVoiceApiKeys, migrateLegacyVoiceApiKeys, fetchVoiceApiKeys } from '@/lib/voiceKeysApi';
 import { getSafeStorage } from '../utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -8,6 +8,10 @@ let voiceApiKeysLoad: { runtimeKey: string; promise: Promise<void> } | null = nu
 
 export const createVoiceSettings: ConfigSlice<
     | 'voiceProvider'
+    | 'opencodeTtsModel'
+    | 'opencodeTtsVoice'
+    | 'setOpencodeTtsModel'
+    | 'setOpencodeTtsVoice'
     | 'speechRate'
     | 'speechPitch'
     | 'speechVolume'
@@ -17,7 +21,6 @@ export const createVoiceSettings: ConfigSlice<
     | 'ttsFollowTextLanguage'
     | 'browserVoice'
     | 'openaiVoice'
-    | 'geminiVoice'
     | 'voiceApiKeys'
     | 'openaiCompatibleUrl'
     | 'openaiCompatibleVoice'
@@ -27,6 +30,8 @@ export const createVoiceSettings: ConfigSlice<
     | 'dictationEnabled'
     | 'dictationAutoSend'
     | 'sttProvider'
+    | 'sttOpencodeModel'
+    | 'setSttOpencodeModel'
     | 'sttServerUrl'
     | 'sttModel'
     | 'sttEndpointPath'
@@ -52,7 +57,6 @@ export const createVoiceSettings: ConfigSlice<
     | 'setTtsFollowTextLanguage'
     | 'setBrowserVoice'
     | 'setOpenaiVoice'
-    | 'setGeminiVoice'
     | 'setVoiceApiKey'
     | 'refreshVoiceApiKeys'
     | 'setOpenaiCompatibleUrl'
@@ -82,7 +86,7 @@ export const createVoiceSettings: ConfigSlice<
     voiceProvider: (() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('voiceProvider');
-            if (saved === 'openai' || saved === 'browser' || saved === 'local' || saved === 'say' || saved === 'openai-compatible' || saved === 'gemini') return saved;
+            if (saved === 'openai' || saved === 'browser' || saved === 'local' || saved === 'say' || saved === 'openai-compatible' || saved === 'opencode') return saved;
         }
         return 'browser';
     })(),
@@ -131,14 +135,15 @@ export const createVoiceSettings: ConfigSlice<
                 if (Number.isInteger(parsed) && parsed >= 0) return parsed;
             }
         }
-        return 0;
+        const model = typeof window !== 'undefined' && localStorage.getItem('localTtsModelId');
+        return model && model !== 'kokoro-v1_0' ? 0 : 3;
     })(),
     localTtsModelId: (() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('localTtsModelId');
             if (saved) return saved;
         }
-        return 'kokoro-en-v0_19';
+        return typeof window !== 'undefined' && localStorage.getItem('localTtsVoiceId') !== null ? 'kokoro-en-v0_19' : 'kokoro-v1_0';
     })(),
 
     ttsFollowTextLanguage: (() => {
@@ -162,7 +167,6 @@ export const createVoiceSettings: ConfigSlice<
         }
         return 'nova';
     })(),
-    geminiVoice: getSafeStorage().getItem('geminiVoice') || 'Kore',
     voiceApiKeys: EMPTY_VOICE_API_KEYS,
     openaiCompatibleUrl: (() => {
         if (typeof window !== 'undefined') {
@@ -185,6 +189,8 @@ export const createVoiceSettings: ConfigSlice<
         }
         return 'kokoro';
     })(),
+    opencodeTtsModel: getSafeStorage().getItem('opencodeTtsModel') ?? '',
+    opencodeTtsVoice: getSafeStorage().getItem('opencodeTtsVoice') ?? '',
     openaiCompatibleTtsEndpointPath: getSafeStorage().getItem('openaiCompatibleTtsEndpointPath') ?? '',
     openaiCompatibleKeyProvider: getSafeStorage().getItem('openaiCompatibleKeyProvider') ?? undefined,
     dictationEnabled: (() => {
@@ -198,7 +204,7 @@ export const createVoiceSettings: ConfigSlice<
     sttProvider: (() => {
         if (typeof window !== 'undefined') {
             const saved = localStorage.getItem('sttProvider');
-            if (saved === 'local' || saved === 'openai-compatible') return saved;
+            if (saved === 'local' || saved === 'openai-compatible' || saved === 'opencode') return saved;
             if (saved === 'server') return 'openai-compatible' as const;
         }
         return 'local' as const;
@@ -217,6 +223,7 @@ export const createVoiceSettings: ConfigSlice<
         }
         return 'deepdml/faster-whisper-large-v3-turbo-ct2';
     })(),
+    sttOpencodeModel: getSafeStorage().getItem('sttOpencodeModel') ?? '',
     sttEndpointPath: getSafeStorage().getItem('sttEndpointPath') ?? '',
     sttKeyProvider: getSafeStorage().getItem('sttKeyProvider') ?? undefined,
     sttLocalModel: (() => {
@@ -368,11 +375,6 @@ export const createVoiceSettings: ConfigSlice<
         }
     },
 
-    setGeminiVoice: (voice) => {
-        set({ geminiVoice: voice });
-        getSafeStorage().setItem('geminiVoice', voice);
-    },
-
     setVoiceApiKey: async (kind, apiKey, speechServer) => {
         try {
             set({ voiceApiKeys: await updateVoiceApiKeys({ [kind]: apiKey }, speechServer) });
@@ -424,6 +426,17 @@ export const createVoiceSettings: ConfigSlice<
         }
     },
 
+    setOpencodeTtsModel: (model: string, voice: string) => {
+        set({ opencodeTtsModel: model, opencodeTtsVoice: voice });
+        getSafeStorage().setItem('opencodeTtsModel', model);
+        getSafeStorage().setItem('opencodeTtsVoice', voice);
+    },
+
+    setOpencodeTtsVoice: (voice: string) => {
+        set({ opencodeTtsVoice: voice });
+        getSafeStorage().setItem('opencodeTtsVoice', voice);
+    },
+
     setOpenaiCompatibleTtsEndpointPath: (path: string) => {
         set({ openaiCompatibleTtsEndpointPath: path });
         getSafeStorage().setItem('openaiCompatibleTtsEndpointPath', path);
@@ -454,7 +467,7 @@ export const createVoiceSettings: ConfigSlice<
         updateDesktopSettings({ dictationAutoSend: enabled }).catch(() => {});
     },
 
-    setSttProvider: (provider: 'local' | 'openai-compatible') => {
+    setSttProvider: (provider: SttProvider) => {
         set({ sttProvider: provider });
         if (typeof window !== 'undefined') {
             localStorage.setItem('sttProvider', provider);
@@ -477,6 +490,12 @@ export const createVoiceSettings: ConfigSlice<
             localStorage.setItem('sttModel', model);
         }
         updateDesktopSettings({ sttModel: model }).catch(() => {});
+    },
+
+    setSttOpencodeModel: (model: string) => {
+        set({ sttOpencodeModel: model });
+        getSafeStorage().setItem('sttOpencodeModel', model);
+        updateDesktopSettings({ sttOpencodeModel: model }).catch(() => {});
     },
 
     setSttEndpointPath: (path: string) => {

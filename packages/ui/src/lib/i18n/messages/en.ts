@@ -54,6 +54,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -351,6 +352,7 @@ export const dict = {
   ...heapSnapshotI18n.en,
   ...consoleBudgetsI18n.en,
   ...imageToolI18n.en,
+  ...openCodeVoiceI18n.en,
   ...sharePagesI18n.en,
   ...receivedPagesI18n.en,
   ...accountPagesI18n.en,
@@ -1163,6 +1165,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree path unavailable.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Uncommitted changes will be discarded.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Couldn\'t check for uncommitted changes. They will be lost.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Unpushed commits in {paths} will be lost.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Delete remote branch',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Remote branch info unavailable',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Delete local branch',
@@ -2817,7 +2820,7 @@ export const dict = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': 'Define a scheduled task through a guided dialogue.',
   'chat.chatInput.toast.craftGoalFailed': 'Failed to start Goal crafting',
   'chat.chatInput.toast.scheduleTaskFailed': 'Failed to start scheduled task setup',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Re-establish context: what you were doing and where to pick up.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Review In work in a new chat. In this chat, the agent can push updates, close PRs and issues, and mark it done.',
   'chat.commandAutocomplete.command.debugDescription': 'Guided root-cause investigation for a bug before proposing a fix.',
   'chat.commandAutocomplete.command.weighDescription': 'Weigh 2-3 approaches with trade-offs and a recommendation before you commit.',
   'chat.commandAutocomplete.command.exploreDescription': 'Get oriented in this codebase: a high-level tour of the architecture and main parts.',
@@ -2967,12 +2970,6 @@ export const dict = {
   'chat.generatedResult.pullRequest.titleLabel': 'Title',
   'chat.generatedResult.pullRequest.bodyLabel': 'Body',
   'chat.messageBody.tts.stopSpeaking': 'Stop speaking',
-  'chat.messageBody.tts.gemini.keyMissing': 'Gemini needs an API key: add one in Voice settings.',
-  'chat.messageBody.tts.gemini.keyRejected': 'Gemini rejected the API key: check it in Voice settings.',
-  'chat.messageBody.tts.gemini.quotaExceeded': 'Gemini\'s free quota for today is used up. It resets at midnight Pacific time.',
-  'chat.messageBody.tts.gemini.noCredit': 'The Gemini project has no prepaid credit left: add credit in AI Studio.',
-  'chat.messageBody.tts.gemini.enterpriseMode': 'Enterprise mode keeps read-aloud on this machine, so Gemini is off.',
-  'chat.messageBody.tts.gemini.unavailable': 'Gemini couldn\'t read this right now.',
   'chat.messageBody.tts.readAloud': 'Read aloud',
   'chat.messageBody.tts.readAloudWithProvider': 'Read aloud ({provider} voice)',
   'planView.tts.readAloud': 'Read plan aloud',
@@ -3002,6 +2999,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Plan, build, or ask. @ to mention, $ for skills, / for commands',
   'chat.chatInput.placeholder.chatCompact': 'Plan, build, or ask',
   'chat.chatInput.placeholder.selectSession': 'Select or create a session to start chatting',
+  'voice.chat.mode': 'Conversation',
+  'voice.chat.starting': 'Starting…',
+  'voice.chat.speaking': 'You’re speaking',
+  'voice.chat.reading': 'Agent speaking',
+  'voice.chat.working': 'Agent working',
+  'voice.chat.failed': 'Voice failed. Try again.',
+  'voice.chat.paused': 'Mic off',
+  'voice.chat.listening': 'Listening · Auto-send',
+  'voice.chat.stop': 'Stop agent',
+  'voice.chat.mute': 'Mute',
+  'voice.chat.resume': 'Resume',
+  'voice.chat.end': 'End',
+  'voice.chat.switchHere': 'Talk here',
   'chat.dictation.start': 'Start dictation',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Downloading speech model...',

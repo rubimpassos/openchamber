@@ -1,5 +1,5 @@
 import { canReuseManagedOpenCodePreflight } from './opencode-readiness.mjs';
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
+import { app, BaseWindow, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
 import contextMenu from 'electron-context-menu';
 import log from 'electron-log/main.js';
 import dgram from 'node:dgram';
@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import updaterPkg from 'electron-updater';
 import { createDesktopIdleUpdate } from './idle-update-window.mjs';
-import { createKeepAwake, watchLocalWork } from './keep-awake.mjs';
+import { createKeepAwake, createWindowsStayAwake, watchLocalWork } from './keep-awake.mjs';
 import { attachSystemIdleMonitor, readSystemIdleState } from './system-idle.mjs';
 import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { z } from 'zod';
@@ -25,7 +25,7 @@ import { captureQuakeRestoreState, clearQuakeState, persistMainWindowState, quak
 import { createContextWindowController } from './context-window-controller.mjs';
 import { createClientTokenSharing } from './client-token-sharing.mjs';
 import { createWindowGeometryState } from './window-geometry-state.mjs';
-import { attachWindowEvents, isNativeWindowVisible } from './window-events.mjs';
+import { attachWindowEvents, isNativeWindowVisible, setWindowTheme } from './window-events.mjs';
 import { createTrayController, createTrayLocaleRouter } from './tray.mjs';
 import { buildDockMenuTemplate, buildUnreadJumpList, isJumpListSessionId } from './dock-menu.mjs';
 import { createSessionLinkGate } from './session-link-gate.mjs';
@@ -342,7 +342,7 @@ const state = {
 };
 
 const keepAwake = createKeepAwake({
-  blocker: powerSaveBlocker,
+  blocker: process.platform === 'win32' ? createWindowsStayAwake({ log }) : powerSaveBlocker,
   power: powerMonitor,
   watch: (report) => watchLocalWork(() => state.sidecarUrl, readDesktopLocalClientToken, report),
   save: (mutate) => mutateSettingsRoot(mutate),
@@ -2258,7 +2258,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
   browserWindow.on('blur', () => {
     state.focusedWindowIds.delete(browserWindow.id);
   });
-  attachWindowEvents(browserWindow, emitToWindow);
+  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, BaseWindow, isLocalSender, log, readSettingsRoot, mutateSettingsRoot });
 
   if (process.platform === 'darwin') {
     const refreshTrafficLights = () => {
@@ -4289,7 +4289,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const mode = typeof args.themeMode === 'string' ? args.themeMode : '';
       const variant = typeof args.themeVariant === 'string' ? args.themeVariant : '';
       const splash = args.splash && typeof args.splash === 'object' ? args.splash : null;
-      if (splash) {
+      if (splash && (process.platform !== 'darwin' || browserWindow === state.mainWindow)) {
         const colors = {};
         for (const key of ['bgLight', 'fgLight', 'bgDark', 'fgDark']) {
           if (isSplashColor(splash[key])) colors[key] = splash[key];
@@ -4303,19 +4303,9 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
           }
         }
       }
-      if (mode === 'system') {
-        nativeTheme.themeSource = 'system';
-      } else if (mode === 'light') {
-        nativeTheme.themeSource = 'light';
-      } else if (mode === 'dark') {
-        nativeTheme.themeSource = 'dark';
-      } else if (variant === 'light') {
-        nativeTheme.themeSource = 'light';
-      } else if (variant === 'dark') {
-        nativeTheme.themeSource = 'dark';
-      } else {
-        nativeTheme.themeSource = 'system';
-      }
+      const source = ['system', 'light', 'dark'].includes(mode) ? mode
+        : variant === 'light' || variant === 'dark' ? variant : 'system';
+      setWindowTheme(browserWindow, source, { app, nativeTheme, log });
       if (canUseTitleBarOverlay(browserWindow)) {
         const useDark = nativeTheme.shouldUseDarkColors;
         browserWindow.setTitleBarOverlay({

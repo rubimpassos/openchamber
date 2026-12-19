@@ -55,6 +55,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -352,6 +353,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ja,
   ...consoleBudgetsI18n.ja,
   ...imageToolI18n.ja,
+  ...openCodeVoiceI18n.ja,
   ...sharePagesI18n.ja,
   ...receivedPagesI18n.ja,
   ...accountPagesI18n.ja,
@@ -1164,6 +1166,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'ワークツリーパスは利用できません。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未コミットの変更は破棄されます。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '未コミットの変更を確認できませんでした。変更は失われます。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} の未プッシュのコミットは失われます。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'リモートブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'リモートブランチ情報は利用できません',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'ローカルブランチを削除',
@@ -2813,7 +2816,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '対話形式でスケジュールタスクを定義します。',
   'chat.chatInput.toast.craftGoalFailed': 'Goal の作成を開始できませんでした',
   'chat.chatInput.toast.scheduleTaskFailed': 'スケジュールタスクの設定を開始できませんでした',
-  'chat.commandAutocomplete.command.catchUpDescription': 'コンテキストを再確立: 何をしていたか、どこから再開するか。',
+  'chat.commandAutocomplete.command.catchUpDescription': '新規チャットでは作業中のセッションを確認します。既存のチャットではエージェントが変更をプッシュし、PR や Issue を閉じ、チャットを完了にできます。',
   'chat.commandAutocomplete.command.debugDescription': '修正を提案する前に、バグのガイド付き根本原因調査。',
   'chat.commandAutocomplete.command.weighDescription': 'トレードオフと推奨事項を含む2～3のアプローチを比較検討してからコミット。',
   'chat.commandAutocomplete.command.btwDescription': 'このチャットを乱さず、一時的な子セッションで脇の質問をする',
@@ -2963,12 +2966,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.generatedResult.pullRequest.titleLabel': 'タイトル',
   'chat.generatedResult.pullRequest.bodyLabel': '本文',
   'chat.messageBody.tts.stopSpeaking': '読み上げを停止',
-  'chat.messageBody.tts.gemini.keyMissing': 'Gemini には API キーが必要です。音声設定で追加してください。',
-  'chat.messageBody.tts.gemini.keyRejected': 'Gemini が API キーを拒否しました。音声設定で確認してください。',
-  'chat.messageBody.tts.gemini.quotaExceeded': 'Gemini の本日の無料枠を使い切りました。太平洋時間の午前 0 時にリセットされます。',
-  'chat.messageBody.tts.gemini.noCredit': 'Gemini プロジェクトのプリペイド残高がありません。AI Studio でクレジットを追加してください。',
-  'chat.messageBody.tts.gemini.enterpriseMode': 'エンタープライズモードでは読み上げをこのマシン内に限るため、Gemini はオフです。',
-  'chat.messageBody.tts.gemini.unavailable': 'Gemini は今これを読み上げられませんでした。',
   'chat.messageBody.tts.readAloud': '読み上げ',
   'chat.messageBody.tts.readAloudWithProvider': '読み上げ（{provider}音声）',
   'planView.tts.readAloud': '計画を読み上げ',
@@ -2998,6 +2995,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '計画、構築、質問。@でメンション、$でスキル、/でコマンド',
   'chat.chatInput.placeholder.chatCompact': '計画、構築、質問',
   'chat.chatInput.placeholder.selectSession': 'セッションを選択または作成してチャットを開始',
+  'voice.chat.mode': '音声会話',
+  'voice.chat.starting': '起動中…',
+  'voice.chat.speaking': 'あなたが発話中',
+  'voice.chat.reading': 'エージェントが発話中',
+  'voice.chat.working': 'エージェントが作業中',
+  'voice.chat.failed': '音声エラー。再試行してください。',
+  'voice.chat.paused': 'マイクオフ',
+  'voice.chat.listening': '聞き取り中 · 自動送信',
+  'voice.chat.stop': 'エージェントを停止',
+  'voice.chat.mute': 'ミュート',
+  'voice.chat.resume': '再開',
+  'voice.chat.end': '終了',
+  'voice.chat.switchHere': 'ここで話す',
   'chat.dictation.start': '音声入力を開始',
   'chat.dictation.overlayAria': '音声入力',
   'chat.dictation.downloadingModel': '音声モデルをダウンロード中...',

@@ -22,7 +22,7 @@ describe('voice keys store', () => {
   });
 
   it('keeps keys in an owner-only file and answers only whether each is set', () => {
-    expect(updateVoiceKeys({ openai: ' sk-openai ', stt: 'sk-stt' })).toEqual({ openai: true, openaiCompatible: false, gemini: false, stt: true });
+    expect(updateVoiceKeys({ openai: ' sk-openai ', stt: 'sk-stt' })).toEqual({ openai: true, openaiCompatible: false, stt: true });
     expect(readVoiceKey('openai')).toBe('sk-openai');
     expect(JSON.stringify(describeVoiceKeys())).not.toContain('sk-');
     if (process.platform !== 'win32') {
@@ -32,7 +32,7 @@ describe('voice keys store', () => {
 
   it('removes a key on null and leaves the others alone', () => {
     updateVoiceKeys({ openai: 'sk-openai', openaiCompatible: 'sk-compat' });
-    expect(updateVoiceKeys({ openai: null })).toEqual({ openai: false, openaiCompatible: true, gemini: false, stt: false });
+    expect(updateVoiceKeys({ openai: null })).toEqual({ openai: false, openaiCompatible: true, stt: false });
     expect(readVoiceKey('openaiCompatible')).toBe('sk-compat');
   });
 
@@ -57,6 +57,15 @@ describe('voice keys store', () => {
     expect(readSpeechServerKey(SERVER)).toBeNull();
     expect(updateVoiceKeys({ openaiCompatible: 'sk-new' }, SERVER).openaiCompatible).toBe(true);
     expect(readSpeechServerKey(SERVER).approvedKey).toBe('sk-new');
+  });
+
+  it('loads the supported keys from a file that still holds a key no longer offered, and drops it on the next write', () => {
+    fs.writeFileSync(keysFile(), JSON.stringify({ openai: 'sk-openai', obsoleteProvider: 'sk-obsolete', stt: 'sk-stt', openaiCompatibleOrigins: [] }));
+    expect(describeVoiceKeys()).toEqual({ openai: true, openaiCompatible: false, stt: true });
+    expect(readVoiceKey('openai')).toBe('sk-openai');
+    updateVoiceKeys({ stt: null });
+    expect(fs.readFileSync(keysFile(), 'utf8')).not.toContain('sk-obsolete');
+    expect(readVoiceKey('openai')).toBe('sk-openai');
   });
 
   it('keeps approvals as bare origins in the owner-only file', () => {

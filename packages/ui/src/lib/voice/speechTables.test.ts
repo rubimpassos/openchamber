@@ -6,7 +6,7 @@ const table = [
     '| Provider | Latency |',
     '|---|:--:|',
     '| OpenAI | 1.7 s |',
-    '| Gemini | 0.9 s |',
+    '| Local | 0.9 s |',
 ].join('\n');
 
 describe('splitTablesForSpeech', () => {

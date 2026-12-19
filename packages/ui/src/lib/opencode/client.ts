@@ -747,7 +747,7 @@ class OpencodeService {
     const client = this.clientFor(this.currentDirectory)
     await requireModelCatalogLocations([client], captureRuntimeInstance())
     const models = await call("model.list", () => client.model.list({ types: ["image"] }).then((r) => r.data))
-    return models.map((model) => ({ value: `${model.providerID}/${model.modelID}`, name: model.name, providerID: model.providerID }))
+    return models.map((model) => ({ value: `${model.providerID}/${model.id}`, name: model.name, providerID: model.providerID }))
   }
 
   async writeHeapSnapshot(): Promise<{ path: string }> {
@@ -1216,11 +1216,11 @@ class OpencodeService {
     skills?: SkillMentions
     /** Required skills cannot fall back to instructions or an unskilled prompt. */
     skillsRequired?: boolean
+    assertPending?: () => void
     beforeSend?: () => void | Promise<void>
     commitRevert?: () => Promise<void>
   }): Promise<string> {
-    const { assertCanSend, isCurrent } = captureSendRuntime(params.runtimeKey)
-
+    const { assertCanSend, isCurrent, admit } = captureSendRuntime(params.runtimeKey, params.assertPending)
     const context = (params.context ?? [])
       .filter((item) => item.text.trim())
       .map((item) => ({ ...item, id: item.id ?? ascendingId("msg") }))
@@ -1241,12 +1241,12 @@ class OpencodeService {
 
     let commitRevert = params.commitRevert
     const admitSynthetic = async (item: SyntheticContextInput) => {
-      assertCanSend()
       if (commitRevert) {
+        assertCanSend()
         await commitRevert()
         commitRevert = undefined
-        assertCanSend()
       }
+      admit()
       await call("session.synthetic", () =>
         this.clientFor(params.directory).session.synthetic({
           sessionID: params.id,
@@ -1260,7 +1260,7 @@ class OpencodeService {
       )
     }
     const prompt = async (skills: readonly SkillAttachmentRef[]) => {
-      assertCanSend()
+      admit()
       await params.beforeSend?.()
       return resendWhileUndelivered(params.id, () => call("session.prompt", () =>
         this.clientFor(params.directory).session.prompt({
@@ -1665,7 +1665,7 @@ class OpencodeService {
     ensureRuntime()
     const remove = async (shell: ShellToStop) => { ensureRuntime(); return call("shell.remove", () => this.clientFor(shell.shellDirectory).shell.remove({ id: shell.shellID })) }
     const removals = await Promise.allSettled(params.shells.map((shell) => (jobs.has(shell.shellID)
-      ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID }).catch(() => remove(shell))
+      ? this.clientFor(shell.shellDirectory).experimental.job.cancel({ id: shell.shellID, quiet: true }).catch(() => remove(shell))
       : remove(shell))))
     const failure = removals.find((result) => result.status === "rejected")
     if (failure) throw failure.reason

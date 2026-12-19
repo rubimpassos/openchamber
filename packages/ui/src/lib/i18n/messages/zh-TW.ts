@@ -55,6 +55,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -352,6 +353,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n['zh-TW'],
   ...consoleBudgetsI18n['zh-TW'],
   ...imageToolI18n['zh-TW'],
+  ...openCodeVoiceI18n['zh-TW'],
   ...sharePagesI18n['zh-TW'],
   ...receivedPagesI18n['zh-TW'],
   ...accountPagesI18n['zh-TW'],
@@ -1221,6 +1223,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths} 中未推送的提交將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
@@ -2794,7 +2797,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '透過引導式對話定義排程任務。',
   'chat.chatInput.toast.craftGoalFailed': '無法開始建立 Goal',
   'chat.chatInput.toast.scheduleTaskFailed': '無法開始設定排程任務',
-  'chat.commandAutocomplete.command.catchUpDescription': '重新進入上下文：你之前在做什麼、從哪裡繼續。',
+  'chat.commandAutocomplete.command.catchUpDescription': '在新對話中查看進行中的工作。在既有對話中，代理可推送變更、關閉 PR 和議題，並將對話標為已完成。',
   'chat.commandAutocomplete.command.debugDescription': '在提出修復方案前，引導式地排查 bug 的根本原因。',
   'chat.commandAutocomplete.command.weighDescription': '在動手前，權衡 2-3 種方案的利弊並給出推薦。',
   'chat.commandAutocomplete.command.btwDescription': '在臨時子工作階段中提問，不打斷目前對話',
@@ -2944,12 +2947,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.generatedResult.pullRequest.titleLabel': '標題',
   'chat.generatedResult.pullRequest.bodyLabel': '內文',
   'chat.messageBody.tts.stopSpeaking': '停止朗讀',
-  'chat.messageBody.tts.gemini.keyMissing': 'Gemini 需要 API 金鑰：請在語音設定中新增。',
-  'chat.messageBody.tts.gemini.keyRejected': 'Gemini 拒絕了此 API 金鑰：請在語音設定中檢查。',
-  'chat.messageBody.tts.gemini.quotaExceeded': '今天的 Gemini 免費額度已用完，將於太平洋時間午夜重置。',
-  'chat.messageBody.tts.gemini.noCredit': 'Gemini 專案的預付額度已用完：請在 AI Studio 中加值。',
-  'chat.messageBody.tts.gemini.enterpriseMode': '企業模式會將朗讀限制在本機，因此 Gemini 已關閉。',
-  'chat.messageBody.tts.gemini.unavailable': 'Gemini 目前無法朗讀這段內容。',
   'chat.messageBody.tts.readAloud': '朗讀',
   'chat.messageBody.tts.readAloudWithProvider': '朗讀（{provider} 語音）',
   'planView.tts.readAloud': '朗讀計畫',
@@ -2979,6 +2976,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '規劃、建構或提問。@ 提及，$ 技能，/ 命令',
   'chat.chatInput.placeholder.chatCompact': '規劃、建構或提問',
   'chat.chatInput.placeholder.selectSession': '選擇或建立會話以開始聊天',
+  'voice.chat.mode': '語音對話',
+  'voice.chat.starting': '正在啟動…',
+  'voice.chat.speaking': '你正在說話',
+  'voice.chat.reading': '代理正在說話',
+  'voice.chat.working': '代理正在工作',
+  'voice.chat.failed': '音訊錯誤，請重試。',
+  'voice.chat.paused': '麥克風已關閉',
+  'voice.chat.listening': '正在聆聽 · 自動傳送',
+  'voice.chat.stop': '停止代理',
+  'voice.chat.mute': '靜音',
+  'voice.chat.resume': '繼續',
+  'voice.chat.end': '結束',
+  'voice.chat.switchHere': '在這裡交談',
   'chat.dictation.start': '開始語音輸入',
   'chat.dictation.overlayAria': '語音輸入',
   'chat.dictation.downloadingModel': '正在下載語音模型...',

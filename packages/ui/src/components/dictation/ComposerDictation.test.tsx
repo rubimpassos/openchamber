@@ -35,7 +35,7 @@ mock.module('@/stores/useConfigStore', () => ({ useConfigStore: <T,>(select: (st
 mock.module('@/stores/useUIStore', () => ({ useUIStore: <T,>(select: (state: Pick<ReturnType<typeof useUIStore.getState>, 'shortcutOverrides'>) => T) => select({ shortcutOverrides: {} }) }));
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
 mock.module('@/contexts/useThemeSystem', () => ({ useThemeSystem: () => ({ currentTheme: { colors: { surface: {}, status: {} } } }) }));
-mock.module('@/lib/utils', () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(' ') }));
+mock.module('@/components/chat/column/BackgroundConversation', () => ({ VoiceDestination: () => null }));
 mock.module('@/lib/runtime-fetch', () => ({ runtimeFetch: async () => Response.json({}) }));
 mock.module('@/lib/desktop', () => ({ isVSCodeRuntime: () => false }));
 mock.module('@/lib/dictation/use-dictation-audio-source', () => ({ isDictationCaptureSupported: () => true }));

@@ -55,6 +55,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -362,6 +363,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.es,
   ...consoleBudgetsI18n.es,
   ...imageToolI18n.es,
+  ...openCodeVoiceI18n.es,
   ...sharePagesI18n.es,
   ...receivedPagesI18n.es,
   ...accountPagesI18n.es,
@@ -1168,6 +1170,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Ruta de worktree no disponible.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Los cambios sin commit se perderán.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "No se pudo comprobar si hay cambios sin commit. Se perderán.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Los commits sin push de {paths} se perderán.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Eliminar rama remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Información de rama remota no disponible",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Eliminar rama local",
@@ -2157,6 +2160,19 @@ export const dict: Record<I18nKey, string> = {
   'diffView.reviewDialog.actions.starting': 'Iniciando...',
   'diffView.reviewDialog.toast.noSessionDirectory': 'El directorio de la sesión no está disponible',
   'diffView.reviewDialog.toast.startFailed': 'No se pudo iniciar el flujo de revisión',
+  'voice.chat.mode': 'Conversación',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Estás hablando',
+  'voice.chat.reading': 'El agente habla',
+  'voice.chat.working': 'El agente trabaja',
+  'voice.chat.failed': 'Falló el audio. Reintenta.',
+  'voice.chat.paused': 'Micro apagado',
+  'voice.chat.listening': 'Escuchando · Envío automático',
+  'voice.chat.stop': 'Detener agente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Reanudar',
+  'voice.chat.end': 'Finalizar',
+  'voice.chat.switchHere': 'Hablar aquí',
   'chat.dictation.start': 'Iniciar dictado',
   'chat.dictation.overlayAria': 'Dictado',
   'chat.dictation.downloadingModel': 'Descargando el modelo de voz...',
@@ -2785,7 +2801,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define una tarea programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "No se pudo iniciar la creación del Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "No se pudo iniciar la configuración de la tarea programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera el contexto: qué estabas haciendo y por dónde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "En un chat nuevo, revisa el trabajo en curso. En uno existente, el agente puede subir cambios, cerrar PR e incidencias y marcar el chat como terminado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada de la causa raíz de un error antes de proponer una solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques con sus ventajas y desventajas y una recomendación antes de decidir.",
   'chat.commandAutocomplete.command.btwDescription': 'Haz una pregunta paralela en una sesión hija temporal sin desviar este chat.',
@@ -2935,12 +2951,6 @@ export const dict: Record<I18nKey, string> = {
   "chat.generatedResult.pullRequest.titleLabel": "Título",
   "chat.generatedResult.pullRequest.bodyLabel": "Descripción",
   "chat.messageBody.tts.stopSpeaking": "Dejar de hablar",
-  "chat.messageBody.tts.gemini.keyMissing": "Gemini necesita una clave de API: añade una en los ajustes de voz.",
-  "chat.messageBody.tts.gemini.keyRejected": "Gemini rechazó la clave de API: revísala en los ajustes de voz.",
-  "chat.messageBody.tts.gemini.quotaExceeded": "La cuota gratuita de Gemini de hoy se agotó. Se renueva a medianoche, hora del Pacífico.",
-  "chat.messageBody.tts.gemini.noCredit": "El proyecto de Gemini no tiene crédito prepago: añade crédito en AI Studio.",
-  "chat.messageBody.tts.gemini.enterpriseMode": "El modo empresarial mantiene la lectura en voz alta en este equipo, así que Gemini está desactivado.",
-  "chat.messageBody.tts.gemini.unavailable": "Gemini no pudo leer esto ahora.",
   "chat.messageBody.tts.readAloud": "Leer en voz alta",
   "chat.messageBody.tts.readAloudWithProvider": "Leer en voz alta ({provider} voz)",
   "planView.tts.readAloud": "Leer plan en voz alta",

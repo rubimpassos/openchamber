@@ -55,6 +55,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -352,6 +353,7 @@ export const dict: Record<I18nKey, string> = {
   ...heapSnapshotI18n.ko,
   ...consoleBudgetsI18n.ko,
   ...imageToolI18n.ko,
+  ...openCodeVoiceI18n.ko,
   ...sharePagesI18n.ko,
   ...receivedPagesI18n.ko,
   ...accountPagesI18n.ko,
@@ -1164,6 +1166,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': '워크트리 경로를 사용할 수 없습니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '커밋하지 않은 변경 사항은 버려집니다.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '커밋되지 않은 변경 사항을 확인할 수 없습니다. 변경 사항이 손실됩니다.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': '{paths}의 푸시되지 않은 커밋이 손실됩니다.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '리모트 브랜치 삭제',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '리모트 브랜치 정보를 사용할 수 없음',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '로컬 브랜치 삭제',
@@ -2817,7 +2820,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.commandAutocomplete.command.scheduleTaskDescription': '안내형 대화를 통해 예약 작업을 정의합니다.',
   'chat.chatInput.toast.craftGoalFailed': 'Goal 만들기를 시작하지 못했습니다',
   'chat.chatInput.toast.scheduleTaskFailed': '예약 작업 설정을 시작하지 못했습니다',
-  'chat.commandAutocomplete.command.catchUpDescription': '맥락을 다시 파악합니다: 무엇을 하고 있었고 어디서 이어서 할지.',
+  'chat.commandAutocomplete.command.catchUpDescription': '새 채팅에서는 진행 중인 작업을 요약합니다. 기존 채팅에서는 에이전트가 변경 사항을 푸시하고 PR과 이슈를 닫고 채팅을 완료로 표시할 수 있습니다.',
   'chat.commandAutocomplete.command.debugDescription': '수정안을 제시하기 전에 버그의 근본 원인을 단계적으로 조사합니다.',
   'chat.commandAutocomplete.command.weighDescription': '결정하기 전에 2~3가지 접근 방식을 장단점과 함께 비교하고 추천을 제시합니다.',
   'chat.commandAutocomplete.command.btwDescription': '이 채팅을 방해하지 않고 임시 하위 세션에서 별도 질문하기',
@@ -2967,12 +2970,6 @@ export const dict: Record<I18nKey, string> = {
   'chat.generatedResult.pullRequest.titleLabel': '제목',
   'chat.generatedResult.pullRequest.bodyLabel': '본문',
   'chat.messageBody.tts.stopSpeaking': '읽기 중지',
-  'chat.messageBody.tts.gemini.keyMissing': 'Gemini에 API 키가 필요합니다. 음성 설정에서 추가하세요.',
-  'chat.messageBody.tts.gemini.keyRejected': 'Gemini가 API 키를 거부했습니다. 음성 설정에서 확인하세요.',
-  'chat.messageBody.tts.gemini.quotaExceeded': '오늘의 Gemini 무료 할당량을 모두 사용했습니다. 태평양 시간 자정에 초기화됩니다.',
-  'chat.messageBody.tts.gemini.noCredit': 'Gemini 프로젝트에 선불 크레딧이 남아 있지 않습니다. AI Studio에서 크레딧을 추가하세요.',
-  'chat.messageBody.tts.gemini.enterpriseMode': '엔터프라이즈 모드에서는 읽기를 이 기기 안에서만 하므로 Gemini가 꺼져 있습니다.',
-  'chat.messageBody.tts.gemini.unavailable': 'Gemini가 지금 이 내용을 읽지 못했습니다.',
   'chat.messageBody.tts.readAloud': '소리 내어 읽기',
   'chat.messageBody.tts.readAloudWithProvider': '소리 내어 읽기({provider} 음성)',
   'planView.tts.readAloud': '계획 소리 내어 읽기',
@@ -3002,6 +2999,19 @@ export const dict: Record<I18nKey, string> = {
   'chat.chatInput.placeholder.chat': '계획하고, 만들고, 질문하세요. @ 멘션, $ 스킬, / 명령',
   'chat.chatInput.placeholder.chatCompact': '계획하고, 만들고, 질문하세요',
   'chat.chatInput.placeholder.selectSession': '채팅을 시작할 세션을 선택하거나 새로 만드세요',
+  'voice.chat.mode': '음성 대화',
+  'voice.chat.starting': '시작 중…',
+  'voice.chat.speaking': '말씀 중',
+  'voice.chat.reading': '에이전트가 말하는 중',
+  'voice.chat.working': '에이전트 작업 중',
+  'voice.chat.failed': '음성 오류입니다. 다시 시도하세요.',
+  'voice.chat.paused': '마이크 꺼짐',
+  'voice.chat.listening': '듣는 중 · 자동 전송',
+  'voice.chat.stop': '에이전트 중지',
+  'voice.chat.mute': '음소거',
+  'voice.chat.resume': '계속',
+  'voice.chat.end': '종료',
+  'voice.chat.switchHere': '여기서 대화',
   'chat.dictation.start': '받아쓰기 시작',
   'chat.dictation.overlayAria': '받아쓰기',
   'chat.dictation.downloadingModel': '음성 모델 다운로드 중...',

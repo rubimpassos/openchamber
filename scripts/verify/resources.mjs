@@ -28,6 +28,8 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
   let stopStand = async () => undefined
   let stopping = null
   let releaseSlot = null
+  let snapshot = null
+  let cleanWarmup = true
 
   const stopBrowser = async () => {
     const running = browser ?? await browserStarting?.catch(() => null)
@@ -67,6 +69,7 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
       : await factories.startStand({
         log,
         logsDir: join(outDir, "logs", ...(generation > 1 ? [`stand-${generation}`] : [])),
+        snapshot,
         onStop: (stop) => { stopStand = stop },
       })
     assertOpen()
@@ -77,8 +80,10 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
     browserStarting = factories.startBrowser({ chrome: options.chrome, headed: options.headed, onSpawn: stand.trackProcess })
     browser = await browserStarting
     assertOpen()
-    await stand.reset()
-    await factories.warmUp({ stand, browser })
+    const reset = await stand.reset()
+    if (reset?.failure) throw new Error(reset.failure)
+    const warmed = await factories.warmUp({ stand, browser })
+    if (warmed === false) cleanWarmup = false
     assertOpen()
     active = { stand, browser }
     log(`warmed up after ${Math.round((Date.now() - startedAt) / 1000)}s`)
@@ -109,5 +114,8 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
     },
     stopBrowser,
     close,
+    useSnapshot(next) { snapshot = next },
+    get cleanWarmup() { return cleanWarmup },
+    stageSnapshot() { if (active?.stand.home) snapshot?.stage(active.stand.home) },
   }
 }

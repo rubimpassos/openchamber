@@ -6,21 +6,15 @@ import type { SayTtsCapability } from './capability-runtime.js';
 import { normalizeCustomOpenAIBaseURL } from './base-url.js';
 import { normalizeEndpointPath } from './endpoint-path.js';
 
-import { detectTextLanguage, languageOfLocale, pickVoiceForLanguage, speechLanguageCode } from './language-detect.js';
-import { GeminiSpeechError, synthesizeGeminiSpeech } from './gemini.js';
+import { detectTextLanguage, languageOfLocale, pickVoiceForLanguage } from './language-detect.js';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode } from '../enterprise-mode.js';
 import { approveProviderServer, approveSpeechServer, describeVoiceKeys, readSpeechServerKey, readVoiceKey, speechServerKeyId, updateVoiceKeys, voiceKeysPatchSchema } from './voice-keys.js';
 import { approvedProviderKey, describeKeyProviders, findKeyProvider } from './provider-keys.js';
 import { listCustomServerVoices } from './voices.js';
+import { generateOpenCodeSpeech, OpenCodeVoiceError, readOpenCodeVoiceModels } from './opencode-voice.js';
 import { createDiskCache } from '../disk-cache.js';
 import os from 'node:os';
 import path from 'node:path';
-
-const geminiSpeakBodySchema = z.object({
-  text: z.string().trim().min(1),
-  voice: z.string().optional().catch(undefined),
-  languageSample: z.string().optional().catch(undefined),
-});
 
 const optionalText = z.string().optional().catch(undefined);
 const optionalNumber = z.number().optional().catch(undefined);
@@ -37,12 +31,19 @@ const speakBodySchema = z.object({
   endpointPath: z.unknown().optional(),
 }).catch({});
 
+const openCodeSpeechBodySchema = z.object({
+  text: optionalText,
+  model: optionalText,
+  voice: optionalText,
+}).catch({});
+
 const sayBodySchema = z.object({
   text: optionalText,
   voice: optionalText,
   rate: optionalNumber,
   language: z.unknown().optional(),
   languageSample: optionalText,
+  languageVoices: z.array(z.object({ language: z.string(), voice: z.string() })).max(100).optional().catch(undefined),
 }).catch({});
 
 const voicesBodySchema = z.object({
@@ -118,6 +119,36 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability, speechCa
     } catch (error) {
       console.warn('[voice] OpenCode providers are unreadable:', error instanceof Error ? error.message : error);
       res.status(503).json({ error: 'The OpenCode providers could not be read' });
+    }
+  });
+
+  app.get('/api/voice/opencode/models', async (_req, res) => {
+    try {
+      res.json(await readOpenCodeVoiceModels());
+    } catch (error) {
+      console.warn('[voice] OpenCode voice models are unreadable:', error instanceof Error ? error.message : error);
+      res.status(503).json({ error: 'The OpenCode voice models could not be read' });
+    }
+  });
+
+  app.post('/api/voice/opencode/speech', async (req, res) => {
+    if (!req.is('application/json')) {
+      return res.status(415).json({ error: 'Send the speech request as JSON' });
+    }
+    const { text, model, voice } = openCodeSpeechBodySchema.parse(bodyOf(req.body));
+    if (!text?.trim()) return res.status(400).json({ error: 'Text is required' });
+    const left = new AbortController();
+    res.once('close', () => left.abort());
+    try {
+      const { buffer, contentType } = await generateOpenCodeSpeech({ model, text: text.trim(), voice, signal: left.signal });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('Content-Length', buffer.length);
+      return res.send(buffer);
+    } catch (error) {
+      if (left.signal.aborted) return undefined;
+      const message = error instanceof Error ? error.message : 'Speech generation failed';
+      return res.status(error instanceof OpenCodeVoiceError ? error.status : 500).json({ error: message });
     }
   });
 
@@ -218,49 +249,6 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability, speechCa
     }
   });
 
-  // Gemini read-aloud: one request per reading, the key stored in Settings,
-  // the language detected here so Gemini reads mixed text with the right
-  // accent. Failures keep Gemini's status and a stable `code` so the UI can
-  // fall back to a local voice and say why.
-  app.post('/api/tts/gemini/speak', async (req, res) => {
-    if (!req.is('application/json')) {
-      return res.status(415).json({ error: 'Send the speech request as JSON' });
-    }
-    const body = geminiSpeakBodySchema.safeParse(req.body ?? {});
-    if (!body.success) {
-      return res.status(400).json({ error: 'Text is required' });
-    }
-    const { text, voice, languageSample } = body.data;
-    if (isEnterpriseMode()) {
-      return res.status(403).json({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' });
-    }
-    const apiKey = readVoiceKey('gemini');
-    if (!apiKey) {
-      return res.status(503).json({ error: 'Add a Gemini API key in Voice settings.', code: 'key_missing' });
-    }
-    const sample = languageSample?.trim() ? languageSample.slice(0, 4000) : text;
-    const languageCode = speechLanguageCode(detectTextLanguage(sample).language) ?? undefined;
-    try {
-      const result = await synthesizeGeminiSpeech({
-        text,
-        apiKey,
-        voice,
-        languageCode,
-      });
-      res.setHeader('Content-Type', result.contentType);
-      res.setHeader('Cache-Control', 'no-cache');
-      res.setHeader('Content-Length', result.buffer.length);
-      res.send(result.buffer);
-    } catch (error) {
-      if (error instanceof GeminiSpeechError) {
-        console.warn('[TTS-Gemini]', error.status, error.code);
-        return res.status(error.status).json({ error: error.message, code: error.code });
-      }
-      console.error('[TTS-Gemini] Error:', error);
-      res.status(502).json({ error: 'Gemini speech failed', code: 'upstream_error' });
-    }
-  });
-
   app.post('/api/tts/voices', async (req, res) => {
     if (!req.is('application/json')) {
       return res.status(415).json({ error: 'Send the voice list request as JSON' });
@@ -321,7 +309,7 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability, speechCa
       return res.status(415).json({ error: 'Send the speech request as JSON' });
     }
     try {
-      const { text, rate = 200, language, languageSample, voice: requestedVoice } = sayBodySchema.parse(bodyOf(req.body));
+      const { text, rate = 200, language, languageSample, languageVoices, voice: requestedVoice } = sayBodySchema.parse(bodyOf(req.body));
       let voice = requestedVoice?.trim() ? requestedVoice.trim() : 'Samantha';
 
       if (!text || !text.trim()) {
@@ -338,13 +326,17 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability, speechCa
         const voices = Array.isArray(capability?.voices) ? capability.voices : [];
         const sample = languageSample?.trim() ? languageSample.slice(0, 4000) : text;
         resolvedLanguage = detectTextLanguage(sample).language;
+        const preference = languageVoices?.find(item => item.language === resolvedLanguage);
+        if (preference && voices.some(entry => entry.name === preference.voice && languageOfLocale(entry.locale) === resolvedLanguage)) {
+          voice = preference.voice;
+        }
         const chosen = voices.find((entry) => entry.name === voice);
         if (languageOfLocale(chosen?.locale) !== resolvedLanguage) {
           const match = pickVoiceForLanguage(resolvedLanguage, voices);
           if (match) voice = match;
         }
       }
-
+      
       const { execFile } = await import('node:child_process');
       const { promisify } = await import('node:util');
       const fs = await import('node:fs');

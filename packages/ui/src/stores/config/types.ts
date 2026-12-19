@@ -5,7 +5,6 @@ import { type VoiceApiKeyState, type VoiceApiKeyKind } from '@/lib/voiceKeysApi'
 import { type UseBoundStore, type StoreApi } from 'zustand';
 
 export type ProviderModel = Model;
-export type VoiceProvider = 'browser' | 'local' | 'openai' | 'openai-compatible' | 'gemini' | 'say';
 export type ProviderWithModelList = Provider & { models: Model[] };
 
 export type ProviderModelSelection = { providerId: string; modelId: string; variant?: string | null } | null;
@@ -54,6 +53,9 @@ export type SetAgentOptions = {
     pick?: boolean;
 };
 
+export type VoiceProvider = 'browser' | 'local' | 'openai' | 'openai-compatible' | 'opencode' | 'say';
+export type SttProvider = 'local' | 'openai-compatible' | 'opencode';
+
 export interface ConfigStore {
 
     activeDirectoryKey: string;
@@ -100,6 +102,10 @@ export interface ConfigStore {
     settingsMessageStreamTransport: 'auto' | 'ws' | 'sse';
     voiceProvider: VoiceProvider;
     setVoiceProvider: (provider: VoiceProvider) => void;
+    opencodeTtsModel: string;
+    opencodeTtsVoice: string;
+    setOpencodeTtsModel: (model: string, voice: string) => void;
+    setOpencodeTtsVoice: (voice: string) => void;
     speechRate: number;
     speechPitch: number;
     speechVolume: number;
@@ -109,8 +115,6 @@ export interface ConfigStore {
     localTtsModelId: string;
     ttsFollowTextLanguage: boolean;
     openaiVoice: string;
-    geminiVoice: string;
-    setGeminiVoice: (voice: string) => void;
     voiceApiKeys: VoiceApiKeyState;
     openaiCompatibleUrl: string;
     openaiCompatibleVoice: string;
@@ -119,7 +123,8 @@ export interface ConfigStore {
     openaiCompatibleKeyProvider: string | undefined;
     dictationEnabled: boolean;
     dictationAutoSend: boolean;
-    sttProvider: 'local' | 'openai-compatible';
+    sttProvider: SttProvider;
+    sttOpencodeModel: string;
     sttServerUrl: string;
     sttModel: string;
     sttEndpointPath: string;
@@ -153,7 +158,8 @@ export interface ConfigStore {
     setOpenaiCompatibleKeyProvider: (providerId: string) => void;
     setDictationEnabled: (enabled: boolean) => void;
     setDictationAutoSend: (enabled: boolean) => void;
-    setSttProvider: (provider: 'local' | 'openai-compatible') => void;
+    setSttProvider: (provider: SttProvider) => void;
+    setSttOpencodeModel: (model: string) => void;
     setSttServerUrl: (url: string) => void;
     setSttModel: (model: string) => void;
     setSttEndpointPath: (path: string) => void;

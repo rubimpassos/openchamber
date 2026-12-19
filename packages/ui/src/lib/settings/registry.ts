@@ -310,6 +310,7 @@ export const SETTINGS_REGISTRY = {
   showMessageTTSButtons: field({ scope: 'profile', parse: parseBoolean, ui: configField('showMessageTTSButtons') }),
   dictationAutoSend: field({ scope: 'profile', parse: parseBoolean, ui: configField('dictationAutoSend') }),
   sttProvider: field({ scope: 'instance', parse: parseSttProvider, ui: configField('sttProvider') }),
+  sttOpencodeModel: field({ scope: 'instance', parse: parseTrimmedStringUpTo(256), ui: configField('sttOpencodeModel') }),
   sttServerUrl: field({ scope: 'instance', parse: parseTrimmedStringUpTo(2048), ui: configField('sttServerUrl') }),
   sttEndpointPath: field({ scope: 'instance', parse: fromSchema(z.string().trim().max(1024)), ui: configField('sttEndpointPath') }),
   sttKeyProvider: field({ scope: 'instance', parse: fromSchema(z.string().trim().max(256)), ui: configField('sttKeyProvider') }),
@@ -677,6 +678,7 @@ export const DESKTOP_SHELL_KEYS = [
   'desktopLocalPort',
   'desktopSshInstances',
   'desktopWindowState',
+  'desktopWindowTransparency',
 ] as const;
 
 const isSettingsKey = (key: string): key is SettingsKey => Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, key);

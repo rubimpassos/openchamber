@@ -77,10 +77,10 @@ OpenChamber's own server features live beside it: settings persistence in `../se
 - Pending permissions and forms are seeded from the upstream stream because reading a directory's pending list can initialize that location. Replies without a request ID clear that kind's unverifiable pending request; turn end clears permissions and waiting pages, and restarting the host OpenCode clears only its own pending requests.
 - Running-image checks stop counting jobs older than OpenCode's image timeout plus a minute. An interrupted generation can remain listed after an OpenCode restart and otherwise hold a goal indefinitely.
 - Skill-list fetch failure remains distinct from an authoritative empty list. Partial local discovery reports its incompleteness, and process-level discovery flags travel with the list because browsers cannot infer which external roots OpenCode enables. The flags are read from the environment the managed OpenCode was started with (`getManagedOpenCodeProcessEnv()`), which includes variables from Settings and `opencode service set env` that OpenChamber's own process never has; with an external OpenCode, whose environment is unknown, the list carries no flags and the UI hides nothing, because OpenChamber's own environment can differ from that server's and a hidden skill the agent does load is the worse mistake. Flag values follow OpenCode's parser: `1` or `true` in any case, nothing else. The VS Code bridge reports them the same way from its managed OpenCode's launch environment. Built-in skill IDs remain separate from display names because policy statements use IDs.
-- A skill an MCP server serves (OpenCode's `mcp_skills` flag) arrives with a `skill://` path and an empty body. The list keeps it on the `<built-in>` path, which is what makes every editing, renaming and file surface treat it as read-only; the UI tells it from OpenCode's own built-ins by the `:` in its name (`mcpSkillServer` in `skillLocations.ts`), since built-in skills carry no server. The detail route reads the body of any `<built-in>` skill listed without one through `experimental.skill.file` (`skill-body.ts`), so listing never asks an MCP server for files; a failed read leaves the body empty and the page still opens. The VS Code bridge does the same.
+- OpenCode 2.6 always loads MCP skills. Settings and search show the `mcp_skills` switch only for servers from 2.4.2 through 2.5.x. A skill an MCP server serves arrives with a `skill://` path and an empty body. The list keeps it on the `<built-in>` path, which is what makes every editing, renaming and file surface treat it as read-only; the UI tells it from OpenCode's own built-ins by the `:` in its name (`mcpSkillServer` in `skillLocations.ts`), since built-in skills carry no server. The detail route reads the body of any `<built-in>` skill listed without one through `experimental.skill.file` (`skill-body.ts`), so listing never asks an MCP server for files; a failed read leaves the body empty and the page still opens. The VS Code bridge does the same.
 - The "Skills from MCP servers" box (Skills sidebar) and the "Apps from MCP servers" box (MCP page) write `experimental.mcp_skills` and `experimental.mcp_apps` to the user's global `opencode.json` (`PUT /api/config/skill-mcp` and `/api/config/mcp-apps`, `api:config/skill-mcp` and `api:config/mcp-apps` in VS Code), so they work the same for a managed and an external OpenCode. OpenCode reads both flags once, when it builds a location's MCP layer, so the write is followed by `applyExperimentalFlag` (`experimental-flag-apply.ts`): for every running location it waits until OpenCode's own config shows the new value, then evicts the location so the next request rebuilds it. Evicting before that confirmation lost the race whenever the open UI's next request rebuilt the location before OpenCode's file watcher reread the config, and that build kept the old flag. Eviction runs the location's shutdown, which rejects pending permission requests, cancels forms and ends OpenCode terminals, so a location with a running session, a pending request or form, or a terminal is left alone and checked again every 15 seconds for up to an hour; a newer toggle of the same flag cancels the older wait. A project `opencode.json` that sets any `experimental` key hides the global one for that project, because OpenCode takes `experimental` from one document only.
 - Skill installation provenance refines the Installed badge and protects installed bodies from sync. The web install records provenance before releasing the mutation queue and rolls back an installation whose record cannot be written. Roots discovered in both user and project scope share disk reads while retaining discovery order and project precedence.
-- Skill supporting-file walks and repeated ancestor probes stay out of list enrichment because bundled environments can contain thousands of files. Skill mutation serialization and exclusive creation protect the check-then-write interval against concurrent requests and processes.
+- The skill list carries no skill bodies, source probes or supporting files, because every `$` in the composer reads it: bodies made it megabytes, and bundled environments can contain thousands of files. A slow or failed OpenCode never empties it of what only OpenCode lists (`skill-list-read.ts`). Skill mutation serialization and exclusive creation protect the check-then-write interval against concurrent requests and processes.
 - Installer options come only from host-owned callers. Commands, destinations, versions, URLs, and environments are never request-controlled, and installer output is discarded because it can contain registry or environment secrets. Windows extraction uses the system `tar.exe` because Git Bash tar interprets a drive-letter path as a remote host.
 
 ## Decisions
@@ -512,6 +512,7 @@ tool switch rewrites the plugin and can add the tool later.
 - `packages/web/server/lib/opencode/config-files.js`: OpenCode config directories, scopes, config file paths, layered reading, structured writing, and the ancestor and worktree-root helpers.
 - `packages/web/server/lib/opencode/markdown-files.js`: markdown files with YAML frontmatter and `{file:...}` prompt references.
 - `packages/web/server/lib/opencode/skill-files.js`: skill discovery and skill supporting files.
+- `packages/web/server/lib/opencode/skill-list-read.ts`: OpenCode's skill list for the list route, bounded by a wait, with the rows only OpenCode lists remembered per directory.
 - `packages/web/server/lib/opencode/atomic-write.js`: `writeFileAtomic(filePath, content)`, the one atomic file replace for files OpenCode watches (same-directory temp file, fsync, rename; mode of an existing file kept; a symlink, dangling or not, is followed to its file; a read-only file is refused like an in-place write; on Windows a rename refused with EPERM/EACCES/EBUSY falls back to a direct write). Used by `config-files.js`, `markdown-files.js` and the VS Code extension host's `opencodeConfig.ts`.
 - `packages/web/server/lib/opencode/config-v2.ts`: the canonical OpenCode 2 shape layer — section-key resolution (v2 first, v1 fallback), permission map -> rule array translation, model `provider/model#variant` split/join, and the agent/command/MCP/provider/plugin entity conversions. Pure functions with no filesystem access; `packages/vscode/src/opencode-config-v2.ts` re-exports it so the web server and the extension host cannot write different files. See "Entity routes (v2 shapes)" below.
 - `packages/web/server/lib/opencode/worktree-directory.js`: resolves OpenCode's `worktree.directory` into the absolute parent directory for new worktrees. Relative paths start at the canonical checkout, absolute paths are used as-is, and a leading `~` means home. Both the web server and VS Code's `gitService.ts` call `readWorktreeDirectorySetting` in `config-files.js`, which merges the global files, `OPENCODE_CONFIG`, and every discovered folder config in OpenCode order. Invalid JSONC or an unreadable file rejects the read; null means the setting is unset and keeps the data-dir default.
@@ -743,6 +744,12 @@ ids with its own transform, and nothing else in the user's database is touched.
 The fix prevents new damage but does not repair entries an earlier save already rewrote: `config-v2.js` leaves an existing `aisdk:@opencode/ai/*` value as it is. An affected user backs up the config file that defines the provider, restores the original bare bundled package (`@opencode/ai/...`) at the provider or model entry, and then retries.
 
 ### Why custom provider validation retains field checks
+
+`discovery` accepts OpenAI, OpenRouter and LiteLLM list formats and an
+optional same-host path. A configured list can start with no manual models.
+Omission preserves an existing setting; explicit null returns to a manual
+list with at least one model. Remote setup rejects environment and file
+references in the discovery path just as it does in the other fields.
 
 Provider edits and stored config contain unchecked values. Validation checks the
 fields before building the normalized config. Map keys returned by
@@ -1832,135 +1839,8 @@ headers }` or v1 `{ npm, options }`. The stored entry is always a
 - Returned API:
   - `getOpenCodeResolutionSnapshot(settings)`: returns configured/resolved OpenCode binary details plus effective managed-launch fields (`launchBinary`, `launchArgs`, `launchWrapperType`) when applicable.
 
-## Public exports (tunnel-wiring-runtime.js)
-- `createTunnelWiringRuntime(dependencies)`: creates runtime for tunnel service construction and tunnel route registration.
-- Returned API:
-  - `initialize(app, initialPort, hasUiPassword)`
-
-## Public exports (startup-pipeline-runtime.js)
-- `createStartupPipelineRuntime(dependencies)`: creates runtime for terminal wiring, proxy/bootstrap scheduling, static route registration, and server startup/listen flow.
-- Returned API:
-  - `run(options)`
-
-The pipeline binds the OpenChamber listener and publishes its active port
-before starting managed OpenCode. The managed custom tool therefore receives
-an authoritative loopback callback URL even when OpenChamber binds port `0`.
-
-## Public exports (openchamber-routes.js)
-Browser completion checks use `appType=web&updateStatus=true` to stay on the
-Desktop Host's native updater. A rejected native restart is retained in the
-server process and returned to these polls as `DESKTOP_UPDATE_RESTART_FAILED`;
-ordinary availability checks remain usable so a browser reload can offer a
-retry. Starting another installation clears the previous restart error.
-The shared UI's `lib/web-update.ts` parses install/check responses and waits
-for the installed native target version, rather than treating absence of a
-newer release as installation success. Poll requests have individual deadlines
-within a ten-minute overall deadline.
-
-- `registerOpenChamberRoutes(app, dependencies)`: registers OpenChamber endpoints:
-  - `GET /api/openchamber/update-check`
-    - A server installed from npm follows the update channel picked in
-      Settings → About (`serverUpdateChannel` in `settings.json`; without a
-      pick, Canary for a Canary build and Stable otherwise). On Canary the
-      target is the `canary` npm dist-tag, published nightly by
-      `.github/workflows/canary.yml`; Stable from a Canary build offers the
-      `latest` dist-tag even though it is older, which is the way back. Both
-      read npm, since the website API serves only the release; it still gets
-      the check-in. The install route and `openchamber update` read the same
-      channel through `checkForUpdates`. The desktop app keeps its own
-      `desktopUpdateChannel`. The Android app ships only as Canary until it
-      has a store release: every Android build, an APK from an earlier release
-      included, is offered the newest APK of the `canary` GitHub pre-release, downloaded from the R2 mirror (`downloads.openchamber.dev/desktop/canary/`) once canary.yml put it there. Other app types stay on releases.
-  - `GET /api/openchamber/release-notes?version=&since=`
-    - Settings → About shows these. The answer is the releases of `version` as data, `{ releases: [{ version, date, title, intro, groups: [{ key, bullets }] }] }`,
-      read from the website API's `/v1/changelog/full`, which keeps the last
-      good copy through a GitHub outage, else from `changelog/index.json` on
-      `main`; a Canary version reads the Canary nights
-      (`lib/changelog/update-notes.js`). With an older `since`
-      it lists what an update brings, `(since, version]`; otherwise `version`
-      alone. An empty list means the changelog has no notes for it; 502 means
-      no source could be read, so the page never shows an outage as "no notes".
-  - `POST /api/openchamber/update-install`
-    - A release that needs a newer OpenCode than this server runs answers 409
-      `OPENCODE_TOO_OLD` before any command runs, and the update check marks
-      it `installBlocked: 'opencode-version'` with `requiredOpenCodeVersion`
-      and `openCodeVersion`, ahead of the other blocks; clients keep the Update
-      button disabled with the reason under it. The new build would refuse to
-      start against that OpenCode, and an external one cannot be updated from
-      the app. The requirement is `engines.opencode` (`>=2.2.4`) in the
-      release's published `package.json`, which repeats
-      `MINIMUM_OPENCODE_VERSION` (a test keeps the two equal). A release
-      without the field, a registry that cannot be read, or an OpenCode
-      version that cannot be read blocks nothing. Desktop-managed hosts update
-      through `electron-updater`, whose feed carries no requirement.
-    - A copy no package manager installed answers 409 before any command
-      runs: a global install would add a second copy and leave the running
-      one as it is. Detection reports such a copy as `unmanaged-install` when
-      no package manager claims it and its path is outside any `node_modules`
-      folder: an unpacked tarball, the Docker image, a source checkout. A copy
-      inside `node_modules` that no check attributes keeps `default-fallback`
-      and the npm install, since a version manager's npm may still own it.
-      The update check marks an
-      unmanaged copy's update `installBlocked: 'manual-install'`, and a
-      foreground server without a service manager `installBlocked:
-      'service-manager'`, so clients show manual steps in place of an Update
-      button.
-    - Desktop-managed hosts delegate authenticated Web update requests to the Electron main process, which checks, downloads, and applies the update through `electron-updater` before restarting the host. A host installed from a Linux `.deb` or `.rpm` asks for the administrator password on its own screen, so its check reports `installBlocked: 'desktop-host'` and the install route answers 409 `DESKTOP_UPDATE_LOCAL_ONLY` before anything stops; clients say to update on that computer.
-    - Foreground servers running under a systemd user unit queue installation in
-      a separate transient unit and restart the configured service afterwards.
-      `OPENCHAMBER_SYSTEMD_UNIT` overrides the default `openchamber.service`.
-    - With `OPENCHAMBER_SYSTEMD_SCOPE=system` (a system unit, typically with
-      `User=` and a sandbox) the server never touches the user manager: a
-      transient user job would run outside the unit's sandbox. It runs the
-      install as its own child, inside the unit, logs to
-      `<data dir>/update-install.log`, and on success restarts in place
-      (`../self-update/DOCUMENTATION.md`). A failed install
-      keeps the server up; a second request while one runs gets 409.
-    - Foreground servers running under a macOS launchd User LaunchAgent update the
-      package and trigger a `launchctl kickstart` (with a `launchctl bootstrap`
-      fallback, as `openchamber startup enable` uses) against
-      `~/Library/LaunchAgents/dev.openchamber.web.plist`. The server counts as the
-      LaunchAgent only when the plist exists and launchd set `XPC_SERVICE_NAME` to
-      its label, so a manual `serve --foreground` keeps the 409.
-    - On Windows the install-and-restart script is written to
-      `<data dir>/update-install.cmd` before the response and run with
-      `cmd.exe /c <file>`. A newline ends a `cmd.exe /c` command line, so the
-      same script passed as an argument ran nothing and exited 0; the batch
-      file keeps every line. The package-manager line is `call`ed because
-      npm, pnpm and yarn are `.cmd` shims that would otherwise end the script,
-      the pre-install pause is a loopback `ping` because `timeout` rejects a
-      detached child's stdin, and the file deletes itself on its last line
-      because the restart command carries the server's flags. If the file
-      cannot be written the route answers 500 and the server keeps running.
-      The listener is closed before the batch is spawned: on Windows the
-      detached child inherits the listening socket and would hold the port
-      for the whole batch, so the restart inside it failed with "port already
-      in use" and the update ended with no server.
-  - `GET /api/openchamber/models-metadata`
-  - `GET /api/zen/models`
-
-### Why the OpenCode requirement rides in `package.json` and not in the update check's answer
-
-The running build cannot know what a later release needs, so the release has to
-say it. The npm server installs that release from the registry, so
-`engines.opencode` in the published `package.json` reaches the check through
-`bun publish`, with no change to the website API, the R2 mirror or the release
-workflows. npm (even with `engine-strict`) and bun install a package whose
-`engines` names OpenCode.
-
-## Public exports (pwa-manifest-routes.js)
-- `registerPwaManifestRoute(app, dependencies)`: registers PWA manifest endpoint with dynamic app-name resolution and recent-session shortcuts:
-  - `GET /manifest.webmanifest`: served without API auth (the browser fetches it with cookies, `crossorigin="use-credentials"`). Session shortcuts, which carry session titles, are added only for an authorized caller, and their directory is the one the UI last used, never one named in the request.
-
-## Public exports (project-icon-routes.js)
-- `registerProjectIconRoutes(app, dependencies)`: registers project icon routes and owns icon storage/discovery flow:
-  - `GET /api/projects/:projectId/icon`
-  - `PUT /api/projects/:projectId/icon`
-  - `DELETE /api/projects/:projectId/icon`
-  - `POST /api/projects/:projectId/icon/discover`: writes the icon through `persistResolvedSettings`, so a save that lands during the file search keeps its projects.
-
-## Public exports (skills.js)
-- `getSkillSources(skillName, workingDirectory, discoveredSkill?, options?)`: returns the skill's Markdown metadata and instructions, source paths and scopes, and supporting files. Supporting files are included by default. `GET /api/config/skills` calls it once per skill with `{ includeSupportingFiles: false }`, which omits `md.supportingFiles` and skips walking supporting files.
+## Public exports (skills.ts)
+- `getSkillSources(skillName, workingDirectory, discoveredSkill?)`: returns the skill's Markdown metadata and instructions, source paths and scopes, and supporting files, for the skill detail and file routes. The list route does not call it.
 
 ## Public exports (skill-routes.ts)
 - `registerSkillRoutes(app, dependencies)`: registers skills-related routes:
@@ -1969,9 +1849,9 @@ workflows. npm (even with `engine-strict`) and bun install a package whose
   - Skill rename via `PATCH /api/config/skills/:name` with `{ renameTo }` (directory rename preserves `SKILL.md` body and supporting files; restricted to managed skill roots under `.opencode/skills|skill`, `.claude/skills`, and `.agents/skills`)
   - Skill list responses include authoritative `renamable` derived from the same managed-root policy used by rename
   - An OpenCode built-in skill (path `/builtin/<id>.md`, or `skill://<id>/SKILL.md` from 2.2.7) has no file: it is listed with the path `<built-in>`, and its detail returns the text OpenCode sent as read-only instructions. The VS Code bridge (`bridge-settings-runtime.ts`) applies the same rule
-  - `GET /api/config/skills` leaves `sources.md.supportingFiles` out: listing every file of every skill cost seconds when a skill bundles a `.venv` or `node_modules`, and no list consumer reads it. `GET /api/config/skills/:name` still returns it
-  - Recursive skill walks, markdown reads, and per-skill source probes use `fs.promises`. The list enriches one skill at a time so filesystem waits yield to other requests. Discovery still uses synchronous config and root checks.
-  - The list shares discovery's parsed markdown by exact file path within the request. OpenCode's selected path wins even when local discovery picks another copy with the same name; a path absent from the parse map is read normally. Each request gets a new map, and source lookup still checks whether the selected file exists.
+  - `GET /api/config/skills` answers one light row per skill: `id` (built-in skills), `name`, `path`, `scope`, `source`, `description`, `renamable`, and `sources.md.description`, a copy of the description for clients that read it there, such as a mobile app older than the server. Bodies, source probes and supporting files come from `GET /api/config/skills/:name`
+  - The list waits for OpenCode at most a second once anything is known (`skill-list-read.ts`). A late or failed read answers with the disk scan plus what OpenCode last listed beyond it. It sets `openCodeSkillsUnavailable` when OpenCode failed or its last answer for the directory is over a minute old, so the client neither caches that list as fresh nor reads an absent skill as removed
+  - Recursive skill walks and markdown reads use `fs.promises`. Discovery still uses synchronous config and root checks.
   - Create, edit and rename run one at a time per process, so an existence check cannot go stale before its own write; create also writes `SKILL.md` with `wx` and reports an existing file as "already exists" instead of overwriting it
   - `disableModelInvocation` (detail `sources.md`, create/update body) is "run only when called": it writes both `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` so every supported OpenCode 2.x and Claude Code honour it, reads back the way OpenCode resolves the pair (`opencode/autoinvoke` wins), and clearing it removes both keys while keeping other `metadata`. The VS Code runtime mirrors this in `opencodeConfig.ts`
   - `PUT /api/config/skill-switch` with `{ id, enabled, scope }` turns a skill off or back on for agents through `skill-switch.js`. Off writes one exact `skill.use` deny for `<id>` into the top-level `policies` of the skill's own scope (`getJsonWriteTarget`, so `OPENCODE_CONFIG` when set), unless that file's last exact statement for the id is already a deny: OpenCode applies the last matching statement, so a deny followed by an exact allow gets a new deny after it; on removes the exact deny for the id, as `skill.use` `<id>` or the legacy `integration.use` `skill:<id>` an older OpenChamber wrote, in `policies` and the deprecated `experimental.policies`, from every config file OpenCode reads for the directory, skipping files it cannot parse. Wildcards, allows and other statements are never touched. The answer lists the files it changed. The pure edit is `writeSkillDisabled` in `config-v2.js`, shared with the VS Code bridge (`api:config/skill-switch`). OpenCode watches these files, so nothing restarts
@@ -1987,9 +1867,13 @@ metadata fields individually and passes cached skill fields through as read.
 For supporting-file routes Express can supply a wildcard as an array. It is
 converted to the same string the URL decoder received in JavaScript.
 
-### Why parsed markdown is shared within a request
+### Why the skill list is light and does not wait for OpenCode
 
-Discovery already reads each skill's frontmatter and body. Source lookup uses that same read so listing does not open and parse the file again. The map holds a request's snapshot, so an edit during a list appears on the next request. Keeping entries across requests would need invalidation for external file edits.
+The composer reads the list on every `$`, so the list carries the picker's fields only: 0.1 MB for 300 skills. Carrying each skill's body and per-skill source probes, which no list reader uses, makes it 7.9 MB. Waiting for OpenCode's own list on every request holds the picker for up to 8 seconds and then answers without the skills only OpenCode knows.
+
+The disk scan is fresh on every request. OpenCode adds what the scan cannot find: built-in and MCP skills, and skills from paths only OpenCode's own config names, such as the ones OpenChamber and extensions ship. `skill-list-read.ts` remembers those rows per directory, without bodies, and a directory never read before starts from the user-level rows of the latest answer, because each new chat is a new directory. With something remembered, the list waits one second for OpenCode and then answers from memory; the late answer still updates the memory for the next request. An answer from memory counts as complete while OpenCode is only late and its last answer for that directory is under a minute old, so a machine where OpenCode always takes seconds still gets complete lists. Otherwise, and whenever OpenCode failed, it is marked `openCodeSkillsUnavailable`. With nothing remembered, which is the first list after the server starts, it waits for OpenCode. Before it asks OpenCode, the read waits for the directory's plugins (`waitForLocationPlugins`): a directory OpenCode has not started yet answers an empty skill list, then its built-ins, then the rest, and an early answer would both show a short list and overwrite the memory with it. A remembered file skill is listed only while its file exists.
+
+Caching the whole list across requests was rejected: it would need invalidation for skill files edited outside OpenChamber, while the scan of a few hundred skills takes tens of milliseconds.
 
 Skill detail keeps YAML `name` and `description` as read. Discovery still
 requires a string name. Writes preserve YAML values and let the Markdown

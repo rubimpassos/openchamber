@@ -22,8 +22,7 @@ the OpenCode client owns transport and wire-to-domain conversion.
   resolved defaults. A failed load preserves the previous catalog.
 - Persistence keeps the existing `config-store` key, version, runtime check and
   selection-only snapshots. Catalog persistence stays in `../configCatalogCache.ts`.
-- Gemini remains a voice provider with a locally remembered voice. Read-aloud
-  visibility also follows the connected server's settings; a legacy browser-only
+- Read-aloud visibility also follows the connected server's settings; a legacy browser-only
   enabled choice is handed to that server when its value is absent.
 - Startup fails only for a problem of the server or OpenCode. An agent load that
   fails for a reason owned by the opened folder (invalid project config, a folder

@@ -54,6 +54,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -351,6 +352,7 @@ export const dict = {
   ...heapSnapshotI18n.de,
   ...consoleBudgetsI18n.de,
   ...imageToolI18n.de,
+  ...openCodeVoiceI18n.de,
   ...sharePagesI18n.de,
   ...receivedPagesI18n.de,
   ...accountPagesI18n.de,
@@ -1069,6 +1071,7 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'Worktree-Pfad nicht verfügbar.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'Nicht committete Änderungen werden verworfen.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'Nicht committete Änderungen konnten nicht geprüft werden. Sie gehen verloren.',
+  'sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning': 'Nicht gepushte Commits in {paths} gehen verloren.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'Entfernten Branch löschen',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'Informationen zum entfernten Branch nicht verfügbar',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'Lokalen Branch löschen',
@@ -2545,7 +2548,7 @@ export const dict = {
   'chat.commandAutocomplete.command.featurePlanDescription': 'Starte eine geführte, hin und her gehende Planungssitzung für eine neue Funktion.',
   'chat.commandAutocomplete.command.craftGoalDescription': 'Verwandelt eine Idee oder Aufgabe in ein klares, überprüfbares Ziel.',
   'chat.chatInput.toast.craftGoalFailed': 'Fehler beim Starten der Ziel-Erstellung',
-  'chat.commandAutocomplete.command.catchUpDescription': 'Kontext wiederherstellen: Was du getan hast und wo du weitermachen sollst.',
+  'chat.commandAutocomplete.command.catchUpDescription': 'Im neuen Chat laufende Arbeit anzeigen. Im bestehenden Chat kann der Agent Änderungen pushen, PRs und Issues schließen und den Chat als erledigt markieren.',
   'chat.commandAutocomplete.command.debugDescription': 'Geführte Ursachenforschung für einen Fehler, bevor eine Lösung vorgeschlagen wird.',
   'chat.commandAutocomplete.command.weighDescription': 'Zwei bis drei Ansätze mit Kompromissen und einer Empfehlung bewerten, bevor du dich entscheidest.',
   'chat.commandAutocomplete.command.btwDescription': 'Stelle eine Neben-Frage in einer temporären Kind-Sitzung, ohne diesen Chat zu unterbrechen.',
@@ -2680,12 +2683,6 @@ export const dict = {
   'chat.generatedResult.pullRequest.titleLabel': 'Titel',
   'chat.generatedResult.pullRequest.bodyLabel': 'Inhalt',
   'chat.messageBody.tts.stopSpeaking': 'Sprache stoppen',
-  'chat.messageBody.tts.gemini.keyMissing': 'Gemini braucht einen API-Schlüssel: Füge einen in den Spracheinstellungen hinzu.',
-  'chat.messageBody.tts.gemini.keyRejected': 'Gemini hat den API-Schlüssel abgelehnt: Prüfe ihn in den Spracheinstellungen.',
-  'chat.messageBody.tts.gemini.quotaExceeded': 'Das kostenlose Gemini-Kontingent für heute ist aufgebraucht. Es wird um Mitternacht pazifischer Zeit zurückgesetzt.',
-  'chat.messageBody.tts.gemini.noCredit': 'Das Gemini-Projekt hat kein Prepaid-Guthaben mehr: Lade in AI Studio Guthaben auf.',
-  'chat.messageBody.tts.gemini.enterpriseMode': 'Der Unternehmensmodus hält das Vorlesen auf diesem Rechner, daher ist Gemini aus.',
-  'chat.messageBody.tts.gemini.unavailable': 'Gemini konnte das gerade nicht vorlesen.',
   'chat.messageBody.tts.readAloud': 'Vorlesen',
   'chat.messageBody.tts.readAloudWithProvider': 'Vorlesen ({provider} Stimme)',
   'planView.tts.readAloud': 'Plan vorlesen',
@@ -2715,6 +2712,19 @@ export const dict = {
   'chat.chatInput.placeholder.chat': 'Planen, bauen oder fragen. @ zum Erwähnen, $ für Fähigkeiten, / für Befehle',
   'chat.chatInput.placeholder.chatCompact': 'Planen, bauen oder fragen',
   'chat.chatInput.placeholder.selectSession': 'Sitzung auswählen oder erstellen, um zu chatten',
+  'voice.chat.mode': 'Gespräch',
+  'voice.chat.starting': 'Startet…',
+  'voice.chat.speaking': 'Du sprichst',
+  'voice.chat.reading': 'Agent spricht',
+  'voice.chat.working': 'Agent arbeitet',
+  'voice.chat.failed': 'Audiofehler. Erneut versuchen.',
+  'voice.chat.paused': 'Mikro aus',
+  'voice.chat.listening': 'Höre zu · Auto-Versand',
+  'voice.chat.stop': 'Agent stoppen',
+  'voice.chat.mute': 'Stumm',
+  'voice.chat.resume': 'Fortsetzen',
+  'voice.chat.end': 'Beenden',
+  'voice.chat.switchHere': 'Hier sprechen',
   'chat.dictation.start': 'Dictation starten',
   'chat.dictation.overlayAria': 'Dictation',
   'chat.dictation.downloadingModel': 'Sprachmodell wird heruntergeladen...',

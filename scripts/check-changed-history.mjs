@@ -62,3 +62,39 @@ export const readAtBase = (base, file, root = REPO_ROOT) => {
     throw error;
   }
 };
+
+/** Existing blobs at base, one git batch. Missing paths are omitted. */
+export function* readBaseBlobs(base, files, root = REPO_ROOT) {
+  if (!files.length) return;
+  const specs = files.map((file) => `${base}:${file}`);
+  let data;
+  try {
+    data = execFileSync('git', ['cat-file', '--batch'], {
+      cwd: root,
+      env: { ...process.env, GIT_MASTER: '1' },
+      input: `${specs.join('\n')}\n`,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    if (error.code !== 'ENOBUFS' || files.length === 1) throw error;
+    const middle = Math.floor(files.length / 2);
+    yield* readBaseBlobs(base, files.slice(0, middle), root);
+    yield* readBaseBlobs(base, files.slice(middle), root);
+    return;
+  }
+  // Git reports byte lengths. Decode each blob separately so a multibyte
+  // character cannot shift the start of the next response.
+  let offset = 0;
+  for (const [index, file] of files.entries()) {
+    const newline = data.indexOf(10, offset);
+    const header = data.toString('utf8', offset, newline);
+    offset = newline + 1;
+    if (header === `${specs[index]} missing`) continue;
+    const match = /^[0-9a-f]+ blob (\d+)$/.exec(header);
+    if (!match || newline < 0) throw new Error(`Unexpected git cat-file response for ${file}: ${header}`);
+    const end = offset + Number(match[1]);
+    if (data[end] !== 10) throw new Error(`Incomplete git cat-file response for ${file}`);
+    yield [file, data.toString('utf8', offset, end)];
+    offset = end + 1;
+  }
+}

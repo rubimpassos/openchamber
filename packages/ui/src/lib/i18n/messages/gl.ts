@@ -60,6 +60,7 @@ import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
 import { imageToolI18n } from './image-tool.i18n';
+import { openCodeVoiceI18n } from './opencode-voice.i18n';
 import { sharePagesI18n } from './share-pages.i18n';
 import { receivedPagesI18n } from './received-pages.i18n';
 import { accountPagesI18n } from './account-pages.i18n';
@@ -220,12 +221,6 @@ export const dict: LocaleDictionary = {
   "chat.goal.driver.title": "Executado por {name}",
   "chat.questionCard.orphanedBadge": "Interrompida",
   "chat.questionCard.orphanedNotice": "A sesión reiniciou antes de responder esta pregunta. A túa resposta enviarase ao axente como unha mensaxe nova.",
-  "chat.messageBody.tts.gemini.keyMissing": "Gemini precisa unha chave API: engade unha na configuración de Voz.",
-  "chat.messageBody.tts.gemini.keyRejected": "Gemini rexeitou a chave API: compróbaa na configuración de Voz.",
-  "chat.messageBody.tts.gemini.quotaExceeded": "Esgotouse a cota gratuíta de Gemini de hoxe. Restablécese á medianoite, hora do Pacífico.",
-  "chat.messageBody.tts.gemini.noCredit": "O proxecto de Gemini non ten crédito prepagado: engade crédito en AI Studio.",
-  "chat.messageBody.tts.gemini.enterpriseMode": "O modo empresarial mantén a lectura en voz alta nesta máquina, polo que Gemini está desactivado.",
-  "chat.messageBody.tts.gemini.unavailable": "Gemini non puido ler isto agora.",
   ...botsI18n.gl,
   ...botWorkspaceI18n.gl,
   ...botSidebarI18n.gl,
@@ -425,6 +420,7 @@ export const dict: LocaleDictionary = {
   ...heapSnapshotI18n.gl,
   ...consoleBudgetsI18n.gl,
   ...imageToolI18n.gl,
+  ...openCodeVoiceI18n.gl,
   ...sharePagesI18n.gl,
   ...receivedPagesI18n.gl,
   ...accountPagesI18n.gl,
@@ -1225,6 +1221,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.sessionDialogs.worktree.pathUnavailable": "Ruta do worktree non dispoñible.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedWarning": "Os cambios sen commit perderanse.",
   "sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning": "Non se puido comprobar se hai cambios sen commit. Perderanse.",
+  "sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning": "Os commits sen push de {paths} perderanse.",
   "sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch": "Eliminar a rama remota",
   "sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable": "Información da rama remota non dispoñible",
   "sessions.sidebar.sessionDialogs.actions.deleteLocalBranch": "Eliminar a rama local",
@@ -2212,6 +2209,19 @@ export const dict: LocaleDictionary = {
   "diffView.reviewDialog.actions.starting": "Iniciando...",
   "diffView.reviewDialog.toast.noSessionDirectory": "O directorio da sesión non está dispoñible",
   "diffView.reviewDialog.toast.startFailed": "Non se puido iniciar o fluxo de revisión",
+  'voice.chat.mode': 'Conversa',
+  'voice.chat.starting': 'Iniciando…',
+  'voice.chat.speaking': 'Estás a falar',
+  'voice.chat.reading': 'O axente fala',
+  'voice.chat.working': 'O axente traballa',
+  'voice.chat.failed': 'Fallou o son. Téntao de novo.',
+  'voice.chat.paused': 'Micro apagado',
+  'voice.chat.listening': 'Escoitando · Envío automático',
+  'voice.chat.stop': 'Deter axente',
+  'voice.chat.mute': 'Silenciar',
+  'voice.chat.resume': 'Retomar',
+  'voice.chat.end': 'Rematar',
+  'voice.chat.switchHere': 'Falar aquí',
   "chat.dictation.start": "Iniciar o ditado",
   "chat.dictation.overlayAria": "Ditado",
   "chat.dictation.downloadingModel": "Descargando o modelo de voz...",
@@ -2793,7 +2803,7 @@ export const dict: LocaleDictionary = {
   "chat.commandAutocomplete.command.scheduleTaskDescription": "Define unha tarefa programada mediante un diálogo guiado.",
   "chat.chatInput.toast.craftGoalFailed": "Non se puido iniciar a creación do Goal",
   "chat.chatInput.toast.scheduleTaskFailed": "Non se puido iniciar a configuración da tarefa programada",
-  "chat.commandAutocomplete.command.catchUpDescription": "Recupera o contexto: que estabas facendo e por onde continuar.",
+  "chat.commandAutocomplete.command.catchUpDescription": "Nun chat novo, revisa o traballo en curso. Nun existente, o axente pode subir cambios, pechar PR e incidencias e marcar o chat como rematado.",
   "chat.commandAutocomplete.command.debugDescription": "Investigación guiada da causa raíz dun erro antes de propoñer unha solución.",
   "chat.commandAutocomplete.command.weighDescription": "Compara 2-3 enfoques coas súas vantaxes e desvantaxes e unha recomendación antes de decidir.",
   "chat.commandAutocomplete.command.btwDescription": "Fai unha pregunta paralela nunha sesión filla temporal sen desviar este chat.",

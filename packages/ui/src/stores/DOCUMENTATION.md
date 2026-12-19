@@ -92,6 +92,11 @@ A config save announces several catalog kinds. `refreshStoresForCatalogKinds` un
 
 ### Why provider refreshes keep the composer's directory
 
+Providers with no project selected reads the global catalog (`null`).
+Keep it in the refresh while that page is open, including the delayed
+credential read. Account-only listeners omit the directory: they need the
+notification but do not own a model catalog.
+
 An untargeted Chat draft reads the Chats root while Settings can show a project. Refreshing only the active catalog left the mounted Settings list stale after a successful provider connection. Refreshes now include the event locations while retaining the composer's catalog owner; using the ambient project alone would leave the Chat draft stale. OpenCode announces a credential change without a location, so an open Providers page also registers its Settings directory with `subscribeCredentialChanges`, and that directory takes part in both credential reads. Deriving it from the stored Settings project was rejected: it would start that project's MCP servers while no page shows it. The delayed credential read also covers a catalog activated during the wait, once, because its first load can precede model discovery. Reading every known catalog was rejected because each OpenCode read starts that directory's MCP servers.
 
 A global config event also refreshes the provider catalog of the open
@@ -526,7 +531,7 @@ set into the global scope. How the strip itself looks and behaves is in
 A cap that closes the leftmost pinned tab to make room for a new one closes,
 without a word, the long-running session the user keeps coming back to. It made
 sense while every opened session got a tab. With the preview tab only a send, a
-double-click, a drag or a new session pins one, so the set grows only as the
+double-click, a drag, the session menu's New tab or a new session pins one, so the set grows only as the
 user works. A set holds ids only, and the strip scrolls when its tabs overflow.
 Deletion cleanup (`sync/session-deletion-cleanup.ts`) drops a deleted
 session's id from the global set and from every set of the server it was
@@ -1291,6 +1296,20 @@ the ones already known (`skillsPartialRead.ts`) and may still miss some.
 whether the last successful read was complete; a caller that acts on a skill
 being absent, such as case-insensitive slash lookup, checks it rather than the
 load result.
+`loadSkills(directory, { interactive: true })` is for a read someone is waiting
+on, the composer's `$` picker: it skips the background-network queue, where a
+read stands behind the git reads of every registered project. Every other
+caller stays queued, and a queued read that is admitted
+after an interactive one finds the list fresh and sends nothing.
+The picker's rows come from `selectSkillsForPicker` (`skillPickerRows.ts`). For
+a folder the server has not answered for yet, they are the user-level skills of
+the list that loaded last for any folder, without MCP skills, which belong to a
+folder: every new chat and worktree is a new folder, and its picker would
+otherwise open on a spinner. The folder's own list replaces them when it
+arrives, a failed read keeps them, and a server switch drops them. Nothing else reads them: a folder's
+skills stay unknown to settings, slash lookup and sending until its own list
+loads. The picker resets its highlighted row only when the listed names change,
+so a background refresh that lists the same skills leaves the selection alone.
 Two surfaces read them at once: the app (chat, autocompletes, pickers), which
 wants the active project, and Settings, whose own project selector may point
 somewhere else.

@@ -16,7 +16,7 @@ function SuggestedTasksLabel({ visible }: { readonly visible: boolean }) {
   return <>{count > 0 ? t('suggestedTasks.sidebar.openWithCount', { count }) : t('suggestedTasks.sidebar.open')}</>;
 }
 
-export const SidebarPageRow: React.FC<{ page: SidebarPage; visible: boolean }> = ({ page, visible }) => {
+export const SidebarPageRow: React.FC<{ page: SidebarPage; visible: boolean }> = React.memo(({ page, visible }) => {
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
   const shortcut = page.shortcut ? formatShortcutForDisplay(getEffectiveShortcutCombo(page.shortcut, shortcutOverrides), '') : '';
   const row = (
@@ -47,4 +47,4 @@ export const SidebarPageRow: React.FC<{ page: SidebarPage; visible: boolean }> =
       </TooltipContent>
     </Tooltip>
   );
-};
+});

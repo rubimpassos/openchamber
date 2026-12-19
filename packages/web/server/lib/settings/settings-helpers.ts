@@ -148,7 +148,7 @@ type StringSettingsKey =
   | 'pwaAppName' | 'pwaOrientation' | 'mobileKeyboardMode' | 'browserProvider' | 'agentMemoryDreamingModel'
   | 'agentMemoryDreamingVariant' | 'agentImageModel' | 'isolatedSpacesSshHost' | 'openCodeUpdateToastDismissedVersion'
   | 'terminalShell' | 'openInAppId' | 'globalBehaviorPrompt' | 'responseStylePreset' | 'responseStyleCustomInstructions'
-  | 'sttServerUrl' | 'sttModel' | 'sttEndpointPath' | 'sttKeyProvider' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
+  | 'sttServerUrl' | 'sttModel' | 'sttOpencodeModel' | 'sttEndpointPath' | 'sttKeyProvider' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
   | 'sidebarViewMode' | 'sidebarListSessionGrouping' | 'sidebarGrouping' | 'sidebarProjectSortOrder'
   | 'selectionApprovalText' | 'nodeProjectsRoot' | 'machinePreviewDomain';
 
@@ -240,7 +240,7 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     usageCollapsedFamilies?: Record<string, string[]>;
     usageExpandedFamilies?: Record<string, string[]>;
     usageModelGroups?: Record<string, UsageModelGroups>;
-    sttProvider?: 'local' | 'openai-compatible';
+    sttProvider?: 'local' | 'openai-compatible' | 'opencode';
     prFixLoopDefaults?: ReturnType<typeof normalizeFixLoopConfig>;
     serverBrowserOpenChamberOrigins?: z.infer<typeof serverBrowserOriginsSchema>;
   };

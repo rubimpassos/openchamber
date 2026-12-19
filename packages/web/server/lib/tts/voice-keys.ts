@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 
-type VoiceKeyKind = 'openai' | 'openaiCompatible' | 'gemini' | 'stt';
+type VoiceKeyKind = 'openai' | 'openaiCompatible' | 'stt';
 
-const VOICE_KEY_KINDS: VoiceKeyKind[] = ['openai', 'openaiCompatible', 'gemini', 'stt'];
+const VOICE_KEY_KINDS: VoiceKeyKind[] = ['openai', 'openaiCompatible', 'stt'];
 
 export const speechServerOrigin = (address: string | undefined) => {
   if (!address || !URL.canParse(address)) return null;
@@ -19,7 +19,6 @@ const approvedOrigin = z.string().refine((origin) => speechServerOrigin(origin) 
 const storedKeysSchema = z.object({
   openai: storedKey.optional().catch(undefined),
   openaiCompatible: storedKey.optional().catch(undefined),
-  gemini: storedKey.optional().catch(undefined),
   stt: storedKey.optional().catch(undefined),
   openaiCompatibleOrigins: z.array(approvedOrigin).catch([]),
   providerApprovals: z.array(z.object({
@@ -34,7 +33,6 @@ const patchValue = z.union([z.literal(''), z.null(), storedKey]);
 export const voiceKeysPatchSchema = z.object({
   openai: patchValue.optional(),
   openaiCompatible: patchValue.optional(),
-  gemini: patchValue.optional(),
   stt: patchValue.optional(),
 }).strict();
 
