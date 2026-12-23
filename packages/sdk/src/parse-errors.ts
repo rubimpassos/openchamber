@@ -27,6 +27,7 @@ export type ParseManifestErrorCode =
   | 'invalid-waits'
   | 'invalid-capabilities'
   | 'invalid-integration'
+  | 'invalid-settings'
   | 'invalid-service'
   | 'invalid-loopback'
   | 'invalid-filesystem'
@@ -39,4 +40,5 @@ export type ParseManifestErrorCode =
   | 'invalid-goal'
   | 'invalid-plans'
   | 'invalid-provider-logos'
+  | 'invalid-icon-packs'
   | 'invalid-file-editors';

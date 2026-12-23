@@ -141,10 +141,10 @@ export const countActiveSubagents = (sessionId: string, activeSessionIds: Readon
 
 /**
  * Active sessions plus every session whose turn they keep open: ancestors of
- * running subagents, and sessions waiting on a background command, an image,
- * a pull request, a timer or an extension.
+ * running subagents, and sessions waiting on a running workflow, a background
+ * command or an image.
  */
-const withBackgroundWork = (activeSessionIds: ReadonlySet<string>): ReadonlySet<string> => {
+const withRunningBackgroundWork = (activeSessionIds: ReadonlySet<string>): ReadonlySet<string> => {
   let extended: Set<string> | null = null;
   const add = (sessionId: string): void => {
     if (activeSessionIds.has(sessionId)) return;
@@ -159,16 +159,18 @@ const withBackgroundWork = (activeSessionIds: ReadonlySet<string>): ReadonlySet<
   for (const sessionId of useWorkflowActivityStore.getState().runningSessionIds) addWithAncestors(sessionId);
   for (const sessionId of useBackgroundShellsStore.getState().sessionIds) addWithAncestors(sessionId);
   for (const sessionId of useBackgroundImagesStore.getState().sessionIds) addWithAncestors(sessionId);
-  for (const sessionId of usePrWatchStore.getState().bySession.keys()) addWithAncestors(sessionId);
-  for (const sessionId of useExtensionWaitsStore.getState().bySession.keys()) addWithAncestors(sessionId);
   return extended ?? activeSessionIds;
 };
 
-export const hasBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
+export const hasRunningBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
   hasActiveSubagent(sessionId, activeSessionIds)
   || hasSelfOrDescendant(sessionId, useWorkflowActivityStore.getState().runningSessionIds)
   || hasSelfOrDescendant(sessionId, useBackgroundShellsStore.getState().sessionIds)
   || hasSelfOrDescendant(sessionId, useBackgroundImagesStore.getState().sessionIds)
+);
+
+export const hasBackgroundWork = (sessionId: string, activeSessionIds: ReadonlySet<string>): boolean => (
+  hasRunningBackgroundWork(sessionId, activeSessionIds)
   || hasSelfOrDescendant(sessionId, usePrWatchStore.getState().bySession)
   || hasSelfOrDescendant(sessionId, useExtensionWaitsStore.getState().bySession)
 );
@@ -325,7 +327,7 @@ const settleSessionsWithoutBackgroundWork = (sessionIds: Iterable<string>, still
   }
   const timingMutations: SessionActivityTimingMutation[] = [];
   for (const sessionId of candidates) {
-    if (activeSessionIds.has(sessionId) || hasBackgroundWork(sessionId, activeSessionIds)) continue;
+    if (activeSessionIds.has(sessionId) || hasRunningBackgroundWork(sessionId, activeSessionIds)) continue;
     timingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
   }
   applySessionActivityTimingMutations(timingMutations);
@@ -465,7 +467,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
     notifyTransition(sessionId);
     orderingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
     settledIds.push(sessionId);
-    if (!hasBackgroundWork(sessionId, currentActiveIds())) {
+    if (!hasRunningBackgroundWork(sessionId, currentActiveIds())) {
       timingMutations.push({ type: 'observe', sessionId, phase: 'settled' });
     } else {
       timingMutations.push({ type: 'hold', sessionId });
@@ -526,7 +528,7 @@ export const applyGlobalSessionStatusEvents = (directory: string, payloads: read
   const finalActiveIds = currentActiveIds();
   for (const settledId of settledIds) {
     forEachAncestorId(settledId, (ancestorId) => {
-      if (finalActiveIds.has(ancestorId) || hasBackgroundWork(ancestorId, finalActiveIds)) return;
+      if (finalActiveIds.has(ancestorId) || hasRunningBackgroundWork(ancestorId, finalActiveIds)) return;
       timingMutations.push({ type: 'observe', sessionId: ancestorId, phase: 'settled' });
     });
   }
@@ -565,7 +567,7 @@ export const applyGlobalSessionStatusSnapshot = (
     if (normalizeStatusType(status.type) !== 'idle') activeSessionIds.add(sessionId);
   }
   reconcileSessionActivitySnapshot(activeSessionIds, known);
-  const turnSessionIds = withBackgroundWork(activeSessionIds);
+  const turnSessionIds = withRunningBackgroundWork(activeSessionIds);
   const heldSessionIds = new Set<string>();
   for (const sessionId of turnSessionIds) {
     if (!activeSessionIds.has(sessionId)) heldSessionIds.add(sessionId);

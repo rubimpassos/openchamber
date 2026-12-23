@@ -9,6 +9,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { AboutLogo } from '@/components/ui/AboutLogo';
+import { AboutHeader, GITHUB_URL, DISCORD_URL, X_URL } from './AboutHeader';
 import { Icon } from "@/components/icon/Icon";
 import { Spinner } from '@/components/ui/spinner';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
@@ -35,10 +36,6 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 
 declare const __APP_VERSION__: string | undefined;
-
-const GITHUB_URL = 'https://github.com/openchamber/openchamber';
-const DISCORD_URL = 'https://discord.gg/ZYRSdnwwKA';
-const X_URL = 'https://x.com/openchamber_dev';
 
 const MIN_CHECKING_DURATION = 800;
 
@@ -732,30 +729,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
   return (
     <>
       <SettingsSection>
-        <div className="flex items-center gap-4">
-          <AboutLogo size={48} />
-          <div className="min-w-0 space-y-1">
-            <h2 className={SETTINGS_BRAND_TITLE_CLASS}>OpenChamber</h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              {[
-                { href: GITHUB_URL, icon: 'github-fill' as const, label: 'GitHub' },
-                { href: DISCORD_URL, icon: 'discord-fill' as const, label: 'Discord' },
-                { href: X_URL, icon: 'twitter-xfill' as const, label: '@openchamber_dev' },
-              ].map((link) => (
-                <a
-                  key={link.href}
-                  href={link.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 typography-meta text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <Icon name={link.icon} className="size-4" />
-                  <span>{link.label}</span>
-                </a>
-              ))}
-            </div>
-          </div>
-        </div>
+        <AboutHeader native={isNativeApp} />
       </SettingsSection>
 
       <SettingsSection contentClassName="space-y-4">

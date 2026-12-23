@@ -30,8 +30,6 @@ import {
   buildSessionLifecycleMessage,
   buildSessionMessage,
   pushGuestHostState,
-  guestSessionLifecyclePhase,
-  toGuestSessionSnapshot,
   refuseTrackerMessage,
 } from '@/lib/guests/host-bridge';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
@@ -48,7 +46,7 @@ import { guestGenerate } from '@/lib/guests/generate';
 import { readGuestModels } from '@/lib/guests/models';
 import { guestNotifyEffect } from '@/lib/guests/notify';
 import { guestGenerateResults, lateGenerateResult, type GenerateOwner } from '@/lib/guests/generate-results';
-import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { guestNavigationEffects } from '@/lib/guests/navigation';
 import { openGuestFrameSurface } from './openGuestFrameSurface';
 import { openGuestLink } from '@/lib/guests/open-url';
@@ -78,6 +76,7 @@ import {
   startGuestOauth,
 } from '@/lib/guests/oauth';
 import { useGuestOauthStore } from '@/lib/guests/oauth-store';
+import { useGuestSettings } from '@/lib/guests/useGuestSettings';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { useGuestTracker } from '@/lib/guests/useGuestTracker';
 import { guestSessionLinkEffects, promptGuestSession, startGuestSession } from '@/lib/guests/start-session';
@@ -91,6 +90,7 @@ import { useGuestPageDirtyToken } from '@/hooks/useGuestPageDirtyToken';
 import { guestStorageOperation } from '@/lib/guests/storage';
 import { getGuestPopoverController, guestPopoverOwnerBlocked, positionGuestPopover, type GuestPopoverActivation, type GuestPopoverPosition } from '@/lib/guests/popovers';
 import { createGuestStatusControls } from '@/lib/guests/status-controls';
+import { createGuestStatusSummary } from '@/lib/guests/status-summary';
 import { showGuestToast } from '@/lib/guests/toast';
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
@@ -103,9 +103,9 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { opencodeClient } from '@/lib/opencode/client';
 import { usePluginPaneActionBinding } from '@/hooks/usePluginPaneActionBinding';
+import { useGuestPaneSession } from '@/hooks/useGuestPaneSession';
+import { useGuestStatusSummary } from '@/hooks/useGuestStatusSummary';
 import { isForegroundShellStopping } from '@/components/chat/message/parts/foregroundShellStop';
-import { useSessionMessagesSelector, useSessionSelector, useSessionStatus } from '@/sync/sync-context';
-import { frameContext, frameContextLimit, frameSessionFields, sameFrameContextReading, sameFrameSessionFields, selectFrameContextReading } from '@/lib/guests/session-usage';
 import { GuestPopover } from './GuestPopover';
 import { GuestPopoverSheet } from './GuestPopoverSheet';
 import { GuestAnchoredModelPicker } from './GuestAnchoredModelPicker';
@@ -116,7 +116,7 @@ import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 const popoverOpensAsSheet = (): boolean => isMobileSurfaceRuntime();
 
-export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?: string }> = ({
+export const PluginPane: React.FC<PluginPaneProps> = ({
   mode,
   surface = 'panel',
   item: itemProp,
@@ -130,7 +130,9 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
   onResize,
   onStatusControls,
   onStatusSummary,
+  onStatusSummaryItems,
   statusDirectory,
+  statusSessionId,
   fileEditor,
   pinnedDirectory, pinnedSessionId,
   popover,
@@ -150,12 +152,9 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
     : surface === 'status' && statusDirectory !== undefined ? statusDirectory ?? '' : effectiveDirectory);
   const statusContextKey = surface === 'status' ? directory : null;
   const actionItem = backgroundAction?.item;
-  const { currentSessionId, bindingKey } = usePluginPaneActionBinding(actionItem, pinnedDirectory, pinnedSessionId);
-  const session = useSessionSelector(currentSessionId, directory || undefined, frameSessionFields, sameFrameSessionFields);
-  const sessionStatus = useSessionStatus(currentSessionId ?? '', directory || undefined);
-  const contextReading = useSessionMessagesSelector(currentSessionId ?? '', directory || undefined, selectFrameContextReading, sameFrameContextReading);
-  const contextLimit = useConfigStore((state) => frameContextLimit(contextReading, selectProvidersForDirectory(state, directory || undefined)));
-  const context = React.useMemo(() => frameContext(contextReading, contextLimit), [contextReading, contextLimit]);
+  const { currentSessionId, bindingKey } = usePluginPaneActionBinding(actionItem, pinnedDirectory, pinnedSessionId, surface === 'status' ? statusSessionId : undefined);
+  const actionSessionTitle = actionItem && 'sessionTitle' in actionItem ? actionItem.sessionTitle : undefined;
+  const { sessionBusy, lifecyclePhase, baseSessionSnapshot, sessionSnapshot } = useGuestPaneSession(currentSessionId, directory || undefined, actionSessionTitle);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const { opening: modelPicker, open: pickModelAt, finish: finishModelPick, dismiss: dismissModelPicker } = useGuestModelPicker({ directory, panelOpen });
   const anchoredModelPickerSurface = surface === 'page' || surface === 'panel' || surface === 'status';
@@ -171,6 +170,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
   const catalogStatus = useGuestsStore((state) => state.status);
   const guestEnabled = guest ? isGuestActive(guest) : true;
   const oauthStatus = useGuestOauthStore((state) => state.byId[guestId]);
+  const settings = useGuestSettings(guest, surface);
   const setOauthStatus = useGuestOauthStore((state) => state.setStatus);
   const refreshOauth = useGuestOauthStore((state) => state.refresh);
   const tracker = useGuestTracker(guest, guestId, oauthStatus?.connection);
@@ -181,25 +181,10 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
   React.useEffect(() => {
     if (surface === 'panel' && !headless) clearBadge(guestId);
   }, [clearBadge, guestId, headless, surface]);
-  const sessionBusy = sessionStatus?.type === 'busy' || sessionStatus?.type === 'retry';
-  const lifecyclePhase = guestSessionLifecyclePhase(sessionStatus);
-  const sessionTitle = session?.title ?? (actionItem && 'sessionTitle' in actionItem ? actionItem.sessionTitle : undefined);
-  const baseSessionSnapshot = React.useMemo(
-    () => toGuestSessionSnapshot(
-      currentSessionId
-        ? { id: session?.id ?? currentSessionId, title: sessionTitle, busy: sessionBusy, model: session?.model, agent: session?.agent }
-        : null,
-    ),
-    [currentSessionId, session?.agent, session?.id, session?.model, sessionBusy, sessionTitle],
-  );
-  const sessionTokens = session?.tokens ?? null;
-  const sessionSnapshot = React.useMemo(
-    () => (baseSessionSnapshot ? { ...baseSessionSnapshot, context, tokens: sessionTokens } : null),
-    [baseSessionSnapshot, context, sessionTokens],
-  );
   const theme = useHostTheme();
   const device = useHostDevice();
   const isPopover = Boolean(popoverHost || popover);
+  const { hasStatusSummary, statusScope, statusScopeRef, onStatusSummaryRef } = useGuestStatusSummary(onStatusSummary, directory, currentSessionId);
   const canUsePageDirtyGuard = canUseGuestPageDirtyGuard({ surface, headless, isPopover });
   const ready = React.useMemo<HostReadyContext>(() => ({
     theme,
@@ -208,21 +193,21 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
     session: baseSessionSnapshot,
     surface: headless && guest?.backgroundEntry ? 'background' : surface,
     connection,
-    settings: oauthStatus?.settings ?? {},
+    settings,
     item,
     ...(block ? { block: block.call } : {}),
     popover: popoverHost?.context ?? popover,
     features: {
-      ...buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls) }),
+      ...buildGuestReadyFeatures({ surface, headless, isPopover, hasStorageId: Boolean(guest?.storageId), hasStatusControls: Boolean(onStatusControls), hasStatusSummary }),
       tooltips: true,
-      ...(surface === 'status' && onStatusSummary ? { statusSummary: true } : {}),
       ...(!isVSCodeRuntime() ? {
         restartOpenCode: true,
         ...(!headless && (!isPopover || anchoredModelPickerSurface) ? { modelPicker: true } : {}),
       } : {}),
     },
+    ...(hasStatusSummary ? { statusScope } : {}),
     device,
-  }), [anchoredModelPickerSurface, block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, headless, isPopover, item, locale, oauthStatus, onStatusControls, onStatusSummary, popover, popoverHost, baseSessionSnapshot, surface]);
+  }), [anchoredModelPickerSurface, block, connection, device, theme, directory, guest?.backgroundEntry, guest?.storageId, hasStatusSummary, headless, isPopover, item, locale, settings, onStatusControls, popover, popoverHost, baseSessionSnapshot, statusScope, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 
   const fileEditorEntry = surface === 'file' && fileEditor
@@ -241,6 +226,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
         : surface === 'dialog' && guest.attachEntry ? guest.attachEntry : guest.entry ?? null
     : null);
   const { src, srcDoc, status: frameStatus, retry: retryFrame, recoverExpiredNavigation, acknowledgeHandshake } = useGuestFrameUrl({
+    requiresSettings: Boolean(guest?.settings),
     guestId, entry: guestEntry, instanceKey: frameKey, enabled: guestEnabled, origins: approvedOrigins, reuseDocument: surface === 'block' || headless,
   });
   const readyRef = React.useRef(hostState);
@@ -293,8 +279,8 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
   const onStatusControlsRef = React.useRef(onStatusControls);
   onStatusControlsRef.current = onStatusControls;
   const statusControlsRef = React.useRef<ReturnType<typeof createGuestStatusControls> | null>(null);
-  const onStatusSummaryRef = React.useRef(onStatusSummary);
-  onStatusSummaryRef.current = onStatusSummary;
+  const onStatusSummaryItemsRef = React.useRef(onStatusSummaryItems);
+  onStatusSummaryItemsRef.current = onStatusSummaryItems;
   // The app scales its interface by resizing the root rem (Settings → font
   // size). A guest document has its own root, so zoom the frame by the same
   // factor; the guest keeps laying out in its own CSS pixels.
@@ -452,14 +438,6 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
     if (!popoverHost && !popover) closeActivePopover('owner');
   }, [closeActivePopover, directory, frameKey, popover, popoverHost]);
 
-  const hasIntegration = Boolean(guest?.integration);
-  React.useEffect(() => {
-    if (!guest || !hasIntegration) {
-      return;
-    }
-    void refreshOauth(guest.id);
-  }, [guest?.id, guest?.revision, hasIntegration, refreshOauth]);
-
   React.useEffect(() => {
     tracker.refresh();
   }, [tracker.refresh]);
@@ -508,6 +486,12 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
       post: (payload) => postToGuest({ channel: OPENCHAMBER_SDK_CHANNEL, v: OPENCHAMBER_SDK_API_VERSION, type: 'status-control-event', payload }),
     });
     statusControlsRef.current = statusControls;
+    const hasStatusHeader = surface === 'status' && !headless && !childPopover && !popover && !isVSCodeRuntime();
+    const statusSummary = createGuestStatusSummary({
+      isActive: () => ownsFrame() && hasStatusHeader,
+      getOwner: () => onStatusSummaryRef.current,
+      getScope: () => statusScopeRef.current,
+    });
     let microphoneTicket = 0;
     let microphoneOpening = false;
     let microphoneCapture: GuestMicrophoneCapture | null = null;
@@ -531,7 +515,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
     const stopLateGenerateListening = () => { stopLateGenerate?.(); stopLateGenerate = null; };
     const runtimeUnsubscribe = subscribeRuntimeEndpointWillChange(({ runtimeKey: next, previousRuntimeKey }) => {
       if (next === previousRuntimeKey) return;
-      disposed = true; closeActivePopover('owner'); statusControls.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
+      disposed = true; closeActivePopover('owner'); statusControls.dispose(); statusSummary.dispose(); clearSubscriptions(); stopMicrophone(); stopOauthPoll();
     });
     const unsubscribeEvents = ownerFrame && subscribeOpenchamberEvents((event) => {
       if (event.type === 'guest-plugin-options-changed' && event.guestId === requestingGuestId && ownsFrame()) return pushGuestOpenCodePluginOptions({ guestId: requestingGuestId, currentGuest, canDeliver: () => ownsFrame() && iframeRef.current === ownerFrame, postToGuest });
@@ -563,6 +547,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
         annotateWaitersRef.current.clear();
         closeActivePopover('owner');
         statusControls.dispose();
+        statusSummary.dispose();
         return;
       }
       const parsed = guestMessageSchema.safeParse(event.data);
@@ -594,6 +579,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
         acknowledgeHandshake();
         clearSubscriptions();
         stopMicrophone();
+        statusSummary.reset();
         pushHostState();
         connectFileChannel();
         registerResolver();
@@ -736,10 +722,14 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
           if (surface !== 'status' || !onStatusControlsRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
           statusControls.set(controls);
         },
-        setStatusSummary: (items) => {
-          if (surface !== 'status' || !onStatusSummaryRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
+        setStatusSummary: (summary, scope) => {
+          if (!hasStatusHeader || !onStatusSummaryRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
+          statusSummary.set(summary, scope);
+        },
+        setStatusSummaryItems: (items) => {
+          if (!hasStatusHeader || !onStatusSummaryItemsRef.current) throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
           if (!ownsFrame()) throw new HostRequestError('DISABLED', 'This status frame is no longer active.');
-          onStatusSummaryRef.current(items);
+          onStatusSummaryItemsRef.current(items);
         },
         filesWatch: async ({ subscriptionId, paths }) => {
           if (!guestEnabledRef.current) throw new HostRequestError('DISABLED', 'This extension is disabled in Settings → Extensions.');
@@ -1074,8 +1064,9 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
       dismissModelPicker();
       if (!childPopover) closeActivePopover('owner');
       statusControls.dispose();
+      statusSummary.dispose();
       if (statusControlsRef.current === statusControls) statusControlsRef.current = null;
-      onStatusSummaryRef.current?.([]);
+      onStatusSummaryItemsRef.current?.([]);
       lifetime.abort();
       clearSubscriptions();
       stopMicrophone();
@@ -1087,7 +1078,7 @@ export const PluginPane: React.FC<PluginPaneProps & { readonly pinnedSessionId?:
   }, [acceptMessage, acknowledgeHandshake, backgroundAction, clearPopoverCloseTimer, closeActivePopover, connectedFrame, connectFileChannel, dismissModelPicker, frameDocumentRef, frameKey, guestEnabled, guestEntry, anchoredModelPickerSurface, headless, pickModelAt, popover, postToGuest, pushHostState, refreshOauth, registerAnnotator, registerResolver, retiredFrame, schedulePopoverClose, sendBackgroundAction, setOauthStatus, showChat, src, srcDoc, stopOauthPoll, surface, tracker.read]);
   React.useLayoutEffect(() => {
     statusControlsRef.current?.retire();
-    onStatusSummaryRef.current?.([]);
+    onStatusSummaryItemsRef.current?.([]);
   }, [statusContextKey]);
 
   React.useEffect(() => {

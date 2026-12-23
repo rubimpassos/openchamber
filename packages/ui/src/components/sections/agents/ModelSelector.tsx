@@ -42,6 +42,7 @@ interface ModelSelectorProps {
     tooltipsEnabled?: boolean;
     dropdownPortalToBody?: boolean;
     directory?: string | null;
+    loadFailed?: boolean;
     spaceDirectory?: string | null;
     compact?: boolean;
     offerAuto?: boolean;
@@ -63,6 +64,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     dropdownPortalToBody = false,
     compact = false,
     directory,
+    loadFailed = false,
     spaceDirectory,
     offerAuto = false,
     triggerTooltip,
@@ -79,7 +81,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         ? { providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t('chat.modelControls.autoModel') } }
         : null), [autoReady, offerAuto, t]);
     const isAutoSelected = isAutoModel(providerId, modelId);
-    const { isReady, isUnavailable } = useOpenCodeReadiness('models', directory, true);
+    const readiness = useOpenCodeReadiness('models', directory, true);
+    const isReady = readiness.isReady;
+    const isUnavailable = readiness.isUnavailable || loadFailed;
     const canOpen = isReady && !disabled;
     const spaceCatalog = useRemoteCatalogDirectory(spaceDirectory);
     const providers: ModelPickerProvider[] = useConfigStore((state) => directory === undefined

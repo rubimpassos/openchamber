@@ -26,6 +26,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { LeadAppearanceMenuItem } from '../sessions/HandToLeadMenu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -235,14 +236,18 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       aria-label={t('sessions.sidebar.work.worktreeMark')}
     />
   );
-  const slotMark = machineMark('h-3.5 w-3.5') ?? workMark('h-3.5 w-3.5');
+  const leadFace = workLead
+    ? <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3 flex-shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+    : null;
+  const markBox = (key: string, mark: React.ReactNode) => mark ? <span key={key} className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{mark}</span> : null;
+  const [slotMark = null, ...marksAfterSlot] = [markBox('lead', leadFace), markBox('machine', machineMark('size-3')), markBox('work', workMark('size-3'))].filter((mark) => mark !== null);
   const chevron = expandable ? (
     <span
       role="button"
       tabIndex={0}
       className={cn(
-        'inline-flex h-3.5 w-3.5 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        !alwaysShowActions && 'absolute inset-0 opacity-0 group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
+        'absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        !alwaysShowActions && 'group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
       )}
       aria-label={expanded ? t('sessions.sidebar.group.collapseAria', { label }) : t('sessions.sidebar.group.expandAria', { label })}
       aria-expanded={expanded}
@@ -292,10 +297,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   ) : leadIcon;
   const slot = (
     <span className="relative inline-flex size-3.5 flex-shrink-0 items-center justify-center">
-      {alwaysShowActions ? chevron ?? slotMark : <>
-        <span className={cn('inline-flex items-center justify-center', expandable && 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0')}>{slotMark}</span>
-        {chevron}
-      </>}
+      <span className={cn('inline-flex items-center justify-center', expandable && !alwaysShowActions && 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0')}>{slotMark}</span>
+      {chevron}
     </span>
   );
   const refMark = refs.prSummary
@@ -357,6 +360,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       {canPin ? (
         <PinToMenu
           slots={Slots}
+          unpinLabel={t('sessions.sidebar.work.menu.unpin')}
           current={work.pinList}
           onPin={(list) => { void work.setPin(true, list); }}
           onUnpin={() => { void work.setPin(false); }}
@@ -452,17 +456,13 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       </button>
     </form>
   ) : (<>
-    {workLead ? (
-      <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
-        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
-      </span>
-    ) : null}
+    {detailed ? leadFace : null}
     <span
       dir="auto"
       className={cn(
         'oc-ui-start-align min-w-0 flex-1 truncate',
         'typography-ui-label',
-        workLead && '[--oc-actions-inset:1rem]',
+        detailed && workLead && '[--oc-actions-inset:1rem]',
         selected
           ? 'text-interactive-selection-foreground'
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
@@ -491,9 +491,10 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         )}
       >
         <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
-        {detailed ? null : slot}
-        {!detailed && markedMachine && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
-        {!detailed && markedMachine ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
+        {detailed ? null : <>
+          {slot}
+          {marksAfterSlot}
+        </>}
         <Tooltip>
           <TooltipTrigger asChild closeDelay={SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS}>
             <div
@@ -590,64 +591,53 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         )}>
           <TooltipProvider delayDuration={400}>
             {workAction ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
-                    aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                    disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={toggleWork}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>
-                  {inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                </TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}>
+                <button
+                  type="button"
+                  className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
+                  aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
+                  disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={toggleWork}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {shiftArchive ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.work.menu.archive')}
-                    disabled={Boolean(work.unavailable) || finishing}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void finish(true);
-                    }}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.work.menu.archive')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.work.menu.archive')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.work.menu.archive')}
+                  disabled={Boolean(work.unavailable) || finishing}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void finish(true);
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : canNewChat ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={newChat}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.project.actions.newDraftSession')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.project.actions.newDraftSession')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={newChat}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {(
-              <DropdownMenu>
+              <DropdownMenu deferred>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"

@@ -5,8 +5,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createNotificationClicks } from './notification-clicks.mjs';
 import {
-  deepLinkHostForRuntimeKey, findReusableHostWindowIndex, normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString,
-  resolveHostEntryForRuntimeKey, runtimeKeyForHostUrl, trackerItemClickArguments, windowRouteEvent, withWindowRoute, workflowRunDeepLink,
+  deepLinkHostForRuntimeKey, findReusableHostWindowIndex, hostReuseCandidate, normalizeNotificationInput, notificationOpenSessionPayload,
+  notificationTargetDeepLink, readTrimmedString, resolveHostEntryForRuntimeKey, runtimeKeyForDeepLinkHost, runtimeKeyForHostUrl,
+  trackerItemClickArguments, windowRouteEvent, withWindowRoute,
 } from './notification-host-routing.mjs';
 
 const main = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8');
@@ -55,9 +56,10 @@ const createDriver = ({ windows = [], focused = false, packaged = false } = {}) 
     URL, process: { platform: 'linux' }, crypto: globalThis.crypto, app: { isPackaged: false },
     Notification: NativeNotification, notifications, emitted, created, navigated, opened, hosts,
     DEEP_LINK_PROTOCOL: 'openchamber', createNotificationClicks,
+    createHelperNotifications: () => ({ show: () => false, clearSession: () => {} }), __dirname: '', log: { warn: () => {} },
     normalizeNotificationInput, notificationOpenSessionPayload, readTrimmedString, trackerItemClickArguments,
-    workflowRunDeepLink, deepLinkHostForRuntimeKey, withWindowRoute, windowRouteEvent,
-    findReusableHostWindowIndex, resolveHostEntryForRuntimeKey, runtimeKeyForHostUrl,
+    notificationTargetDeepLink, deepLinkHostForRuntimeKey, withWindowRoute, windowRouteEvent,
+    findReusableHostWindowIndex, hostReuseCandidate, resolveHostEntryForRuntimeKey, runtimeKeyForDeepLinkHost, runtimeKeyForHostUrl,
     trackerItemClicks: { openFromNotification: () => false },
     BrowserWindow: { getAllWindows: () => windows },
     isAnyWindowFocused: () => focused,

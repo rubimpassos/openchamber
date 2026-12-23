@@ -54,7 +54,8 @@ const effects = (overrides: Partial<BridgeEffects> = {}): BridgeEffects => ({
   pickModel: overrides.pickModel ?? (async () => null),
   storage: overrides.storage ?? (async () => ({ storage: true, op: 'keys', keys: [] })),
   setStatusControls: overrides.setStatusControls ?? (() => {}),
-  setStatusSummary: overrides.setStatusSummary ?? (() => {}),
+  setStatusSummary: overrides.setStatusSummary,
+  setStatusSummaryItems: overrides.setStatusSummaryItems,
   openSession: overrides.openSession ?? (() => {}),
   toast: overrides.toast ?? (() => {}),
   notify: overrides.notify ?? (async () => ({ ok: true, result: { delivered: true } })),
@@ -232,14 +233,14 @@ describe('answerGuestMessage', () => {
     expect(unsupported).toMatchObject({ type: 'result', ok: false, code: 'UNSUPPORTED' });
   });
 
-  test('publishes the status summary through the frame owner and reports unsupported owners', async () => {
+  test('publishes status readouts through the frame owner and reports unsupported owners', async () => {
     const items: GuestStatusSummaryItem[] = [{ text: '2/5', icon: 'list-check-2', label: '2 of 5 todos done' }];
     const seen: GuestStatusSummaryItem[][] = [];
     const message: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'status-summary', id: 'summary-1', payload: { items } };
-    const result = await answerGuestMessage(message, effects({ setStatusSummary: (next) => { seen.push(next); } }));
+    const result = await answerGuestMessage(message, effects({ setStatusSummaryItems: (next) => { seen.push(next); } }));
     expect(seen).toEqual([items]);
     expect(result).toMatchObject({ type: 'result', id: 'summary-1', ok: true });
-    const unsupported = await answerGuestMessage(message, effects({ setStatusSummary: () => {
+    const unsupported = await answerGuestMessage(message, effects({ setStatusSummaryItems: () => {
       throw new HostRequestError('UNSUPPORTED', 'Only status frames own a header summary.');
     } }));
     expect(unsupported).toMatchObject({ type: 'result', ok: false, code: 'UNSUPPORTED' });
@@ -264,6 +265,23 @@ describe('answerGuestMessage', () => {
       type: 'loopback-request', id: 'request', payload: { method: 'GET', path: '/state' } }, bridge);
     // Then
     expect(reply).toMatchObject({ type: 'result', id: 'request', ok: false, code: 'NOT_GRANTED' });
+  });
+
+  test('publishes status summary through the frame owner and reports unsupported owners', async () => {
+    const seen: Array<[string | null, number]> = [];
+    const set: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'status-summary', id: 'summary-1', payload: { summary: 'UTC 10:15', scope: 3 } };
+    const clear: GuestMessage = { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'status-summary', id: 'summary-2', payload: { summary: null, scope: 3 } };
+    const first = await answerGuestMessage(set, effects({ setStatusSummary: (next, scope) => { seen.push([next, scope]); } }));
+    const second = await answerGuestMessage(clear, effects({ setStatusSummary: (next, scope) => { seen.push([next, scope]); } }));
+    expect(seen).toEqual([['UTC 10:15', 3], [null, 3]]);
+    expect(first).toMatchObject({ type: 'result', id: 'summary-1', ok: true });
+    expect(second).toMatchObject({ type: 'result', id: 'summary-2', ok: true });
+    const missingHandler = await answerGuestMessage(set, effects());
+    expect(missingHandler).toMatchObject({ type: 'result', id: 'summary-1', ok: false, code: 'UNSUPPORTED' });
+    const refused = await answerGuestMessage(set, effects({ setStatusSummary: () => {
+      throw new HostRequestError('UNSUPPORTED', 'This frame has no status header.');
+    } }));
+    expect(refused).toMatchObject({ type: 'result', id: 'summary-1', ok: false, code: 'UNSUPPORTED' });
   });
 
   test('forwards toast buttons and persistence to the host without awaiting a click', async () => {

@@ -19,8 +19,8 @@ import { createTerminalReadAction } from './terminal-read.js';
 import { dispatchWait, type WaitActionRequest } from './waits.js';
 import { createModelSearch, modelPreferences } from './model-search.js';
 import { createRemoteChildren, NOT_REMOTE, type MachineWork, type RemoteCreateOptions } from './remote-children.js';
-import type { HubCaller } from '../node-self/routes.js';
-import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS } from '../nodes/agent-actions.js';
+import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS } from '../nodes/agent-actions.js';
+import { createAgentToolGate } from './agent-tool-gate.js';
 import { createWaitingOn } from './waiting-on.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
@@ -35,7 +35,8 @@ import { resolveUploadFiles, UploadRefusedError } from '../browser-control/uploa
 import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInfo } from '@opencode/client';
 import type { ControlClient } from './opencode-client.js';
 import type { FormValues } from './form-answer.js';
-import type { ControlInput, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+import type { ControlInput, ControlOptions, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+export type { ControlOptions } from './contracts.js';
 import type { ControlErrorFields } from './error.js';
 import type { ReportPatch } from './session-report.js';
 import type { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
@@ -47,6 +48,7 @@ import type { createUsageReadAction as usageAction } from './usage-read.js';
 import type { createFileOpenRequester } from './file-open.js';
 import type { createSessionLinker } from '../openchamber-sessions/session-link.js';
 import type { createLaterPages } from './later-pages.js';
+import { createResultReturns } from './result-returns.js';
 import type { createDispatchResultsRuntime } from '../dispatch-results/runtime.js';
 import type { createWatchRuntime } from '../watch/runtime.js';
 import type { createBrowserControlRouter } from '../browser-control/provider.js';
@@ -58,8 +60,8 @@ import type { BrowserDialogParameters } from '@openchamber/sdk';
 import type { createAgentMemoryActions } from '../agent-memory/actions.js';
 import type { createWorkflowRuntime } from '../workflows/runtime.js';
 import { assertBotLeadControl } from '../session-lead/bot-guidance.js';
-import type { RenderPageDependencies, RenderPageContext } from './render-page.js';
-import type { createPoolRuntime } from '../pools/runtime.js';
+import type { RenderPageDependencies } from './render-page.js';
+import { createWorkerGate, type SquadControl } from './squad-worker.js';
 import type { SessionFoldersStore } from '../session-folders/store.js';
 import { createSessionFolderActions, type SessionFolderActionsDependencies } from './session-folders.js';
 import { buildScheduledTask, patchScheduledTask } from './schedule-input.js';
@@ -80,18 +82,6 @@ interface ControlSettings {
   agentScheduleToolEnabled?: unknown;
   agentControlToolEnabled?: unknown;
   agentTerminalToolEnabled?: unknown;
-}
-
-export interface ControlOptions {
-  signal?: AbortSignal | undefined;
-  contextSessionId?: string;
-  contextCallId?: string;
-  contextMessageId?: string;
-  onArtifactCaptured?: RenderPageContext['onArtifactCaptured'];
-  callerSessionId?: string;
-  startedByExtension?: string;
-  secretRunAuthorized?: boolean;
-  hubCaller?: HubCaller;
 }
 
 export interface ControlDependencies {
@@ -132,7 +122,7 @@ export interface ControlDependencies {
   extensionWaits?: WaitActionRequest['extensionWaits'] | null;
   laterPages?: ReturnType<typeof createLaterPages> | null;
   workflowRuntime?: Pick<ReturnType<typeof createWorkflowRuntime>, 'executeAction'> | null;
-  poolRuntime?: Pick<ReturnType<typeof createPoolRuntime>, 'executeAction'>;
+  poolRuntime?: SquadControl;
   leadActions?: AssignmentActions | null;
   sharePages?: Parameters<typeof createRenderPageAction>[0]['sharePages'];
   archiveStore?: { entry: (sessionID: string) => Promise<number | null | undefined> } | null;
@@ -593,46 +583,8 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
   };
 
-  const assertReturnResult = (action: string, input: ControlInput, parentSessionID: string | null) => {
-    if (input.wait === true) throw new OpenChamberControlError('returnResult cannot be combined with wait', 400);
-    if (!dispatchResults) throw new OpenChamberControlError('Returning a session result is not available on this server', 503);
-    if (!parentSessionID) throw new OpenChamberControlError('returnResult needs a calling session to deliver the result to', 400);
-    if (!asNonEmptyString(input.prompt)) throw new OpenChamberControlError('returnResult requires prompt', 400);
-    if (action === 'session.send' && asNonEmptyString(input.sessionId) === parentSessionID) {
-      throw new OpenChamberControlError('returnResult cannot deliver a session\'s result to itself', 400);
-    }
-    return { dispatchResults, parentSessionID };
-  };
-
-  const RESULT_PENDING_NOTE = 'The session runs in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; a session you run with ownWork keeps sending each later answer the same way until it is archived, or until it sits idle after answering while 200 sessions report back and gives its place to a newer one; then read its later answers with session.messages. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
-
-  const scheduleResultDelivery = async (result: SessionActionResult, delivery: ReturnType<typeof assertReturnResult>, dispatchedAt: number, chosenByAuto?: true) => {
-    const { dispatchResults, parentSessionID } = delivery;
-    const afterIdleId = result.baselineIdleRecordId;
-    if (result.promptDispatched !== true) {
-      return { status: 'not-scheduled', reason: 'The prompt was not dispatched, so there is no result to return.' };
-    }
-    try {
-      const sentSession = 'action' in result && result.action === 'send'
-        ? await readSession(result.sessionId).catch(() => null)
-        : null;
-      const placement = sentSession?.metadata?.openchamber;
-      const registration: Parameters<typeof dispatchResults.register>[0] = {
-        parentSessionId: parentSessionID,
-        sessionId: result.sessionId,
-        dispatchedAt,
-      };
-      if (afterIdleId !== undefined) registration.afterIdleId = afterIdleId;
-      if (chosenByAuto || (isRecord(placement) && placement.chosenByAuto === true)) registration.chosenByAuto = true;
-      await dispatchResults.register(registration);
-      return { status: 'pending', note: RESULT_PENDING_NOTE };
-    } catch (error) {
-      return {
-        status: 'not-scheduled',
-        reason: `The session runs, but its result will not be delivered and nothing will wake you for it: ${error instanceof Error ? error.message : String(error)}. Do not wait for it: when you need its answer, read it yourself with session.messages.`,
-      };
-    }
-  };
+  const resultReturns = createResultReturns({ dispatchResults, readSession });
+  const { assertReturnResult, scheduleResultDelivery } = resultReturns;
 
   const executeSessionAction = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], signal: AbortSignal | undefined, contextSessionId: string | undefined, startedByExtension: string | undefined, remoteCreate: RemoteCreateOptions | null = null, chosenByAuto?: true) => {
     const lead = checkDispatchFlags(action, input);
@@ -715,8 +667,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     }
     const publicResult = { ...result };
     delete publicResult.baselineAssistantMessageId;
+    if (input.remoteOwner === undefined) delete publicResult.commandPosition;
     if (delivery || input.remoteOwner === undefined) delete publicResult.baselineIdleRecordId;
     if (delivery) return { ...publicResult, resultDelivery: await scheduleResultDelivery(result, delivery, startedAt, chosenByAuto) };
+    if (action === 'session.send' && parentSessionID) await resultReturns.noteParentMessage(result, parentSessionID, startedAt);
     if (input.wait !== true) return publicResult;
     const client = await getClient(result.directory);
     const status = await waitForIdle({
@@ -939,12 +893,15 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const remoteChildren = createRemoteChildren({
     reserveSlot: () => (machineWork ? machineWork.reserveSlot() : Promise.reject(new OpenChamberControlError('Agent slots are not kept on this server', 503))),
     register: (entry) => (dispatchResults ? dispatchResults.register(entry) : Promise.reject(new OpenChamberControlError('Returning a session result is not available on this server', 503))),
+    noteParentMessage: (message) => dispatchResults?.noteParentMessage(message) ?? Promise.resolve(),
     unregister: (id) => dispatchResults?.unregister(id) ?? Promise.resolve(),
     readSession: async (sessionID) => assertSessionExists(await getClient(), sessionID),
     archive: (sessionID) => sessionService.archive({ ids: [sessionID] }),
     now,
   });
 
+  const worker = createWorkerGate(poolRuntime);
+  const agentTools = createAgentToolGate(dependencies);
   const execute = async (action: string, input: ControlInput = {}, contextDirectory?: ControlInput['directory'], options: ControlOptions = {}) => {
     try {
       if (!CONTROL_ACTIONS.has(action)) {
@@ -956,6 +913,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         || asNonEmptyString(input.leadId) || options.contextSessionId;
       if (callerSessionId && callerSessionId !== targetSessionId) await dependencies.assertConversationControlTarget?.(action, callerSessionId);
       await dependencies.assertConversationControlTarget?.(action, targetSessionId || undefined);
+      await worker.assertAllowed(action, options);
       return await withAssignment(action, input, options, leadActions, now, async () => machineWork && !options.hubCaller
         ? machineWork.route(action, input, contextDirectory, options, (next = input, chosenByAuto) => executeHere(action, next, contextDirectory, options, chosenByAuto))
         : executeHere(action, input, contextDirectory, options));
@@ -966,11 +924,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
 
   const executeHere = async (action: string, input: ControlInput, contextDirectory: ControlInput['directory'], options: ControlOptions, chosenByAuto?: true) => {
     try {
-      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) {
-        const settings = await readSettingsFromDiskMigrated();
-        const key = SCHEDULER_ACTIONS.has(action) ? 'agentScheduleToolEnabled' : 'agentControlToolEnabled';
-        if (!settings || settings[key] === false) throw new OpenChamberControlError('The agent tool is turned off on this machine', 403);
-      }
+      if (options.hubCaller && action !== 'usage.read' && (TARGETED_AGENT_ACTIONS.has(action) || HOLDER_AGENT_ACTIONS.has(action) || action === 'session.status')) await agentTools.assertOn(action);
       const remote = await remoteChildren.run(action, input, options.hubCaller, (create) => executeSessionAction(action, input, contextDirectory, options.signal, options.contextSessionId, options.startedByExtension, create));
       if (remote !== NOT_REMOTE) return remote;
       if (OPENCHAMBER_KNOWLEDGE_ACTIONS.includes(action)) {
@@ -1004,9 +958,10 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         }
         return result.body;
       }
-      if (action.startsWith('pool.')) {
-        if (!poolRuntime) throw new OpenChamberControlError('Pools are unavailable on this server', 503);
-        return poolRuntime.executeAction(action, input, asNonEmptyString(options.contextSessionId));
+      if (action === 'report.send' && options.contextPoolFence) return await worker.report(input, options);
+      if (action.startsWith('squad.')) {
+        if (!poolRuntime) throw new OpenChamberControlError('Squads are unavailable on this server', 503);
+        return poolRuntime.executeAction(action, { ...input, poolFence: options.contextPoolFence }, asNonEmptyString(options.contextSessionId));
       }
       if (action.startsWith('workflow.')) {
         if (!workflowRuntime) throw new OpenChamberControlError('Workflows are not available on this server', 503);
@@ -1070,25 +1025,25 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
             return { scheduler: await scheduledTaskService.status(), tasks: await scheduledTaskService.list(projectID) };
           case 'schedule.create': {
             const task = buildScheduledTask(input);
-            const result = await scheduledTaskService.upsert(projectID, task);
+            const result = await scheduledTaskService.upsert(projectID, task, agentTools.hubSave(action, options));
             return { task: result.task, created: result.created };
           }
           case 'schedule.update': {
             const existing = (await scheduledTaskService.list(projectID)).find((task) => task.id === taskID);
             if (!existing) throw new OpenChamberControlError(`Scheduled task not found: ${taskID}`, 404);
             const task = patchScheduledTask(existing, input);
-            const result = await scheduledTaskService.upsert(projectID, task);
+            const result = await scheduledTaskService.upsert(projectID, task, { basedOn: existing, ...agentTools.hubSave(action, options) });
             return { task: result.task, updated: true };
           }
           case 'schedule.run':
-            return scheduledTaskService.run(projectID, taskID);
+            return scheduledTaskService.run(projectID, taskID, agentTools.hubSave(action, options));
           case 'schedule.delete':
-            return { deleted: true, tasks: await scheduledTaskService.remove(projectID, taskID) };
+            return { deleted: true, tasks: await scheduledTaskService.remove(projectID, taskID, agentTools.hubSave(action, options)) };
           case 'schedule.toggle': {
             if (!isBoolean(input.disabled)) {
               throw new OpenChamberControlError('disabled is required for schedule.toggle', 400);
             }
-            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false);
+            const task = await scheduledTaskService.setEnabled(projectID, taskID, input.disabled === false, agentTools.hubSave(action, options));
             return { task, enabled: task?.enabled === true };
           }
         }
@@ -1227,12 +1182,13 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   };
   return {
     execute,
+    assertWorkerAction: worker.assertAllowed,
     resolveSessionDirectory,
     answerPage,
     recoverPage,
     readPageProjection,
     answerSecret: secretRequests.answer,
-    secretFields: secretRequests.fields,
+    secretFields: secretRequests.fields, isSecretWaiting: secretRequests.isWaiting,
     forgetSavedSecret: secretRequests.forgetSaved,
     releaseAnswerWaits,
     stopSession,

@@ -38,6 +38,7 @@ export function createPageControl({ getClient, isEnabled, onPageWaitChange, arti
       callId: asNonEmptyString(options.contextCallId),
       messageId: options.contextMessageId,
       onArtifactCaptured: options.onArtifactCaptured,
+      onAccepted: options.onAccepted,
       directory: asNonEmptyString(directory),
       signal: options.signal,
     }),

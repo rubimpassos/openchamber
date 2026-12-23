@@ -7,9 +7,11 @@ import type {
   GuestCapability,
   GuestCommandContribution,
   GuestGoalContribution,
+  GuestIconPack,
   GuestMessageContribution,
   GuestPlanProviderContribution,
   GuestLinkAction,
+  GuestSettingsSection,
   GuestSurfaceDock,
   GuestToolContribution,
   LoopbackContribution,
@@ -62,6 +64,7 @@ export type InstalledGuest = {
   /** Keep the status frame running, hidden, while the section is folded. */
   statusKeepAlive?: true;
   integration?: PublicIntegration;
+  settings?: GuestSettingsSection[];
   filesystem?: string[];
   origins?: string[];
   urlSchemes?: string[];
@@ -80,6 +83,7 @@ export type InstalledGuest = {
   opencodePlugin?: true;
   opencodePluginOptions?: OpenCodePluginOptionField[];
   providerLogos?: Record<string, string>;
+  iconPacks?: GuestIconPack[];
   mentions?: { label: string };
   links?: PublicGuestLinks;
   needsConfiguration?: string;

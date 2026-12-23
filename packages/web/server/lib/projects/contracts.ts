@@ -95,6 +95,7 @@ export type ScheduledTaskExecution = {
   prompt: string;
   notify?: 'attention' | 'finish';
   check?: string;
+  checkOnChange?: boolean;
   providerID?: string;
   modelID?: string;
   variant?: string;
@@ -115,6 +116,7 @@ export type ScheduledTaskState = {
   lastScheduledFor?: number | undefined;
   waitingForFolder?: number | undefined;
   sendRetry?: { due: number; attempts: number } | undefined;
+  lastCheckDigest?: string | undefined;
   runningOwner?: { pid: number; instance?: string | undefined } | undefined;
   lastSessionId?: string | undefined;
   lastError?: string | undefined;
@@ -140,6 +142,7 @@ export type ScheduledTask = {
   botManaged?: true;
   runsOn?: string;
   syncEnabled?: boolean;
+  takenOver?: true;
 };
 
 export interface ScheduledTaskStateResult<Task = ScheduledTask> {
@@ -184,7 +187,12 @@ export interface ScheduledTaskInput {
   botManaged?: unknown;
 }
 
-export type ScheduledTaskWriteOptions = { origin?: 'user'; localRunState?: boolean };
+export type ScheduledTaskWriteOptions = {
+  origin?: 'user';
+  localRunState?: boolean;
+  consumedOnce?: boolean;
+  guard?: (existing: ScheduledTask | null) => void | Promise<void>;
+};
 
 export interface ScheduledTaskStore<Task = ScheduledTask> extends ScheduledTaskConfig<Task> {
   upsertScheduledTask: (projectID: string, input: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => Promise<{ task: Task; tasks: Task[]; created: boolean }>;
@@ -205,6 +213,7 @@ export interface ScheduledTaskStatePatch {
   lastScheduledFor?: unknown;
   waitingForFolder?: unknown;
   sendRetry?: unknown;
+  lastCheckDigest?: unknown;
   runningOwner?: unknown;
   lastSessionId?: unknown;
   lastError?: unknown;

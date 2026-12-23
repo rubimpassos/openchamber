@@ -39,7 +39,7 @@ export function createRenderedPageProjection({ getClient, pageAnswers, laterPage
         default: return assertNever(later.status);
       }
     }
-    if (pageAnswers.has(sessionId, callId)) return { kind: 'waiting' };
+    if (pageAnswers.isWaiting(sessionId, callId)) return { kind: 'waiting' };
     if (!messageId) return null;
     let message;
     try {

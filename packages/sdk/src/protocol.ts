@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { loopbackRequestSchema, loopbackRequestResultSchema, loopbackUrlRequestSchema, loopbackUrlResultSchema } from './loopback-schemas.ts';
 import { guestSessionContextSchema, guestSessionTokenTotalsSchema, guestSessionWorktreeSchema, guestStorageRequestSchema, guestStorageResultSchema, guestWorkspaceQuerySchema, guestWorkspaceSnapshotSchema, guestProjectIconSchema } from './workspace-schemas.ts';
 import { guestStatusControlEventSchema, guestStatusControlsSchema, guestStatusSummarySchema } from './status-control-schemas.ts';
+import { GUEST_STATUS_SUMMARY_MAX } from './status-summary.ts';
 import { guestPopoverClosedEventSchema, guestPopoverDataSchema, guestPopoverRequestSchema, guestTooltipRequestSchema } from './popover-schemas.ts';
 import { guestModelCatalogSchema, modelPickRequestSchema, modelPickResultSchema, pickModelRequestSchema, pickModelResultSchema } from './model-picker-schemas.ts';
 import { GUEST_COMMIT_SHA, GUEST_WALKTHROUGH_BASE_MAX } from './navigation.ts';
@@ -265,6 +266,7 @@ const readyPayloadSchema = z.object({
   popover: z.object({ id: z.string().min(1).max(80), data: guestPopoverDataSchema }).strict().optional(),
   features: hostFeaturesSchema.optional(),
   device: deviceContextSchema.optional(),
+  statusScope: z.number().int().positive().optional(),
 });
 
 const hostResultSchema = z.object({
@@ -500,7 +502,10 @@ export const guestMessageSchema = z.discriminatedUnion('type', [
     ...envelope,
     type: z.literal('status-summary'),
     id: z.string().min(1),
-    payload: z.object({ items: guestStatusSummarySchema }).strict(),
+    payload: z.union([
+      z.object({ summary: z.string().trim().min(1).max(GUEST_STATUS_SUMMARY_MAX).nullable(), scope: z.number().int().positive() }).strict(),
+      z.object({ items: guestStatusSummarySchema }).strict(),
+    ]),
   }),
   z.object({ ...envelope, type: z.literal('popover-open'), id: z.string().min(1), payload: guestPopoverRequestSchema }),
   z.object({ ...envelope, type: z.literal('popover-close'), id: z.string().min(1), payload: z.object({ id: z.string().min(1).max(80), reason: z.enum(['closed', 'escape']).optional() }).strict() }),

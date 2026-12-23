@@ -159,7 +159,7 @@ test('fork release jobs use supported runners and credentials only', () => {
       assert.ok(allowedSecrets.has(secret), `${name}: ${secret}`);
     }
   }
-  assert.equal(workflow.jobs['build-desktop-electron-windows']['runs-on'], 'windows-2022');
+  assert.equal(workflow.jobs['build-desktop-electron-windows']['runs-on'], 'windows-2025');
   assert.equal(mobile.jobs['android-release'].environment, 'signing');
   for (const trigger of ['workflow_dispatch', 'workflow_call']) assert.equal(mobile.on[trigger].inputs.build_ios.default, false);
 });

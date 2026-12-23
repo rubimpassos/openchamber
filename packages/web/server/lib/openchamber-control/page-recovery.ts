@@ -115,7 +115,7 @@ interface PageRecoveryOptions {
 export const createPageRecovery = ({ getClient, pageAnswers, laterPages, artifacts }: PageRecoveryOptions) => {
   const read: ReadRecoveredPage = async (identity) => {
     const { sessionId, messageId, callId } = identity;
-    if (pageAnswers.has(sessionId, callId)) return null;
+    if (pageAnswers.isWaiting(sessionId, callId)) return null;
     const options = { signal: AbortSignal.timeout(READ_TIMEOUT_MS) };
     const session = await (await getClient()).session.get({ sessionID: sessionId }, options);
     if (session.id !== sessionId || isOperatorChildSession(session) || session.revert) return null;
@@ -128,7 +128,7 @@ export const createPageRecovery = ({ getClient, pageAnswers, laterPages, artifac
       client.session.inbox.list({ sessionID: sessionId }, options),
       latestContent(client, sessionId, options.signal),
     ]);
-    if (active[sessionId] || forms.length || pageAnswers.has(sessionId, callId)) return null;
+    if (active[sessionId] || forms.length || pageAnswers.isWaiting(sessionId, callId)) return null;
     if (inbox.some((item) => item.type === 'user' && !isAgentPrompt(item.payload.metadata))) return null;
     const message = latest?.message;
     if (message?.type !== 'assistant' || message.id !== messageId) return null;
@@ -164,7 +164,7 @@ export const createPageRecovery = ({ getClient, pageAnswers, laterPages, artifac
     if (!laterPages) throw new OpenChamberControlError('Page recovery is not available on this server', 503);
     return { page: await laterPages.recover(parsed.data, validation) };
   };
-  const validation: PageRecoveryValidation = { read, isWaiting: ({ sessionId, callId }) => pageAnswers.has(sessionId, callId) };
+  const validation: PageRecoveryValidation = { read, isWaiting: ({ sessionId, callId }) => pageAnswers.isWaiting(sessionId, callId) };
   const answer = (input: PageAnswerInput) => {
     try {
       return pageAnswers.answer(input);

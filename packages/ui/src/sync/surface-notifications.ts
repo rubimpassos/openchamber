@@ -58,7 +58,7 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
       toast.info(title, options)
     }
   } else if (notification.showWhenFocused === true && isUiFocused()) {
-    showPluginNotificationToast(kind, title, body, tag)
+    showPluginNotificationToast(kind, title, body, tag, trimmedOrUndefined(notification.guestId))
   }
 
   if (
@@ -79,9 +79,9 @@ export const handleUiNotificationEvent = (notification: OpenchamberNotification,
     directory: directory || undefined,
     itemUrl: trimmedOrUndefined(notification.itemUrl),
     workflowRunId: trimmedOrUndefined(notification.workflowRunId),
+    guestId: trimmedOrUndefined(notification.guestId),
     runtimeKey: getRuntimeKey(),
     requireHidden: notification.kind === "plugin" ? true : notification.requireHidden === true,
-    guestId: trimmedOrUndefined(notification.guestId),
     botTarget: notification.botTarget,
   }).catch((error) => {
     console.warn("[notifications] failed to dispatch UI notification", error)

@@ -127,6 +127,7 @@ interface NotificationTriggerSettings extends NotificationMessageSettings {
   notifyOnWorkDone?: JsonField;
   notifyOnWaitingOnYou?: JsonField;
   notifyOnError?: JsonField;
+  notifyOnSubagentErrors?: JsonField;
   notifyOnQuestion?: JsonField;
   notifyOnPullRequests?: JsonField;
 }
@@ -496,7 +497,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     return parentID;
   };
 
-
   const fetchSessionNotificationPolicy = async (sessionId: string, directory: string | undefined, spaceId: string | null = null) => {
     const cached = getCachedSessionInfo(sessionId, directory, spaceId)?.notify;
     if (cached !== undefined) return cached;
@@ -715,7 +715,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
             usesSubtaskTemplate ? defaults.subtask : defaults[event],
           );
 
-          const variables = await buildTemplateVariables(payload, sessionId, source);
+          const variables = await buildTemplateVariables(payload, sessionId, source, completionTemplate);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
 
           let lastMessage = extractLastMessageText(payload);
@@ -782,6 +782,7 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
       if (info?.role === 'assistant' && info?.finish === 'error' && sessionId && payload.properties?.turnEnded === true) {
         const settings = await readSettingsFromDisk();
         if (settings.notifyOnError === false) return;
+        if (settings.notifyOnSubagentErrors !== true && await fetchSessionParentId(sessionId, notificationDirectory, spaceId)) return;
 
         const now = Date.now();
         const lastAt = lastErrorNotificationAt.get(sessionId) ?? 0;
@@ -806,7 +807,11 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let errorText = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, sessionId, source);
+          const errorTemplate = withTemplateDefaults(
+            templateOf(jsonField(settings.notificationTemplates, 'error')),
+            defaultNotificationTemplates(localeOf(settings.locale)).error,
+          );
+          const variables = await buildTemplateVariables(payload, sessionId, source, errorTemplate);
           sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
           let lastMessage = extractLastMessageText(payload);
           if (!lastMessage) {
@@ -819,10 +824,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
           });
           errorText = variables.last_message;
 
-          const errorTemplate = withTemplateDefaults(
-            templateOf(jsonField(settings.notificationTemplates, 'error')),
-            defaultNotificationTemplates(localeOf(settings.locale)).error,
-          );
           const resolvedTitle = resolveNotificationTemplate(errorTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(errorTemplate.message, variables);
           if (resolvedTitle) title = resolvedTitle;
@@ -910,15 +911,14 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let sessionName = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, formSessionId, source);
-          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          variables.last_message = questionText || header || '';
-
           const templates = settings.notificationTemplates;
           const questionTemplate = withTemplateDefaults(
             templateOf(jsonField(templates, 'question')),
             defaultNotificationTemplates(localeOf(settings.locale)).question,
           );
+          const variables = await buildTemplateVariables(payload, formSessionId, source, questionTemplate);
+          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
+          variables.last_message = questionText || header || '';
 
           const resolvedTitle = resolveNotificationTemplate(questionTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(questionTemplate.message, variables);
@@ -1032,16 +1032,15 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
         let sessionName = '';
 
         try {
-          const variables = await buildTemplateVariables(payload, sessionId, source);
-          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
-          variables.last_message = fallbackMessage;
-
           const templates = settings.notificationTemplates;
           const questionDefaults = defaultNotificationTemplates(localeOf(settings.locale)).question;
           const questionTemplate = withTemplateDefaults(
             templateOf(jsonField(templates, 'question')),
             { ...questionDefaults, title: texts.permissionTitle },
           );
+          const variables = await buildTemplateVariables(payload, sessionId, source, questionTemplate);
+          sessionName = isString(variables.session_name) ? variables.session_name : sessionName;
+          variables.last_message = fallbackMessage;
 
           const resolvedTitle = resolveNotificationTemplate(questionTemplate.title, variables);
           const resolvedBody = resolveNotificationTemplate(questionTemplate.message, variables);
@@ -1343,7 +1342,6 @@ export const createNotificationTriggerRuntime = (deps: NotificationTriggerDepend
     }, wait);
     batch.timer.unref?.();
   };
-
 
   return {
     notifyShareAnswer,

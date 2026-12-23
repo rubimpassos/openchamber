@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
@@ -12,12 +11,13 @@ import { formatTimeForPreference } from '@/lib/timeFormat';
 import type { TimeFormatPreference } from '@/stores/useUIStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/useProjectsInSidebarOrder';
-import { ProjectLabel, ProjectRailPage } from '@/components/layout/ProjectRailPage';
+import { ProjectLabel } from '@/components/layout/ProjectRailPage';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { refreshGlobalSessions, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { openSessionFromRoute } from '@/lib/router/openSessionFromRoute';
-import { cn } from '@/lib/utils';
+import { cn, formatDirectoryName } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import type { ProjectEntry } from '@/lib/api/types';
 import {
@@ -32,7 +32,10 @@ import {
   type ScheduledTaskStatus,
 } from '@/lib/scheduledTasksApi';
 import { ScheduledTaskNote } from './ScheduledTaskNote';
-import { ScheduledTaskEditorDialog, type ScheduledTaskScopeOption } from './ScheduledTaskEditorDialog';
+import { ScheduledTaskEditorDialog } from './ScheduledTaskEditorDialog';
+import { ScheduledTaskProjectColumn, ScheduledTaskProjectSheetPicker } from './ScheduledTaskProjectPicker';
+import type { ScheduledTaskScope } from './scheduledTaskProjects';
+import { useScheduledTaskCounts } from '@/hooks/useScheduledTaskCounts';
 import { SuggestedTasksSettingsDialog } from '@/components/suggested-tasks/SuggestedTasksSettingsDialog';
 import { getModelDisplayName } from '@/lib/modelDisplay';
 import { agentLabel } from '@/lib/agentLabel';
@@ -166,6 +169,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const storedProjects = useProjectsStore((state) => state.projects);
   const projects = useProjectsInSidebarOrder(storedProjects);
   const activeProject = useProjectsStore((state) => state.getActiveProject());
+  const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
 
   const [selectedProjectID, setSelectedProjectID] = React.useState<string>('');
   const selectedProjectRef = React.useRef<string>('');
@@ -181,10 +185,11 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const [configuringScan, setConfiguringScan] = React.useState<ProjectEntry | null>(null);
   const chatsAvailable = !isVSCodeRuntime();
   const accountDevices = useAccountDevices(tasks);
+  const { counts, countsSettled, recordCount } = useScheduledTaskCounts();
 
-  const selectedProject = React.useMemo(
-    () => projects.find((project) => project.id === selectedProjectID) || null,
-    [projects, selectedProjectID],
+  const projectName = React.useCallback(
+    (project: ProjectEntry) => project.label?.trim() || formatDirectoryName(project.path, homeDirectory || undefined),
+    [homeDirectory],
   );
 
   const selectProjectScope = React.useCallback((nextProjectID: string) => {
@@ -223,6 +228,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
         }
         return (a.state?.nextRunAt || Number.MAX_SAFE_INTEGER) - (b.state?.nextRunAt || Number.MAX_SAFE_INTEGER);
       });
+      recordCount(projectID, nextTasks.length);
       commitTaskList(projectID, nextTasks);
     } catch (error) {
       if (!taskRequestGate.isLatest(projectID, request)) {
@@ -237,7 +243,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
         setLoading(false);
       }
     }
-  }, [commitTaskList, taskRequestGate, t]);
+  }, [commitTaskList, recordCount, taskRequestGate, t]);
 
   React.useEffect(() => {
     const preferredProjectID = activeProject?.id || storedProjects[0]?.id || (chatsAvailable ? CHAT_DRAFT_PROJECT_ID : '');
@@ -282,20 +288,20 @@ export function ScheduledTasksView({ layout, onLeave }: {
     }
     if (taskDraft.id && ownerProjectID && projectID !== ownerProjectID) {
       const { id: originalTaskID, state: _state, ...movedTask } = taskDraft;
-      await upsertScheduledTask(projectID, movedTask);
+      recordCount(projectID, (await upsertScheduledTask(projectID, movedTask)).length);
       try {
-        await deleteScheduledTask(ownerProjectID, originalTaskID);
+        recordCount(ownerProjectID, (await deleteScheduledTask(ownerProjectID, originalTaskID)).length);
       } catch {
         toast.error(t('sessions.scheduledTasks.dialog.toast.moveLeftOriginal'));
       }
     } else {
-      await upsertScheduledTask(projectID, taskDraft);
+      recordCount(projectID, (await upsertScheduledTask(projectID, taskDraft)).length);
     }
     if (selectedProjectID) {
       await reloadTasks(selectedProjectID);
     }
     toast.success(t('sessions.scheduledTasks.dialog.toast.saved'));
-  }, [selectedProjectID, reloadTasks, t]);
+  }, [selectedProjectID, recordCount, reloadTasks, t]);
 
   const handleToggleEnabled = React.useCallback(async (task: ScheduledTask, enabled: boolean) => {
     const projectID = listOwnerRef.current;
@@ -439,51 +445,10 @@ export function ScheduledTasksView({ layout, onLeave }: {
       <span className="truncate">{t('sessions.scheduledTasks.dialog.project.chats')}</span>
     </span>
   );
-  const hasScopes = chatsAvailable || projects.length > 0;
-  const editorScopes: ScheduledTaskScopeOption[] = [
-    ...(chatsAvailable ? [{ id: CHAT_DRAFT_PROJECT_ID, label: chatsLabel }] : []),
-    ...projects.map((project) => ({ id: project.id, label: <ProjectLabel project={project} /> })),
+  const scopes: ScheduledTaskScope[] = [
+    ...(chatsAvailable ? [{ id: CHAT_DRAFT_PROJECT_ID, label: chatsLabel, searchTexts: [t('sessions.scheduledTasks.dialog.project.chats')] }] : []),
+    ...projects.map((project) => ({ id: project.id, label: <ProjectLabel project={project} />, searchTexts: [projectName(project), project.path] })),
   ];
-
-  const projectSelector = (
-    <div className="flex flex-col items-start gap-1">
-      <span className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.dialog.project.label')}</span>
-      <Select
-        value={selectedProjectID || '__none'}
-        onValueChange={(value) => {
-          const nextProjectID = value === '__none' ? '' : value;
-          selectProjectScope(nextProjectID);
-          if (nextProjectID) {
-            void reloadTasks(nextProjectID);
-          } else {
-            commitTaskList('', []);
-            setLoading(false);
-          }
-        }}
-      >
-        <SelectTrigger className="w-full">
-          {selectedProjectID === CHAT_DRAFT_PROJECT_ID ? (
-            <SelectValue>{chatsLabel}</SelectValue>
-          ) : selectedProject ? (
-            <SelectValue><ProjectLabel project={selectedProject} /></SelectValue>
-          ) : (
-            <SelectValue>
-              {hasScopes ? t('sessions.scheduledTasks.dialog.project.placeholder') : t('sessions.scheduledTasks.dialog.project.empty')}
-            </SelectValue>
-          )}
-        </SelectTrigger>
-        <SelectContent>
-          {!hasScopes ? <SelectItem value="__none">{t('sessions.scheduledTasks.dialog.project.empty')}</SelectItem> : null}
-          {chatsAvailable ? <SelectItem value={CHAT_DRAFT_PROJECT_ID}>{chatsLabel}</SelectItem> : null}
-          {projects.map((project) => (
-            <SelectItem key={project.id} value={project.id}>
-              <ProjectLabel project={project} />
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
-  );
 
   const openNewTaskEditor = () => {
     setEditorTask(null);
@@ -722,7 +687,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
         <div className="flex h-full min-h-0 flex-col">
           <ScrollableOverlay outerClassName="min-h-0 flex-1" className="space-y-4 px-4 py-4" disableHorizontal>
             <p className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.dialog.description')}</p>
-            {projectSelector}
+            <ScheduledTaskProjectSheetPicker layout="mobile" scopes={scopes} counts={counts} selectedID={selectedProjectID} onSelect={selectProject} />
             {tasksList}
           </ScrollableOverlay>
           <div
@@ -733,24 +698,29 @@ export function ScheduledTasksView({ layout, onLeave }: {
           </div>
         </div>
       ) : (
-        <ProjectRailPage
-          label={t('sessions.scheduledTasks.dialog.project.label')}
-          projects={projects}
-          selectedId={selectedProjectID}
-          onSelect={selectProject}
-          leadingScope={chatsAvailable ? { id: CHAT_DRAFT_PROJECT_ID, label: chatsLabel } : undefined}
-          emptyText={t('sessions.scheduledTasks.dialog.project.empty')}
-          toolbar={newTaskButton()}
-        >
-          {tasksList}
-        </ProjectRailPage>
+        <div className="@container absolute inset-0 z-10 flex flex-col bg-background">
+          <div className="flex min-h-0 flex-1">
+            <ScheduledTaskProjectColumn scopes={scopes} counts={counts} countsSettled={countsSettled} selectedID={selectedProjectID} onSelect={selectProject} />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div className="flex flex-wrap items-center gap-2 px-6 pt-3">
+                <ScheduledTaskProjectSheetPicker layout="page" scopes={scopes} counts={counts} selectedID={selectedProjectID} onSelect={selectProject} />
+                {newTaskButton()}
+              </div>
+              <ScrollableOverlay outerClassName="min-h-0 flex-1 overlay-scrollbar-wrapper--no-gutter" className="px-6 py-4" disableHorizontal>
+                <div className="mx-auto w-full max-w-3xl">
+                  {tasksList}
+                </div>
+              </ScrollableOverlay>
+            </div>
+          </div>
+        </div>
       )}
 
       <ScheduledTaskEditorDialog
         open={editorOpen}
         task={editorTask}
         projectId={editorOwnerRef.current || selectedProjectID}
-        scopes={editorScopes}
+        scopes={scopes}
         onOpenChange={setEditorOpen}
         onSave={handleSaveTask}
       />

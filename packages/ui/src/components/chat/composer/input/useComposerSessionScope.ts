@@ -93,6 +93,10 @@ export function useComposerSessionScope({
         (isBtwActive ? btwDirectory : null) ?? currentSessionDirectoryForSync ?? currentDirectory ?? undefined,
     );
 
+    const snippetDirectory = currentSessionId
+        ? (isBtwActive ? btwDirectory : null) ?? currentSessionDirectoryForSync ?? currentDirectory
+        : fallbackDirectory || undefined;
+
     const isBtwPanelVisible = btwHoldsDock(btwPanel, hasPendingForm);
 
     const immediateBtwSubmitRef = React.useRef<{ identity: ChatDraftIdentity; text: string } | null>(null);
@@ -237,7 +241,7 @@ export function useComposerSessionScope({
     const closeReviewDialog = React.useCallback(() => setReviewDialogOpen(false), []);
 
     return {
-        spaceTarget,
+        spaceTarget, snippetDirectory,
         currentSessionId, currentDirectory, isBtwActive, btwComposerSessionId, sessionAgentPick,
         btwAgentSelection, btwModelSelection, activeRuntimeKey, chatDraftIdentity, inputMode, attachedFiles,
         closeReviewDialog, newSessionDraftOpen, newSessionDraft, currentSessionDirectoryForSync,

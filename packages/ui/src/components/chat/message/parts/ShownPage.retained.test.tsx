@@ -319,7 +319,7 @@ describe('a page the bot drew, in its conversation', () => {
       metadata: { ...page.captured, openchamber: { ...page.captured.openchamber, ok: true } },
     } };
     const sharePath = `/api/openchamber/sessions/${SESSION_ID}/share-pages/${page.callId}`;
-    const group = { title: 'Latency', kind: 'evidence', expectAnswer: false, documentState: 'preparing', recipients: [] };
+    const group = { title: 'Latency', kind: 'evidence', expectAnswer: false, documentState: 'preparing', recipients: [{ recipientId: 'r1', status: 'preparing', label: 'Ana' }] };
     app.openSession(conversationSession(true));
     stand.serve((url) => {
       if (url.pathname === page.path) return Response.json(page.read({ body: { format: 'html', content: HTML }, interaction: 'share' }));

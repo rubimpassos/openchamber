@@ -73,7 +73,7 @@ const mobileActions = (opened: string[]): MobileAppActions => ({
     openFiles: () => { opened.push('files'); },
     openSourceBoard: () => undefined,
     openPlan: () => undefined,
-    openReceivedPage: () => undefined,
+    openSharedPage: () => undefined,
     openSettingsPage: () => undefined, openUpdate: () => undefined, openScheduledTasks: () => undefined, openBots: () => undefined,
 });
 

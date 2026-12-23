@@ -136,6 +136,7 @@ try {
     action: 'session.send', input: { sessionId: conversation.sessionId, prompt: 'Bypass' },
   })).status, 403);
   active[conversation.sessionId] = { type: 'running' };
+  const projectQueue = await owner.request('/api/message-queue');
   const queued = await owner.request(`/api/message-queue/sessions/${conversation.sessionId}/items`, 'POST', {
     directory: conversation.directory, item: { content: 'Queued', text: 'Queued',
       sendConfig: { providerID: 'fixture', modelID: 'model' }, attachments: [{ dataUrl: 'data:text/plain;base64,YQ==', mimeType: 'text/plain', filename: 'proof.txt' }] },
@@ -144,7 +145,7 @@ try {
   assert.equal(queued.body.session.queueOwner, 'bot-conversation');
   const snapshot = await owner.request('/api/message-queue');
   assert.equal(snapshot.status, 200, JSON.stringify(snapshot));
-  assert.equal(snapshot.body.revision, 0);
+  assert.equal(snapshot.body.revision, projectQueue.body.revision);
   assert.equal(snapshot.body.conversation.revision, queued.body.revision);
   assert.equal(snapshot.body.sessions.some((entry) => entry.sessionId === conversation.sessionId), false);
   assert.deepEqual(snapshot.body.conversation.sessions[0].items[0].sendConfig, { providerID: 'fixture', modelID: 'model' });

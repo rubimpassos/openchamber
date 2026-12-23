@@ -42,7 +42,7 @@ describe('ProjectRailPage', () => {
     await win.happyDOM.close();
   });
 
-  const render = async (props: { projects: readonly ProjectEntry[]; leadingScope?: { id: string; label: React.ReactNode }; onSelect?: (id: string) => void }) => {
+  const render = async (props: { projects: readonly ProjectEntry[]; onSelect?: (id: string) => void }) => {
     const container = document.createElement('div');
     document.body.append(container);
     const mounted = createRoot(container);
@@ -54,7 +54,6 @@ describe('ProjectRailPage', () => {
           projects={props.projects}
           selectedId="rocket"
           onSelect={props.onSelect ?? (() => undefined)}
-          leadingScope={props.leadingScope}
           trailing={(project) => (project.id === 'rocket' ? <span>3</span> : null)}
           emptyText="No projects"
         >
@@ -65,16 +64,16 @@ describe('ProjectRailPage', () => {
     return [...container.querySelectorAll<HTMLButtonElement>('nav button')];
   };
 
-  test('lists the scope first, then the projects in the given order, each with its own icon', async () => {
+  test('lists the projects in the given order, each with its own icon', async () => {
     // Given projects in the sidebar's order, one with a chosen icon and colour and one without.
-    const rows = await render({ projects, leadingScope: { id: 'chats', label: 'Chats' } });
+    const rows = await render({ projects });
 
-    // Then the scope leads, each project row draws its icon, and the count sits on its own row.
-    expect(rows.map((row) => row.textContent)).toEqual(['Chats', 'Rocket3', 'plain']);
-    const rocketIcon = rows[1]?.querySelector('svg');
+    // Then each project row draws its icon, and the count sits on its own row.
+    expect(rows.map((row) => row.textContent)).toEqual(['Rocket3', 'plain']);
+    const rocketIcon = rows[0]?.querySelector('svg');
     expect(rocketIcon?.querySelector('use')?.getAttribute('href')).toBe('#oc-rocket');
     expect(rocketIcon?.getAttribute('style')).toContain('#ff0000');
-    expect(rows[2]?.querySelector('svg use')?.getAttribute('href')).toBe('#oc-folder');
+    expect(rows[1]?.querySelector('svg use')?.getAttribute('href')).toBe('#oc-folder');
   });
 
   test('marks the selected project and reports the row picked', async () => {
@@ -90,8 +89,8 @@ describe('ProjectRailPage', () => {
     expect(picked).toEqual(['plain']);
   });
 
-  test('says there is nothing to list without projects or a scope', async () => {
-    // Given no projects and no leading scope.
+  test('says there is nothing to list without projects', async () => {
+    // Given no projects.
     const rows = await render({ projects: [] });
 
     // Then the list holds only the empty text, and the content still renders.

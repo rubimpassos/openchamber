@@ -6,7 +6,7 @@ import type { readProcessInstance as readProcessInstanceDefault } from './proces
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
 
 export interface RunningTaskRecoveryOptions {
-  store: Pick<ScheduledTaskStore, 'updateScheduledTaskStateIf'>;
+  store: Pick<ScheduledTaskStore, 'updateScheduledTaskState' | 'updateScheduledTaskStateIf'>;
   readProcessInstance: typeof readProcessInstanceDefault;
   maxRunDurationMs: number;
   isRunningLocally: (projectID: string, taskID: string) => boolean;
@@ -29,6 +29,23 @@ export const createRunningTaskRecovery = ({
     } catch {
       return { pid: process.pid };
     }
+  };
+
+  const claimManualStart = async (projectID: string, task: ScheduledTask, runStartedAt: number, runningOwner: ScheduledTask['state']['runningOwner'], accepts?: (candidate: ScheduledTask) => boolean) => {
+    const patch = {
+      lastRunAt: runStartedAt, lastStatus: 'running', runningOwner,
+      lastError: undefined, lastSessionId: undefined, updatedAt: runStartedAt,
+    };
+    const { loopFile } = task;
+    if (!loopFile && !accepts) {
+      const started = await store.updateScheduledTaskState(projectID, task.id, patch);
+      if (started.task) remember(projectID, started.task);
+      return true;
+    }
+    const claim = await store.updateScheduledTaskStateIf(projectID, task.id, (candidate) => (!loopFile || candidate.loopFile === loopFile) && (accepts?.(candidate) ?? true), patch);
+    if (!claim.task || !claim.updated) return false;
+    remember(projectID, claim.task);
+    return true;
   };
 
   const reconcile = async (
@@ -78,5 +95,5 @@ export const createRunningTaskRecovery = ({
     return result.task ?? task;
   };
 
-  return { readOwnOwner, reconcile };
+  return { readOwnOwner, claimManualStart, reconcile };
 };

@@ -14,7 +14,8 @@ const policyFingerprint = 'b'.repeat(64);
 const github = { repositoryId: 'repo-1', owner: 'acme', repo: 'example' };
 const jira = { projectKey: 'BUG', issueKey: 'BUG-1' };
 const discord = { guildId: '111111', channelId: '222222' };
-const question = { body: 'Which result?', policyFingerprint, recipients: [{ personId: 'owner', serviceId: '333333' }] };
+const recipient = { personId: 'owner', serviceId: '333333' };
+const question = { body: 'Which result?', policyFingerprint, recipients: [recipient] };
 const request = { key: 'key', operation: 'pr.open', botId: 'bot', itemId: 'item', identityId: 'identity', identityRevision: 1,
   target: github, input: { branch: 'bot/item', base: 'main', headSha, title: 'Fix', body: 'Details' } };
 
@@ -89,7 +90,7 @@ it('accepts an exact recipient when parsing a Discord DM', () => {
 
 it.each([
   { ...question, recipients: [] },
-  { ...question, recipients: [question.recipients[0], question.recipients[0]] },
+  { ...question, recipients: [recipient, recipient] },
   { ...question, recipients: [{ personId: 'owner', serviceId: '333333' }, { personId: 'other', serviceId: '333333' }] },
   { ...question, recipients: [{ personId: 'owner', serviceId: '333333' }, { personId: 'owner', serviceId: '444444' }] },
   { ...question, recipients: [{ personId: 'owner', serviceId: 'not-a-snowflake' }] },

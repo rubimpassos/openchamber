@@ -69,7 +69,7 @@ let mobileBotOpens = 0;
 const mobileActions: MobileAppActions = {
   openBots: () => { mobileBotOpens += 1; }, openChanges: () => {}, openFiles: () => {},
   openSourceBoard: () => {}, openSettingsPage: () => {}, openUpdate: () => {}, openScheduledTasks: () => {},
-  openPlan: () => {}, openReceivedPage: () => {},
+  openPlan: () => {}, openSharedPage: () => {},
 };
 
 beforeEach(async () => {

@@ -102,7 +102,7 @@ describe('createSessionInterruptionRuntime', () => {
       clock = 90;
       runtime.processPayload(busy);
       await settle();
-      expect(updateMetadata.mock.results[0].value).resolves.toMatchObject({ patch: { openchamber: { pendingQuestion: null } } });
+      await expect(updateMetadata.mock.results[0].value).resolves.toMatchObject({ patch: { openchamber: { pendingQuestion: null } } });
 
       // A busy status for a session this server gave no question reads nothing.
       runtime.processPayload({ ...busy, properties: { ...busy.properties, sessionID: 'ses_other' } });

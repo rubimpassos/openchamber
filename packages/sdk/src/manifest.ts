@@ -211,6 +211,13 @@ export const GUEST_GOAL_DRIVER = /^[a-z][a-z0-9-]{0,31}$/;
 export type GuestGoalContribution = {
   driver: string;
 };
+export type GuestSettingField = { id: string; label: string; description?: string } & (
+  | { type: 'text'; secret?: true; default?: string }
+  | { type: 'boolean'; default?: boolean }
+  | { type: 'select'; options: { value: string; label: string }[]; default?: string }
+);
+
+export type GuestSettingsSection = { title: string; fields: GuestSettingField[] };
 
 export type IntegrationSettingField = {
   id: string;
@@ -639,6 +646,7 @@ export type OpenChamberContributes = {
   statusSection?: StatusSectionContribution;
   capabilities?: DeclaredGuestCapability[];
   integration?: IntegrationContribution;
+  settings?: GuestSettingsSection[];
   service?: ServiceContribution;
   /** Approved routes on an existing server-local process; never starts a service. */
   readonly loopback?: LoopbackContribution;
@@ -653,6 +661,7 @@ export type OpenChamberContributes = {
   /** Session goals this extension's plugin drives. */
   goal?: GuestGoalContribution;
   providerLogos?: Record<string, string>;
+  iconPacks?: string[];
   fileEditors?: FileEditorContribution[];
   /** Plan files of another tool, shown in the Plans area. Grants `plans`. */
   plans?: GuestPlanProviderContribution[];

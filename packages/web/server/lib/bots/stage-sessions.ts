@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { readDispatchOutcome } from '../dispatch-results/turns.js';
 import { scanPermissions } from '../suggested-tasks/runtime.js';
 import { mcpToolAliasName } from '../agent-tool/mcp-alias.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';

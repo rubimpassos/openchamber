@@ -73,6 +73,10 @@ the request has neither a directory nor a cursor.
   and return 503 to awaiting requests; a subsequent request or reconnect retries.
   Background close/reconnect failures do not create an independent retry loop.
   Closed UI ids answer 409 for interest, as in single-account mode.
+- `rewind-support.ts` answers the front door's conversation-only rewind
+  capability from the agent's `/api/version`, because OpenCode runs beside the
+  agent and the front door has no OpenCode address to probe. A pending or
+  failed answer stays unknown, never unsupported.
 - Tracked-item answers use the bounded authenticated `agent-upstream.json`
   transport and `trackedItemEventSchema`. Keys must match their items. Unknown
   fields are stripped and states outside the union are excluded. Typed state

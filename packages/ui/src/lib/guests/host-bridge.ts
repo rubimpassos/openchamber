@@ -113,7 +113,8 @@ type HostBridgeEffects = ReturnType<typeof createGuestLoopback> & {
   pickModel: (current: GuestModelRef | null) => Promise<GuestModelRef | null>;
   storage: (request: GuestStorageRequest) => Promise<GuestStorageResult>;
   setStatusControls: (controls: GuestStatusControl[]) => void;
-  setStatusSummary: (items: GuestStatusSummaryItem[]) => void;
+  setStatusSummary?: (summary: string | null, scope: number) => void;
+  setStatusSummaryItems?: (items: GuestStatusSummaryItem[]) => void;
   openSession: (sessionId: string, messageId?: string) => void | Promise<void>;
   toast: (request: ToastRequest) => void;
   notify: (request: GuestNotifyRequest) => Promise<GuestNotifyProxyResult>;
@@ -403,7 +404,15 @@ export const answerGuestMessage = async (
     case 'pick-model': return okResult(message.id, { model: await effects.pickModel(message.payload.current ?? null) });
     case 'storage': return okResult(message.id, await effects.storage(message.payload));
     case 'status-controls': effects.setStatusControls(message.payload.controls); return okResult(message.id);
-    case 'status-summary': effects.setStatusSummary(message.payload.items); return okResult(message.id);
+    case 'status-summary':
+      if ('items' in message.payload) {
+        if (!effects.setStatusSummaryItems) return errorResult(message.id, 'This host does not support a status summary.', 'UNSUPPORTED');
+        effects.setStatusSummaryItems(message.payload.items);
+        return okResult(message.id);
+      }
+      if (!effects.setStatusSummary) return errorResult(message.id, 'This host does not support status summaries.', 'UNSUPPORTED');
+      effects.setStatusSummary(message.payload.summary, message.payload.scope);
+      return okResult(message.id);
     case 'loopback-url': return okResult(message.id, await effects.loopbackUrl(message.payload));
     case 'loopback-request': return okResult(message.id, await effects.loopbackRequest(message.payload));
     case 'open-session': await effects.openSession(message.payload.sessionId, message.payload.messageId); return okResult(message.id);

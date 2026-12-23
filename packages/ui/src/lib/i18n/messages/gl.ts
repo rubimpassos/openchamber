@@ -13,6 +13,7 @@ import { suggestedTasksI18n } from './suggested-tasks.i18n';
 import { sessionRestartInterruptionI18n } from './session-restart-interruption.i18n';
 import { protectedMcpI18n } from './protected-mcp.i18n';
 import { protectedMcpPageI18n } from './protected-mcp-page.i18n';
+import { tourI18n } from './tour.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './gl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -52,9 +53,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -85,6 +88,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -110,6 +114,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -373,6 +378,7 @@ export const dict: LocaleDictionary = {
   "gitView.publish.cancelled": "Push cancelado. Non se enviou nada.",
   "gitView.publish.succeeded": "Push feito",
   ...linearIssuePickerI18n.gl,
+  ...tourI18n.gl,
   ...machineWorkI18n.gl,
   ...referencePickerI18n.gl,
   ...repositoryDiscussionsI18n.gl,
@@ -412,9 +418,11 @@ export const dict: LocaleDictionary = {
   ...sessionWarmingI18n.gl,
   ...sessionCostI18n.gl,
   ...connectionHeartbeatI18n.gl,
+  ...scheduledTaskProjectsI18n.gl,
   ...machineUsageI18n.gl,
   ...openCodeProxyI18n.gl,
   ...workStatusAccountsI18n.gl,
+  ...workStatusLayoutI18n.gl,
   ...compactionSettingsI18n.gl,
   ...usageAccountSourceI18n.gl,
   ...heapSnapshotI18n.gl,
@@ -443,6 +451,7 @@ export const dict: LocaleDictionary = {
   ...worktreeArchiveI18n.gl,
   ...operatorChildrenI18n.gl,
   ...leadI18n.gl,
+  ...squadI18n.gl,
   ...syncedItemsI18n.gl,
   ...omniSearchI18n.gl,
   ...overviewI18n.gl,
@@ -468,6 +477,7 @@ export const dict: LocaleDictionary = {
   ...markdownGithubI18n['gl'],
   ...autocompleteScopeI18n['gl'],
   ...chatExchangeI18n['gl'],
+  ...pinnedRowI18n['gl'],
   ...integrateConflictI18n['gl'],
   ...workflowsI18n['gl'],
   ...workflowsPanelI18n['gl'],
@@ -499,6 +509,7 @@ export const dict: LocaleDictionary = {
   "chat.message.context.codeCommentFile": "Comentario sobre {file}",
   "chat.message.context.chatQuote": "Cita dunha mensaxe anterior",
   "chat.message.context.showQuoteSource": "Amosar na mensaxe orixinal",
+  "chat.message.context.jumpToUserMessage": "Ir á mensaxe do usuario",
   "chat.message.context.fileQuote": "Selección de {file}",
   "chat.chatInput.chatQuoteContextRemove": "Quitar as citas do chat",
   "chat.chatInput.contextPreview.edit": "Editar o comentario",
@@ -808,6 +819,8 @@ export const dict: LocaleDictionary = {
   "sessions.scheduledTasks.editor.targetHint": "Agarda na cola de mensaxes ata que a sesión estea inactiva. Os valores predeterminados conservan a selección da sesión de destino.",
   "sessions.scheduledTasks.editor.targetLoadFailed": "Non se puideron cargar as sesións deste proxecto.",
   "sessions.scheduledTasks.editor.targetRetry": "Tentar de novo",
+  "sessions.scheduledTasks.editor.chatsCatalogFailed": "Non se puideron cargar os modelos e axentes de Chats.",
+  "sessions.scheduledTasks.editor.projectRemoved": "Este proxecto eliminouse, así que non se poden cargar os seus modelos nin axentes.",
   "sessions.scheduledTasks.editor.targetRequired": "Selecciona unha sesión de destino.",
   "sessions.scheduledTasks.editor.target.search": "Buscar sesións",
   "sessions.scheduledTasks.editor.target.empty": "Este proxecto non ten sesións.",
@@ -1404,6 +1417,7 @@ export const dict: LocaleDictionary = {
   "gitView.history.renderDiffAnyway": "Renderizar igualmente",
   "gitView.history.title": "Historial",
   "gitView.history.refresh": "Actualizar",
+  "gitView.list.title": "Lista",
   "gitView.graph.title": "Grafo",
   "gitView.integrate.checking": "Verificando…",
   "gitView.integrate.cherryPickAbortedToast": "Cherry-pick abortado",
@@ -1794,6 +1808,8 @@ export const dict: LocaleDictionary = {
   "walkthrough.export.menuAria": "Exportar o percorrido",
   "walkthrough.blocked.noModel.title": "Non hai ningún modelo pequeno dispoñible",
   "walkthrough.blocked.noModel.description": "Inicia sesión nun provedor de modelos para xerar unha revisión.",
+  "walkthrough.blocked.trustRequired.title": "Precísase confianza no cartafol",
+  "walkthrough.blocked.trustRequired.description": "OpenChamber non pode ler modelos en {directory} ata que confíes na súa configuración. Confía no cartafol e comproba de novo.",
   "walkthrough.blocked.emptyDiff.title": "Nada que revisar",
   "walkthrough.blocked.emptyDiff.description": "Aínda non hai cambios neste ámbito.",
   "walkthrough.blocked.contextTooSmall.title": "Este diff é demasiado grande para o modelo actual",
@@ -3148,6 +3164,8 @@ export const dict: LocaleDictionary = {
   "chat.modelControls.customPrompt": "Prompt personalizado",
   "chat.modelControls.selectModel": "Seleccionar modelo",
   "chat.modelControls.thinking": "Pensando",
+  "chat.modelControls.copyId": "Copiar o ID do modelo",
+  "chat.modelControls.idCopied": "ID do modelo copiado",
   "chat.modelControls.inheritedVariantTooltip": "Pensando: {variant}, predeterminado deste modelo",
   "chat.modelControls.rememberedVariantTooltip": "Pensando: {variant}, último valor usado con este modelo",
   "chat.modelControls.default": "Predeterminado",
@@ -3958,14 +3976,11 @@ export const dict: LocaleDictionary = {
   "chat.workStatus.subagent.needsPermission": "precisa permiso",
   "chat.workStatus.subagent.askedQuestion": "fixo unha pregunta",
   "chat.workStatus.section.contextBreakdown": "Fontes de contexto",
-  "chat.workStatus.breakdown.skills": "Habilidades",
   "chat.workStatus.breakdown.pinnedNote": "nota",
   "chat.workStatus.breakdown.unpin": "Deixar de fixar no contexto",
   "chat.workStatus.breakdown.pinnedPlan": "plan",
-  "chat.workStatus.breakdown.memory": "Memoria do axente",
   "chat.workStatus.breakdown.pinnedKnowledgeSingle": "{count} fixado",
   "chat.workStatus.breakdown.pinnedKnowledgePlural": "{count} fixados",
-  "chat.workStatus.breakdown.mcp": "Servidores MCP",
   "chat.workStatus.action.openChanges": "Abrir os cambios",
   "chat.workStatus.action.openGit": "Abrir o panel de Git",
   "chat.workStatus.action.openPr": "Abrir unha pull request",
@@ -4311,6 +4326,7 @@ export const dict: LocaleDictionary = {
   "sessions.scheduledTasks.editor.worktree.hint": "Cada execución obtén o seu propio worktree e rama.",
   "sessions.scheduledTasks.editor.check.label": "Executar só se",
   "sessions.scheduledTasks.editor.check.hint": "Executa esta orde no cartafol do proxecto antes de cada execución. Se non imprime nada ou remata co código 1, a execución omítese. Se non, a súa saída engádese ao prompt.",
+  "sessions.scheduledTasks.editor.checkOnChange.label": "Omitir se a saída non cambiou desde o último prompt enviado",
   "sessions.scheduledTasks.editor.worktree.baseBranch.label": "Rama de orixe",
   "sessions.scheduledTasks.editor.worktree.cleanup.label": "Limpar o worktree despois da execución",
   "sessions.scheduledTasks.editor.worktree.cleanup.hint": "O worktree e a súa rama elimínanse ao rematar a execución.",

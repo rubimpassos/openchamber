@@ -36,18 +36,12 @@ import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { MobileRowMenu } from './MobileRowMenu';
 import { TakeOverWorktreeItem } from '@/components/session/sidebar/works/TakeOverWorktreeItem';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
-import { MOBILE_ACTIVE_ROW_CLASS, MOBILE_ACTIVE_TITLE_CLASS, MOBILE_ONE_LINE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSwipeAction, MobileTwoLineLayout } from './mobileRowParts';
+import { MOBILE_ACTIVE_ROW_CLASS, MOBILE_ACTIVE_TITLE_CLASS, MOBILE_ONE_LINE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileSwipeAction, MobileTwoLineLayout } from './mobileRowParts';
 
 const useMixedRowProject = (projectId: string | null, shown: boolean) => useProjectsStore(React.useCallback(
   (state) => (shown && projectId ? state.projects.find((entry) => entry.id === projectId) ?? null : null),
   [projectId, shown],
 ));
-
-const MobileSlotMark: React.FC<{ slotLeft: number; children: React.ReactNode }> = ({ slotLeft, children }) => (
-  <span className="pointer-events-none absolute inset-y-0 z-10 flex w-3.5 items-center justify-center" style={{ insetInlineStart: slotLeft }}>
-    {children}
-  </span>
-);
 
 export const MobileWorktreeRow: React.FC<{
   row: Extract<SessionSidebarRow, { kind: 'group-header' }>;
@@ -175,10 +169,16 @@ export const MobileWorktreeRow: React.FC<{
       />
     );
   } else {
+    const leadingMarks = [
+      work.lead ? <LeadAvatarIcon key="lead" sessionId={work.lead.session.id} avatar={work.lead.avatar} className="size-3.5 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} /> : null,
+      machineMark ? <React.Fragment key="machine">{machineMark}</React.Fragment> : null,
+      <React.Fragment key="work">{branchMark}</React.Fragment>,
+    ].filter((mark) => mark !== null);
+    const [slotMark, ...marksAfterSlot] = leadingMarks;
     content = <>
       {toggle
         ? <MobileSlotChevron slotLeft={geometry.slotLeft(row.depth)}><MobileRowChevron expanded={expanded} kind="work" label={label} onToggle={toggle} /></MobileSlotChevron>
-        : <MobileSlotMark slotLeft={geometry.slotLeft(row.depth)}>{machineMark ?? branchMark}</MobileSlotMark>}
+        : <MobileSlotMark slotLeft={geometry.slotLeft(row.depth)}>{slotMark}</MobileSlotMark>}
       {renaming ? renameForm(geometry.textLeft(row.depth)) : (
         <button
           type="button"
@@ -187,9 +187,7 @@ export const MobileWorktreeRow: React.FC<{
           aria-label={t('sessions.sidebar.work.openAria', { label })}
           onClick={select}
         >
-          {toggle ? machineMark : null}
-          {machineMark ? branchMark : null}
-          {leadMark}
+          {toggle ? leadingMarks : marksAfterSlot}
           {titleText}
           {missing}
           {pinMark}
@@ -204,7 +202,7 @@ export const MobileWorktreeRow: React.FC<{
   }
 
   const slots = (work.workAction ? 1 : 0) + (work.canRename ? 1 : 0) + (space ? 1 : 0) + (work.canPin ? 1 : 0) + (work.canArchive ? 1 : 0) + (work.canDeleteWorktree ? 1 : 0);
-  const pinWork = () => requestPinTo({ current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
+  const pinWork = () => requestPinTo({ unpinLabel: t('sessions.sidebar.work.menu.unpin'), current: work.pinList, pin: (list) => { void work.setPin(true, list); }, unpin: () => { void work.setPin(false); } });
   const menu = (
     <MenuAvailability reason={work.unavailable}>
       {work.canMarkUnread ? (

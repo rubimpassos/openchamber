@@ -7,6 +7,7 @@ import {
   botsRouteTargetSchema,
 } from './types';
 import { isLinkIdentifier } from './messageFocus';
+import { isGuestExtensionId } from '@/lib/guests/extension-id';
 
 export function parseRoute(searchParams?: URLSearchParams): RouteState {
   const params = searchParams ?? getSearchParams();
@@ -22,7 +23,13 @@ export function parseRoute(searchParams?: URLSearchParams): RouteState {
     trackerItem: parseTrackerItem(params),
     workflowRunId: parseSessionId(params) || parseWorkflowDirectory(params) ? params.get(ROUTE_PARAMS.WORKFLOW_RUN)?.trim() || null : null,
     workflowRunDirectory: parseSessionId(params) ? null : parseWorkflowDirectory(params),
+    extensionId: parseExtensionId(params),
   };
+}
+
+function parseExtensionId(params: URLSearchParams): string | null {
+  const value = params.get(ROUTE_PARAMS.EXTENSION)?.trim() ?? '';
+  return isGuestExtensionId(value) ? value : null;
 }
 
 function parseTrackerItem(params: URLSearchParams): RouteState['trackerItem'] {
@@ -150,7 +157,8 @@ export function hasRouteParams(): boolean {
       params.has(ROUTE_PARAMS.PANEL) ||
       params.has(ROUTE_PARAMS.BOTS_PROJECT) ||
       params.has(ROUTE_PARAMS.BOT_ITEM) ||
-      params.has(ROUTE_PARAMS.ITEM)
+      params.has(ROUTE_PARAMS.ITEM) ||
+      params.has(ROUTE_PARAMS.EXTENSION)
     );
   } catch {
     return false;

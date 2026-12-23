@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createTokenSnapshotReader } from '../pr-fix-loop/token-usage.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { readDispatchOutcome } from '../dispatch-results/turns.js';
 import { buildKnowledgeEntries } from '../session-knowledge/runtime.js';
 import { buildGoalIntroText } from '../session-goal/create.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';

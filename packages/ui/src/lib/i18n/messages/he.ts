@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './he.settings';
 import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
@@ -46,9 +47,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -80,6 +83,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -109,6 +113,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -300,6 +305,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'הערה על {file}',
   'chat.message.context.chatQuote': 'ציטוט מהודעה קודמת',
   'chat.message.context.showQuoteSource': 'הצג בהודעה המקורית',
+  'chat.message.context.jumpToUserMessage': 'מעבר להודעת המשתמש',
   'chat.message.context.fileQuote': 'בחירה מתוך {file}',
   'chat.chatInput.chatQuoteContextRemove': 'הסר ציטוטים מהצ\'אט',
   'chat.chatInput.contextPreview.edit': 'ערוך הערה',
@@ -608,6 +614,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'ממתינה בתור ההודעות עד שההפעלה פנויה. האפשרות „השתמש בברירות מחדל” שומרת את הבחירות של הפעלת היעד.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'לא ניתן לטעון את ההפעלות של הפרויקט הזה.',
   'sessions.scheduledTasks.editor.targetRetry': 'נסה שוב',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "לא ניתן לטעון את המודלים והסוכנים של צ'אטים.",
+  'sessions.scheduledTasks.editor.projectRemoved': 'הפרויקט הזה הוסר, ולכן לא ניתן לטעון את המודלים והסוכנים שלו.',
   'sessions.scheduledTasks.editor.targetRequired': 'יש לבחור הפעלת יעד.',
   'sessions.scheduledTasks.editor.target.search': 'חיפוש הפעלות',
   'sessions.scheduledTasks.editor.target.empty': 'אין הפעלות בפרויקט הזה.',
@@ -1220,6 +1228,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'הצג בכל זאת',
   'gitView.history.title': 'היסטוריה',
   'gitView.history.refresh': 'רענן',
+  'gitView.list.title': 'רשימה',
   'gitView.graph.title': 'גרף',
   'gitView.integrate.checking': 'בודק…',
   'gitView.integrate.cherryPickAbortedToast': 'הבחירה הנקודתית בוטלה',
@@ -1614,6 +1623,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'ייצוא הסיור המודרך',
   'walkthrough.blocked.noModel.title': 'אין מודל קטן זמין',
   'walkthrough.blocked.noModel.description': 'יש להתחבר לספק מודלים כדי ליצור סקירה.',
+  'walkthrough.blocked.trustRequired.title': 'נדרש אמון בתיקייה',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber אינו יכול לקרוא מודלים ב-{directory} עד שתיתן אמון בתצורתו. יש לתת אמון בתיקייה ולבדוק שוב.',
   'walkthrough.blocked.emptyDiff.title': 'אין מה לסקור',
   'walkthrough.blocked.emptyDiff.description': 'עדיין אין שינויים בטווח הזה.',
   'walkthrough.blocked.contextTooSmall.title': 'ההבדלים גדולים מדי עבור המודל הנוכחי',
@@ -3039,6 +3050,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'הנחיה מותאמת אישית',
   'chat.modelControls.selectModel': 'בחר מודל',
   'chat.modelControls.thinking': 'חשיבה',
+  'chat.modelControls.copyId': 'העתקת מזהה המודל',
+  'chat.modelControls.idCopied': 'מזהה המודל הועתק',
   'chat.modelControls.inheritedVariantTooltip': 'חשיבה: {variant}, ברירת המחדל של המודל הזה',
   'chat.modelControls.rememberedVariantTooltip': 'חשיבה: {variant}, האחרון שנעשה בו שימוש עם המודל הזה',
   'chat.modelControls.default': 'ברירת מחדל',
@@ -3817,14 +3830,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': 'צריך הרשאה',
   'chat.workStatus.subagent.askedQuestion': 'שאל שאלה',
   'chat.workStatus.section.contextBreakdown': 'מקורות ההקשר',
-  'chat.workStatus.breakdown.skills': 'מיומנויות',
   'chat.workStatus.breakdown.pinnedNote': 'הערה',
   'chat.workStatus.breakdown.unpin': 'בטל הצמדה להקשר',
   'chat.workStatus.breakdown.pinnedPlan': 'תוכנית',
-  'chat.workStatus.breakdown.memory': 'זיכרון הסוכן',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} מוצמד',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} מוצמדים',
-  'chat.workStatus.breakdown.mcp': 'שרתי MCP',
   'chat.workStatus.action.openChanges': 'פתח שינויים',
   'chat.workStatus.action.openGit': 'פתח את חלונית Git',
   'chat.workStatus.action.openPr': 'פתח בקשת משיכה',
@@ -4155,6 +4165,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'כל הרצה מקבלת worktree וענף משלה.',
   'sessions.scheduledTasks.editor.check.label': 'להריץ רק אם',
   'sessions.scheduledTasks.editor.check.hint': 'מריץ את הפקודה הזו בתיקיית הפרויקט לפני כל הרצה. אם היא לא מדפיסה דבר או מסתיימת עם קוד יציאה 1, ההרצה מדולגת. אחרת הפלט שלה מתווסף להנחיה.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'לדלג אם הפלט לא השתנה מאז ההנחיה האחרונה שנשלחה',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ענף מקור',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'ניקוי ה-worktree לאחר ההרצה',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'ה-worktree והענף שלו מוסרים עם סיום ההרצה.',
@@ -4201,6 +4212,7 @@ export const dict = {
   ...botConfigI18n.he,
   ...pendingSteerI18n.he,
   ...linearIssuePickerI18n.he,
+  ...tourI18n.he,
   ...machineWorkI18n.he,
   ...referencePickerI18n.he,
   ...repositoryDiscussionsI18n.he,
@@ -4242,9 +4254,11 @@ export const dict = {
   ...sessionWarmingI18n.he,
   ...sessionCostI18n.he,
   ...connectionHeartbeatI18n.he,
+  ...scheduledTaskProjectsI18n.he,
   ...machineUsageI18n.he,
   ...openCodeProxyI18n.he,
   ...workStatusAccountsI18n.he,
+  ...workStatusLayoutI18n.he,
   ...compactionSettingsI18n.he,
   ...usageAccountSourceI18n.he,
   ...heapSnapshotI18n.he,
@@ -4274,6 +4288,7 @@ export const dict = {
   ...worktreeArchiveI18n.he,
   ...operatorChildrenI18n.he,
   ...leadI18n.he,
+  ...squadI18n.he,
   ...syncedItemsI18n.he,
   ...omniSearchI18n.he,
   ...overviewI18n.he,
@@ -4303,6 +4318,7 @@ export const dict = {
   ...markdownGithubI18n['he'],
   ...autocompleteScopeI18n['he'],
   ...chatExchangeI18n['he'],
+  ...pinnedRowI18n['he'],
   ...integrateConflictI18n['he'],
   ...workflowsI18n['he'],
   ...workflowsPanelI18n['he'],

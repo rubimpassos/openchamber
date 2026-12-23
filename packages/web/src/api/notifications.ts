@@ -1,4 +1,5 @@
 import type { NotificationPayload, NotificationsAPI } from '@openchamber/ui/lib/api/types';
+import { isGuestExtensionId } from '@openchamber/ui/lib/guests/extension-id';
 import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
 import { botsRouteTargetSchema, ROUTE_PARAMS, type BotsRouteTarget } from '@openchamber/ui/lib/router/types';
 import { getRuntimeKey } from '@openchamber/ui/lib/runtime-switch';
@@ -31,6 +32,11 @@ const buildTrackerItemTargetUrl = (itemUrl?: string, directory?: string): string
   return `/?${params.toString()}`;
 };
 
+const buildExtensionTargetUrl = (guestId?: string): string | null => {
+  const id = guestId?.trim() ?? '';
+  return isGuestExtensionId(id) ? `/?${new URLSearchParams({ extension: id }).toString()}` : null;
+};
+
 const buildWorkflowRunTargetUrl = (runId?: string, directory?: string): string | null => {
   const run = runId?.trim() ?? '';
   const folder = directory?.trim() ?? '';
@@ -56,7 +62,9 @@ const getNotificationTarget = (payload: NotificationPayload | undefined, runtime
   }
   const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
   if (!sessionId) {
-    const url = buildWorkflowRunTargetUrl(payload?.workflowRunId, payload?.directory) ?? buildTrackerItemTargetUrl(payload?.itemUrl, payload?.directory);
+    const url = buildWorkflowRunTargetUrl(payload?.workflowRunId, payload?.directory)
+      ?? buildExtensionTargetUrl(payload?.guestId)
+      ?? buildTrackerItemTargetUrl(payload?.itemUrl, payload?.directory);
     return url ? { url } : undefined;
   }
   const url = buildSessionTargetUrl(sessionId, payload?.messageId);
@@ -301,10 +309,10 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
         directory: payload?.directory,
         itemUrl: payload?.itemUrl,
         workflowRunId: payload?.workflowRunId,
+        guestId: payload?.guestId,
         runtimeKey: payload?.runtimeKey,
         requireHidden: payload?.requireHidden,
         showWhenFocused: payload?.showWhenFocused,
-        guestId: payload?.guestId,
         botTarget: payload?.botTarget,
       },
     });

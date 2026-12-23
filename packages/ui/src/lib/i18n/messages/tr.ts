@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './tr.settings';
 import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
@@ -46,9 +47,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -80,6 +83,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -109,6 +113,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -242,6 +247,7 @@ export const dict = {
   ...botConfigI18n.tr,
   ...pendingSteerI18n.tr,
   ...linearIssuePickerI18n.tr,
+  ...tourI18n.tr,
   ...machineWorkI18n.tr,
   ...referencePickerI18n.tr,
   ...repositoryDiscussionsI18n.tr,
@@ -283,9 +289,11 @@ export const dict = {
   ...sessionWarmingI18n.tr,
   ...sessionCostI18n.tr,
   ...connectionHeartbeatI18n.tr,
+  ...scheduledTaskProjectsI18n.tr,
   ...machineUsageI18n.tr,
   ...openCodeProxyI18n.tr,
   ...workStatusAccountsI18n.tr,
+  ...workStatusLayoutI18n.tr,
   ...compactionSettingsI18n.tr,
   ...usageAccountSourceI18n.tr,
   ...heapSnapshotI18n.tr,
@@ -315,6 +323,7 @@ export const dict = {
   ...worktreeArchiveI18n.tr,
   ...operatorChildrenI18n.tr,
   ...leadI18n.tr,
+  ...squadI18n.tr,
   ...syncedItemsI18n.tr,
   ...omniSearchI18n.tr,
   ...overviewI18n.tr,
@@ -344,6 +353,7 @@ export const dict = {
   ...markdownGithubI18n['tr'],
   ...autocompleteScopeI18n['tr'],
   ...chatExchangeI18n['tr'],
+  ...pinnedRowI18n['tr'],
   ...integrateConflictI18n['tr'],
   ...workflowsI18n['tr'],
   ...workflowsPanelI18n['tr'],
@@ -670,6 +680,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Oturum boşta olana kadar ileti kuyruğunda bekler. Varsayılanlar hedef oturumun seçimini korur.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Bu projenin oturumları yüklenemedi.',
   'sessions.scheduledTasks.editor.targetRetry': 'Tekrar dene',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Sohbetler için modeller ve agent'lar yüklenemedi.",
+  'sessions.scheduledTasks.editor.projectRemoved': "Bu proje kaldırıldığı için modelleri ve agent'ları yüklenemiyor.",
   'sessions.scheduledTasks.editor.targetRequired': 'Bir hedef oturum seçin.',
   'sessions.scheduledTasks.editor.target.search': 'Oturum ara',
   'sessions.scheduledTasks.editor.target.empty': 'Bu projede oturum yok.',
@@ -1264,6 +1276,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'Yine de render et',
   'gitView.history.title': 'Geçmiş',
   'gitView.history.refresh': 'Yenile',
+  'gitView.list.title': 'Liste',
   'gitView.graph.title': 'Graf',
   'gitView.integrate.checking': 'Kontrol ediliyor…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick iptal edildi',
@@ -1627,6 +1640,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'İnceleme turunu dışa aktar',
   'walkthrough.blocked.noModel.title': 'Kullanılabilir küçük model yok',
   'walkthrough.blocked.noModel.description': 'Bir inceleme oluşturmak için bir model provider\'ına giriş yap.',
+  'walkthrough.blocked.trustRequired.title': 'Klasör güveni gerekli',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber, {directory} yapılandırmasına güvenene kadar modelleri okuyamaz. Klasöre güvenin ve tekrar kontrol edin.',
   'walkthrough.blocked.emptyDiff.title': 'İncelenecek bir şey yok',
   'walkthrough.blocked.emptyDiff.description': 'Bu kapsamda henüz değişiklik yok.',
   'walkthrough.blocked.contextTooSmall.title': 'Bu diff, geçerli model için çok büyük',
@@ -3027,6 +3042,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Özel Prompt',
   'chat.modelControls.selectModel': 'Model seç',
   'chat.modelControls.thinking': 'Düşünme',
+  'chat.modelControls.copyId': 'Model kimliğini kopyala',
+  'chat.modelControls.idCopied': 'Model kimliği kopyalandı',
   'chat.modelControls.inheritedVariantTooltip': 'Düşünme: {variant}, bu modelin varsayılanı',
   'chat.modelControls.rememberedVariantTooltip': 'Düşünme: {variant}, bu modelle son kullanılan',
   'chat.modelControls.default': 'Varsayılan',
@@ -3776,14 +3793,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': 'izin gerekiyor',
   'chat.workStatus.subagent.askedQuestion': 'soru sordu',
   'chat.workStatus.section.contextBreakdown': 'Bağlam kaynakları',
-  'chat.workStatus.breakdown.skills': 'Skill\'ler',
   'chat.workStatus.breakdown.pinnedNote': 'not',
   'chat.workStatus.breakdown.unpin': 'Bağlamdan sabitlemeyi kaldır',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agent belleği',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} sabitlenmiş',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} sabitlenmiş',
-  'chat.workStatus.breakdown.mcp': 'MCP sunucuları',
   'chat.workStatus.action.openChanges': 'Değişiklikleri aç',
   'chat.workStatus.action.openGit': 'Git panelini aç',
   'chat.workStatus.action.openPr': 'Pull request\'i aç',
@@ -3933,6 +3947,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': '{file} hakkında yorum',
   'chat.message.context.chatQuote': 'Önceki bir mesajdan alıntı',
   'chat.message.context.showQuoteSource': 'Orijinal mesajda göster',
+  'chat.message.context.jumpToUserMessage': 'Kullanıcı mesajına git',
   'chat.message.context.fileQuote': '{file} dosyasından seçim',
   'chat.chatInput.chatQuoteContextRemove': 'Sohbet alıntılarını kaldır',
   'chat.chatInput.contextPreview.edit': 'Yorumu düzenle',
@@ -4316,6 +4331,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Her çalıştırma kendi worktree\'sini ve dalını alır.',
   'sessions.scheduledTasks.editor.check.label': 'Yalnızca şu koşulda çalıştır',
   'sessions.scheduledTasks.editor.check.hint': 'Her çalıştırmadan önce bu komutu proje klasöründe çalıştırır. Hiçbir şey yazdırmazsa veya 1 koduyla çıkarsa çalıştırma atlanır. Aksi halde çıktısı prompt\'a eklenir.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Çıktı, gönderilen son prompt\'tan bu yana değişmediyse atla',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Kaynak dal',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Koşudan sonra worktree\'yi temizle',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'Worktree ve dalı, koşu bitince silinir.',

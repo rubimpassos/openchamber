@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './en.settings';
 import { botsI18n } from './bots.i18n';
 import { botWorkspaceI18n } from './bot-workspace.i18n';
@@ -46,9 +47,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -80,6 +83,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -109,6 +113,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -303,6 +308,7 @@ export const dict = {
   'gitView.publish.cancelled': 'Push cancelled. Nothing was sent.',
   'gitView.publish.succeeded': 'Pushed',
   ...linearIssuePickerI18n.en,
+  ...tourI18n.en,
   ...machineWorkI18n.en,
   ...referencePickerI18n.en,
   ...repositoryDiscussionsI18n.en,
@@ -344,9 +350,11 @@ export const dict = {
   ...sessionWarmingI18n.en,
   ...sessionCostI18n.en,
   ...connectionHeartbeatI18n.en,
+  ...scheduledTaskProjectsI18n.en,
   ...machineUsageI18n.en,
   ...openCodeProxyI18n.en,
   ...workStatusAccountsI18n.en,
+  ...workStatusLayoutI18n.en,
   ...compactionSettingsI18n.en,
   ...usageAccountSourceI18n.en,
   ...heapSnapshotI18n.en,
@@ -376,6 +384,7 @@ export const dict = {
   ...worktreeArchiveI18n.en,
   ...operatorChildrenI18n.en,
   ...leadI18n.en,
+  ...squadI18n.en,
   ...syncedItemsI18n.en,
   ...omniSearchI18n.en,
   ...overviewI18n.en,
@@ -405,6 +414,7 @@ export const dict = {
   ...markdownGithubI18n['en'],
   ...autocompleteScopeI18n['en'],
   ...chatExchangeI18n['en'],
+  ...pinnedRowI18n['en'],
   ...integrateConflictI18n['en'],
   ...workflowsI18n['en'],
   ...workflowsPanelI18n['en'],
@@ -436,6 +446,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': 'Comment on {file}',
   'chat.message.context.chatQuote': 'Quoted from an earlier message',
   'chat.message.context.showQuoteSource': 'Show in the original message',
+  'chat.message.context.jumpToUserMessage': 'Jump to the user message',
   'chat.message.context.fileQuote': 'Selection from {file}',
   'chat.chatInput.chatQuoteContextRemove': 'Remove chat quotes',
   'chat.chatInput.contextPreview.edit': 'Edit comment',
@@ -746,6 +757,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': 'Waits in the message queue until the session is idle. Use defaults keeps the target session selection.',
   'sessions.scheduledTasks.editor.targetLoadFailed': 'Couldn\'t load this project\'s sessions.',
   'sessions.scheduledTasks.editor.targetRetry': 'Try again',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': "Couldn't load the models and agents for Chats.",
+  'sessions.scheduledTasks.editor.projectRemoved': "This project was removed, so its models and agents can't be loaded.",
   'sessions.scheduledTasks.editor.targetRequired': 'Select a target session.',
   'sessions.scheduledTasks.editor.target.search': 'Search sessions',
   'sessions.scheduledTasks.editor.target.empty': 'No sessions in this project.',
@@ -1359,6 +1372,7 @@ export const dict = {
   'gitView.history.renderDiffAnyway': 'Render anyway',
   'gitView.history.title': 'History',
   'gitView.history.refresh': 'Refresh',
+  'gitView.list.title': 'List',
   'gitView.graph.title': 'Graph',
   'gitView.integrate.checking': 'Checking…',
   'gitView.integrate.cherryPickAbortedToast': 'Cherry-pick aborted',
@@ -1753,6 +1767,8 @@ export const dict = {
   'walkthrough.export.menuAria': 'Export walkthrough',
   'walkthrough.blocked.noModel.title': 'No small model available',
   'walkthrough.blocked.noModel.description': 'Sign in to a model provider to generate a review.',
+  'walkthrough.blocked.trustRequired.title': 'Folder trust required',
+  'walkthrough.blocked.trustRequired.description': 'OpenChamber cannot read models in {directory} until you trust its configuration. Trust the folder, then check again.',
   'walkthrough.blocked.emptyDiff.title': 'Nothing to review',
   'walkthrough.blocked.emptyDiff.description': 'There are no changes in this scope yet.',
   'walkthrough.blocked.contextTooSmall.title': 'This diff is too large for the current model',
@@ -3200,6 +3216,8 @@ export const dict = {
   'chat.modelControls.customPrompt': 'Custom Prompt',
   'chat.modelControls.selectModel': 'Select model',
   'chat.modelControls.thinking': 'Thinking',
+  'chat.modelControls.copyId': 'Copy model ID',
+  'chat.modelControls.idCopied': 'Model ID copied',
   'chat.modelControls.inheritedVariantTooltip': "Thinking: {variant}, this model's default",
   'chat.modelControls.rememberedVariantTooltip': "Thinking: {variant}, last used with this model",
   'chat.modelControls.default': 'Default',
@@ -3975,14 +3993,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': 'needs permission',
   'chat.workStatus.subagent.askedQuestion': 'asked a question',
   'chat.workStatus.section.contextBreakdown': 'Context sources',
-  'chat.workStatus.breakdown.skills': 'Skills',
   'chat.workStatus.breakdown.pinnedNote': 'note',
   'chat.workStatus.breakdown.unpin': 'Unpin from context',
   'chat.workStatus.breakdown.pinnedPlan': 'plan',
-  'chat.workStatus.breakdown.memory': 'Agent memory',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '{count} pinned',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '{count} pinned',
-  'chat.workStatus.breakdown.mcp': 'MCP servers',
   'chat.workStatus.action.openChanges': 'Open changes',
   'chat.workStatus.action.openGit': 'Open Git panel',
   'chat.workStatus.action.openPr': 'Open pull request',
@@ -4318,6 +4333,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': 'Each run gets its own worktree and branch.',
   'sessions.scheduledTasks.editor.check.label': 'Run only if',
   'sessions.scheduledTasks.editor.check.hint': 'Runs this command in the project folder before each run. If it prints nothing or exits with code 1, the run is skipped. Otherwise its output is added to the prompt.',
+  'sessions.scheduledTasks.editor.checkOnChange.label': 'Skip if the output hasn\'t changed since the last sent prompt',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'Source branch',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'Clean up worktree after run',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'The worktree and its branch are removed when the run ends.',

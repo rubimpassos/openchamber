@@ -3,6 +3,7 @@ import type { GuestBackgroundAction } from '@/lib/guests/run-action';
 import type { GuestFileChannel } from '@/lib/guests/file-editor-channel';
 import type { GuestPopoverActivation } from '@/lib/guests/popovers';
 import type { GuestStatusControlBinding } from '@/lib/guests/status-controls';
+import type { GuestStatusSummaryHandler } from '@/lib/guests/status-summary';
 import type { PluginContextPanelMode } from '@/lib/surfaces/modes';
 
 export type PluginPaneProps = {
@@ -18,10 +19,13 @@ export type PluginPaneProps = {
   readonly block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
   readonly onResize?: (height: number) => void;
   readonly onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
-  readonly onStatusSummary?: (items: GuestStatusSummaryItem[]) => void;
+  readonly onStatusSummary?: GuestStatusSummaryHandler;
+  readonly onStatusSummaryItems?: (items: GuestStatusSummaryItem[]) => void;
   readonly statusDirectory?: string | null;
+  readonly statusSessionId?: string | null;
   readonly fileEditor?: { editorId: string; channel: GuestFileChannel };
   readonly pinnedDirectory?: string;
+  readonly pinnedSessionId?: string;
   readonly popover?: GuestPopoverContext;
   readonly popoverHost?: { entry: string; directory: string; context: GuestPopoverContext; activation: GuestPopoverActivation; focus: boolean };
   readonly isActive?: () => boolean;

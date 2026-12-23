@@ -31,7 +31,7 @@ const leaves: string[] = [];
 const mobileActions: MobileAppActions = {
   openBots: () => { mobileOpens += 1; }, openChanges: () => {}, openFiles: () => {},
   openSourceBoard: () => {}, openSettingsPage: () => {}, openUpdate: () => {}, openScheduledTasks: () => {},
-  openPlan: () => {}, openReceivedPage: () => {},
+  openPlan: () => {}, openSharedPage: () => {},
 };
 const confirm = () => Response.json({ suggestion: { ...record, status: 'approved', conversion: { kind: 'bot', botId: 'bot-2', itemId: 'item-7' } } });
 beforeEach(async () => {

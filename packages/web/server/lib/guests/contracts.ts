@@ -1,4 +1,4 @@
-import type { AttachMode, GuestCapability, OpenChamberManifest, PublicSocketBinding } from '@openchamber/sdk';
+import type { AttachMode, GuestCapability, GuestIconPack, OpenChamberManifest, PublicSocketBinding } from '@openchamber/sdk';
 import type { GitOrigin } from './persist.js';
 import type { CapabilityScope } from './persist.js';
 import type { resolveLoopbackTarget } from './loopback-target.js';
@@ -6,11 +6,12 @@ import type { resolveLoopbackTarget } from './loopback-target.js';
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export type JsonObject = { [key: string]: JsonValue };
 
-export type GuestPackage = Partial<Omit<OpenChamberManifest['contributes'], 'panel' | 'background' | 'page' | 'attach' | 'statusSection'>> & {
+export type GuestPackage = Partial<Omit<OpenChamberManifest['contributes'], 'panel' | 'background' | 'page' | 'attach' | 'statusSection' | 'iconPacks'>> & {
   id: string;
   name: string;
   icon: string;
   packageRoot: string;
+  iconPacks?: GuestIconPack[];
   entry?: string;
   entryDock?: NonNullable<OpenChamberManifest['contributes']['panel']['dock']>;
   entrySize?: number;

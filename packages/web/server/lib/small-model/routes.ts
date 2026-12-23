@@ -2,13 +2,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDiskCache } from '../disk-cache.js';
 import { getTrustRefusal } from './client.js';
+import { readTitleModel } from './title-model.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { GenerationOptions } from './index.js';
 import type { TextGenerationCacheKey } from './contracts.js';
 
 type GenerationFields = Partial<Pick<GenerationOptions,
-  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>> & { readonly cache?: unknown };
+  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>> & { readonly cache?: unknown; readonly purpose?: unknown };
 
+const SESSION_TITLE_PURPOSE = 'session-title';
 const TEXT_CACHE_MAX_BYTES = 20 * 1024 * 1024;
 const defaultTextCacheDir = () => path.join(
   process.env.OPENCHAMBER_DATA_DIR ? path.resolve(process.env.OPENCHAMBER_DATA_DIR) : path.join(os.homedir(), '.config', 'openchamber'),
@@ -43,13 +45,19 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
     try {
       const { describeSmallModel, listAuthenticatedProviders } = await getSmallModelService();
       const directory = isString(req.query.directory) ? req.query.directory : undefined;
-      const resolved = await describeSmallModel({
+      const request = {
         directory,
         preferredProviderID: isString(req.query.providerID) ? req.query.providerID : undefined,
         preferredModelID: isString(req.query.modelID) ? req.query.modelID : undefined,
-      });
+      };
+      const resolved = await describeSmallModel(request);
+      const titleModel = resolved ? null : readTitleModel();
+      const titles = titleModel
+        ? await describeSmallModel({ ...request, overrideModel: `${titleModel.providerID}/${titleModel.modelID}` })
+        : resolved;
       res.json({
         available: Boolean(resolved),
+        titlesAvailable: Boolean(titles),
         model: resolved,
         authenticatedProviders: await listAuthenticatedProviders(directory),
       });
@@ -71,12 +79,14 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
   app.post('/api/small-model/generate', async (req, res) => {
     try {
       const { generateSmallModelText } = await getSmallModelService();
-      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID, cache } = hasGenerationFields(req.body) ? req.body : {};
+      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID, cache, purpose } = hasGenerationFields(req.body) ? req.body : {};
+      const titleModel = purpose === SESSION_TITLE_PURPOSE ? readTitleModel() : null;
       const input: GenerationOptions = {
         prompt,
         system,
         maxOutputTokens,
-        model,
+        model: titleModel ? `${titleModel.providerID}/${titleModel.modelID}` : model,
+        variant: titleModel?.variant,
         directory,
         preferredProviderID,
         preferredModelID,

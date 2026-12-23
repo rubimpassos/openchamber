@@ -7,6 +7,7 @@ import { parseScheduledCommandPrompt } from '../scheduled-tasks/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { OpenChamberControlError, controlErrorFields } from '../openchamber-control/error.js';
 import { hasMessage } from './contracts.js';
+import { readCommandPosition, type CommandPosition } from './command-position.js';
 import type { SessionClient } from './opencode-client-contract.js';
 import type { SessionMetadata } from './session-metadata-store.js';
 import type { SessionDispatchAdmission } from './dispatch-admission.js';
@@ -48,6 +49,7 @@ export interface DispatchResult extends Selection {
   dispatchedAsCommand: boolean;
   promptError?: string;
   assignmentId?: string;
+  commandPosition?: CommandPosition;
 }
 type DispatchSelection = ModelSelection & { agent?: string; variant?: string };
 type DispatchOwners = Pick<SessionServiceDependencies, 'resolveAutoSelection' | 'sessionKnowledgeRuntime'> & {
@@ -134,6 +136,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
     }
     let dispatchedAsCommand = false;
     let landedMessageID: string | null = null;
+    const commandPosition = parsedCommand ? await readCommandPosition(client, sessionID) : undefined;
     if (parsedCommand) {
       try {
         await client.session.command({ sessionID, name: parsedCommand.command, text: parsedCommand.arguments || '' });
@@ -164,6 +167,6 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
       }
     }
     return { model, agent, variant, promptDispatched: true, dispatchedAsCommand,
-      ...(landedMessageID && { assignmentId: landedMessageID }) };
+      ...(landedMessageID ? { assignmentId: landedMessageID } : commandPosition && { commandPosition }) };
   };
 }

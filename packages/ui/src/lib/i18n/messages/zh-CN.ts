@@ -1,3 +1,4 @@
+import { tourI18n } from './tour.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-CN.settings';
 import { botsI18n } from './bots.i18n';
@@ -47,9 +48,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -81,6 +84,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -110,6 +114,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -304,6 +309,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': '已取消 push，没有发送任何内容。',
   'gitView.publish.succeeded': '已 push',
   ...linearIssuePickerI18n['zh-CN'],
+  ...tourI18n['zh-CN'],
   ...machineWorkI18n['zh-CN'],
   ...referencePickerI18n['zh-CN'],
   ...repositoryDiscussionsI18n['zh-CN'],
@@ -345,9 +351,11 @@ export const dict: Record<I18nKey, string> = {
   ...sessionWarmingI18n['zh-CN'],
   ...sessionCostI18n['zh-CN'],
   ...connectionHeartbeatI18n['zh-CN'],
+  ...scheduledTaskProjectsI18n['zh-CN'],
   ...machineUsageI18n['zh-CN'],
   ...openCodeProxyI18n['zh-CN'],
   ...workStatusAccountsI18n['zh-CN'],
+  ...workStatusLayoutI18n['zh-CN'],
   ...compactionSettingsI18n['zh-CN'],
   ...usageAccountSourceI18n['zh-CN'],
   ...heapSnapshotI18n['zh-CN'],
@@ -377,6 +385,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['zh-CN'],
   ...operatorChildrenI18n['zh-CN'],
   ...leadI18n['zh-CN'],
+  ...squadI18n['zh-CN'],
   ...syncedItemsI18n['zh-CN'],
   ...omniSearchI18n['zh-CN'],
   ...overviewI18n['zh-CN'],
@@ -406,6 +415,7 @@ export const dict: Record<I18nKey, string> = {
   ...markdownGithubI18n['zh-CN'],
   ...autocompleteScopeI18n['zh-CN'],
   ...chatExchangeI18n['zh-CN'],
+  ...pinnedRowI18n['zh-CN'],
   ...integrateConflictI18n['zh-CN'],
   ...workflowsI18n['zh-CN'],
   ...workflowsPanelI18n['zh-CN'],
@@ -437,6 +447,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.message.context.codeCommentFile': '对 {file} 的评论',
   'chat.message.context.chatQuote': '引用自先前的消息',
   'chat.message.context.showQuoteSource': '在原消息中显示',
+  'chat.message.context.jumpToUserMessage': '跳转到用户消息',
   'chat.message.context.fileQuote': '来自 {file} 的选择',
   'chat.chatInput.chatQuoteContextRemove': '移除聊天引用',
   'chat.chatInput.contextPreview.edit': '编辑评论',
@@ -747,6 +758,8 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.targetHint': '在消息队列中等待会话空闲。使用默认值会保留目标会话的选择。',
   'sessions.scheduledTasks.editor.targetLoadFailed': '无法加载此项目的会话。',
   'sessions.scheduledTasks.editor.targetRetry': '重试',
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': '无法加载聊天的模型和智能体。',
+  'sessions.scheduledTasks.editor.projectRemoved': '此项目已被移除，无法加载其模型和智能体。',
   'sessions.scheduledTasks.editor.targetRequired': '请选择目标会话。',
   'sessions.scheduledTasks.editor.target.search': '搜索会话',
   'sessions.scheduledTasks.editor.target.empty': '此项目没有会话。',
@@ -1360,6 +1373,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.history.renderDiffAnyway': '仍然渲染',
   'gitView.history.title': '历史',
   'gitView.history.refresh': '刷新',
+  'gitView.list.title': '列表',
   'gitView.graph.title': '图谱',
   'gitView.integrate.checking': '检查中…',
   'gitView.integrate.cherryPickAbortedToast': '已中止 cherry-pick',
@@ -1754,6 +1768,8 @@ export const dict: Record<I18nKey, string> = {
   'walkthrough.export.menuAria': '导出导读',
   'walkthrough.blocked.noModel.title': '没有可用的小模型',
   'walkthrough.blocked.noModel.description': '请登录模型提供方后再生成评审。',
+  'walkthrough.blocked.trustRequired.title': '需要信任文件夹',
+  'walkthrough.blocked.trustRequired.description': '在您信任其配置之前，OpenChamber 无法读取 {directory} 中的模型。请信任该文件夹，然后重新检查。',
   'walkthrough.blocked.emptyDiff.title': '没有可评审的内容',
   'walkthrough.blocked.emptyDiff.description': '该范围内暂无改动。',
   'walkthrough.blocked.contextTooSmall.title': '当前模型无法容纳这份差异',
@@ -3166,6 +3182,8 @@ export const dict: Record<I18nKey, string> = {
   'chat.modelControls.customPrompt': '自定义提示词',
   'chat.modelControls.selectModel': '选择模型',
   'chat.modelControls.thinking': '思考',
+  'chat.modelControls.copyId': '复制模型 ID',
+  'chat.modelControls.idCopied': '已复制模型 ID',
   'chat.modelControls.inheritedVariantTooltip': '思考：{variant}，此模型的默认值',
   'chat.modelControls.rememberedVariantTooltip': '思考：{variant}，此模型上次使用的设置',
   'chat.modelControls.default': '默认',
@@ -3976,14 +3994,11 @@ export const dict: Record<I18nKey, string> = {
   'chat.workStatus.subagent.needsPermission': '需要授权',
   'chat.workStatus.subagent.askedQuestion': '提出了问题',
   'chat.workStatus.section.contextBreakdown': '上下文来源',
-  'chat.workStatus.breakdown.skills': '技能',
   'chat.workStatus.breakdown.pinnedNote': '笔记',
   'chat.workStatus.breakdown.unpin': '从上下文取消固定',
   'chat.workStatus.breakdown.pinnedPlan': '计划',
-  'chat.workStatus.breakdown.memory': '智能体记忆',
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': '已固定 {count}',
   'chat.workStatus.breakdown.pinnedKnowledgePlural': '已固定 {count}',
-  'chat.workStatus.breakdown.mcp': 'MCP 服务器',
   'chat.workStatus.action.openChanges': '打开更改',
   'chat.workStatus.action.openGit': '打开 Git 面板',
   'chat.workStatus.action.openPr': '打开拉取请求',
@@ -4319,6 +4334,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.scheduledTasks.editor.worktree.hint': '每次执行都会创建自己的 worktree 和分支。',
   'sessions.scheduledTasks.editor.check.label': '仅在以下条件下运行',
   'sessions.scheduledTasks.editor.check.hint': '每次执行前先在项目文件夹中运行此命令。如果它没有任何输出或以退出码 1 结束，则跳过本次执行；否则将其输出附加到提示词中。',
+  'sessions.scheduledTasks.editor.checkOnChange.label': '如果输出与上次发送提示词时相同，则跳过',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '运行结束后清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '运行结束后会移除 worktree 及其分支。',

@@ -87,16 +87,27 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
   }, [heightKey]);
   const iconSrc = guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset);
   const [statusControls, setStatusControls] = React.useState<GuestStatusControlBinding | null>(null);
-  const [viewSummary, setViewSummary] = React.useState<string>();
-  const rememberSummary = React.useCallback((text: string | undefined) => {
-    if (useUIStore.getState().workStatusExpandedSections[sectionId] ?? defaultExpanded) setViewSummary(text);
-  }, [defaultExpanded, sectionId]);
-  const actionLayout = statusControls && statusControls.controls.length >= 3 ? 'below' : 'inline';
-  const [summary, setSummary] = React.useState<GuestStatusSummaryItem[]>([]);
-  const handleSummary = React.useCallback((items: GuestStatusSummaryItem[]) => {
-    setSummary((current) => (sameSummary(current, items) ? current : items));
-  }, []);
   const keepAlive = guest.statusKeepAlive === true;
+  const summaryScope = JSON.stringify([guest.id, guest.storageId, guest.version, guest.revision, guest.statusSource?.path ?? guest.statusEntry ?? null, directory, sessionId]);
+  const [summaryState, setSummaryState] = React.useState<{ scope: string; text: string | undefined }>({ scope: summaryScope, text: undefined });
+  if (summaryState.scope !== summaryScope) {
+    setSummaryState({ scope: summaryScope, text: undefined });
+  }
+  const summary = summaryState.scope === summaryScope ? summaryState.text : undefined;
+  const rememberSummary = React.useCallback((text: string | undefined) => {
+    if (keepAlive || (useUIStore.getState().workStatusExpandedSections[sectionId] ?? defaultExpanded)) {
+      setSummaryState((current) => (
+        current.scope === summaryScope && current.text === text
+          ? current
+          : { scope: summaryScope, text }
+      ));
+    }
+  }, [defaultExpanded, keepAlive, sectionId, summaryScope]);
+  const actionLayout = statusControls && statusControls.controls.length >= 3 ? 'below' : 'inline';
+  const [summaryItems, setSummaryItems] = React.useState<GuestStatusSummaryItem[]>([]);
+  const handleSummaryItems = React.useCallback((items: GuestStatusSummaryItem[]) => {
+    setSummaryItems((current) => (sameSummary(current, items) ? current : items));
+  }, []);
 
   const body = (
     <div
@@ -128,8 +139,10 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
                 item={null}
                 onResize={handleResize}
                 statusDirectory={directory}
+                statusSessionId={sessionId}
                 onStatusControls={setStatusControls}
-                onStatusSummary={handleSummary}
+                onStatusSummary={rememberSummary}
+                onStatusSummaryItems={handleSummaryItems}
               />
             </React.Suspense>
           </ErrorBoundary>
@@ -144,7 +157,7 @@ const ExtensionSectionContent: React.FC<SectionProps & { sectionId: string }> = 
       title={guest.statusTitle ?? guest.name}
       iconNode={<GuestIcon icon={resolveGuestIconName(guest.icon)} iconSrc={iconSrc} className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
       defaultExpanded={guest.statusDefaultExpanded ?? true}
-      summary={guest.statusSource ? (expanded ? undefined : viewSummary) : summary.length > 0 ? <StatusSummary items={summary} /> : undefined}
+      summary={summaryItems.length > 0 ? <StatusSummary items={summaryItems} /> : expanded ? undefined : summary}
       actionLayout={actionLayout}
       action={expanded && statusControls ? (
         <StatusHeaderControls

@@ -98,7 +98,7 @@ test('a bot notice opens the recorded item in the dedicated mobile surface', asy
     let opened = 0;
     const mobile: MobileAppActions = {
         openBots: () => { opened += 1; }, openChanges: unavailable, openFiles: unavailable, openSourceBoard: unavailable,
-        openSettingsPage: unavailable, openUpdate: unavailable, openScheduledTasks: unavailable, openPlan: unavailable, openReceivedPage: unavailable,
+        openSettingsPage: unavailable, openUpdate: unavailable, openScheduledTasks: unavailable, openPlan: unavailable, openSharedPage: unavailable,
     };
     const toolRows = context.toolRows;
     if (!toolRows) throw new Error('Expected a tool row environment');

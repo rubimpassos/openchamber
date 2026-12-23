@@ -51,6 +51,7 @@ type PipelineOptions =
     scheduleOpenCodeApiDetection: () => void;
     bootstrapOpenCodeAtStartup: (beginOrphanSweeps: () => AbortSignal) => Promise<void>;
     startGuestOrphanSweep: (orphanSignal: AbortSignal) => void;
+    syncExternalBridge: () => Promise<{ active: boolean }>;
     onListenerReady?: (() => Promise<void>) | null;
     staticRoutesRuntime: ReturnType<typeof createStaticRoutesRuntime>;
     tunnelRuntimeContext: { setActivePort: (port: number) => void };
@@ -98,6 +99,7 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
       startGuestOrphanSweep,
+      syncExternalBridge,
       onListenerReady = null,
       staticRoutesRuntime,
       process,
@@ -195,6 +197,9 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       TUNNEL_MODE_MANAGED_REMOTE,
     });
 
+    server.once('listening', () => {
+      void syncExternalBridge().catch((error) => console.warn('[ExternalOpenCodePlugin] Failed to publish the runtime bridge:', error instanceof Error ? error.message : String(error)));
+    });
     const startupResult = await serverStartupRuntime.startListeningAndMaybeTunnel({
       port,
       bindHost,

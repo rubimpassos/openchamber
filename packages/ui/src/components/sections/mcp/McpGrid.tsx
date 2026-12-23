@@ -35,6 +35,7 @@ import type { McpServerStatus } from '@/lib/opencode/model';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { MCP_DRAFT_OAUTH_UNSET } from './mcpDraft';
 import { McpAppsCheckbox } from './McpAppsCheckbox';
+import { McpSwitchRuntimeOnlyCheckbox } from './McpSwitchRuntimeOnlyCheckbox';
 import { MCP_SCOPE_LABEL_KEYS } from './mcpScope';
 import { deleteProtectedConnection, PROTECTED_SERVICE_PROBLEM_KEYS, ProtectedMcpRequestError, type useProtectedMcp, type ProtectedConnection, type ProtectedSelectionRequest } from './protectedMcp';
 import { hasProtectedSelections, orphanActions, orphanedSelections, PROTECTED_USE_LABEL_KEYS, protectedCards, selectionActions } from './protectedMcpCards';
@@ -423,6 +424,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
       </div>
 
       <div className="mt-6">
+        <McpSwitchRuntimeOnlyCheckbox />
         <McpAppsCheckbox />
       </div>
       <Dialog open={protectedDeleteTarget !== null} onOpenChange={(open) => { if (!open && !isDeletingProtected) setProtectedDeleteTarget(null); }}>

@@ -34,16 +34,20 @@ export function useMobileDeepLinkHandlers({
   isTabletLayout, workspaceAsPanel, setSidebarOpen, setSessionsSheetOpen, setWorkspaceTab, setWorkspaceOpen, setOpenReceivedPage,
   openSurface, openFilesSurface, openChangesSurface, openSettingsSurface, closeSurface, closeGuestPage, closeWorkspace, openBots,
 }: MobileShell): () => void {
+  const uncover = React.useCallback((target: 'page' | 'workspace') => {
+    closeAllBackLayers();
+    setOpenReceivedPage(null);
+    closeSurface();
+    if (target === 'page') closeWorkspace();
+    setSessionsSheetOpen(false);
+    useUIStore.getState().setRunOverviewKey(null);
+  }, [closeSurface, closeWorkspace, setOpenReceivedPage, setSessionsSheetOpen]);
   const handlers = React.useMemo(
     () => ({
+      uncover,
       showChat: () => {
-        closeAllBackLayers();
-        setOpenReceivedPage(null);
-        closeSurface();
+        uncover('page');
         closeGuestPage();
-        closeWorkspace();
-        setSessionsSheetOpen(false);
-        useUIStore.getState().setRunOverviewKey(null);
       },
       openSessions: (filter?: SessionsFilter) => {
         if (filter === 'attention') {
@@ -92,7 +96,7 @@ export function useMobileDeepLinkHandlers({
     }),
     [
       closeGuestPage, closeSurface, closeWorkspace, isTabletLayout, openBots, openChangesSurface, openFilesSurface, openSettingsSurface,
-      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab, workspaceAsPanel,
+      openSurface, setOpenReceivedPage, setSessionsSheetOpen, setSidebarOpen, setWorkspaceOpen, setWorkspaceTab, uncover, workspaceAsPanel,
     ],
   );
   useDeepLinkHandlers(handlers);

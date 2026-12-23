@@ -1,5 +1,6 @@
 /* oxlint-disable react/only-export-components */
 import React from 'react';
+import type { SharedPageRoute } from '@/components/chat/sharePages/pageRoute';
 import type { ProjectRef } from '@/lib/projectContextApi';
 
 export type MobileAppActions = {
@@ -11,7 +12,7 @@ export type MobileAppActions = {
   openUpdate: () => void;
   openScheduledTasks: () => void;
   openPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
-  openReceivedPage: (page: { receivedId: string; title: string }) => void;
+  openSharedPage: (route: SharedPageRoute, title: string) => void;
   /** Open Bots for the active project or the pending item target. */
   openBots: () => void;
 };

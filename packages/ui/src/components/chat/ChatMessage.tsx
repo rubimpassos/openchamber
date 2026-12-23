@@ -49,7 +49,7 @@ import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { useChatColumnActions } from './chatColumnSession';
+import { useChatColumnActions, useChatColumnSession } from './chatColumnSession';
 import { useGuestMessagePresentation, userMessageText } from '@/lib/guests/message-presentation';
 import { GuestMessageActivity } from './message/GuestMessageActivity';
 import { MessageSelectionMark } from './messageSelection/MessageSelectionMark';
@@ -428,9 +428,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         return true;
     }, [isUser, messageTextContent]);
 
+    const columnDirectory = useChatColumnSession()?.directory;
     const handleSaveAsSnippet = React.useCallback(() => {
-        useSnippetsStore.getState().openQuickCreate({ content: messageTextContent });
-    }, [messageTextContent]);
+        const directory = (sessionId ? useSessionUIStore.getState().getDirectoryForSession(sessionId) : null) ?? columnDirectory ?? undefined;
+        useSnippetsStore.getState().openQuickCreate({ content: messageTextContent, directory });
+    }, [columnDirectory, messageTextContent, sessionId]);
 
     const handleCopyTurn = React.useCallback(async () => {
         const turnText = [...(earlierAssistantText ?? []), messageTextContent].filter((text) => text.length > 0).join('\n\n');

@@ -110,6 +110,14 @@ describe('agent server streams', () => {
     expect(JSON.stringify(event)).not.toContain('claim');
   });
 
+  it('keeps a queued compact action, which has no message to send', async () => {
+    const { send, broadcastUiEvent } = setup();
+    const compact = { id: 'q1', content: '/compact', text: '/compact', createdAt: 1, attachments: [], sendConfig: {}, action: 'compact' };
+    const captured = { ...compact, id: 'q2', sendConfig: { providerID: 'test', modelID: 'model' }, actionSelection: 'captured' };
+    await send('openchamber:message-queue.updated', { revision: 1, session: { ...context, sendingId: null, items: [compact, captured] } });
+    expect(broadcastUiEvent.mock.calls[0][0].properties.session.items).toEqual([compact, captured]);
+  });
+
   it('accepts UI file, plan and page requests without executing their operations', async () => {
     const { send, broadcastUiEvent } = setup();
     await send('openchamber:file-open-request', { ...context, path: '/work/repo/result.html', run: 'open-as-host' });

@@ -23,7 +23,7 @@ import type { Envelope, GuestCall } from './wire.ts';
 export type { GuestCall } from './wire.ts';
 export type { SessionSnapshot } from './workspace.ts';
 import type { GuestStatusControl, GuestStatusControlEvent } from './status-controls.ts';
-import type { GuestStatusSummaryItem } from './status-summary.ts';
+import type { GuestStatusSummaryFeatures, GuestStatusSummaryMessage } from './status-summary.ts';
 import type { GuestPopoverClosedEvent, GuestPopoverContext, GuestPopoverRequest, GuestTooltipRequest } from './popover.ts';
 import type { GuestModelCatalog, ModelPickRequest, ModelPickResult } from './model-picker.ts';
 export type { GuestModelCatalog, ModelPickRequest, ModelPickResult } from './model-picker.ts';
@@ -230,15 +230,16 @@ export type HostReadyContext = {
   block?: GuestBlockCall;
   popover?: GuestPopoverContext;
   /**
-   * `statusSummary`: `setStatusSummary` draws readouts on the status section header.
+   * `statusSummary`: `setStatusSummary` draws a summary or readouts on the status section header.
    * `tooltips`: `showTooltip` / `hideTooltip` draw host tooltips.
    * `modelPicker`: `pickModel` and `pickModelAt` open the host model picker.
    */
-  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & Partial<Record<
-    | 'deviceStorage' | 'statusControls' | 'statusSummary' | 'popovers' | 'restartOpenCode'
+  features?: GuestSessionLinkFeatures & GuestModelPickerFeatures & GuestNotifyFeatures & GuestOpenCodePluginOptionsFeatures & GuestPageDirtyFeatures & GuestStatusSummaryFeatures & Partial<Record<
+    | 'deviceStorage' | 'statusControls' | 'popovers' | 'restartOpenCode'
     | 'lateGenerateResults' | 'microphone' | 'tooltips' | 'openSessionAnchor' | 'serviceBytes' | 'urlSchemes', true
   >>;
   device?: HostDevice;
+  statusScope?: number;
 };
 
 export const DEVICE_FORM_FACTORS = ['phone', 'tablet', 'desktop'] as const;
@@ -584,7 +585,6 @@ export type GuestResizeMessage = GuestCall<'resize', ResizeRequest>;
 export type GuestOpenCommitMessage = GuestCall<'open-commit', OpenCommitRequest>;
 export type GuestOpenWalkthroughMessage = GuestCall<'open-walkthrough', OpenWalkthroughRequest>;
 export type GuestStatusControlsMessage = GuestCall<'status-controls', { controls: GuestStatusControl[] }>;
-export type GuestStatusSummaryMessage = GuestCall<'status-summary', { items: GuestStatusSummaryItem[] }>;
 export type GuestPopoverOpenMessage = GuestCall<'popover-open', GuestPopoverRequest>;
 export type GuestPopoverCloseMessage = GuestCall<'popover-close', { id: string; reason?: 'closed' | 'escape' }>;
 export type GuestPopoverAnchorMessage = GuestCall<'popover-anchor', { id: string; active: boolean }>;

@@ -62,13 +62,13 @@ import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSession
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from '../MobileSessionSwipe';
 import { mobileSessionTitleClass } from '../mobileSessionTitle';
 import { usePendingRequests } from '../usePendingRequests';
-import { openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
+import { changeMobileWorktreePin, openMobileSession, renameMobileSession, runMobileSubtreeAction, selectMobileSession, toggleMobileSessionPin, toggleMobileSessionWork } from './mobileSessionActions';
 import type { MobileTreeGeometry } from './mobileSidebarGeometry';
 import { useMobileRowSwipe, useMobileSidebarActions, useMobileSidebarRowsStore } from './mobileSidebarState';
 import { MobileRowMenu } from './MobileRowMenu';
 import { copySessionLink } from '@/lib/sessionClipboard';
 import { rowPlaceIcon } from '@/components/session/sidebar/sessions/rowPlace';
-import { MOBILE_ACTIVE_ROW_CLASS, MOBILE_ONE_LINE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileTwoLineLayout } from './mobileRowParts';
+import { MOBILE_ACTIVE_ROW_CLASS, MOBILE_ONE_LINE_ROW_CLASS, MobileRowChevron, MobileSlotChevron, MobileSlotMark, MobileTwoLineLayout } from './mobileRowParts';
 
 type SessionRowModel = Extract<SessionSidebarRow, { kind: 'session' }>;
 
@@ -124,7 +124,7 @@ export const MobileSessionRow: React.FC<{
   const pinned = useSessionPinnedStore((state) => isSessionPinned(state.ids, directory || null, session.id));
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const ownsTrackableWork = sessionWorkEnabled && row.ownsWork && topLevel && !isChatDirectoryPath(directory);
-  const pinBlocksWork = ownsTrackableWork && pinned && !pinnedInWork;
+  const pinBlocksWork = ownsTrackableWork && (pinned || row.worktreePin !== undefined) && !pinnedInWork;
   const ownsWork = ownsTrackableWork && !pinBlocksWork;
   const sessionsInWork = React.useMemo(() => (ownsWork ? collectSessionWorkInWork(node) : []), [node, ownsWork]);
   const work = ownsWork
@@ -310,12 +310,20 @@ export const MobileSessionRow: React.FC<{
       />
     );
   } else {
+    const placeMark = machineMark ?? (place === 'space'
+      ? <Icon name={rowPlaceIcon(place)} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
+      : null);
+    const leadingMarks = [
+      leadAvatar ? <LeadAvatarIcon key="lead" sessionId={session.id} avatar={leadAvatar} className="size-3.5 shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} /> : null,
+      placeMark ? <React.Fragment key="place">{placeMark}</React.Fragment> : null,
+    ].filter((mark) => mark !== null);
+    const [slotMark = null, ...marksAfterSlot] = leadingMarks;
     content = <>
       {toggle ? (
         <MobileSlotChevron slotLeft={geometry.slotLeft(depth)}>
           <MobileRowChevron expanded={expanded} label={title} kind="session" onToggle={toggle} />
         </MobileSlotChevron>
-      ) : null}
+      ) : slotMark ? <MobileSlotMark slotLeft={geometry.slotLeft(depth)}>{slotMark}</MobileSlotMark> : null}
       {renaming ? renameForm(geometry.textLeft(depth)) : (
         <button
           type="button"
@@ -323,12 +331,11 @@ export const MobileSessionRow: React.FC<{
           style={{ paddingInlineStart: geometry.textLeft(depth), touchAction: 'manipulation' }}
           onClick={select}
         >
-          {leadMarker}
+          {toggle ? leadingMarks : marksAfterSlot}
           {titleText}
           {doneHint}
           <MobileSessionGoalGlyph session={session} />
           {refMark(false)}
-          {machineMark}
           {marks}
           {pendingBadgeButtons ? null : <MobileSessionPendingBadges {...pendingRequests} />}
           {pinMarker}
@@ -351,6 +358,12 @@ export const MobileSessionRow: React.FC<{
         <ContextMenuItem onClick={pin.onToggle}>
           <Icon name={pin.pinned ? 'unpin' : 'pushpin'} className="me-1 size-4" />
           {pin.pinned ? t('sessions.sidebar.session.menu.unpin') : t('sessions.sidebar.session.menu.pin')}
+        </ContextMenuItem>
+      ) : null}
+      {row.worktreePin ? (
+        <ContextMenuItem onClick={() => { if (row.worktreePin) changeMobileWorktreePin(row.worktreePin, t); }}>
+          <Icon name="unpin" className="me-1 size-4" />
+          {t('sessions.sidebar.work.menu.unpinWorktree')}
         </ContextMenuItem>
       ) : null}
       {work ? (

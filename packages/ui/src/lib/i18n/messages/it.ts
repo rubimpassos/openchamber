@@ -13,6 +13,7 @@ import { suggestedTasksI18n } from './suggested-tasks.i18n';
 import { sessionRestartInterruptionI18n } from './session-restart-interruption.i18n';
 import { protectedMcpI18n } from './protected-mcp.i18n';
 import { protectedMcpPageI18n } from './protected-mcp-page.i18n';
+import { tourI18n } from './tour.i18n';
 import { settingsDict } from './it.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -51,9 +52,11 @@ import { webSearchI18n } from './websearch.i18n';
 import { sessionWarmingI18n } from './session-warming.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
+import { scheduledTaskProjectsI18n } from './scheduled-task-projects.i18n';
 import { machineUsageI18n } from './machine-usage.i18n';
 import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { workStatusAccountsI18n } from './work-status-accounts.i18n';
+import { workStatusLayoutI18n } from './work-status-layout.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { usageAccountSourceI18n } from './usage-account-source.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
@@ -84,6 +87,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
 import { overviewI18n } from './overview.i18n';
@@ -109,6 +113,7 @@ import { markdownOutlineI18n } from './markdown-outline.i18n';
 import { markdownGithubI18n } from './markdown-github.i18n';
 import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
+import { pinnedRowI18n } from './pinned-row.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
 import { workflowsPanelI18n } from './workflows-panel.i18n';
@@ -362,6 +367,7 @@ export const dict = {
   'gitView.publish.cancelled': "Push annullato. Nulla è stato inviato.",
   'gitView.publish.succeeded': "Push completato",
   ...linearIssuePickerI18n.it,
+  ...tourI18n.it,
   ...machineWorkI18n.it,
   ...referencePickerI18n.it,
   ...repositoryDiscussionsI18n.it,
@@ -401,9 +407,11 @@ export const dict = {
   ...sessionWarmingI18n.it,
   ...sessionCostI18n.it,
   ...connectionHeartbeatI18n.it,
+  ...scheduledTaskProjectsI18n.it,
   ...machineUsageI18n.it,
   ...openCodeProxyI18n.it,
   ...workStatusAccountsI18n.it,
+  ...workStatusLayoutI18n.it,
   ...compactionSettingsI18n.it,
   ...usageAccountSourceI18n.it,
   ...heapSnapshotI18n.it,
@@ -432,6 +440,7 @@ export const dict = {
   ...worktreeArchiveI18n.it,
   ...operatorChildrenI18n.it,
   ...leadI18n.it,
+  ...squadI18n.it,
   ...syncedItemsI18n.it,
   ...omniSearchI18n.it,
   ...overviewI18n.it,
@@ -457,6 +466,7 @@ export const dict = {
   ...markdownGithubI18n['it'],
   ...autocompleteScopeI18n['it'],
   ...chatExchangeI18n['it'],
+  ...pinnedRowI18n['it'],
   ...integrateConflictI18n['it'],
   ...workflowsI18n['it'],
   ...workflowsPanelI18n['it'],
@@ -749,6 +759,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.targetHint': "Attende nella coda dei messaggi finché la sessione non è inattiva. «Usa valori predefiniti» mantiene la sessione di destinazione selezionata.",
   'sessions.scheduledTasks.editor.targetLoadFailed': "Impossibile caricare le sessioni di questo progetto.",
   'sessions.scheduledTasks.editor.targetRetry': "Riprova",
+  'sessions.scheduledTasks.editor.chatsCatalogFailed': 'Impossibile caricare i modelli e gli agenti delle Chat.',
+  'sessions.scheduledTasks.editor.projectRemoved': 'Questo progetto è stato rimosso, quindi i suoi modelli e agenti non possono essere caricati.',
   'sessions.scheduledTasks.editor.targetRequired': "Seleziona una sessione di destinazione.",
   'sessions.scheduledTasks.editor.target.search': "Cerca sessioni",
   'sessions.scheduledTasks.editor.target.empty': "Nessuna sessione in questo progetto.",
@@ -1311,6 +1323,7 @@ export const dict = {
   'gitView.history.renamedNoDiff': "File rinominato — diff non supportato",
   'gitView.history.renderDiffAnyway': "Visualizza comunque",
   'gitView.history.title': "Cronologia",
+  'gitView.list.title': 'Elenco',
   'gitView.graph.title': "Grafo",
   'gitView.integrate.checking': "Verifica…",
   'gitView.integrate.cherryPickAbortedToast': "Cherry-pick annullato",
@@ -2903,6 +2916,8 @@ export const dict = {
   'chat.modelControls.customPrompt': "Prompt personalizzato",
   'chat.modelControls.selectModel': "Seleziona modello",
   'chat.modelControls.thinking': "Pensiero",
+  'chat.modelControls.copyId': "Copia ID modello",
+  'chat.modelControls.idCopied': "ID modello copiato",
   'chat.modelControls.inheritedVariantTooltip': "Pensiero: {variant}, impostazione predefinita del modello",
   'chat.modelControls.rememberedVariantTooltip': "Pensiero: {variant}, ultimo utilizzato con questo modello",
   'chat.modelControls.default': "Predefinito",
@@ -3653,6 +3668,7 @@ export const dict = {
   'chat.message.context.codeCommentFile': "Commento su {file}",
   'chat.message.context.chatQuote': "Citato da un messaggio precedente",
   'chat.message.context.showQuoteSource': "Mostra nel messaggio originale",
+  'chat.message.context.jumpToUserMessage': "Vai al messaggio utente",
   'chat.message.context.fileQuote': "Selezione da {file}",
   'chat.chatInput.chatQuoteContextRemove': "Rimuovi le citazioni della chat",
   'chat.chatInput.contextPreview.edit': "Modifica commento",
@@ -3871,6 +3887,8 @@ export const dict = {
   'walkthrough.export.menuAria': "Esporta walkthrough",
   'walkthrough.blocked.noModel.title': "Nessun modello piccolo disponibile",
   'walkthrough.blocked.noModel.description': "Accedi a un provider di modelli per generare una revisione.",
+  'walkthrough.blocked.trustRequired.title': "Cartella non attendibile",
+  'walkthrough.blocked.trustRequired.description': "OpenChamber non può leggere i modelli in {directory} finché non ne approvi la configurazione. Approva la cartella e riprova.",
   'walkthrough.blocked.emptyDiff.title': "Niente da esaminare",
   'walkthrough.blocked.emptyDiff.description': "Non ci sono ancora modifiche in questo ambito.",
   'walkthrough.blocked.contextTooSmall.title': "Questo diff è troppo grande per il modello corrente",
@@ -3967,14 +3985,11 @@ export const dict = {
   'chat.workStatus.subagent.needsPermission': "richiede un'autorizzazione",
   'chat.workStatus.subagent.askedQuestion': "ha fatto una domanda",
   'chat.workStatus.section.contextBreakdown': "Fonti del contesto",
-  'chat.workStatus.breakdown.skills': "Skill",
   'chat.workStatus.breakdown.pinnedNote': "nota",
   'chat.workStatus.breakdown.unpin': "Rimuovi dal contesto",
   'chat.workStatus.breakdown.pinnedPlan': "piano",
-  'chat.workStatus.breakdown.memory': "Memoria dell'agente",
   'chat.workStatus.breakdown.pinnedKnowledgeSingle': "{count} fissato",
   'chat.workStatus.breakdown.pinnedKnowledgePlural': "{count} fissati",
-  'chat.workStatus.breakdown.mcp': "Server MCP",
   'chat.workStatus.action.openChanges': "Apri le modifiche",
   'chat.workStatus.action.openGit': "Apri il pannello Git",
   'chat.workStatus.action.openPr': "Apri la pull request",
@@ -4310,6 +4325,7 @@ export const dict = {
   'sessions.scheduledTasks.editor.worktree.hint': "Ogni esecuzione ha il proprio worktree e branch.",
   'sessions.scheduledTasks.editor.check.label': "Esegui solo se",
   'sessions.scheduledTasks.editor.check.hint': "Esegue questo comando nella cartella del progetto prima di ogni esecuzione. Se non stampa nulla o esce con codice 1, l'esecuzione viene saltata. Altrimenti il suo output viene aggiunto al prompt.",
+  'sessions.scheduledTasks.editor.checkOnChange.label': "Salta se l'output non è cambiato dall'ultimo prompt inviato",
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': "Branch di origine",
   'sessions.scheduledTasks.editor.worktree.cleanup.label': "Pulisci il worktree dopo l'esecuzione",
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': "Il worktree e il suo branch vengono rimossi al termine dell'esecuzione.",

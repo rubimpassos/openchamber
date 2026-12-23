@@ -9,6 +9,7 @@ const attachment = z.object({
 const queueItem = z.object({
   id, content: text, text, createdAt: time, agentMention: text.optional(), attachments: z.array(attachment).max(100),
   contextPreview: text.optional(), sendConfig,
+  action: z.literal('compact').optional(), actionSelection: z.literal('captured').optional(),
   goal: z.object({ objective: text.optional(), tokenBudget: z.number().int().positive().nullable() }).optional(),
   scheduledTask: z.object({ projectId: id, taskId: id }).optional(),
   origin: z.object({ kind: z.enum(['pr-fix-loop', 'pr-stack']), id }).optional(),

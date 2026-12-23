@@ -18,7 +18,8 @@ export const createRenderCaptureReply = (req: Pick<Request, 'headers'>, res: Res
   const reply = (result: ResultFields) => streaming
     ? res.end(`${JSON.stringify({ result })}\n`)
     : res.json(result);
-  return { onArtifactCaptured, reply };
+  const accept = () => { res.write(`${JSON.stringify({ accepted: true })}\n`); };
+  return { onArtifactCaptured, accept, reply };
 };
 
 export const RENDER_CAPTURE_SETUP = String.raw`        let capturedFields = {}
@@ -40,6 +41,9 @@ export const RENDER_CAPTURE_SETUP = String.raw`        let capturedFields = {}
                 if (frame.artifact) {
                   capturedFields = { artifact: frame.artifact }
                   await progress()
+                } else if (frame.accepted) {
+                  capturedFields = { ...capturedFields, accepted: true }
+                  await progress(capturedFields)
                 } else if (frame.result) content = JSON.stringify(frame.result)
               }
               if (done) break

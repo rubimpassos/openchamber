@@ -47,6 +47,7 @@ import {
   showDiagnosticTimeline,
 } from '@/lib/paletteCommands';
 import { appearanceCommands } from './commandPaletteAppearance';
+import { activeSearchMetadata } from './commandPaletteSessions';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { toastContextFileOpenFailure, validateContextFileOpen } from '@/lib/contextFileOpenGuard';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -73,6 +74,7 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
 import { resolveProjectActionIconName } from '@/lib/projectActions';
@@ -638,25 +640,18 @@ export const CommandPalette: React.FC = () => {
     return project.label || root.split('/').pop() || root;
   }, [projects, worktreesByProject]);
 
-  const sessionMetadata = React.useCallback((session: Session, archived: boolean) => {
-    const directory = resolveGlobalSessionDirectory(session);
-    return {
+  const hasQuery = liveTrimmed.length > 0;
+  const activeSessionMetadata = React.useMemo(() => {
+    if (!hasQuery) return [];
+    return activeSearchMetadata(orderedActiveSessions, projectLabelForDirectory, registeredWorktreeText, branchForSession);
+  }, [hasQuery, orderedActiveSessions, projectLabelForDirectory, registeredWorktreeText, branchForSession]);
+  const archivedSessionMetadata = React.useMemo(
+    () => hasQuery ? orderedArchivedSessions.map((session) => ({
       sessionId: session.id,
       title: session.title ?? '',
-      projectLabel: projectLabelForDirectory(directory),
-      worktreeLabel: branchForSession(session.id, directory) ?? registeredWorktreeText(directory),
-      directory,
-      archived,
-      updatedAt: (archived ? session.time?.archived : undefined) ?? session.time?.updated,
-    };
-  }, [projectLabelForDirectory, branchForSession, registeredWorktreeText]);
-  const activeSessionMetadata = React.useMemo(
-    () => orderedActiveSessions.map((session) => sessionMetadata(session, false)),
-    [orderedActiveSessions, sessionMetadata],
-  );
-  const archivedSessionMetadata = React.useMemo(
-    () => orderedArchivedSessions.map((session) => sessionMetadata(session, true)),
-    [orderedArchivedSessions, sessionMetadata],
+      updatedAt: session.time?.archived ?? session.time?.updated,
+    })) : [],
+    [hasQuery, orderedArchivedSessions],
   );
   const sessionsById = React.useMemo(
     () => new Map([...orderedActiveSessions, ...orderedArchivedSessions].map((session) => [session.id, session])),
@@ -776,8 +771,6 @@ export const CommandPalette: React.FC = () => {
       cancelled = true;
     };
   }, [isCommandPaletteOpen, currentRoot, trimmedQuery, fileSearchKey, searchFiles]);
-
-  const hasQuery = liveTrimmed.length > 0;
 
   const scoredCommands = React.useMemo(() => {
     if (!hasQuery) {
@@ -945,9 +938,7 @@ export const CommandPalette: React.FC = () => {
                 ? t('search.omni.status.failed')
                 : t('search.omni.status.unsupported')
               : null;
-  const messageIndexing = messageSearch.status === 'ready' && messageSearch.index?.backfill.state === 'running'
-    ? t('commandPalette.messages.indexing', { done: messageSearch.index.backfill.done, total: messageSearch.index.backfill.total })
-    : null;
+  const messageIndexing = messageIndexingText(messageSearch.status === 'ready' ? messageSearch.index : null, t);
   const noMessageHits = messageSearch.status === 'ready' && messageHits.length === 0 && archivedMessageHits.length === 0;
   const messageContentBlocksGlobalEmpty = hasQuery
     && !messageSearchOff

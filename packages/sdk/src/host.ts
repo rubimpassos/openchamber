@@ -14,8 +14,7 @@ import { createLoopbackClient, type LoopbackClient } from './loopback-client.ts'
 import type { LoopbackWatchRuntime } from './loopback-watch.ts';
 export { HostRequestError } from './host-errors.ts';
 import { GUEST_STORAGE_KEY_MAX, GUEST_STORAGE_VALUE_BYTES, type GuestProjectsSnapshot, type GuestWorktreesSnapshot, type GuestSessionsSnapshot, type GuestWorkspaceQuery, type GuestWorkspaceSnapshot, type GuestStorageOptions, type GuestStorageRequest, type GuestStorageResult } from './workspace.ts';
-import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts';
-import { isGuestStatusSummary, type GuestStatusSummaryItem } from './status-summary.ts';
+import { isGuestStatusControls, type GuestStatusControl, type GuestStatusControlEvent } from './status-controls.ts'; import { guestStatusSummaryCalls, type GuestStatusSummaryClient } from './status-summary.ts';
 import { guestNotifyCalls, type GuestNotifyClient } from './notify.ts';
 import { guestOpenCodePluginOptionsCalls, type GuestOpenCodePluginOptionsClient } from './opencode-plugin-client.ts';
 import { guestReadyCalls, type GuestLocaleClient } from './host-ready.ts';
@@ -147,7 +146,6 @@ export type HostClient = LoopbackClient & {
   onPopoverClosed: (listener: (event: GuestPopoverClosedEvent) => void) => () => void;
   setStatusControls: (controls: GuestStatusControl[]) => Promise<void>;
   /** Replace the readouts beside this status section's title, shown folded and expanded. Pass [] to clear them. */
-  setStatusSummary: (items: GuestStatusSummaryItem[]) => Promise<void>;
   openPopover: (request: GuestPopoverRequest) => Promise<void>;
   closePopover: (id: string, reason?: 'closed' | 'escape') => Promise<void>;
   setPopoverAnchorActive: (id: string, active: boolean) => Promise<void>;
@@ -218,7 +216,7 @@ export type HostClient = LoopbackClient & {
   requestFileSave: () => void;
   reportFileUnsupported: () => void;
   dispose: () => void;
-} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & AnchoredModelPickerClient & GuestToastClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient;
+} & GuestNavigationClient & GuestSessionLinkClient & GuestWorkspaceClient & GuestModelPickerClient & AnchoredModelPickerClient & GuestToastClient & Partial<GuestOpenCodePluginOptionsClient> & GuestReadClient & GuestLocaleClient & GuestNotifyClient & GuestPageDirtyClient & GuestStatusSummaryClient;
 
 // external: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof#instanceof_and_multiple_realms Event constructors belong to their realm; non-browser runtimes may have none.
 const isKeyEvent = (event: Event): event is KeyboardEvent => 'key' in event && 'metaKey' in event && 'ctrlKey' in event;
@@ -867,15 +865,6 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
       }
       return request({ ...envelope, type: 'status-controls', id: nextId(ids), payload: { controls } });
     },
-    setStatusSummary: (items) => {
-      if (lastReady?.features?.statusSummary !== true) {
-        return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support a status summary.'));
-      }
-      if (!isGuestStatusSummary(items)) {
-        return Promise.reject(new HostRequestError('HOST_REJECTED', 'A status summary has at most four items with short text, a Remixicon name and a known tone.'));
-      }
-      return request({ ...envelope, type: 'status-summary', id: nextId(ids), payload: { items } });
-    },
     openPopover: (payload) => {
       if (lastReady?.features?.popovers !== true) {
         return Promise.reject(new HostRequestError('UNSUPPORTED', 'This host does not support popovers.'));
@@ -980,7 +969,7 @@ export const connectHost = (options: HostClientOptions = {}): HostClient => {
     }),
     ...guestSessionLinkCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.sessionLinks === true),
     ...guestModelPickerCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.modelPicker === true),
-    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true),
+    ...guestNotifyCalls(send, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.notify === true), ...guestStatusSummaryCalls(request, () => nextId(ids), (code, message) => Promise.reject(new HostRequestError(code, message)), () => lastReady?.features?.statusSummary === true, () => lastReady?.statusScope),
     ...opencodePluginOptions.calls,
     close: () => request({
       channel: OPENCHAMBER_SDK_CHANNEL,

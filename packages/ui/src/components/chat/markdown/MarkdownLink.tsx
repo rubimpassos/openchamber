@@ -3,13 +3,15 @@ import type { ExtraProps } from 'streamdown';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ensureFileTypeSymbol } from '@/lib/fileTypeIcons';
-import { getExternalFaviconUrl, isLoopbackHttpUrl } from '@/lib/url';
+import { isLoopbackHttpUrl } from '@/lib/url';
+import { LinkFavicon } from './LinkFavicon';
 import { requestGuestInstall } from '@/lib/guests/install-request';
 import { isDesktopShell } from '@/lib/desktop';
 import { sessionLinkKey } from '@/lib/sessionLinks';
 import { SessionMentionChipsContext } from '../message/parts/sessionMentionChips';
 import { SessionMentionChipButton } from '../message/parts/SessionMentionChipButton';
 import { ReferenceLinkChipsContext } from '../message/parts/referenceLinkChips';
+import { ReceivedPagePill } from '../sharePages/received/ReceivedPagePill';
 import { ReferenceLinkChipButton } from '../message/parts/ReferenceLinkChipButton';
 import { useUIStore } from '@/stores/useUIStore';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -74,19 +76,6 @@ export function MarkdownLink(props: React.ComponentProps<'a'> & ExtraProps) {
   return <ScreenMarkdownLink {...props} />;
 }
 
-function LinkFavicon({ src }: { src: string }) {
-  const [failed, setFailed] = React.useState(false);
-  if (failed) return null;
-  return (
-    <span
-      data-message-image-export-exclude="true"
-      className="me-1 inline-flex size-[18px] items-center justify-center rounded border border-[var(--border)] bg-[var(--interactive-hover)] align-middle"
-    >
-      <img src={src} alt="" aria-hidden="true" loading="lazy" decoding="async" className="size-3.5 rounded-sm" onError={() => setFailed(true)} />
-    </span>
-  );
-}
-
 function GuestIdentifierLink({ identifier, className, children }: { identifier: string; className?: string; children: React.ReactNode }) {
   const { guestLinks, directory } = useMarkdownPresentation();
   const { t } = useI18n();
@@ -133,6 +122,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const openChatLink = useOpenChatLink(directory);
   const guestAttachTarget = useComposerTarget();
   const openFile = useOpenMarkdownFile();
+  const openTapped = useOpenTappedMarkdownFile();
   const media = useMarkdownMedia();
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
   const text = markdownLinkText(node);
@@ -144,13 +134,12 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   const probe = probeHref ? href : text;
   const path = useConfirmedInlineFile(probe, probeHref ? 'href' : 'path');
   const reference = node?.properties.dataOcReference !== undefined || node?.properties.dataOcBareLink !== undefined;
-  const favicon = external && !path && !reference ? getExternalFaviconUrl(href) : null;
   const showPreview = presentation.loopbackPreview && isLoopbackHttpUrl(href) && directory
     && !(isDesktopShell() && openLinksInBrowserPanel);
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     const assets = media?.documentAssets;
     if (assets && openMarkdownDocumentLink(event, assets)) return;
-    activateMarkdownHref(event, href, text, path, presentation, { openFile, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
+    activateMarkdownHref(event, href, text, path, presentation, { openFile, openTapped, openChatLink, revealPath, t, guestAttachTarget }, Boolean(assets));
   };
   if (attachment) {
     ensureFileTypeSymbol(attachment.iconId);
@@ -187,6 +176,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
     return <SessionMentionChipButton chip={mentionChip} target={session} />;
   }
   if (referenceLink) {
+    if ('page' in referenceLink) return <ReceivedPagePill payload={referenceLink.page} />;
     return <ReferenceLinkChipButton chip={referenceLink.chip} url={referenceLink.url} />;
   }
   if (agent) {
@@ -198,7 +188,7 @@ function ScreenMarkdownHref({ href, children: originalChildren, node, ...props }
   }
   return (
     <>
-      {favicon && <LinkFavicon src={favicon} />}
+      {external && !path && !reference && <LinkFavicon href={href} />}
       <a
         {...props}
         href={href}

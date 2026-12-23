@@ -8,9 +8,12 @@ const sortedUnique = (values: string[]) => [...new Set(values)].sort();
 
 type ServiceScope = NonNullable<CapabilityScope['service']>;
 type OptionalScope<T> = T | null | undefined;
+type ScopedContributions = Pick<OpenChamberManifest['contributes'],
+  'filesystem' | 'origins' | 'urlSchemes' | 'integration' | 'service' | 'sourceControl' | 'sessionEvents'
+  | 'notifications' | 'tracker' | 'quota' | 'mentions' | 'sessionControl' | 'links' | 'waits' | 'loopback' | 'plans'>;
 
 export const guestGrantScope = (
-  guest: Partial<OpenChamberManifest['contributes']>,
+  guest: ScopedContributions,
   loopbackTarget = guest.loopback ? resolveLoopbackTarget(guest.loopback) : undefined,
 ) => {
   const scope: CapabilityScope = {};

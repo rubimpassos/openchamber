@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FRONT_DOOR_DISABLED_RUNTIMES, AGENT_DISABLED_FEATURES } from './mode.js';
@@ -22,7 +23,7 @@ describe('front door composition contract', () => {
     });
     // When it starts in front-door mode.
     const result = await pipeline.run({
-      frontDoor: true, fetchImpl, setupProxy() {},
+      frontDoor: true, fetchImpl, server: new EventEmitter(), setupProxy() {},
       staticRoutesRuntime: { registerApiOnlyFallbackRoutes() {} }, apiOnly: true,
       tunnelRuntimeContext: { setActivePort() {} }, scheduleOpenCodeApiDetection() {}, bootstrapOpenCodeAtStartup() {},
     });

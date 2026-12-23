@@ -18,14 +18,15 @@ import { controlErrorFields } from '../openchamber-control/error.js';
 import type { ExistingSessionDependencies, ExistingSessionTaskRunEvent } from './existing-session.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStatePatch, ScheduledTaskStore, ScheduledTaskConfig, ScheduledWorktreeCleanup, ScheduledTaskStateResult } from '../projects/contracts.js';
 import type { ScheduledWorktree, ScheduledWorktreeBridge, RemoveScheduledWorktreeInput } from './worktree-bridge.js';
-import { readModelCatalog, type resolveSessionDefaults } from './session-defaults.js';
+import { assertAgentAvailable, readModelCatalog, resolveRunSelection, type resolveSessionDefaults } from './session-defaults.js';
 import type { createRoutingRuntime } from '../routing/runtime.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import { isString } from '../shared/object-guards.js';
 import type { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
 import type { BotScheduledTask } from '../bots/owner-config.js';
 import { isProjectTask, patchTaskState, persistedNextRunAt, type ScheduledRuntimeTask } from './runtime-task-state.js';
-import { TaskCheckSkipped, checkBeforeNewSession, withCheckContext } from './run-check.js';
+import { TaskCheckSkipped, createNewSessionCheck, withCheckContext } from './run-check.js';
+import { assertMayStart, type MayStart } from './start-guard.js';
 import { createSessionRunWait } from './session-run-wait.js';
 export type { ScheduledRuntimeTask } from './runtime-task-state.js';
 import { createRunningTaskRecovery } from './running-recovery.js';
@@ -290,30 +291,6 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     existingDependencies.assertCheckAllowed = assertLoopCheckApproved;
     existingSessionTasks = createExistingSessionTasks(existingDependencies);
   }
-
-  const resolveRunSelection = async (projectID: string, task: ScheduledTask, client: ReturnType<typeof createScopedClient>) => {
-    const execution = task.execution;
-    if (!execution.useDefaults) {
-      return {
-        providerID: execution.providerID ?? null,
-        modelID: execution.modelID ?? null,
-        variant: execution.variant ?? null,
-        agent: execution.agent ?? null,
-      };
-    }
-    try {
-      const defaults = readSessionDefaults ? await readSessionDefaults(projectID, await readModelCatalog(client)) : null;
-      return {
-        providerID: defaults?.providerID ?? null,
-        modelID: defaults?.modelID ?? null,
-        variant: defaults?.variant ?? null,
-        agent: defaults?.agent ?? null,
-      };
-    } catch (error) {
-      logger.warn?.('[scheduled-tasks] session defaults unavailable, using OpenCode defaults:', controlErrorFields(error)?.message ?? error);
-      return { providerID: null, modelID: null, variant: null, agent: null };
-    }
-  };
 
   let started = false;
   const pendingCleanups = new Map<string, AbortController>();
@@ -600,7 +577,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     ? sessionKnowledgeRuntime.sync(sessionID, projectPath, '')
     : Promise.resolve(false));
 
-  const dispatchPrompt = async ({ client, sessionID, projectPath, task, checkContext }: RunContext & { sessionID: string; checkContext: string | null }) => {
+  const dispatchPrompt = async ({ client, sessionID, projectPath, task, checkContext, mayStart }: RunContext & { sessionID: string; checkContext: string | null; mayStart: MayStart | undefined }) => {
     await syncKnowledge(sessionID, projectPath);
 
     if (task.execution.goalEnabled) {
@@ -609,6 +586,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
 
     const promptText = withCheckContext(expandSnippets(task.execution.prompt, projectPath), checkContext);
     const command = parseScheduledCommandPrompt(task?.execution?.prompt);
+    await assertMayStart(mayStart);
     if (!command) {
       await client.session.prompt({ sessionID, text: promptText });
       return;
@@ -617,22 +595,20 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     try {
       await client.session.command({ sessionID, name: command.command, text: command.arguments });
     } catch (error) {
-      if (isCommandNotFoundError(error)) {
-        logger.warn?.('[scheduled-tasks] scheduled command is not registered; sending the prompt as plain text', {
-          taskID: task.id,
-          command: command.command,
-          directory: projectPath,
-        });
-        await client.session.synthetic({
-          sessionID,
-          text: `Scheduled command "/${command.command}" was not registered in this project after plugin activation. The original prompt is being sent as plain text; the command's side effects did not run.`,
-          description: 'Scheduled command fallback',
-          resume: false,
-        });
-        await client.session.prompt({ sessionID, text: promptText });
-        return;
-      }
-      throw error;
+      if (!isCommandNotFoundError(error)) throw error;
+      logger.warn?.('[scheduled-tasks] scheduled command is not registered; sending the prompt as plain text', {
+        taskID: task.id,
+        command: command.command,
+        directory: projectPath,
+      });
+      await client.session.synthetic({
+        sessionID,
+        text: `Scheduled command "/${command.command}" was not registered in this project after plugin activation. The original prompt is being sent as plain text; the command's side effects did not run.`,
+        description: 'Scheduled command fallback',
+        resume: false,
+      });
+      await assertMayStart(mayStart);
+      await client.session.prompt({ sessionID, text: promptText });
     }
   };
 
@@ -694,7 +670,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     })();
   };
 
-  const runTaskWithWatchdog = async (projectID: string, task: ScheduledRuntimeTask, reason: RunReason, onSessionCreated: ((sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>) | undefined, occurrence: string): Promise<DispatchResult> => {
+  const runTaskWithWatchdog = async (projectID: string, task: ScheduledRuntimeTask, check: ReturnType<typeof createNewSessionCheck>, reason: RunReason, onSessionCreated: ((sessionID: string, isolation: ScheduledWorktree | null) => Promise<void>) | undefined, occurrence: string, mayStart?: MayStart): Promise<DispatchResult> => {
     const startedAt = Date.now();
     const title = formatScheduledSessionTitle(task, startedAt);
     const projectPath = projectPathByID.get(projectID);
@@ -713,7 +689,8 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     const { projectConfigRuntime, getOpenCodeAuthHeaders, isTrustedDirectory } = projectExecution();
     if (isTrustedDirectory && !await isTrustedDirectory(projectPath)) throw new Error('Trust the task project on this machine before running it');
     await assertLoopCheckApproved(projectID, task);
-    const checkContext = await checkBeforeNewSession(runCheckCommand, task.execution.check, projectPath);
+    await assertMayStart(mayStart);
+    const checkContext = await check.run(task, projectPath);
 
     if (waitForOpenCodeReady) {
       await waitForOpenCodeReady(10_000, 250);
@@ -789,9 +766,10 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     let cleanupRecord;
     try {
       if (runDirectory !== projectPath && isTrustedDirectory && !await isTrustedDirectory(runDirectory)) throw new Error('Trust the scheduled run folder on this machine');
-      selection = await resolveRunSelection(projectID, task, client);
+      selection = await resolveRunSelection(task.execution, client, readSessionDefaults && ((catalog) => readSessionDefaults(projectID, catalog)), logger);
       autoRun = isAutoModel(selection);
       if (autoRun && !resolveAutoSelection) throw new Error('Auto routing is not available on this server. Choose a model.');
+      if (!autoRun) await assertAgentAvailable(client, selection.agent);
       const sessionInput: ScheduledSessionInput = {
         title,
         location: { directory: runDirectory },
@@ -811,6 +789,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         sessionInput.model = model;
       }
       if (selection.agent) sessionInput.agent = selection.agent;
+      await assertMayStart(mayStart);
       const session = await client.session.create(sessionInput);
       sessionID = session?.id;
       if (!sessionID) {
@@ -877,6 +856,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           requestText: withCheckContext(expandSnippets(task.execution.prompt, runDirectory), checkContext),
         });
         if (!routed) throw new TypeError("Cannot read properties of null (reading 'model')");
+        await assertAgentAvailable(client, routed.agent || selection.agent);
         await client.session.switchModel({ sessionID, model: routed.model });
         if (routed.agent && routed.agent !== selection.agent) {
           await client.session.switchAgent({ sessionID, agent: routed.agent });
@@ -884,6 +864,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         selection = { ...selection, providerID: routed.model.providerID, modelID: routed.model.id };
       }
 
+      await assertMayStart(mayStart);
       if (task.execution.goalEnabled) {
         await createSessionGoal({
           baseUrl,
@@ -899,7 +880,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         });
       }
 
-      await dispatchPrompt({ client, sessionID, projectPath: runDirectory, task, checkContext });
+      await dispatchPrompt({ client, sessionID, projectPath: runDirectory, task, checkContext, mayStart });
 
       const finishedAt = Date.now();
       const result: DispatchResult = {
@@ -998,14 +979,14 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     }
   };
 
-  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number): Promise<ScheduledTaskRunResult> => {
+  const runTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart): Promise<ScheduledTaskRunResult> => {
     const task = tasksByProject.get(projectID)?.get(taskID);
     if (!task || !isProjectTask(task) || !projectScheduling || runningTaskKeys.has(buildTaskKey(projectID, taskID))) {
-      return dispatchTask(projectID, taskID, reason, scheduledFor);
+      return dispatchTask(projectID, taskID, reason, scheduledFor, mayStart);
     }
     const { folderWait, onceDelivery } = projectScheduling;
     const pending = folderWait.pendingFor(task) ?? onceDelivery.pendingFor(task);
-    if (reason === 'manual' && pending === null) return dispatchTask(projectID, taskID, reason);
+    if (reason === 'manual' && pending === null) return dispatchTask(projectID, taskID, reason, undefined, mayStart);
     const due = pending ?? scheduledFor;
     if (task.schedule.kind === 'once' && isFiniteNumber(due) && await folderWait.offlineFolder(projectID)) {
       return waitForFolder(projectID, task, due);
@@ -1027,9 +1008,8 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     scheduleFutureRun(projectID, task.id, next);
   };
 
-  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number): Promise<ScheduledTaskRunResult> => {
-    const taskMap = tasksByProject.get(projectID);
-    const task = taskMap?.get(taskID);
+  const dispatchTask = async (projectID: string, taskID: string, reason: RunReason, scheduledFor?: number, mayStart?: MayStart): Promise<ScheduledTaskRunResult> => {
+    const task = tasksByProject.get(projectID)?.get(taskID);
     if (!task || !acceptsTask(task) || (reason !== 'manual' && !task.enabled)) {
       return { ok: false, skipped: true };
     }
@@ -1041,7 +1021,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     if (task.targetSessionId && isProjectTask(task)) {
       const sessionTasks = existingSessionTasks;
       if (!sessionTasks) return { ok: false, error: 'Existing-session scheduling is unavailable', statusCode: 503 };
-      const admit = (claimed: ScheduledTaskStatePatch): Promise<ScheduledTaskRunResult<ScheduledTask>> => sessionTasks.run(projectID, task, reason, scheduledFor, claimed);
+      const admit = (claimed: ScheduledTaskStatePatch): Promise<ScheduledTaskRunResult<ScheduledTask>> => sessionTasks.run(projectID, task, reason, scheduledFor, claimed, mayStart);
       if (reason === 'scheduled' && task.schedule.kind === 'once' && isFiniteNumber(scheduledFor)) {
         const { folderWait, onceDelivery } = scheduling();
         return onceDelivery.attempt(projectID, task, scheduledFor, admit, async () => (await folderWait.offlineFolder(projectID) ? waitForFolder(projectID, task, scheduledFor, true) : null));
@@ -1183,22 +1163,27 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         }
       } else {
         try {
-          const patch = {
-            lastRunAt: runStartedAt,
-            lastStatus: 'running',
-            runningOwner,
-            lastError: undefined,
-            lastSessionId: undefined,
-            updatedAt: runStartedAt,
-          };
-          const startResult = mode !== 'all'
-            ? await projectConfigRuntime.updateScheduledTaskStateIf(projectID, taskID,
-              (candidate) => acceptsTask(candidate) && candidate.botId === task.botId, patch)
-            : await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, patch);
-          if (startResult.task) {
-            updateInMemoryTask(projectID, startResult.task);
+          if (isProjectTask(task) && runningRecovery) {
+            const accepts = mode === 'all' ? undefined : acceptsTask;
+            if (!await runningRecovery.claimManualStart(projectID, task, runStartedAt, runningOwner, accepts)) return { ok: false, skipped: true };
+          } else {
+            const patch = {
+              lastRunAt: runStartedAt,
+              lastStatus: 'running',
+              runningOwner,
+              lastError: undefined,
+              lastSessionId: undefined,
+              updatedAt: runStartedAt,
+            };
+            const startResult = mode !== 'all'
+              ? await projectConfigRuntime.updateScheduledTaskStateIf(projectID, taskID,
+                (candidate) => acceptsTask(candidate) && candidate.botId === task.botId, patch)
+              : await projectConfigRuntime.updateScheduledTaskState(projectID, taskID, patch);
+            if (startResult.task) {
+              updateInMemoryTask(projectID, startResult.task);
+            }
+            if (mode !== 'all' && !startResult.updated) return { ok: false, skipped: true };
           }
-          if (mode !== 'all' && !startResult.updated) return { ok: false, skipped: true };
         } catch (startError) {
           const message = safeErrorMessage(startError);
           logger.warn?.('[ScheduledTasks] manual start state write failed', {
@@ -1215,8 +1200,10 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
       let sessionDirectory;
       let durationMs = 0;
       let errorMessage;
+      let errorStatusCode;
       let runIsolation: RunIsolation | null = null;
       let createdSessionID;
+      const check = createNewSessionCheck(runCheckCommand);
       const recordCreatedSession = async (id: string, isolation: RunIsolation | null = null) => {
         createdSessionID = id;
         runIsolation = isolation;
@@ -1244,7 +1231,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         const occurrence = reason === 'scheduled'
           ? `scheduled:${projectID}:${taskID}:${Math.round(scheduledFor ?? 0)}`
           : `manual:${randomUUID()}`;
-        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, reason, recordCreatedSession, occurrence);
+        const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, check, reason, recordCreatedSession, occurrence, mayStart);
         let timeoutID: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutID = setTimeout(() => {
@@ -1277,6 +1264,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           }
           status = 'error';
           errorMessage = safeErrorMessage(error);
+          errorStatusCode = controlErrorFields(error)?.statusCode;
           logger.warn?.('[ScheduledTasks] run failed', {
             projectID,
             taskID,
@@ -1291,18 +1279,16 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
       if (!durationMs) {
         durationMs = Math.max(0, finishedAt - runStartedAt);
       }
-      let latestTask = (tasksByProject.get(projectID)?.get(taskID)) || task;
-      const shouldConsumeOneTimeTask = latestTask?.schedule?.kind === 'once' && reason === 'scheduled';
-      if (shouldConsumeOneTimeTask && latestTask?.enabled) {
-        latestTask = isProjectTask(latestTask) ? await scheduling().onceDelivery.consume(projectID, latestTask) : await consumeBotTask(projectID, latestTask);
-      }
+      const usesUpOccurrence = task.schedule.kind === 'once' && reason === 'scheduled';
+      let latestTask = tasksByProject.get(projectID)?.get(taskID) || task;
+      if (usesUpOccurrence && isProjectTask(task)) latestTask = await scheduling().onceDelivery.consume(projectID, task);
+      else if (usesUpOccurrence && latestTask.enabled) latestTask = await consumeBotTask(projectID, latestTask);
 
       const nextRunAt = computeNextRunAt(latestTask, finishedAt);
 
       const statePatch = {
-        lastStatus: status,
+        ...check.statePatch(status, errorMessage),
         lastDurationMs: durationMs,
-        lastError: status === 'sent' ? undefined : errorMessage,
         lastSessionId: sessionID ?? createdSessionID,
         lastRunIsolated: runIsolation ? true : undefined,
         lastRunBranch: runIsolation && task.cleanupWorktree === false && runIsolation.branch
@@ -1374,6 +1360,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
           directory: sessionDirectory,
           task: stateResult.task || recoveredTask,
           error: status === 'sent' ? undefined : errorMessage,
+          statusCode: errorStatusCode,
           persistError: message,
           reason: 'completion-state-failed',
         };
@@ -1406,6 +1393,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
         directory: sessionDirectory,
         task: stateResult.task || null,
         error: errorMessage,
+        statusCode: errorStatusCode,
       };
       if (runIsolation) result.isolation = runIsolation;
       return result;
@@ -1453,7 +1441,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
     }
   };
 
-  const runNow = async (projectID: string, taskID: string): Promise<ScheduledTaskRunResult> => {
+  const runNow = async (projectID: string, taskID: string, mayStart?: MayStart): Promise<ScheduledTaskRunResult> => {
     const taskKey = buildTaskKey(projectID, taskID);
     if (runningTaskKeys.has(taskKey)) {
       return {
@@ -1474,7 +1462,7 @@ const buildScheduledTasksRuntime = (deps: ScheduledTasksDependencies) => {
       return { ok: false, queued: true, error: 'Scheduled task concurrency limit reached' };
     }
 
-    return runTask(projectID, taskID, 'manual');
+    return runTask(projectID, taskID, 'manual', undefined, mayStart);
   };
 
   const start = async () => {

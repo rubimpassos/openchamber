@@ -7,32 +7,12 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import type { BotsRouteTarget } from '@/lib/router/types';
 import { isUpdateChannel, type UpdateChannel } from '@/lib/updateChannel';
-import { getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
+import { getElectronPlatform, getElectronRuntime, isElectronShell } from '@/lib/desktopRuntime';
 
 export { isElectronShell } from '@/lib/desktopRuntime';
 
-export type UpdateInfo = {
-  available: boolean;
-  downloaded?: boolean;
-  version?: string;
-  currentVersion: string;
-  body?: string;
-  date?: string;
-  releaseUrl?: string;
-  downloadUrl?: string;
-  nextSuggestedCheckInSec?: number;
-  packageManager?: string;
-  updateCommand?: string;
-  error?: string;
-  installBlocked?: 'service-manager' | 'manual-install' | 'desktop-host' | 'opencode-version';
-  requiredOpenCodeVersion?: string;
-  openCodeVersion?: string;
-};
-
-export type UpdateProgress = {
-  downloaded: number;
-  total?: number;
-};
+import { transferSchema, type UpdateInfo, type UpdateProgress } from './desktop-update-info';
+export type { DesktopTransfer, UpdateInfo, UpdateProgress } from './desktop-update-info';
 
 export type { SkillCatalogConfig } from '@/lib/settings/parsers';
 
@@ -65,12 +45,6 @@ type DesktopBridgeGlobal = {
 export const getDesktopBridge = (): DesktopBridgeGlobal | null => {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__ ?? null;
-};
-
-const getElectronPlatform = (): string | null => {
-  if (typeof window === 'undefined') return null;
-  const platform = (window as unknown as { __OPENCHAMBER_PLATFORM__?: string }).__OPENCHAMBER_PLATFORM__;
-  return typeof platform === 'string' ? platform : null;
 };
 
 export const DEFAULT_DESKTOP_WINDOW_CONTROLS_POSITION: DesktopWindowControlsPosition = 'right';
@@ -144,11 +118,6 @@ export const invokeDesktop = async <T = unknown>(command: string, args?: Record<
   const bridge = getDesktopBridge();
   if (typeof bridge?.invoke !== 'function') return null;
   return bridge.invoke(command, args ?? {}) as Promise<T>;
-};
-
-export const clearDesktopSessionNotifications = (sessionId: string): void => {
-  if (getElectronPlatform() !== 'darwin' || !canUseElectronDesktopIPC()) return;
-  void invokeDesktop('desktop_clear_session_notifications', { sessionId }).catch(() => {});
 };
 
 export const getMiniChatRuntimeArgs = (): { apiBaseUrl: string; clientToken: string | null; runtimeKey: string } => ({
@@ -728,7 +697,8 @@ export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
     return null;
   }
 
-  return invokeDesktop<UpdateInfo>('desktop_check_for_updates');
+  const info = await invokeDesktop<UpdateInfo | null>('desktop_check_for_updates');
+  return info && { ...info, deferred: info.deferred === true, transfer: transferSchema.safeParse(info.transfer).data };
 };
 
 export const downloadDesktopUpdate = async (

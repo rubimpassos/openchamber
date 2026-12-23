@@ -103,6 +103,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       isHubCaller,
       getHealthSnapshot,
       readOpenCodeLoad,
+      readConversationRewindSupport,
       getServerPort,
       getTunnelUrl,
       verboseRequestLogs,
@@ -211,6 +212,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       tunnelAuthController,
       uiAuthController,
       readOpenCodeLoad,
+      readConversationRewindSupport,
     });
 
     if (!options.frontDoor && agentToolRuntime) registerAgentToolRoutes(app, { express, agentToolRuntime });

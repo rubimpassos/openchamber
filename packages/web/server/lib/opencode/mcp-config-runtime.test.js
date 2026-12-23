@@ -4,17 +4,19 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { registerConfigEntityRoutes } from './config-entity-routes.js';
 
 let root;
 let createMcpConfigRuntime;
+let registerConfigEntityRoutes;
 let sequence = 0;
 
 beforeAll(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-local-mcp-routes-'));
   vi.stubEnv('XDG_CONFIG_HOME', path.join(root, 'config'));
   vi.stubEnv('OPENCODE_CONFIG', '');
+  // Both read the config folder once, when they load.
   ({ createMcpConfigRuntime } = await import('./mcp-config-runtime.js'));
+  ({ registerConfigEntityRoutes } = await import('./config-entity-routes.js'));
 });
 
 afterAll(async () => {

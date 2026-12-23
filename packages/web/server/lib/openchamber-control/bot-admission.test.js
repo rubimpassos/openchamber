@@ -69,7 +69,7 @@ it('retains registered caller admission when its metadata marker disappears and 
 it('keeps brief and render actions available and passes authenticated origin into capture', async () => {
   const f = setup();
   expect(await f.service.execute('lead.brief', { brief: 'Goal' }, '/project', { contextSessionId: 'ses_lead' })).toEqual({ saved: true });
-  expect(await f.service.execute('render.page', { ui: 'root = Text("Evidence")' }, '/project',
+  expect(await f.service.execute('render.page', { html: '<p>Evidence</p>' }, '/project',
     { contextSessionId: 'ses_lead', contextCallId: 'call_page', contextMessageId: 'msg_page' })).toMatchObject({ shown: true });
   expect(f.effects).toEqual([{ sessionId: 'ses_lead', callId: 'call_page', messageId: 'msg_page', directory: '/project', signal: undefined }]);
 });

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { OPENCHAMBER_SDK_MANIFEST_API_VERSIONS } from './api-version.ts';
 import { blocksSchema } from './block-contribution-schema.ts';
+import { checkSettingIds, guestSettingsSectionsSchema, integrationSettingSchema } from './settings-schemas.ts';
 import { sourceControlCapabilitiesSchema } from './source-control-capabilities.ts';
 import { GUEST_URL_SCHEMES_MAX, isApprovableOrigin, isAppUrlScheme, isHttpsOrigin } from './external-addresses.ts';
 import { OPENCHAMBER_ENGINE_PATTERN } from './host-version.ts';
@@ -20,6 +21,8 @@ import {
   isGuestPlanTemplate,
 } from './plan-providers.ts';
 import { inspectManifestDocument, type HostTooOld } from './manifest-document.ts';
+import { GUEST_ICON_PACKS_MAX } from './icon-packs.ts';
+import { guestProviderLogosSchema, iconPackPath } from './icon-schemas.ts';
 import {
   DECLARED_GUEST_CAPABILITIES,
   GUEST_ACTIONS_MAX,
@@ -50,7 +53,6 @@ import {
   hasGuestPage,
   isGuestFilesystemPattern,
   isGuestIcon,
-  isGuestProviderLogoPath,
   isSafeAssetPath,
   resolveIntegrationAuth,
   type ServicePermissions,
@@ -143,29 +145,22 @@ const panelSchema = z.object({
   mobile: z.literal(true).optional(),
 });
 
-const integrationSettingSchema = z.object({
-  id: z.string().trim().regex(PANEL_ID),
-  label: z.string().trim().min(1),
-  secret: z.literal(true).optional(),
-});
+const integrationAccountSchema = z.object({
+  path: z.string().trim().refine(isSafeApiPath),
+  name: z.string().trim().regex(ACCOUNT_NAME),
+}).optional();
 
 const integrationOauthSchema = z.object({
   authorizeUrl: z.string().trim().refine(isHttpsUrl),
   tokenUrl: z.string().trim().refine(isHttpsUrl),
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
   scopes: z.array(z.string().trim().min(1)).optional(),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
 });
 
 const integrationTokenSchema = z.object({
   apiOrigin: z.string().trim().refine(isHttpsOrigin),
-  account: z.object({
-    path: z.string().trim().refine(isSafeApiPath),
-    name: z.string().trim().regex(ACCOUNT_NAME),
-  }).optional(),
+  account: integrationAccountSchema,
   scheme: z.enum(['raw', 'bearer', 'basic']).optional(),
   usernameLabel: z.string().trim().min(1).max(64).optional(),
 });
@@ -526,12 +521,6 @@ const messageSchema = z.object({
 
 const messagesSchema = z.array(messageSchema).min(1).max(GUEST_MESSAGES_MAX);
 
-export const guestProviderLogosSchema = z.record(z.string().refine(isOpenCodeProviderId), z.string().trim().refine(isGuestProviderLogoPath))
-  .refine((logos) => {
-    const count = Object.keys(logos).length;
-    return count >= 1 && count <= GUEST_PROVIDER_LOGOS_MAX;
-  });
-
 const fileEditorSchema = z.object({
   id: z.string().trim().regex(PANEL_ID),
   title: z.string().trim().min(1).max(GUEST_FILE_EDITOR_TITLE_MAX),
@@ -657,6 +646,7 @@ const contributesSchema = z.object({
   }).refine((section) => section.entry !== undefined || section.source !== undefined)]).optional(),
   capabilities: z.array(z.enum(DECLARED_GUEST_CAPABILITIES)).max(DECLARED_GUEST_CAPABILITIES.length).optional(),
   integration: integrationSchema.optional(),
+  settings: guestSettingsSectionsSchema.optional(),
   service: serviceSchema.optional(),
   loopback: loopbackContributionSchema.optional(),
   filesystem: z.array(
@@ -674,6 +664,8 @@ const contributesSchema = z.object({
   messages: messagesSchema.optional(),
   goal: z.object({ driver: z.string().regex(GUEST_GOAL_DRIVER) }).strict().optional(),
   providerLogos: guestProviderLogosSchema.optional(),
+  iconPacks: z.array(iconPackPath.regex(/\.json$/i)).min(1).max(GUEST_ICON_PACKS_MAX)
+    .refine((paths) => new Set(paths).size === paths.length, 'Icon pack paths must be unique').optional(),
   fileEditors: fileEditorsSchema.optional(),
   plans: guestPlanProvidersSchema.optional(),
   sourceControl: sourceControlSchema.optional(),
@@ -737,6 +729,7 @@ export const openChamberManifestSchema = z.object({
     openchamber: z.string().trim().regex(OPENCHAMBER_ENGINE_PATTERN),
   }).strict().optional(),
   contributes: contributesSchema.superRefine((contributes, ctx) => {
+    checkSettingIds(contributes, ctx);
     for (const issue of toolRuleIssues(contributes)) ctx.addIssue({ code: 'custom', ...issue });
     const providesSourceControl = contributes.service?.provides?.includes('source-control') === true;
     if (providesSourceControl !== (contributes.sourceControl !== undefined)) {
@@ -880,7 +873,7 @@ export const openChamberManifestSchema = z.object({
     ctx.addIssue({
       code: 'custom',
       path: ['panel'],
-      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools and provider logos.`,
+      message: `${needsRuntime.map((key) => `contributes.${key}`).join(', ')} needs panel.entry or background.entry; an extension without either may only declare tools, provider logos and icon packs.`,
     });
   }),
 });
@@ -1039,6 +1032,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       ? `${fieldPath(issue.path)}: ${issue.message}`
       : `contributes.tools lists up to 16 entries with a match of 1 to 128 characters ([A-Za-z0-9_.:-], "*" only at the end), optional name (1 to 40), icon (Remixicon name or package .svg path), title and subtitle templates (1 to 200), output "auto" | "text" | "json" | "markdown" | "code" | "table" | "card", language (code only), columns (table only, 1 to 16), and card (card only): { label?, title?, status?: { value, tones?: up to ${GUEST_TOOL_CARD_TONES_MAX} of "status text": ${GUEST_TONES.map((tone) => `"${tone}"`).join(' | ')} }, fields?: 1 to ${GUEST_TOOL_CARD_FIELDS_MAX} of { label, value }, link?: { label, url }, open?: { label, item } } with no other keys, where label, title, status.value, fields[].value, link.url and open.item are templates (1 to 200) and the other labels are text (1 to 40).`);
   }
+  if (path.startsWith('contributes.iconPacks')) {
+    return fail('invalid-icon-packs', `contributes.iconPacks lists 1 to ${GUEST_ICON_PACKS_MAX} distinct JSON paths inside the package.`);
+  }
   if (path.startsWith('contributes.providerLogos')) {
     return fail(
       'invalid-provider-logos',
@@ -1106,6 +1102,9 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
     return fail('invalid-waits', issue.code === 'custom' && path === 'contributes.waits'
       ? issue.message
       : `${fieldPath(issue.path)} is invalid: contributes.waits lists 1 to ${GUEST_WAITS_MAX} entries with a unique kebab-case id, a title of 1 to ${GUEST_WAIT_TITLE_MAX} characters, a description of 1 to ${GUEST_WAIT_DESCRIPTION_MAX}, up to ${GUEST_WAIT_PARAMS_MAX} params of type ${GUEST_WAIT_PARAM_TYPES.map((type) => `"${type}"`).join(', ')}, an optional interval of ${WAIT_CHECK_INTERVAL_MIN} to ${WAIT_CHECK_INTERVAL_MAX} ms, and optional stop: true.`);
+  }
+  if (path.startsWith('contributes.settings')) {
+    return fail('invalid-settings', `${fieldPath(issue.path)}: ${issue.message}`);
   }
   if (path.startsWith('contributes.integration')) {
     return fail(

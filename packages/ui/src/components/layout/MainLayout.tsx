@@ -144,7 +144,7 @@ export const MainLayout: React.FC = () => {
     useContextWindowOwner();
     const contextPanelDetached = useContextWindowStore((state) => state.detached);
     const railAtBottom = useUIStore((state) => railDockOf(state.contextSurfaceZones) === 'bottom');
-    const isSurfacePageOpen = isBotsPageOpen || isScheduledTasksPageOpen || isArchivePageOpen || isIntegrationsCatalogOpen || isUsageStatsPageOpen || isSourceBoardOpen || isOverviewOpen || Boolean(worktreesPageProjectId) || isSpacesPageOpen || isRunOverviewOpen || Boolean(guestPage);
+    const isSurfacePageOpen = isBotsPageOpen || isScheduledTasksPageOpen || isSuggestedTasksPageOpen || isArchivePageOpen || isIntegrationsCatalogOpen || isUsageStatsPageOpen || isSourceBoardOpen || isOverviewOpen || Boolean(worktreesPageProjectId) || isSpacesPageOpen || isRunOverviewOpen || Boolean(guestPage);
     const mainRef = React.useRef<HTMLElement | null>(null);
     const pinChatWidth = usePinWidthThroughLayoutAnimation();
     React.useEffect(() => {
