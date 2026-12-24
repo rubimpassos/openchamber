@@ -33,6 +33,7 @@ import { MobileToaster } from './MobileToaster';
 import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { useKeepScreenAwake } from '@/hooks/useKeepScreenAwake';
+import { useMobileRuntimeReset } from '@/hooks/useMobileRuntimeReset';
 import { useRouter } from '@/hooks/useRouter';
 import { useTerminalSessionKeepalive } from '@/hooks/useTerminalSessionKeepalive';
 import { useUpdatePolling } from '@/hooks/useUpdatePolling';
@@ -109,7 +110,7 @@ import { MobileAppScope, type MobileAppActions } from './MobileAppScope';
 import { autoConnectLastInstance, getAutoConnectTargetLabel, logMobileConnectEvent, reprobeActiveConnection, resumeMobileConnection, suppressAutoConnectUntilManualConnect, type AutoConnectOutcome } from './mobileConnections';
 import { isCapacitorMobileApp, useAndroidParentSessionBack, useMobileBackHandlers, useMobileWebBackButton, useNativeMobileChrome, useNativeMobileLifecycle } from './mobileNativeChrome';
 import { shellColumnClasses } from './mobileWindowTop';
-import { reconnectAppForTransportSwitch, resetAppForRuntimeEndpointChange } from './runtimeEndpointReset';
+import { isSameDevice } from './runtimeEndpointReset';
 import { useAppFontEffects } from './useAppFontEffects';
 import { useFontsReady } from './useFontsReady';
 import { hasPendingSessionLink, useDeepLinkSource } from './deepLinkNavigation';
@@ -951,18 +952,10 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 
   React.useEffect(() => {
     return subscribeRuntimeEndpointChanged((detail) => {
-      logMobileConnectEvent('endpoint:changed', {
-        runtimeKey: detail.runtimeKey || 'none',
-        previousRuntimeKey: detail.previousRuntimeKey || 'none',
-        connected: Boolean(detail.apiBaseUrl),
-      });
-      const sameDevice = Boolean(detail.runtimeKey) && detail.runtimeKey === detail.previousRuntimeKey;
-      if (sameDevice) {
-        reconnectAppForTransportSwitch();
+      if (isSameDevice(detail)) {
         bumpTransportSwitch();
         return;
       }
-      resetAppForRuntimeEndpointChange(detail);
       setActiveSurface(null);
       setRuntimeEndpointEpoch((epoch) => epoch + 1);
       setConnectionEpoch((epoch) => epoch + 1);
@@ -1241,6 +1234,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 }
 
 export function MobileApp(props: MobileAppProps) {
+  useMobileRuntimeReset();
   const endpoint = React.useSyncExternalStore(
     (notify) => subscribeRuntimeEndpointChanged(() => notify()),
     getRuntimeApiBaseUrl,

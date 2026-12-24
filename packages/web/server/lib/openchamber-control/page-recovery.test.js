@@ -72,7 +72,7 @@ describe('stranded render awaits', () => {
     const restarted = env.make();
     restarted.laterPages.start(null);
     await restarted.laterPages.load();
-    env.state.status = 409;
+    env.state.status = 200;
     await restarted.deliver();
     expect(env.posts).toHaveLength(2);
     expect(env.posts[1].id).toBe(env.posts[0].id);

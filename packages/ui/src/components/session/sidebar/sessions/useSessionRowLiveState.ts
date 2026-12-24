@@ -1,5 +1,6 @@
 import React from 'react';
-import { useActiveSubagentCount, useSessionTurnActivity } from '@/sync/global-session-status';
+import { useActiveSubagentCount, useSessionTurnActivityDetails } from '@/sync/global-session-status';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { useSessionBlockingRequests } from '@/sync/sync-context';
 import { useSessionMarkedUnread, useSessionUnread } from '@/sync/session-unread';
 import { useHasSessionTurnDuration } from '@/sync/session-turn-duration';
@@ -30,10 +31,11 @@ export function useSessionRowLiveState({
   const isZombie = useViewportStore(
     React.useCallback((state) => Boolean(state.sessionMemoryState.get(viewportSessionKey(session.id))?.isZombie), [session.id]),
   );
-  const turnActivity = useSessionTurnActivity(session.id);
+  const { activity: turnActivity, sourceSessionId } = useSessionTurnActivityDetails(session.id, getBtwSessionID(session));
   const isStreaming = turnActivity !== null;
   const activeSubagentCount = useActiveSubagentCount(session.id);
-  const hasActivityDuration = useHasSessionTurnDuration(session.id, isStreaming);
+  const activitySessionId = sourceSessionId ?? session.id;
+  const hasActivityDuration = useHasSessionTurnDuration(activitySessionId, isStreaming);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const isAiRenaming = useIsSessionAiRenamePending(session.id, sessionDirectory);
   const isSessionActionPending = isMovingToWorktree || isAiRenaming;
@@ -55,6 +57,7 @@ export function useSessionRowLiveState({
   return {
     isZombie,
     turnActivity,
+    activitySessionId,
     isStreaming,
     activeSubagentCount,
     isFailed,

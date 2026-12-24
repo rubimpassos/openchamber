@@ -14,6 +14,7 @@ import { registerSourceControlRoutes } from '../source-control/routes.js';
 import { createFixLoopGitServices } from '../source-control/fix-loop-git.js';
 import { registerLinearRoutes } from '../linear/routes.js';
 import { registerTrackerRoutes } from '../trackers/routes.js';
+import { createServerPublicOriginResolver, type ActiveTunnelReader } from '../trackers/session-origin.js';
 import { createExtensionTrackers } from '../trackers/extension-trackers.js';
 import { createTrackerAccounts, trackerAccountsPersistPath } from '../trackers/extension-accounts.js';
 import { createTrackerOAuth } from '../trackers/extension-oauth.js';
@@ -211,8 +212,7 @@ type RouteDependencies =
     builtInExtensionsDir?: string | undefined;
     customThemesDir?: string | null;
     getOwnPorts: Parameters<typeof registerMachineActivityRoutes>[1]['getOwnPorts'];
-    getActivePort?: () => number | null;
-    getActiveHost?: () => string | null;
+    getActivePort?: () => number | null; getActiveHost?: () => string | null; getActiveTunnel?: ActiveTunnelReader;
     devServerScanner: Parameters<typeof registerMachineActivityRoutes>[1]['scanner'];
     environmentStore: Parameters<typeof registerEnvironmentRoutes>[1]['store']; isManagedOpenCode: () => boolean;
     environmentRuntime: NonNullable<FsOptions['environmentRuntime']>;
@@ -987,8 +987,8 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
         broadcastToEventClients({ type: 'openchamber:worktree-changed', properties: { directories, at } });
       },
     }));
-    registerTrackerRoutes(app, { registry: trackers });
-    registerLinearRoutes(app);
+    const { getActiveTunnel } = routeDependencies; const resolvePublicSessionOrigin = createServerPublicOriginResolver({ getActiveTunnel, readSettings: readSettingsFromDiskMigrated });
+    registerTrackerRoutes(app, { registry: trackers, resolvePublicSessionOrigin, getActiveTunnel }); registerLinearRoutes(app, { resolvePublicSessionOrigin, getActiveTunnel });
     fillScheduledWorktreeBridge(routeDependencies.scheduledWorktreeBridge, {
       createWorktree: gitWorktreeCreation?.createWorktree,
       createWorktreeInstanceDisposer: gitWorktreeCreation?.createWorktreeInstanceDisposer,

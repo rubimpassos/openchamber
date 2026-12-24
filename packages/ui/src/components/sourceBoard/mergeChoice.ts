@@ -1,4 +1,5 @@
 import type { RememberedMergeMethod } from '@/components/views/git/mergeMethodPreference';
+import type { ChangeRequestMergeOptions } from '@/lib/api/types';
 import { isKnownMergeMethod, type ChangeRequestSubmitRequirement, type MergeMethod, type PullRequestStack, type PullRequestStackLayer } from '@/lib/source-control/types';
 
 type MergeChoice = {
@@ -7,6 +8,16 @@ type MergeChoice = {
   unmet: ChangeRequestSubmitRequirement[];
   hold: 'unreadable' | 'not-submittable' | null;
   blocked: boolean;
+};
+
+/**
+ * The host's methods this repository accepts for the change request. A merge
+ * queue lands everything with its own method, so it leaves only that one.
+ */
+export const acceptedMergeMethods = (hostMethods: readonly string[], options: ChangeRequestMergeOptions | undefined): readonly string[] => {
+  if (!options) return hostMethods;
+  const accepted: readonly string[] = options.queue?.method ? [options.queue.method] : options.methods;
+  return hostMethods.filter((method) => accepted.includes(method));
 };
 
 export const mergeChoiceOf = ({ allowed, remembered, checksRequirements, requirements, requirementsUnreadable = false, mergeable = null }: {

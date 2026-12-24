@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
 import express from 'express';
 import { z } from 'zod';
 
@@ -9,8 +12,10 @@ import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { turnFieldsSchema } from '../workflows/machine-agents.js';
 import type { DispatchOutboxStore, OutboxEntry } from './outbox.js';
 import type { NodeStatus } from './status.js';
+import { machineIcon, type MachineIcon } from './machine-icon.js';
 import type { NodeProject } from './projects.js';
 import type { NodeSidebar } from './sidebar.js';
+import { canonicalDirectoryPath } from '../fs/canonical-path.js';
 
 export const NODE_SELF_ROUTE = '/api/openchamber/node';
 
@@ -68,11 +73,13 @@ const refusedResult = (entry: OutboxEntry): OutboxEntry[] => {
   return [{ ...entry, text: '', metadata: { ...entry.metadata, state: 'error', outcome } }];
 };
 
-export function registerNodeSelfRoutes(app: Application, { statusOnly = false, readStatus, readProjects, readSidebar, isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting }: {
+export function registerNodeSelfRoutes(app: Application, { statusOnly = false, readStatus, readProjects, readSidebar, chatsRoots = () => [], isActiveClientToken, hubOf, agentsOff, outbox, writeSlotSetting, writeIcon }: {
   statusOnly?: boolean;
+  writeIcon: (icon: MachineIcon) => Promise<void>;
   readStatus: () => Promise<NodeStatus>;
   readProjects: () => Promise<NodeProject[]>;
   readSidebar: () => Promise<NodeSidebar>;
+  chatsRoots?: () => readonly string[];
   isActiveClientToken: (token: string, req: Request) => Promise<boolean>;
   hubOf: (req: Request) => Promise<HubCaller | null>;
   agentsOff: ReadAgentsOff;
@@ -116,7 +123,9 @@ export function registerNodeSelfRoutes(app: Application, { statusOnly = false, r
     try {
       res.setHeader('Cache-Control', 'no-store');
       const [projects, sidebar] = await Promise.all([readProjects(), readSidebar()]);
-      res.json({ projects, sidebar });
+      const roots = chatsRoots();
+      const canonical = await Promise.all(roots.map((root) => canonicalDirectoryPath(root, fs.promises, path).catch(() => root)));
+      res.json({ projects, sidebar, chatsRoots: [...new Set([...roots, ...canonical])] });
     } catch (error) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'The projects could not be read' });
     }
@@ -139,6 +148,16 @@ export function registerNodeSelfRoutes(app: Application, { statusOnly = false, r
       return;
     }
     res.json({ acknowledged: await outbox.ack(hub, parsed.data.ids) });
+  }));
+
+  app.put(`${NODE_SELF_ROUTE}/icon`, express.json({ limit: '4kb' }), (req, res) => asHub(req, res, async () => {
+    const parsed = z.object({ icon: machineIcon }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Unknown machine icon', code: 'invalid_request' });
+      return;
+    }
+    await writeIcon(parsed.data.icon);
+    res.json({ icon: parsed.data.icon });
   }));
 
   app.put(`${NODE_SELF_ROUTE}/slots`, express.json({ limit: '4kb' }), (req, res) => asHub(req, res, async () => {

@@ -84,18 +84,14 @@ fresh reads here, including unchanged summaries. The watch names the events:
 - `merged`, `closed`;
 - `checks-failed`: the checks turned failing, or failed again on a new push;
 - `checks-passed`: every check passed, or passed again on a new push;
-- `dequeued`: the merge queue removed it after the baseline, for any reason
-  but the merge itself (GitHub's `queueRemoval`); the message carries the
-  reason, `it was removed from the merge queue (failed checks)`. The head's
-  checks stay green when a queue check fails, so `checks-failed` never sees it.
-  A baseline saved before removals were followed has none and waits for one
-  more read;
 - `conflict`: the merge state turned `dirty`;
 - `behind`: it turned `behind` (GitHub reports it only where the base branch
   requires branches to be up to date; GitLab not at all);
 - `queue-removed`: GitHub recorded a new removal from the merge queue.
   GitHub can report it with unchanged checks and head, even if no poll saw
-  the pull request in the queue. `merged` and `closed` take precedence.
+  the pull request in the queue; a failed queue check never shows as
+  `checks-failed`. The message carries GitHub's reason. `merged` and `closed`
+  take precedence.
 - `activity`: the `activity` count grew. On GitHub that is conversation
   comments plus reviews (a reply in a review thread is a review of its own),
   on GitLab the merge request's user notes.
@@ -140,10 +136,14 @@ A session's wakes are admitted one at a time: an attempt that comes up while
 another is in flight runs once that one is over, after the quiet delay
 (`QUIET_MS`, 500 ms). A second pull request's wake is steered into the turn
 the first one started; each message keeps its own id and is admitted once,
-and the agent reads both, at worst in one turn. The message id is minted and saved before the first attempt,
-and OpenCode answering 409 to a second admission counts as delivered, so a
-crash or a lost response never wakes twice. A 404 ends the watch; other
-failures retry with backoff and are given up after eight attempts. When wired
+and the agent reads both, at worst in one turn. The message id is minted and saved before the first attempt. OpenCode answers
+200 with the stored item on an idempotent retry of the same id and session, so
+a crash or a lost response never wakes twice. An HTTP 409 is not treated as
+delivered: `../opencode/synthetic-conflict.ts` retries the same id once to
+reconcile OpenCode's concurrent promotion race (which then answers 200), and on
+a second consecutive 409 persists at most one fresh message id and retries with
+a metadata-only conflict warning. A 404 ends the watch; other failures (including
+unresolved 409s) retry with backoff and are given up after eight attempts. When wired
 to a hub that exposes `isConnected()`, wake delivery waits until OpenCode
 connects; each hub `connect` clears `failures` and re-arms waking watches
 immediately while still respecting `wake.notBefore`.

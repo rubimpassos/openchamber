@@ -5,6 +5,20 @@ export interface CutSession {
   announced?: boolean;
 }
 
+export const busySessionIds = (
+  states: ReadonlyMap<string, { status: string }>,
+  activityPhases: ReadonlyMap<string, { phase: string }>,
+) => {
+  const ids = new Set<string>();
+  for (const [sessionId, state] of states) {
+    if (state.status === 'busy' || state.status === 'retry') ids.add(sessionId);
+  }
+  for (const [sessionId, activity] of activityPhases) {
+    if (activity.phase === 'busy') ids.add(sessionId);
+  }
+  return ids;
+};
+
 interface ShutdownRecoveryDependencies {
   busySessionIds: () => Set<string>;
   isolatedSessionIds: ReadonlyMap<string, string>;

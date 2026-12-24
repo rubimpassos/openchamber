@@ -61,8 +61,12 @@ Each step is one send and the end of the turn it starts.
    `idle` record, and ids in OpenCode's `msg_` format for every record it
    admits (context first, prompt last, one millisecond apart so they sort in
    that order), and both are saved. A retry reuses them, and OpenCode answers
-   409 to a second admission of an id, which counts as delivered. So a crash
-   or a lost response never sends twice.
+   HTTP 200 with the stored item on an idempotent retry of the same id, session,
+   and kind, so a crash or a lost response never sends twice. HTTP 409 is not
+   treated as delivered: `../opencode/synthetic-conflict.ts` retries the same id
+   once to reconcile OpenCode's concurrent promotion race (which then answers
+   200), and on a second consecutive 409 persists at most one fresh id per slot
+   before retrying.
 3. A session on the Auto model is routed first: this module posts to OpenCode
    directly, past the proxy's routing rewrite, so `routeSend` (the routing
    runtime's, wired in `server/index.js` for sessions it has marked Auto)
@@ -81,12 +85,16 @@ Each step is one send and the end of the turn it starts.
 4. The turn is over when the session is idle and OpenCode has appended an
    `idle` record newer than the baseline (`readDispatchOutcome` of
    `../dispatch-results`, with `withText`: the text comes from the newest reply
-   of the turn that has any). The awaited record also saves the exact prompt ID.
-   Another user or synthetic message, or another idle boundary, cannot supply
-   this run's reply. An older saved wait without that ID ends visibly as failed.
-   Reads are bounded to 50 records. If the saved prompt remains outside that
-   window after the short settlement rechecks, the run ends visibly as failed
-   and releases both queues.
+   of the turn that has any). One that only ended a compaction does not count.
+   The awaited record also saves the exact prompt ID.
+   Another user or synthetic message, or another turn's idle boundary, cannot
+   supply this run's reply. An older saved wait without that ID ends visibly as
+   failed. A read takes the newest 50 records, plus one older page when those
+   cannot tell whether their oldest idle only ended a compaction
+   (`withOlderRecords`). If the saved prompt remains outside that window after
+   the short settlement rechecks, the run ends visibly as failed and releases
+   both queues. A prompt still waiting behind a compaction is not lost: while the
+   newest idle only ended a compaction, the run keeps waiting for it.
    `interrupted` settles it as `stopped`, `failed`
    settles it as failed with OpenCode's message, a turn with no text fails it
    too.

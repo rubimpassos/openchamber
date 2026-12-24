@@ -146,7 +146,10 @@ machine and session's activity time in memory. Repeated busy status and
 other tasks do not. No model call or new status request checks a deadline.
 The runtime saves observed progress on shutdown. The silence marker and
 outbox note commit together under the attempt fence, so recovery retries
-the same message ID. New progress allows a later alert and cancels stale
+the same message ID. After a confirmed 409 the note gets one new ID
+(`../opencode/synthetic-conflict.ts`), and both IDs stay reserved until that
+attempt ends, so a wake meanwhile starts no second post. New progress allows
+a later alert and cancels stale
 delivery. A crash can lose events since the last durable progress record.
 
 ### Why a transaction per transition
@@ -157,6 +160,25 @@ One SQLite writer claims the task and its named resources across squads.
 The scheduler wakes on changes, reconnect and failed delivery, with no idle
 scan. A squad holds at most 200 tasks and 8 concurrent workers. A completed
 squad stays available for owner reads and is outside the active scheduling set.
+
+### Why a worker keeps Code Mode
+
+OpenCode offers every MCP and Code Mode tool directly, with its full schema,
+to a session whose rules deny `execute`. With Linear connected such a denial
+made a worker's first request about 267k tokens, where a session another
+agent runs starts near 29k (measured 2026-12-24). So a worker gets `execute`
+like any other session. What it must not do is refused per action: Code Mode
+drops each denied tool from a script, and the server refuses every owner
+action by session in `../openchamber-control/squad-worker.ts`. A
+new tool that can start work or ask the user needs its own rule in
+`worker-policy.ts`. An `execute` denial the owner's session carries still
+applies. A read-only reply denies everything outside its short list, MCP
+tools included, so it stays small without Code Mode.
+
+A named worker's session outlives an update, so `workerPermissions` removes
+the earlier block with the denial when the worker takes its next claim.
+Appending an allow instead was rejected: it would also lift a denial the
+owner's session set itself.
 
 ### Why a named worker has a binding inside the squad
 
@@ -173,6 +195,12 @@ set together. A `ready` report requeues the next phase only at idle. A
 measurement retry reenters the same phase at the back of the queue.
 
 ### Why workers return a report
+
+The worker machine adds the context reading at idle, alongside the outcome
+of that attempt. The owner sees it in notices and results. A named worker
+can take several tasks, so each history entry retains its own reading.
+Older machines omit the field. The worker's submitted report and evidence
+stay unchanged.
 
 The report tool stages updates and a final report against the current claim
 fence. Repeating the same call ID returns its receipt. Each attempt accepts up
@@ -203,6 +231,30 @@ dependents and preserves independent work. Completion releases the scheduler.
 Adding a new key reopens the squad with its knowledge and retires pending
 completion notices. `squad.close` permanently ends scheduling and clears
 worker bindings while keeping results readable.
+
+### Why a request for help ends the turn
+
+`openchamber_report` with `state:"needs-decision"`, `summary` and
+`help:{task,reason}` asks the owner for another worker. The request cannot
+include tasks or target a role. The server saves the question in the existing
+report format and marks the attempt and its history entry with `requestedHelp`.
+At idle the worker releases its slot and resources before the owner wakes.
+Holding the claim while waiting would strand the helper in a one-slot squad.
+
+`node.squad.v1` also covers machines whose strict report schema predates
+`help`. When that field is absent, send `question:"[squad-help] <task>"`
+with the justification in `summary` and the same `needs-decision` state.
+The hub converts this reserved prefix to `help` and validates the same
+constraints before saving the report. Ordinary questions use no prefix.
+
+Only the owner can use `squad.answer` with `{key,attempt,decision,reason}`.
+`decline` and `approve` without a helper resume the worker with the reason.
+On approval the owner can include `helper:{key,brief,role?,resources?,acceptance?}`.
+The decision, fresh task and `result` dependency commit together. The usual
+role, model and resource checks apply. The requester gets the helper's
+evidence even for a negative finding. A technical failure wakes the owner.
+A repeated or late decision cannot add work after that attempt's question
+closes. Ordinary questions keep `{key,answer}`.
 
 ### Why facts have their own table
 
@@ -245,7 +297,10 @@ answer an active teammate directly but cannot wake another idle worker,
 create tasks or delegate a question to a role. A sender cannot wake
 itself, and repeating a message to the same address in one attempt returns
 its first receipt. `squad.messages` pages through the history; Overview
-reads the same public fields on demand.
+reads the same public fields on demand. Public messages are append-only.
+The queue includes their count from the same revision of the schedule so a
+delivery or task update can leave an open message list alone. Older schedules
+omit the count and clients refresh on every queue revision.
 
 Each attempt starts at the knowledge cursor in its prompt. New publications
 trigger a batched notice after two seconds, skipping the worker's own facts.

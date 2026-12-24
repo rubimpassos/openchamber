@@ -22,6 +22,10 @@ the request has neither a directory nor a cursor.
 - Owner auth and origin checks precede forwarding. Owner credentials, scoped
   URL tokens, forwarding headers and upstream cookies never cross back into
   the other authority. Parameters keep their case; ownership comparisons do not.
+- The agent sees only the loopback hop, so `front-door.ts` stamps every forwarded
+  request with whether the client's own connection is secure or local, replacing
+  whatever the client sent. `isSecureOrLocalConnection` takes that verdict on an
+  agent server alone, and only from a loopback peer.
 - Authentication is shared across HTTP, sockets and readers. The cookie stays
   in memory, renews at 90% of Max-Age and gets one fresh login after a 401.
   A consumed body is never replayed. Redirects are errors.

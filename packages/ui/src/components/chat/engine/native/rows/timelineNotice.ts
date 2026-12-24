@@ -10,6 +10,7 @@ import { readOpenChamberResume, type OpenChamberResume } from '@/lib/opencode/op
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice, sessionNoticePart } from '@/lib/opencode/session-notices';
 import { isRunningSubagentRunMessage, readSubagentRun } from '@/lib/opencode/subagent-run';
+import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { cn } from '@/lib/utils';
 import { formatTimeForPreference } from '@/lib/timeFormat';
@@ -23,7 +24,7 @@ import { shellCommandOf } from '../../../message/shellCommandOf';
 import { rewindModesFor } from '../../../message/rewindModes';
 import { UserActionOverlay } from '../user/UserActionOverlay';
 import { toShellRow, toSubagentToolPart } from '../../../message/timelineNoticeToolParts';
-import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
+import { NAME_SLOT, readWake, subagentWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
 import { machinePlaceLabel } from '../../../machinePlaceLabel';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
@@ -220,7 +221,9 @@ export class TimelineNoticeView {
             });
             syncChildren(this.column, disclosure ? [disclosure] : []);
         } else if (data) {
-            const wake = readWake(info, t);
+            const wake = data.kind === 'called'
+                ? subagentWake(data.run, t, 'notice', context.agents, context.toolRows?.resolvePresentation(OPENCODE_TOOLS.subagent)?.title)
+                : readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
             const place = data.kind === 'dispatched' && context.notices?.hasPairedMachines
@@ -235,7 +238,7 @@ export class TimelineNoticeView {
                 text, icon: data.kind === 'workflow' ? WORKFLOW_REPORT_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
-                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                    : wakeTitle(wake.title, wake.name),
                 place,
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),

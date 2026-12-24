@@ -929,8 +929,15 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
           operations.push('merge-settings');
           return response({ data: { repository: {
             mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: true,
-            pullRequest: { viewerCanMergeAsAdmin: false, baseRef: { branchProtectionRule: { requiresLinearHistory: true } } },
+            pullRequest: { state: 'OPEN', baseRef: { branchProtectionRule: { requiresLinearHistory: true } } },
           } } });
+        }
+        if (query.includes('query MergeBypass(')) {
+          operations.push('merge-bypass');
+          return response({ data: { repository: { pullRequest: {
+            state: 'OPEN', isDraft: false, headRefOid: 'f'.repeat(40), mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
+            viewerCanMergeAsAdmin: false, isInMergeQueue: false, mergeQueue: { id: 'MQ' },
+          } } } });
         }
         if (query.includes('isMergeQueueEnabled')) {
           operations.push('merge-rules');
@@ -993,15 +1000,15 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
           number: 4, title: 'Enterprise PR', url: 'https://github.example.com/example/project/pull/4',
           state: 'open', draft: false, head: 'feature',
         }] },
-        mergeOptions: { methods: ['squash'], queue: { method: 'squash' }, canBypass: false },
+        mergeOptions: { methods: ['squash'], queue: { method: 'squash' } },
       }) }),
     });
     // Only the named host was used: the request never touched github.com. Each
-    // independent read (detail, threads, review roster, stack, merge options)
-    // runs once there, with its own credential.
+    // independent read (detail, threads, review roster, stack, rule bypass,
+    // merge options) runs once there, with its own credential.
     expect(fetch.mock.calls.every(([url]) => String(url).startsWith('https://github.example.com/'))).toBe(true);
     expect(fetch.mock.calls.every(([, init]) => new Headers(init.headers).get('authorization') === 'token gho_ghe')).toBe(true);
-    expect(operations.sort()).toEqual(['detail', 'merge-rules', 'merge-settings', 'reviews', 'stack', 'threads']);
+    expect(operations.sort()).toEqual(['detail', 'merge-bypass', 'merge-rules', 'merge-settings', 'reviews', 'stack', 'threads']);
   });
 });
 

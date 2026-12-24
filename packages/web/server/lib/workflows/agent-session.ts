@@ -1,7 +1,8 @@
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
-import { readDispatchOutcome } from '../dispatch-results/turns.js';
+import { readDispatchOutcome, realIdleId, withOlderRecords } from '../dispatch-results/turns.js';
+import { reportContext } from '../dispatch-results/context.js';
 import type { DispatchOutcome, DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { createMessageId } from '../dispatch-results/message.js';
 import { REPORT_TOOL, WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
@@ -239,9 +240,13 @@ export const createWorkflowAgentSessions = ({
     signal.addEventListener('abort', done, { once: true });
   });
 
-  const readRecords = async (client: WorkflowSessionClient, sessionId: string) => {
+  const readRecords = async (client: WorkflowSessionClient, sessionId: string, baselines: (string | null)[] = []) => {
     const page = await client.message.list({ sessionID: sessionId, limit: RECORD_PAGE_LIMIT, order: 'desc' });
-    return Array.isArray(page?.data) ? page.data : null;
+    if (!Array.isArray(page?.data)) return null;
+    return withOlderRecords(page, RECORD_PAGE_LIMIT, baselines, async (cursor) => {
+      const older = await client.message.list({ sessionID: sessionId, limit: RECORD_PAGE_LIMIT, cursor });
+      return Array.isArray(older?.data) ? older : null;
+    });
   };
 
   const newestIdleId = (records: NonNullable<Awaited<ReturnType<typeof readRecords>>>) => {
@@ -360,15 +365,20 @@ export const createWorkflowAgentSessions = ({
         const statuses = await activityProbe.fetchActiveSessionStatuses();
         const working = statuses && !statuses[sessionId] ? await activityProbe.hasWorkingChildren(sessionId, statuses) : null;
         if (working === false) {
-          const records = await readRecords(client, sessionId).catch((error) => {
+          const records = await readRecords(client, sessionId, [afterIdleId]).catch((error) => {
             if (held && isSessionNotFound(error)) throw error;
             return null;
           });
           const outcome = records ? readDispatchOutcome(records, 0, afterIdleId) : null;
           if (records && outcome) {
-            const idleId = newestIdleId(records);
-            held = await hold.holds(outcome, idleId, records);
-            if (!held) return idleId && runId?.startsWith('pool_') ? { ...outcome, idleId } : outcome;
+            const newest = newestIdleId(records);
+            const idleId = newest && realIdleId(records, newest);
+            held = await hold.holds(outcome, idleId, records.slice(records.findIndex(({ id }) => id === idleId)));
+            if (!held) {
+              if (!idleId || !runId?.startsWith('pool_')) return outcome;
+              const context = await reportContext(client, sessionId, records, newest ?? idleId, RECORD_PAGE_LIMIT).catch(() => undefined);
+              return { ...outcome, idleId, context };
+            }
           }
         } else {
           hold.reset();

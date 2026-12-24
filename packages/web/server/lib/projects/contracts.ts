@@ -153,8 +153,11 @@ export interface ScheduledTaskStateResult<Task = ScheduledTask> {
 
 export interface ScheduledTaskConfig<Task = ScheduledTask> {
   listScheduledTasks: (projectID: string) => Promise<Task[]>;
-  updateScheduledTaskState: (projectID: string, taskID: string, patch: ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult<Task>>;
-  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: Task) => boolean, patch: ScheduledTaskStatePatch, options?: { consumeOnce: (task: Task) => boolean }) => Promise<ScheduledTaskStateResult<Task>>;
+  updateScheduledTaskState: (projectID: string, taskID: string, patch: ScheduledTaskStatePatch, resolvePatch?: (task: Task) => ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult<Task>>;
+  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: Task) => boolean, patch: ScheduledTaskStatePatch, options?: {
+    consumeOnce?: (task: Task) => boolean;
+    resolvePatch?: (task: Task) => ScheduledTaskStatePatch;
+  }) => Promise<ScheduledTaskStateResult<Task>>;
 }
 
 export interface ScheduledWorktreeCleanup {

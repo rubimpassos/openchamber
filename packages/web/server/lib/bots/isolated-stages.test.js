@@ -289,7 +289,7 @@ it('exposes only the recorded current session owner, with a sensitive metadata i
   const protection = /if \(info\.id !== sessionId[\s\S]+?refuse\('BOT_ISOLATED_SESSION_MISMATCH'\);/;
   expect(protection.test(source)).toBe(true);
   const mutant = source.replace(protection, "if (false) refuse('BOT_ISOLATED_SESSION_MISMATCH');")
-    .replace(/from '([^']+)'/g, (match, specifier) => specifier.startsWith('.') ? `from '${new URL(specifier, sourceUrl).href}'` : match);
+    .replace(/from '([^']+)'/g, (match, specifier) => specifier.startsWith('.') ? `from '${new URL(specifier.replace(/\.js$/, '.ts'), sourceUrl).href}'` : match);
   const fixture = await setup();
   const mutantPath = path.join(fixture.dataDir, 'isolated-owner-mutant.mjs');
   // Resolve packages from this checkout while keeping the copy outside it.

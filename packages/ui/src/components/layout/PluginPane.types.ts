@@ -16,7 +16,7 @@ export type PluginPaneProps = {
   readonly onDismiss?: () => void;
   readonly onAttach?: (issue: AttachIssueRequest) => void;
   readonly onSessionStarted?: () => void;
-  readonly block?: { call: GuestBlockCall; entry: string; answer: (text: string) => Promise<void> };
+  readonly block?: { call: GuestBlockCall; entry: string; answer?: (text: string) => Promise<void> };
   readonly onResize?: (height: number) => void;
   readonly onStatusControls?: (binding: GuestStatusControlBinding | null) => void;
   readonly onStatusSummary?: GuestStatusSummaryHandler;

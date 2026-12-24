@@ -6,6 +6,7 @@ import { createAgentUpstream } from './agent-upstream.js';
 import { createFrontDoor, frontDoorRequestGate } from './front-door.js';
 import { createNodeSockets } from '../nodes/sockets.js';
 import { openRouteConnection } from '../nodes/transport.js';
+import { markHubRequest } from '../upstreams/own-origin.js';
 
 const cleanup = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
@@ -14,7 +15,7 @@ async function listen(server) {
   cleanup.push(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   return `http://127.0.0.1:${server.address().port}`;
 }
-async function fixture(handle, { spaces = null } = {}) {
+async function fixture(handle, { spaces = null, fromHub = false } = {}) {
   const agent = http.createServer((req, res) => {
     if (req.url === '/auth/session') {
       req.resume();
@@ -34,6 +35,7 @@ async function fixture(handle, { spaces = null } = {}) {
   cleanup.push(() => door.close());
   app.use(frontDoorRequestGate);
   app.use((req, res, next) => req.headers.authorization === 'Bearer owner-only' ? next() : res.status(401).end());
+  if (fromHub) app.use((req, _res, next) => { markHubRequest(req, 'hub-server'); next(); });
   app.use(door.middleware);
   app.use((_req, res) => res.status(418).end('owner local route'));
   server.on('upgrade', door.upgradeHandler);
@@ -102,6 +104,30 @@ describe('agent forwarding through the space dispatcher', () => {
     expect(result.body).toBe('payload');
     expect(result.headers).toMatchObject({ cookie: 'oc_ui_session=test-agent-cookie', host: `127.0.0.1:${agent.address().port}` });
     for (const header of ['authorization', 'origin', 'x-forwarded-host']) expect(result.headers[header]).toBeUndefined();
+  });
+  it.each([
+    ['this computer', {}, 'secure'],
+    ['a proxy over HTTPS', { 'x-forwarded-proto': 'https', 'x-real-ip': '203.0.113.9' }, 'secure'],
+    ['a proxy over plain HTTP', { 'x-forwarded-proto': 'http', 'x-real-ip': '192.168.1.20' }, 'plain'],
+    ['a caller naming its own verdict', { 'x-forwarded-for': '192.168.1.20', 'x-openchamber-client-connection': 'secure' }, 'plain'],
+  ])('tells the agent how the client connected from %s', async (_name, headers, expected) => {
+    // Given an agent that sees only the front door's loopback hop.
+    const { fetchDoor } = await fixture((req, res) => res.end(req.headers['x-openchamber-client-connection']));
+    // When a request arrives. Then the front door's verdict travels with it.
+    expect(await (await fetchDoor('/api/environment', { headers })).text()).toBe(expected);
+  });
+  it('refuses saved environment to a paired hub before the agent hears of it', async () => {
+    // Given a hub's request, which would reach the agent under the front door's own sign-in.
+    const handle = vi.fn((_req, res) => res.end('{}'));
+    const { fetchDoor } = await fixture(handle, { fromHub: true });
+    // When it names the environment routes, or any other agent route.
+    for (const path of ['/api/environment', '/api/environment/projects/path_project']) {
+      const response = await fetchDoor(path);
+      expect([path, response.status, (await response.json()).code]).toEqual([path, 403, 'host_only_route']);
+    }
+    expect(handle).not.toHaveBeenCalled();
+    // Then only the environment is closed to it.
+    expect((await fetchDoor('/api/git/status')).status).toBe(200);
   });
   it.each([
     ['/api/page', 'text/html', undefined, 'text/plain; charset=utf-8', null],

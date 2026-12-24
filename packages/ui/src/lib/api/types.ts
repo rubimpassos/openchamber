@@ -248,7 +248,7 @@ export interface GitStatus {
   upstreamComparison?: GitRemoteComparison | null;
   files: GitStatusFile[];
   isClean: boolean;
-  unborn?: boolean;
+  unborn?: boolean; headCommit?: string | null;
   diffStats?: {
     staged: Record<string, { insertions: number; deletions: number }>;
     working: Record<string, { insertions: number; deletions: number }>;
@@ -1476,14 +1476,12 @@ export type { RepositoryReferenceDetail } from './repository-reference-detail';
 
 /**
  * How a repository lets one change request merge: the methods its settings
- * and the base branch's rules allow, the base branch's merge queue (whose own
- * method lands it, null when the host does not say), and whether this account
- * may bypass the rules and merge at once.
+ * and the base branch's rules allow, and the base branch's merge queue, whose
+ * own method lands it (null when the host does not say).
  */
 export type ChangeRequestMergeOptions = {
   methods: Array<'merge' | 'squash' | 'rebase'>;
   queue: { method: 'merge' | 'squash' | 'rebase' | null } | null;
-  canBypass: boolean;
 };
 
 export type RepositoryReferenceDetailResult =

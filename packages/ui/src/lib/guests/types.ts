@@ -10,9 +10,11 @@ import type {
   GuestIconPack,
   GuestMessageContribution,
   GuestPlanProviderContribution,
+  GuestInlineWidget,
   GuestLinkAction,
   GuestSettingsSection,
   GuestSurfaceDock,
+  GuestToolAccent,
   GuestToolContribution,
   LoopbackContribution,
   PanelContribution,
@@ -86,6 +88,7 @@ export type InstalledGuest = {
   iconPacks?: GuestIconPack[];
   mentions?: { label: string };
   links?: PublicGuestLinks;
+  inlineWidgets?: PublicGuestInlineWidget[];
   needsConfiguration?: string;
   blocks?: GuestBlockContribution[];
   actions?: GuestActionContribution[];
@@ -95,6 +98,7 @@ export type InstalledGuest = {
   messages?: GuestMessageContribution[];
   /** Declared `contributes.goal`: the goal driver this extension's plugin is. */
   goal?: GuestGoalContribution;
+  toolAccents?: GuestToolAccent[];
   toolLinkSettings?: Record<string, string>;
   fileEditors?: FileEditorContribution[];
   /** Declared `contributes.plans`; the Plans area shows them only for an active guest. */
@@ -131,8 +135,22 @@ export type PublicGuestLinks = {
   } | null;
 };
 
+export type PublicGuestInlineWidget = {
+  name: string;
+  args: string[];
+  urls: {
+    origin: string;
+    identifierPattern: string;
+    patterns: Array<{ path: string; query?: { name: string } }>;
+  } | null;
+  widget: GuestInlineWidget | null;
+  content: boolean;
+};
+
 export type GuestCatalog = { guests: InstalledGuest[]; unreadable: UnreadableGuest[]; opencodePlugins: OpenCodePlugins | null };
 
 export type GuestGitOrigin = { url: string; ref?: string };
 
 export type GuestUpdate = { version: string };
+
+export type GuestInstallation = Pick<InstalledGuest, 'storageId' | 'version' | 'revision'>;

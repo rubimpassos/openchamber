@@ -42,6 +42,7 @@ export const OWNERSHIP: readonly OwnershipRule[] = Object.freeze(([
   { methods: ['GET', 'HEAD'], path: '/api/openchamber/enterprise-policy', owner: 'local' },
   { methods: ['GET', 'HEAD'], path: '/api/openchamber/update-check', owner: 'local' },
   { methods: ['POST'], path: '/api/openchamber/update-install', owner: 'local' },
+  { methods: ['GET', 'HEAD'], path: '/api/openchamber/update-shells', owner: 'local' },
   { methods: ['GET', 'HEAD'], path: '/api/openchamber/events', owner: 'local' },
   { methods: ['POST'], path: '/api/tracked-items/interest', owner: 'local' },
   { methods: ['POST'], path: '/api/tracked-items/presence', owner: 'local' },

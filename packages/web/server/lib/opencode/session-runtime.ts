@@ -1,9 +1,10 @@
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { isNumber, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
-import { createShutdownRecovery } from './shutdown-recovery.js';
+import { busySessionIds, createShutdownRecovery } from './shutdown-recovery.js';
 export type { CutSession } from './shutdown-recovery.js';
 import { eventFields, extractSessionStatusUpdate, isEventObject, isFiniteNumber, readRequestId, type EventFields } from './session-events.js';
+import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from './synthetic-conflict.js';
 const hasResumeErrorFields = (value: unknown): value is { status?: unknown; message?: unknown } => value != null;
 const resumeErrorFields = <Value>(value: Value) => hasResumeErrorFields(value) ? value : undefined;
 
@@ -52,6 +53,7 @@ type ActivityPhase = 'busy' | 'idle' | 'cooldown';
 interface Resume {
   id: string;
   attempted: boolean;
+  rotated?: boolean;
 }
 interface ResumeCheck {
   timer: ReturnType<typeof setTimeout> | null;
@@ -567,15 +569,21 @@ export const createSessionRuntime = <Client>({
         // not mint another continuation for the same user turn. An ownership
         // hold above sends nothing and leaves this budget unused.
         check.resume.attempted = true;
-        await postRestartContinuation(sessionId, check.resume.id);
-        if (restartResumeTimers.get(sessionId) !== check) return;
-        restartResumeTimers.delete(sessionId);
+        const outcome = await sendSyntheticWithConflictRecovery(check.resume.id, {
+          isCurrent: () => restartResumeTimers.get(sessionId) === check,
+          send: (id) => postRestartContinuation(sessionId, id),
+          rotateId: check.resume.rotated ? undefined : async () => {
+            if (restartResumeTimers.get(sessionId) !== check) return null;
+            check.resume.rotated = true;
+            check.resume.id = createMessageId(Date.now());
+            return check.resume.id;
+          },
+          onConflict: (event) => console.warn(formatSyntheticConflictWarning('session-runtime', { sessionID: sessionId }, event)),
+        });
+        if (outcome !== 'aborted' && restartResumeTimers.get(sessionId) === check) restartResumeTimers.delete(sessionId);
       } catch (error) {
         if (restartResumeTimers.get(sessionId) !== check) return;
-        if (resumeErrorFields(error)?.status === 404 || resumeErrorFields(error)?.status === 409) {
-          restartResumeTimers.delete(sessionId);
-          return;
-        }
+        if (resumeErrorFields(error)?.status === 404) { restartResumeTimers.delete(sessionId); return; }
         check.attempt += 1;
         if (check.attempt >= RESTART_RESUME_ATTEMPTS) {
           restartResumeTimers.delete(sessionId);
@@ -605,17 +613,6 @@ export const createSessionRuntime = <Client>({
     return true;
   };
 
-  const busySessionIds = () => {
-    const ids = new Set<string>();
-    for (const [sessionId, state] of sessionStates) {
-      if (state.status === 'busy' || state.status === 'retry') ids.add(sessionId);
-    }
-    for (const [sessionId, activity] of sessionActivityPhases) {
-      if (activity.phase === 'busy') ids.add(sessionId);
-    }
-    return ids;
-  };
-
   const interruptSessions = (sessionIds: Iterable<string>) => {
     const eventId = `opencode-restart-${Date.now()}`;
     const interrupted: string[] = [];
@@ -642,7 +639,7 @@ export const createSessionRuntime = <Client>({
   };
 
   const interruptBusySessionsAfterRestart = () => {
-    const interruptedSessionIds = busySessionIds();
+    const interruptedSessionIds = busySessionIds(sessionStates, sessionActivityPhases);
     for (const sessionId of pendingRequestsBySession.keys()) {
       if (!isolatedSessionIds.has(sessionId)) forgetPendingRequests(sessionId);
     }
@@ -654,7 +651,7 @@ export const createSessionRuntime = <Client>({
   };
 
   const { listSessionsCutByShutdown, interruptSessionsCutByShutdown } = createShutdownRecovery({
-    busySessionIds,
+    busySessionIds: () => busySessionIds(sessionStates, sessionActivityPhases),
     isolatedSessionIds,
     restartResumeTimers,
     restartResumes,

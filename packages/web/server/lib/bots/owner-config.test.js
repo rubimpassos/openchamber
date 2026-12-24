@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createOwnerBotConfig } from './owner-config.js';
 import { createBotsConfig } from './config.js';
-import { computeNextRunAt, createScheduledTasksRuntime } from '../scheduled-tasks/runtime.js';
+import { createScheduledTasksRuntime } from '../scheduled-tasks/runtime.js';
+import { computeNextRunAt } from '../scheduled-tasks/runtime-task-state.js';
 import { discoverLoops } from '../scheduled-tasks/loops.js';
 import { createProjectIdFromPath, projectConfigFileStemOf } from '../projects/project-id.js';
 

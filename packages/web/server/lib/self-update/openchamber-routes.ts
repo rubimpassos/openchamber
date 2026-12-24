@@ -1,22 +1,27 @@
 import { isEnterpriseMode, publicEnterprisePolicy } from '../enterprise-mode.js';
 import { isDoNotTrackSet } from '../usage-reporting.js';
 import { withUserEnv } from '../injected-env.js';
-import { isHostManagedInstall, requestHostUpdate } from '../host-install/managed.js';
 import { isOpenCodeOlderThan } from '../opencode/compatibility.js';
-import { restartInPlace } from './restart-in-place.js';
+import { answerHostManagedUpdate, hostInstallOnDisk, type HostInstall } from './host-managed-update.js';
+import { createSystemScopeInstall } from './system-scope-install.js';
 import { webPackagePaths } from '../web-package-paths.js';
 import type { Application, QueryValue, Request, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
-import type { UpdateCheckResult } from '../package-manager.js';
+import type { UpdateCheckOptions, UpdateCheckResult } from '../package-manager.js';
 import type { DesktopUpdater } from '../../index.js';
 import type { createNotificationTemplateRuntime } from '../notifications/template-runtime.js';
 import { isString } from '../shared/object-guards.js';
+import { shellUpdateError, type UpdateShellState } from './shells.js';
+import { openRetainedRelease } from './retained-release.js';
+import { createSystemdUpdate } from './systemd-install.js';
 
 export interface OpenChamberRouteDependencies {
   fs: typeof import('node:fs');
   os?: Pick<typeof import('node:os'), 'homedir'>;
   path: typeof import('node:path');
-  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'execArgv' | 'argv' | 'exit'> & Partial<Pick<NodeJS.Process, 'getuid' | 'execve'>>;
+  process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'execArgv' | 'argv' | 'exit' | 'pid'> & Partial<Pick<NodeJS.Process, 'getuid' | 'execve'>>;
+  openchamberVersion: string;
+  readUpdateShells: () => Promise<UpdateShellState>;
   server: Pick<import('node:http').Server, 'address' | 'close'>;
   cliEntry?: string;
   openchamberDataDir: string;
@@ -28,7 +33,7 @@ export interface OpenChamberRouteDependencies {
   desktopUpdater?: DesktopUpdater | null | undefined;
   getOpenCodeCompatibility: () => Promise<{ version: string | null }>;
   gracefulShutdown: (options: { exitProcess: boolean; keepOpenCode?: boolean }) => Promise<void>;
-  hostInstall?: { isManaged: () => boolean; requestUpdate: () => void };
+  hostInstall?: HostInstall;
   isHubCaller: (req: Request) => Promise<boolean>;
 }
 
@@ -55,8 +60,10 @@ const hasErrorName = (value: unknown): value is { name?: unknown } => value !== 
 
 const SYSTEMD_SERVICE_UNIT_PATTERN = /^[A-Za-z0-9:_.@-]+\.service$/;
 
+const hasSupervisorEnvironment = (environment: NodeJS.ProcessEnv) => environment.SUPERVISOR_ENABLED?.trim() === '1';
+
 function resolveSystemdServiceUnit(environment: NodeJS.ProcessEnv) {
-  if (!environment.INVOCATION_ID) {
+  if (!environment.INVOCATION_ID || hasSupervisorEnvironment(environment)) {
     return null;
   }
 
@@ -65,6 +72,17 @@ function resolveSystemdServiceUnit(environment: NodeJS.ProcessEnv) {
     : '';
   const unit = configuredUnit || 'openchamber.service';
   return SYSTEMD_SERVICE_UNIT_PATTERN.test(unit) ? unit : null;
+}
+
+function resolveSupervisorControl(environment: NodeJS.ProcessEnv) {
+  const name = environment.SUPERVISOR_PROCESS_NAME;
+  if (!hasSupervisorEnvironment(environment) || !name) return null;
+  const program = `${environment.SUPERVISOR_GROUP_NAME || name}:${name}`;
+  if (/[\s*]/.test(program)) return null;
+  return {
+    program,
+    serverArgs: environment.SUPERVISOR_SERVER_URL ? ['-s', environment.SUPERVISOR_SERVER_URL] : [],
+  };
 }
 
 function quotePosixShell(value: string | null) {
@@ -85,6 +103,8 @@ const escapeBatchEchoLine = (line: string) => {
 const UPDATE_FAILED_MARK = 'update-install.failed';
 const REMOTE_UPDATE_ENTERPRISE_ERROR = 'Updates of this machine are managed by your organization. Update OpenChamber on the machine itself.';
 const UPDATE_SHUTDOWN_LIMIT_MS = 15_000;
+const MANAGER_QUERY_LIMIT_MS = 5_000;
+const CONTAINER_UPDATE_ERROR = 'OpenChamber can\'t confirm that this container\'s server would start again after an update, so nothing was installed. Update it from the computer that runs the container: pull or build an image with the new version and recreate the container. If OpenChamber was installed inside the container with a package manager, install the new version with that package manager through docker exec, then run docker restart.';
 
 const quoteBatchPath = (value: string) => `"${value.replace(/%/g, '%%')}"`;
 
@@ -112,6 +132,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     process,
     server,
     cliEntry = webPackagePaths.cliEntry,
+    openchamberVersion,
     openchamberDataDir,
     modelsDevApiUrl,
     modelsMetadataCacheTtl,
@@ -121,8 +142,9 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     desktopUpdater,
     getOpenCodeCompatibility,
     gracefulShutdown,
-    hostInstall = { isManaged: isHostManagedInstall, requestUpdate: requestHostUpdate },
+    hostInstall = hostInstallOnDisk,
     isHubCaller,
+    readUpdateShells,
   } = dependencies;
 
   const refuseHubInEnterprise = async (req: Request, res: Response) => {
@@ -134,7 +156,14 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
 
   const failedMarkPath = path.join(openchamberDataDir, UPDATE_FAILED_MARK);
   let desktopRestartError: string | null = null;
-  let systemScopeInstallRunning = false;
+  let supervisorUpdate: { version: UpdateCheckResult['version']; packageManager: string } | null = null;
+
+  const isContainerEnvironment = () =>
+    fs.existsSync('/.dockerenv') ||
+    Boolean(process.env.CONTAINER) ||
+    process.env.container === 'docker';
+  const systemScopeInstall = createSystemScopeInstall({ fs, path, process, gracefulShutdown, failedMarkPath });
+  const systemdUpdate = createSystemdUpdate(readUpdateShells, () => fs.writeFileSync(failedMarkPath, ''));
 
   const readOpenCodeShortfall = async (version: UpdateCheckResult['version']) => {
     const { fetchRequiredOpenCodeVersion } = await import('../package-manager.js');
@@ -146,22 +175,56 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       : null;
   };
 
+  const managerReportsThisProcess = async (command: string, args: string[]) => {
+    const { execFile } = await import('child_process');
+    const managedPid = await new Promise<string>((resolve) => {
+      execFile(command, args, {
+        encoding: 'utf8',
+        env: process.env,
+        timeout: MANAGER_QUERY_LIMIT_MS,
+      }, (error, stdout) => resolve(error ? '' : stdout.trim()));
+    });
+    return Boolean(process.pid) && managedPid === String(process.pid);
+  };
+
+  const canQueueSystemdUpdate = () => Boolean(process.env.MANAGERPID) || process.getuid?.() === 0;
+
+  const confirmContainerSystemdUnit = async (unit: string | null) => {
+    if (!unit || !canQueueSystemdUpdate()) return null;
+    const userManagerFlags = process.env.MANAGERPID ? ['--user'] : [];
+    return await managerReportsThisProcess('systemctl', [...userManagerFlags, 'show', '--property=MainPID', '--value', '--', unit]) ? unit : null;
+  };
+
+  const confirmSupervisorRestart = async () => {
+    const control = process.platform === 'win32' ? null : resolveSupervisorControl(process.env);
+    if (!control) return null;
+    return await managerReportsThisProcess('supervisorctl', [...control.serverArgs, 'pid', control.program])
+      ? ['supervisorctl', ...control.serverArgs, 'restart', control.program].map(quotePosixShell).join(' ')
+      : null;
+  };
+
   const readLaunchState = async () => {
     const address = server.address();
     const currentPort = (address && !isString(address) ? address.port : undefined) || 3000;
     const instanceFilePath = path.join(openchamberDataDir, 'run', `openchamber-${currentPort}.json`);
     let storedOptions: JsonValue = { port: currentPort, daemon: true };
+    let hasInstanceFile = false;
     try {
       const content = await fs.promises.readFile(instanceFilePath, 'utf8');
       storedOptions = JSON.parse(content);
+      hasInstanceFile = true;
     } catch {
       void 0;
     }
     if (!hasLaunchProperties(storedOptions)) throw new TypeError("Cannot read properties of null (reading 'launchMode')");
-    const launchMode = storedOptions.launchMode === 'foreground' ? 'foreground' : 'daemon';
+    const launchMode = storedOptions.launchMode === 'foreground' || (!hasInstanceFile && hasSupervisorEnvironment(process.env))
+      ? 'foreground'
+      : 'daemon';
     const isForegroundService = launchMode === 'foreground';
     const isDarwin = process.platform === 'darwin';
-    const systemdServiceUnit = isForegroundService && !isDarwin ? resolveSystemdServiceUnit(process.env) : null;
+    const supervisorRestartCommand = isForegroundService ? await confirmSupervisorRestart() : null;
+    const configuredSystemdUnit = isForegroundService && !isDarwin ? resolveSystemdServiceUnit(process.env) : null;
+    const systemdServiceUnit = isContainerEnvironment() ? await confirmContainerSystemdUnit(configuredSystemdUnit) : configuredSystemdUnit;
     const osModule = os || (await import('os'));
     const launchdPlistPath = isDarwin ? resolveLaunchdPlistPath(path, osModule) : null;
     const isLaunchdService = Boolean(
@@ -171,7 +234,17 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       && launchdPlistPath
       && fs.existsSync(launchdPlistPath),
     );
-    return { storedOptions, launchMode, isForegroundService, systemdServiceUnit, isLaunchdService, launchdPlistPath };
+    return { storedOptions, launchMode, isForegroundService, systemdServiceUnit, supervisorRestartCommand, isLaunchdService, launchdPlistPath };
+  };
+
+  const resolveInstallBlock = (launch: Awaited<ReturnType<typeof readLaunchState>> | null) => {
+    if (isContainerEnvironment()) {
+      const canRestart = launch && (launch.supervisorRestartCommand || launch.isLaunchdService || launch.systemdServiceUnit);
+      return canRestart ? null : 'container';
+    }
+    if (!launch) return 'manual-install';
+    const { isForegroundService, systemdServiceUnit, supervisorRestartCommand, isLaunchdService } = launch;
+    return isForegroundService && !systemdServiceUnit && !supervisorRestartCommand && !isLaunchdService ? 'service-manager' : null;
   };
 
   app.get('/api/openchamber/enterprise-policy', (_req, res) => {
@@ -182,6 +255,12 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       doNotTrack: isDoNotTrackSet(),
       skipOnboarding: skip === '1' || (development && skip !== '0'),
     });
+  });
+
+  app.get('/api/openchamber/update-shells', async (req, res) => {
+    if ((await refuseHubInEnterprise(req, res)).refused) return;
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ pid: process.pid, unit: resolveSystemdServiceUnit(process.env), state: await readUpdateShells() });
   });
 
   app.get('/api/openchamber/update-check', async (req, res) => {
@@ -203,13 +282,15 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         return 'desktop';
       };
       const userAgent = isString(req.headers['user-agent']) ? req.headers['user-agent'] : '';
+      const appType = parseString(req.query.appType);
+      const clientCurrentVersion = parseString(req.query.currentVersion);
       const updateRequest = {
-        appType: parseString(req.query.appType),
+        appType,
         deviceClass: parseString(req.query.deviceClass) || inferDeviceClass(userAgent),
         platform: parseString(req.query.platform),
         arch: parseString(req.query.arch),
         instanceMode: parseString(req.query.instanceMode),
-        currentVersion: parseString(req.query.currentVersion),
+        currentVersion: clientCurrentVersion ?? ((appType === undefined || appType === 'web') ? openchamberVersion : undefined),
         installId: parseString(req.query.installId),
         reportUsage: !caller.hub && parseReportUsage(parseString(req.query.reportUsage)),
       };
@@ -234,28 +315,29 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
           updateOwner: 'electron-updater',
         };
       } else {
+        const systemdRestartError = systemdUpdate.getRestartError();
+        if (req.query.updateStatus === 'true' && systemdRestartError) {
+          return res.status(503).json({ code: 'UPDATE_RESTART_FAILED', error: systemdRestartError });
+        }
+        if (req.query.updateStatus === 'true' && systemdUpdate.isPending()) {
+          return res.json({ available: true, currentVersion: openchamberVersion });
+        }
         if (req.query.updateStatus === 'true' && fs.existsSync(failedMarkPath)) {
-          const { getCurrentVersion } = await import('../package-manager.js');
           return res.status(503).json({
             code: 'UPDATE_INSTALL_FAILED',
             error: 'Update failed',
-            currentVersion: getCurrentVersion(),
+            currentVersion: openchamberVersion,
           });
         }
         const { checkForUpdates, isUnmanagedInstall } = await import('../package-manager.js');
-        updateInfo = await checkForUpdates(hostInstall.isManaged() ? { ...updateRequest, channel: 'stable' } : updateRequest);
+        const hostManaged = hostInstall.isManaged();
+        if (systemdRestartError || systemdUpdate.isPending()) updateRequest.currentVersion = openchamberVersion;
+        updateInfo = await checkForUpdates(hostManaged ? { ...updateRequest, channel: 'stable' } : updateRequest);
         if (updateInfo?.available && updateRequest.appType === 'web') {
           const openCodeShortfall = await readOpenCodeShortfall(updateInfo.version);
-          if (openCodeShortfall) {
-            updateInfo = { ...updateInfo, installBlocked: 'opencode-version', ...openCodeShortfall };
-          } else if (!hostInstall.isManaged() && isUnmanagedInstall()) {
-            updateInfo = { ...updateInfo, installBlocked: 'manual-install' };
-          } else if (!hostInstall.isManaged()) {
-            const { isForegroundService, systemdServiceUnit, isLaunchdService } = await readLaunchState();
-            if (isForegroundService && !systemdServiceUnit && !isLaunchdService) {
-              updateInfo = { ...updateInfo, installBlocked: 'service-manager' };
-            }
-          }
+          const restartBlock = hostManaged ? null : resolveInstallBlock(isUnmanagedInstall() ? null : await readLaunchState());
+          const installBlocked = openCodeShortfall && restartBlock !== 'container' ? 'opencode-version' : restartBlock;
+          if (installBlocked) updateInfo = { ...updateInfo, installBlocked, ...openCodeShortfall };
         }
       }
       res.json(updateInfo);
@@ -329,7 +411,16 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         return;
       }
 
-      const { spawn: spawnChild, spawnSync } = await import('child_process');
+      const answerSupervisorUpdate = (update: NonNullable<typeof supervisorUpdate>) => res.json({
+        success: true,
+        message: 'Update starting, server will restart shortly',
+        ...update,
+        autoRestart: true,
+        restartManager: 'supervisor',
+      });
+      if (supervisorUpdate) return answerSupervisorUpdate(supervisorUpdate);
+
+      const { spawn: spawnChild } = await import('child_process');
       const {
         checkForUpdates,
         getUpdateCommand,
@@ -340,12 +431,17 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
       } = await import('../package-manager.js');
 
       const hostManaged = hostInstall.isManaged();
-      const updateInfo = await checkForUpdates({
-        ...(hostManaged ? { appType: 'web', channel: 'stable' } : {}),
-        ...(caller.hub ? { reportUsage: false } : {}),
-      });
+      const checkOptions: UpdateCheckOptions = hostManaged ? { appType: 'web', channel: 'stable' } : {};
+      if (caller.hub) checkOptions.reportUsage = false;
+      checkOptions.currentVersion = openchamberVersion;
+      const updateInfo = await checkForUpdates(checkOptions);
       if (!updateInfo.available) {
         return res.status(400).json({ error: 'No update available' });
+      }
+
+      const launch = isUnmanagedInstall() ? null : await readLaunchState();
+      if (!hostManaged && resolveInstallBlock(launch) === 'container') {
+        return res.status(409).json({ code: 'CONTAINER_UPDATE_MANUAL', error: CONTAINER_UPDATE_ERROR });
       }
 
       const openCodeShortfall = await readOpenCodeShortfall(updateInfo.version);
@@ -357,23 +453,9 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         });
       }
 
-      if (hostManaged) {
-        try {
-          hostInstall.requestUpdate();
-        } catch (error) {
-          return res.status(500).json({ error: `Could not ask the host updater for the update: ${error instanceof Error ? error.message : error}` });
-        }
-        return res.json({
-          success: true,
-          message: 'The host updater installs the update and restarts OpenChamber',
-          version: updateInfo.version,
-          packageManager: 'host-updater',
-          autoRestart: true,
-          restartManager: 'host-updater',
-        });
-      }
+      if (hostManaged) return answerHostManagedUpdate(res, hostInstall, updateInfo.version);
 
-      if (isUnmanagedInstall()) {
+      if (!launch) {
         return res.status(409).json({
           error: 'This copy can\'t update itself. Install the new version the way you installed it.',
         });
@@ -398,149 +480,71 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         });
       }
 
-      fs.rmSync(failedMarkPath, { force: true });
-
       const updateCmd = getUpdateCommand(pm, {
         targetVersion: updateInfo.version,
         ...(updateTarget.origin === 'fork' ? { target: updateTarget.target } : {}),
       });
-      const isContainer =
-        fs.existsSync('/.dockerenv') ||
-        Boolean(process.env.CONTAINER) ||
-        process.env.container === 'docker';
-
-      if (isContainer) {
-        res.json({
-          success: true,
-          message: 'Update starting, server will stay online',
-          version: updateInfo.version,
-          packageManager: pm,
-          autoRestart: false,
-        });
-
-        setTimeout(() => {
-          console.log(`\nInstalling update using ${pm} (container mode)...`);
-          console.log(`Running: ${updateCmd}`);
-
-          const shell = process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'sh';
-          const shellFlag = process.platform === 'win32' ? '/c' : '-c';
-          const command = process.platform === 'win32' ? updateCmd : `${updateCmd} || : > ${quotePosixShell(failedMarkPath)}`;
-          const child = spawnChild(shell, [shellFlag, command], {
-            detached: true,
-            stdio: 'ignore',
-            env: process.env,
-          });
-          child.unref();
-        }, 500);
-
-        return;
-      }
-
-      const { storedOptions, launchMode, isForegroundService, systemdServiceUnit, isLaunchdService, launchdPlistPath } = await readLaunchState();
+      const { storedOptions, launchMode, isForegroundService, systemdServiceUnit, supervisorRestartCommand, isLaunchdService, launchdPlistPath } = launch;
+      const updateLogPath = path.join(openchamberDataDir, 'update-install.log');
+      const buildLogPreamble = (mode: string, restartCommandLabel: string) => [
+        '',
+        `=== OpenChamber update ${new Date().toISOString()} ===`,
+        `currentVersion=${updateInfo.currentVersion || 'unknown'}`,
+        `targetVersion=${updateInfo.version || 'unknown'}`,
+        `packageManager=${pm}`,
+        `packageManagerReason=${pmDetails.reason || 'unknown'}`,
+        `packageManagerCommand=${pmDetails.packageManagerCommand || 'unknown'}`,
+        `packagePath=${pmDetails.packagePath || 'unknown'}`,
+        `globalNodeModulesRoot=${pmDetails.globalNodeModulesRoot || 'unknown'}`,
+        `mode=${mode}`,
+        `launchMode=${launchMode}`,
+        `updateCommand=${updateCmd}`,
+        `restartCommand=${restartCommandLabel}`,
+        `logPath=${updateLogPath}`,
+      ].join('\n');
 
       if (isForegroundService) {
-        if (!systemdServiceUnit && !isLaunchdService) {
+        if (!systemdServiceUnit && !isLaunchdService && !supervisorRestartCommand) {
           return res.status(409).json({
             error: 'Foreground servers must be updated by their service manager. Set OPENCHAMBER_SYSTEMD_UNIT when running under systemd, or run openchamber update and restart the service.',
           });
         }
 
-        // A system unit cannot be restarted from the user manager, and a
-        // sandboxed system unit must not reach it at all: a transient user job
-        // runs outside the sandbox. The install runs as this server's own child,
-        // inside its sandbox, and the server then executes the new version in
-        // place, keeping the unit and its managed OpenCode running.
         if (systemdServiceUnit && (process.env.OPENCHAMBER_SYSTEMD_SCOPE || '').trim() === 'system') {
-          if (systemScopeInstallRunning) {
-            return res.status(409).json({ error: 'An update is already being installed' });
-          }
-          systemScopeInstallRunning = true;
-          const updateLogPath = path.join(openchamberDataDir, 'update-install.log');
-          res.json({
-            success: true,
-            message: 'Update installing; OpenChamber restarts in place afterwards',
-            version: updateInfo.version,
-            packageManager: pm,
-            autoRestart: true,
-            restartManager: 'systemd',
-            logPath: updateLogPath,
+          return systemScopeInstall.answer(res, {
+            spawn: spawnChild, serviceUnit: systemdServiceUnit, command: updateCmd, logPath: updateLogPath, packageManager: pm, updateInfo,
           });
-
-          setTimeout(() => {
-            let logFd = null;
-            try {
-              fs.mkdirSync(path.dirname(updateLogPath), { recursive: true });
-              logFd = fs.openSync(updateLogPath, 'a');
-              fs.writeSync(logFd, `\n=== OpenChamber update ${new Date().toISOString()} ${updateInfo.currentVersion || 'unknown'} -> ${updateInfo.version || 'unknown'} (${systemdServiceUnit}, system scope) ===\n${updateCmd}\n`);
-            } catch (logError) {
-              console.warn('Failed to open update log file, continuing without log capture:', logError);
-            }
-            console.log(`Installing update in-process for ${systemdServiceUnit}: ${updateCmd}`);
-            // Not detached: the install belongs to this unit's cgroup and finishes
-            // before the server exits.
-            const child = spawnChild('/bin/sh', ['-c', `set -eu\n${updateCmd}`], {
-              stdio: logFd !== null ? ['ignore', logFd, logFd] : 'ignore',
-              env: process.env,
-            });
-            const finish = (code: number | null, error: Error | null) => {
-              if (logFd !== null) {
-                try { fs.closeSync(logFd); } catch { /* Closing an update log cannot change the install result. */ }
-              }
-              if (code === 0) {
-                console.log('Update installed, restarting OpenChamber in place...');
-                void restartInPlace({ fs, process, gracefulShutdown });
-                return;
-              }
-              systemScopeInstallRunning = false;
-              try { fs.writeFileSync(failedMarkPath, ''); } catch (markError) { console.warn('Failed to record the failed update:', markError); }
-              console.error(`Update install failed (${error ? error.message : `exit ${code}`}); see ${updateLogPath}`);
-            };
-            child.on('error', (error) => finish(null, error));
-            child.on('exit', (code) => finish(code, null));
-          }, 500);
-          return;
         }
 
         if (systemdServiceUnit) {
           const startedByUserManager = Boolean(process.env.MANAGERPID);
-          const serverRunsAsRoot = process.getuid?.() === 0;
-          if (!startedByUserManager && !serverRunsAsRoot) {
+          if (!canQueueSystemdUpdate()) {
             return res.status(409).json({
               code: 'SYSTEM_UNIT_UPDATE_MANUAL',
               error: `OpenChamber runs as a system service (${systemdServiceUnit}) under a non-root user, so it can't update itself. Update the copy this service runs with the package manager and account that installed it, then run systemctl restart ${systemdServiceUnit}.`,
             });
           }
+          const blocked = shellUpdateError(await readUpdateShells());
+          if (blocked) return res.status(409).json(blocked);
+          if (systemdUpdate.isPending()) return res.status(409).json({ error: 'An update is already running.' });
           const userManagerFlags = startedByUserManager ? ['--user'] : [];
-          const updateJobName = `openchamber-update-${Date.now()}`;
-          const updateLogPath = startedByUserManager
-            ? `journalctl --user-unit ${updateJobName}.service`
-            : `journalctl -u ${updateJobName}.service`;
-          const updateScript = [
-            'set -eu',
-            `${updateCmd} || { : > ${quotePosixShell(failedMarkPath)}; exit 1; }`,
-            ['systemctl', ...userManagerFlags, 'restart', quotePosixShell(systemdServiceUnit)].join(' '),
-          ].join('\n');
-          const systemdRun = spawnSync('systemd-run', [
-            ...userManagerFlags,
-            `--unit=${updateJobName}`,
-            '--collect',
-            '--service-type=exec',
-            `--setenv=PATH=${process.env.PATH || ''}`,
-            ...INSTALL_TARGET_ENV.filter((name) => process.env[name]).map((name) => `--setenv=${name}=${process.env[name]}`),
-            '/bin/sh',
-            '-c',
-            updateScript,
-          ], {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-            timeout: 5000,
-          });
-
-          if (systemdRun.status !== 0) {
-            const detail = (systemdRun.stderr || systemdRun.stdout || '').trim();
-            return res.status(409).json({
-              error: detail || `Could not queue update job for ${systemdServiceUnit}`,
+          fs.rmSync(failedMarkPath, { force: true });
+          let updateJobName: string;
+          try {
+            updateJobName = await systemdUpdate.start({
+              managerFlags: userManagerFlags,
+              serviceUnit: systemdServiceUnit,
+              serverPid: process.pid,
+              release: openRetainedRelease(pmDetails.packagePath ?? webPackagePaths.root, pm),
+              version: String(updateInfo.version),
+              command: updateCmd,
+              environment: [
+                `--setenv=PATH=${process.env.PATH || ''}`,
+                ...INSTALL_TARGET_ENV.filter((name) => process.env[name]).map((name) => `--setenv=${name}=${process.env[name]}`),
+              ],
             });
+          } catch (error) {
+            return res.status(409).json({ error: error instanceof Error ? error.message : 'Could not queue the update.' });
           }
 
           return res.json({
@@ -551,8 +555,53 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
             autoRestart: true,
             restartManager: 'systemd',
             jobId: updateJobName,
-            logPath: updateLogPath,
+            logPath: startedByUserManager
+              ? `journalctl --user-unit ${updateJobName}.service`
+              : `journalctl -u ${updateJobName}.service`,
           });
+        }
+
+        if (supervisorRestartCommand) {
+          if (supervisorUpdate) return answerSupervisorUpdate(supervisorUpdate);
+          fs.rmSync(failedMarkPath, { force: true });
+          let logFd: number | null = null;
+          try {
+            fs.mkdirSync(path.dirname(updateLogPath), { recursive: true });
+            fs.writeFileSync(updateLogPath, `${buildLogPreamble('supervisor', 'supervisor')}\n`, { encoding: 'utf8', flag: 'a' });
+            logFd = fs.openSync(updateLogPath, 'a');
+          } catch (logError) {
+            console.warn('Failed to open update log file, continuing without log capture:', logError);
+          }
+
+          const startedUpdate = { version: updateInfo.version, packageManager: pm };
+          supervisorUpdate = startedUpdate;
+          const finishSupervisorUpdate = (failure: string | null) => {
+            supervisorUpdate = null;
+            if (!failure) return;
+            console.error(`Update failed, this server keeps running: ${failure}`);
+            try {
+              fs.writeFileSync(failedMarkPath, '', 'utf8');
+            } catch (markError) {
+              console.warn('Failed to record update failure mark:', markError);
+            }
+          };
+          console.log(`\nInstalling update using ${pm} (supervisor mode)...`);
+          try {
+            const child = spawnChild('sh', ['-c', `(${updateCmd}) && ${supervisorRestartCommand}`], {
+              detached: true,
+              stdio: logFd !== null ? ['ignore', logFd, logFd] : 'ignore',
+              env: process.env,
+            });
+            child.on('error', (spawnError) => finishSupervisorUpdate(spawnError.message));
+            child.on('close', (code) => finishSupervisorUpdate(code === 0 ? null : `exit code ${code}`));
+            child.unref();
+          } catch (spawnError) {
+            supervisorUpdate = null;
+            throw spawnError;
+          } finally {
+            if (logFd !== null) fs.closeSync(logFd);
+          }
+          return answerSupervisorUpdate(startedUpdate);
         }
       }
 
@@ -596,23 +645,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
         }
         restartCmd = `(${restartCmdPrimary}) || (${restartCmdFallback})`;
       }
-      const updateLogPath = path.join(openchamberDataDir, 'update-install.log');
-      const logPreamble = [
-        '',
-        `=== OpenChamber update ${new Date().toISOString()} ===`,
-        `currentVersion=${updateInfo.currentVersion || 'unknown'}`,
-        `targetVersion=${updateInfo.version || 'unknown'}`,
-        `packageManager=${pm}`,
-        `packageManagerReason=${pmDetails.reason || 'unknown'}`,
-        `packageManagerCommand=${pmDetails.packageManagerCommand || 'unknown'}`,
-        `packagePath=${pmDetails.packagePath || 'unknown'}`,
-        `globalNodeModulesRoot=${pmDetails.globalNodeModulesRoot || 'unknown'}`,
-        `mode=${isContainer ? 'container' : 'restart'}`,
-        `launchMode=${launchMode}`,
-        `updateCommand=${updateCmd}`,
-        `restartCommand=${restartCmd || 'service-manager'}`,
-        `logPath=${updateLogPath}`,
-      ].join('\n');
+      const logPreamble = buildLogPreamble('restart', restartCmd || 'service-manager');
 
       const shell = isWindows ? (process.env.ComSpec || 'cmd.exe') : 'sh';
       const shellFlag = isWindows ? '/c' : '-c';
@@ -628,6 +661,8 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
           });
         }
       }
+
+      fs.rmSync(failedMarkPath, { force: true });
 
       res.json({
         success: true,

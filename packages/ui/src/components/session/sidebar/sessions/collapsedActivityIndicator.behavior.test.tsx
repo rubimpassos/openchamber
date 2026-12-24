@@ -12,7 +12,7 @@ import { useCollapsedSessionActivityState } from './collapsedActivityState';
 import type { SessionNode } from '../types';
 import { installHookTestDom } from '../test-utils/testDom';
 
-type ActivityCapture = { state: ReturnType<typeof useCollapsedSessionActivityState> };
+type ActivityStateCapture = { state: ReturnType<typeof useCollapsedSessionActivityState> };
 
 // SAFETY: the fixture supplies the minimal SDK identity used by the selector.
 const node = (id: string): SessionNode => ({ session: { id } as Session, children: [], worktree: null });
@@ -48,7 +48,7 @@ describe('collapsed activity scalar selector', () => {
       if (scenario.permission) applyGlobalBlockingRequestEvents('/workspace', [{
         type: 'permission.asked', properties: { id: 'approval', sessionID: 'watched', action: 'bash', resources: [] },
       }]);
-      const capture: ActivityCapture = { state: null };
+      const capture: ActivityStateCapture = { state: null };
       const Harness = () => {
         capture.state = useCollapsedSessionActivityState({ nodes: [node('watched')], enabled: scenario.enabled });
         return null;
@@ -159,11 +159,42 @@ describe('collapsed activity scalar selector', () => {
     }
   });
 
+  test('a linked /btw turn makes its owning session read as active', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    replaceGlobalSessionStatusById(new Map());
+    const originalSessions = useGlobalSessionsStore.getState();
+    const owner: Session = {
+      ...record('owner'),
+      metadata: { openchamber: { btwSessionID: 'btw' } },
+    };
+    const capture: ActivityStateCapture = { state: null };
+    const Harness = () => {
+      capture.state = useCollapsedSessionActivityState({
+        nodes: [{ session: owner, children: [], worktree: null }],
+      });
+      return null;
+    };
+    try {
+      await act(async () => root.render(React.createElement(Harness)));
+      expect(capture.state).toBeNull();
+      await act(async () => replaceGlobalSessionStatusById(new Map([['btw', { status: { type: 'busy' }, directory: '/workspace' }]])));
+      expect(capture.state).toBe('active');
+      await act(async () => replaceGlobalSessionStatusById(new Map()));
+      expect(capture.state).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      replaceGlobalSessionStatusById(new Map());
+      useGlobalSessionsStore.setState(originalSessions);
+      dom.restore();
+    }
+  });
+
   test('counts a request from a session that is listed only as blocking, such as a hidden subagent', async () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     replaceGlobalSessionStatusById(new Map());
-    const capture: { state: string | null } = { state: null };
+    const capture: ActivityStateCapture = { state: null };
     const Harness = () => {
       capture.state = useCollapsedSessionActivityState({
         nodes: [node('lane')],

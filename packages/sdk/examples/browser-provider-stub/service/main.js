@@ -125,9 +125,10 @@ var GUEST_LOOPBACK_QUERY_BYTES = 2 * 1024;
 var GUEST_LOOPBACK_BODY_BYTES = 64 * 1024;
 var GUEST_LOOPBACK_RESPONSE_BYTES = 16 * 1024 * 1024;
 var methods = new Set(GUEST_LOOPBACK_METHODS);
+// packages/sdk/src/guest-messages.ts
+var GUEST_MESSAGE_TEXT_SCAN_MAX = 64 * 1024;
 // packages/sdk/src/manifest.ts
 var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
-var GUEST_MESSAGE_TEXT_SCAN_MAX = 64 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
 // packages/sdk/src/session-events.ts
@@ -424,7 +425,7 @@ Country: ${page.select.label}`,
         { label: "United States", value: "us" },
         { label: "Canada", value: "ca" }
       ];
-      const target = options.filter((option) => ("label" in request.parameters) ? option.label === request.parameters.label : option.value === request.parameters.value);
+      const target = options.filter((option) => "label" in request.parameters ? option.label === request.parameters.label : option.value === request.parameters.value);
       if (target.length === 0)
         return { ok: false, error: "No option matches the exact label or value" };
       if (target.length > 1)

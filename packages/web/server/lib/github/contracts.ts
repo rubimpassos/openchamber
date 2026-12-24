@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { GitHubReviewerState } from './reviewer-states.js';
 import type { acrossContextSchema, detailCommentSchema, acrossRequestSchema, stateSchema, peopleSchema, toReference } from './reference-search.js';
 import type { fetchPullStack } from './pull-stack.js';
+import type { MergeBypass } from './merge-bypass.js';
+import type { MergeOptions } from './merge-options.js';
 import type { summarizeCheckContexts } from './pr-summaries.js';
 export type { SummaryRef } from './pr-summaries.js';
 export type { Octokit, RestEndpointMethodTypes } from '@octokit/rest';
@@ -87,8 +89,7 @@ export interface ReferenceDetail extends EditableText {
     commits: { sha: string; headline: string; author: { login: string; avatarUrl: string | undefined } | null; authorName: string | null; committedAt: string | null; url: string | null }[];
     reviews?: ReferenceReview[];
     canDismissReviews?: boolean;
-    commitTotal: number; stack?: Awaited<ReturnType<typeof fetchPullStack>>;
-    mergeOptions?: NonNullable<Awaited<ReturnType<typeof import('./merge-when-ready.js').readMergeOptions>>>;
+    commitTotal: number; stack?: Awaited<ReturnType<typeof fetchPullStack>>; mergeBypass?: MergeBypass; mergeOptions?: MergeOptions;
   } | null;
 }
 export interface LookupVariables { number: number; [name: string]: string | number }

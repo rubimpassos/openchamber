@@ -422,6 +422,7 @@ describe('page-less packages', () => {
           panel: { id: 'tools-only', name: 'Tools Only', icon: 'tools' },
           tools: [{ match: 'mcp.*', icon: 'icons/tool.svg', output: 'json' }],
           messages: [{ match: '^\\[NOTICE\\]', name: 'Notice', tone: 'info' }],
+          toolAccents: [{ match: 'subagent', agent: 'input.agent' }],
         },
       },
     }));
@@ -437,6 +438,7 @@ describe('page-less packages', () => {
         version: '1.0.0',
         tools: [{ match: 'mcp.*', icon: 'icons/tool.svg', output: 'json' }],
         messages: [{ match: '^\\[NOTICE\\]', name: 'Notice', tone: 'info' }],
+        toolAccents: [{ match: 'subagent', agent: 'input.agent' }],
       },
     });
     if (!inspected.ok) {
@@ -447,6 +449,7 @@ describe('page-less packages', () => {
     expect(row).not.toHaveProperty('entry');
     expect(row.tools).toEqual([{ match: 'mcp.*', icon: 'icons/tool.svg', output: 'json' }]);
     expect(row.messages).toEqual([{ match: '^\\[NOTICE\\]', name: 'Notice', tone: 'info' }]);
+    expect(row.toolAccents).toEqual([{ match: 'subagent', agent: 'input.agent' }]);
 
     const hasRuntime = false;
     expect((await resolveGuestServedFile(guestRoot, 'icons/tool.svg', { hasRuntime }))?.contentType).toBe('image/svg+xml');

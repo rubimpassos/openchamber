@@ -31,6 +31,7 @@ import {
   clearContextZoneReturnStack,
   pruneContextZoneReturnStacks,
 } from './contextPanelState';
+import { sharedPanelClosed, sharedPanelShown } from './sharedPanels';
 
 const openFileTab = (state: UIStore, directory: string, filePath: string, preview: boolean) => {
   const tabs = state.contextPanelByDirectory[directory]?.tabs ?? [];
@@ -215,11 +216,12 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const opened = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
       };
+      return reveals ? { ...opened, ...sharedPanelShown(state, nextTab.mode) } : opened;
     });
   },
 
@@ -262,6 +264,7 @@ export const createContextTabActions: UIStoreSlice<
       return {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
+        ...sharedPanelShown(state, 'pr'),
       };
     });
     return buildContextPanelTabID('pr', dedupeKey);
@@ -416,6 +419,7 @@ export const createContextTabActions: UIStoreSlice<
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
         contextEditorVisible: showsFile || state.contextEditorVisible,
+        ...sharedPanelShown(state, targetTab.mode),
       };
     });
   },
@@ -486,7 +490,7 @@ export const createContextTabActions: UIStoreSlice<
     useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, normalizedFilePath);
   },
 
-  closeContextPanelTabs: (directory, tabIds) => {
+  closeContextPanelTabs: (directory, tabIds, options) => {
     const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
     const branchTabIds = new Set((get().contextPanelByDirectory[normalizedDirectory]?.tabs ?? [])
       .filter(isTrackerBranchTab)
@@ -522,10 +526,15 @@ export const createContextTabActions: UIStoreSlice<
       };
 
       const clamped = clampContextPanelRoots(byDirectory, 20);
-      return {
+      const closed = {
         contextPanelByDirectory: clamped,
         contextZoneReturnStack: pruneContextZoneReturnStacks(contextZoneReturnStack, clamped),
       };
+      if (options?.onlyHere) return closed;
+      const stillShown = shownContextModes(next, placement);
+      return [...shownContextModes(current, placement)]
+        .filter((mode) => !stillShown.has(mode))
+        .reduce((patch, mode) => ({ ...patch, ...sharedPanelClosed({ ...state, ...patch }, mode) }), closed);
     });
 
     for (const tab of closedTabs) {

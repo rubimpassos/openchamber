@@ -11,6 +11,7 @@ import type {
   SourceControlCapabilities,
   SourceControlReadContext,
 } from '@/lib/api/types';
+import type { MergeBypass } from '@/lib/source-control/types';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -63,7 +64,7 @@ const capabilities: SourceControlCapabilities = {
   mergeChangeRequests: true, mergeMethods: ['merge', 'squash', 'rebase'], ci: true,
 };
 
-const renderActions = async (mergeOptions: ChangeRequestMergeOptions) => {
+const renderActions = async (mergeOptions: ChangeRequestMergeOptions, mergeBypass?: MergeBypass) => {
   const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
   const { githubLikeDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
   const { createWebAPIs } = await import('../../../../web/src/api/index');
@@ -90,7 +91,7 @@ const renderActions = async (mergeOptions: ChangeRequestMergeOptions) => {
       <I18nProvider>
         <RuntimeAPIContext.Provider value={apis}>
           <SourceBoardActions item={{ source: 'repository', reference: pull }} project={null} context={context}
-            onStartWorktree={() => undefined} onChanged={() => undefined} worktreeAvailable={false} mergeOptions={mergeOptions} />
+            onStartWorktree={() => undefined} onChanged={() => undefined} worktreeAvailable={false} mergeOptions={mergeOptions} mergeBypass={mergeBypass} />
         </RuntimeAPIContext.Provider>
       </I18nProvider>,
     );
@@ -105,39 +106,39 @@ const button = (label: string) => {
   return element;
 };
 const click = async (element: HTMLElement) => { await act(async () => { element.click(); }); };
-const openMethods = async () => {
+const openMergeMenu = async () => {
   const trigger = document.querySelector<HTMLElement>('[aria-label="Merge method"]');
-  if (!trigger) throw new Error('Expected the method menu');
+  if (!trigger) throw new Error('Expected the merge menu');
   await click(trigger);
-  return [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent?.trim() ?? '');
 };
 
 describe('merging a pull request the repository restricts', () => {
   test('offers only the methods the repository allows, whatever was remembered', async () => {
-    await renderActions({ methods: ['rebase'], queue: null, canBypass: false });
+    await renderActions({ methods: ['rebase'], queue: null });
     expect(button('Rebase and merge')).toBeTruthy();
     expect(document.querySelector('[aria-label="Merge method"]')).toBeNull();
   });
 
-  test('a merge queue branch merges when ready, through the queue', async () => {
-    const sent = await renderActions({ methods: ['rebase'], queue: { method: 'rebase' }, canBypass: false });
+  test('a merge queue branch merges when ready, as a normal merge with the queue method', async () => {
+    const sent = await renderActions({ methods: ['merge', 'squash', 'rebase'], queue: { method: 'rebase' } });
     expect(document.querySelector('[aria-label="Merge method"]')).toBeNull();
     await click(button('Merge when ready'));
+    expect(document.body.textContent).toContain('It joins the merge queue for main');
     await click(button('Merge when ready'));
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ method: 'rebase', action: 'queue', target: { number: 12, headSha: 'f'.repeat(40) } });
+    expect(sent[0]).toMatchObject({ method: 'rebase', target: { number: 12, headSha: 'f'.repeat(40) } });
+    expect(sent[0]?.bypassRules).toBeUndefined();
   });
 
-  test('someone who may bypass the rules can merge now with an allowed method', async () => {
-    const sent = await renderActions({ methods: ['rebase'], queue: { method: 'rebase' }, canBypass: true });
-    expect(await openMethods()).toEqual(['Merge when ready', 'Rebase and merge now, bypassing rules']);
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((node) => node.textContent?.includes('bypassing'));
+  test('merging past the rules skips the queue with a method the repository allows', async () => {
+    const sent = await renderActions({ methods: ['rebase'], queue: { method: 'rebase' } }, { headSha: pull.headSha, holds: [{ kind: 'queue' }] });
+    await openMergeMenu();
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]');
     if (!item) throw new Error('Expected the bypass item');
     await click(item);
-    await click(button('Rebase and merge now, bypassing rules'));
-    expect(document.body.textContent).toContain('This skips the merge queue and the branch rules and merges now.');
-    await click(button('Merge'));
+    expect(document.body.textContent).not.toContain('It joins the merge queue');
+    await click(button('Merge anyway'));
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ method: 'rebase', action: 'direct' });
+    expect(sent[0]).toMatchObject({ method: 'rebase', bypassRules: true });
   });
 });

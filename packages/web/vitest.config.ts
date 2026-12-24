@@ -32,7 +32,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     globalSetup: ['./test/temporary-directory.ts'],
-    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts', './test/loopback-supertest.js'],
+    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts'],
     env: {
       OPENCHAMBER_ENTERPRISE_MODE: '',
       OPENCHAMBER_UPDATE_REPO: '',
@@ -42,6 +42,8 @@ export default defineConfig({
       OPENCHAMBER_RELAY_URL: '',
       OPENCHAMBER_ACCOUNT_API_URL: 'http://127.0.0.1:9',
       OPENCHAMBER_ACCOUNT_RELAY_URL: '',
+      OPENCHAMBER_AGENT_TOOL_URL: '',
+      OPENCHAMBER_AGENT_TOOL_TOKEN: '',
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',
       OPENCHAMBER_JEV_API_KEY: '',

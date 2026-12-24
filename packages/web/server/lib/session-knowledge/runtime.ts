@@ -96,7 +96,12 @@ const memoryTitleLines = (entries: MemoryTitle[]) => entries
   .sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt))
   .map((entry) => `- ${entry.title}`);
 
-const MEMORY_SAVE_GUIDANCE = 'openchamber_memory persists across sessions. Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.'
+const MEMORY_SAVE_SCOPE = 'Save to it in the moment without asking: user corrections, preferences and confirmed non-obvious solutions.';
+
+const LEAD_MEMORY_SAVE_SCOPE = 'What the user says about how you lead goes in lead.brief, not here: corrections to how you run this work or report, its constraints and approvals.'
+  + ' Save to memory without asking only what clearly holds outside this session: facts about the user, their general preferences and confirmed non-obvious solutions.';
+
+const memorySaveGuidance = (isLead: boolean) => `openchamber_memory persists across sessions. ${isLead ? LEAD_MEMORY_SAVE_SCOPE : MEMORY_SAVE_SCOPE}`
   + ' Record project decisions with reasons, rules, recipes and hard-won findings in matching AGENTS.md, skills or module docs; use memory only if none exist or for private facts.'
   + ' Skip duplicates of code, docs or commits, unresolved decisions and unfinished work (use todos/plans). Mention saves and doc updates after your last tool call in the final reply.';
 
@@ -143,17 +148,8 @@ export const LEAD_ASKING_GUIDANCE = 'Asking the user: a decision goes on a lead.
 
 const LEAD_UI_BLOCKS_GUIDANCE = UI_BLOCKS_GUIDANCE.replace(UI_BLOCKS_ASKING_GUIDANCE, () => LEAD_ASKING_GUIDANCE);
 
-/**
- * Titles only for memory, never bodies: an index carrying full text grows
- * without bound until it crowds out the conversation it was meant to inform.
- *
- * A full project store's titles alone outgrow the entry budget, so the index
- * is fitted to it whole lines at a time, newest first per scope, and says how
- * many titles were left out. Cutting the rendered text instead dropped the
- * newest entries, the ones most likely to matter, mid-title and unannounced.
- */
-const memoryRules = ({ global, project, enabled }: MemoryIndex, includeMemorySaveRule = true) => [
-  enabled && includeMemorySaveRule ? MEMORY_SAVE_GUIDANCE : '',
+const memoryRules = ({ global, project, enabled }: MemoryIndex, isLead: boolean, includeMemorySaveRule: boolean) => [
+  enabled && includeMemorySaveRule ? memorySaveGuidance(isLead) : '',
   enabled || global.length || project.length
     ? 'Memory titles only, newest first. Before acting read every relevant entry via openchamber_memory for conditions and reasons, once per conversation and again after summarization. Verify files, flags and commands.'
     : '',
@@ -163,7 +159,6 @@ const buildMemoryBlock = ({ global, project, enabled = false, complete = false }
   if (global.length === 0 && project.length === 0) {
     return enabled && complete ? 'Nothing is stored yet.' : '';
   }
-
   const scopes = [
     { heading: '### About the user', lines: memoryTitleLines(global) },
     { heading: '### About this project', lines: memoryTitleLines(project) },
@@ -228,7 +223,7 @@ export const WORKFLOW_GUIDANCE = 'When a task has many similar independent piece
   + ' Before proposing, look up models.list via tools.openchamber inside execute (await tools.openchamber({action:"models.list"})) or call openchamber directly if execute is unavailable. For each phase, propose a specific model from an available provider based on the capabilities needed and remaining quota when known. Unspecified agents inherit your model.'
   + ' For planning only, give the workflow proposal in your reply without asking for approval yet. Run on request after chat approval of plan and models even with auto-approval; never start one unasked.';
 
-export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwords and other secrets privately via openchamber_secret (action "secret.request" for a file, "secret.run" for a command). Never ask for them in chat text.';
+export const SECRET_REQUEST_GUIDANCE = 'Always request API keys, tokens, passwords and other secrets privately via openchamber_secret (action "secret.request" for a file, "secret.run" for a command). Never ask for them in chat text. Call secret.list before asking for a new one and reuse a listed name exactly.';
 
 export const PROJECT_ACTIONS_GUIDANCE = 'Start this app via saved actions.list then actions.run (tools.openchamber_actions in execute or direct if unavailable). Avoid duplicate shell runs.';
 
@@ -242,7 +237,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
   const isLead = linking && Boolean(lead);
   const directTools = [rendering ? RENDER_TOOL : '', secrets ? SECRET_TOOL : '', workflows ? WORKFLOW_TOOL : ''].filter(Boolean);
   const entries: KnowledgeEntries = {
-    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory, includeMemorySaveRule),
+    [KNOWLEDGE_ENTRY_KEYS.memoryRules]: memoryRules(memory, isLead, includeMemorySaveRule),
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
     [KNOWLEDGE_ENTRY_KEYS.guidance]: [
       linking ? SESSION_LINK_GUIDANCE : '',
@@ -502,18 +497,14 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
         const renderOnly = collected.rendering ? [RENDER_TOOL] : [];
         entries[KNOWLEDGE_ENTRY_KEYS.cards] = renderOnly.length ? directToolsGuidance(renderOnly) : '';
       }
-      if (!session && readSessionMetadata) {
-        // A failed metadata read cannot identify a bot or lead session.
-        delete entries[KNOWLEDGE_ENTRY_KEYS.guidance];
-      }
       if (workerLink(session?.metadata)) {
         for (const key of TOOL_ENTRY_KEYS) {
           if (key !== KNOWLEDGE_ENTRY_KEYS.checkout && key !== KNOWLEDGE_ENTRY_KEYS.memory &&
               key !== KNOWLEDGE_ENTRY_KEYS.memoryRules && key !== KNOWLEDGE_ENTRY_KEYS.actions) entries[key] = '';
         }
         entries[KNOWLEDGE_ENTRY_KEYS.guidance] = workerGuidance;
-      } else if (toolHost === null) {
-        for (const key of TOOL_ENTRY_KEYS) delete entries[key];
+      } else if (toolHost === null || (readSessionMetadata && !session)) {
+        for (const key of TOOL_ENTRY_KEYS) if (toolHost === null || entries[key]) delete entries[key];
       }
       const current = await instructionEntries.list?.(sessionId, directory).catch(() => undefined);
       const held = current && new Map(current.map(({ key, value }) => [key, value]));

@@ -43,6 +43,7 @@ type TurnRowFields = {
     sessionPrompt: boolean;
     openerUnderFold: boolean;
     depth: number;
+    lineKeys?: readonly string[];
 };
 
 export type SupersededTurns = {
@@ -78,7 +79,7 @@ const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): T
         }
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
-        const textCuts = answerChunkCuts(part.text);
+        const textCuts = answerChunkCuts(part);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
@@ -173,6 +174,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
                 kind: 'turn-message',
                 ...fields,
                 depth: segment?.grouped && (open || running) ? 1 : 0,
+                lineKeys: segment?.grouped && (open || running) ? [segment.key] : undefined,
                 key: `step:${messageId}`,
                 messageId,
                 slice: null,
@@ -275,7 +277,8 @@ const sameItems = <T,>(previous: readonly T[], next: readonly T[]): boolean => (
 const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind !== next.kind || previous.entry !== next.entry) return false;
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
-    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt || previous.openerUnderFold !== next.openerUnderFold) return false;
+    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt || previous.openerUnderFold !== next.openerUnderFold
+        || !sameItems(previous.lineKeys ?? [], next.lineKeys ?? [])) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
         return previous.messageId === next.messageId && previous.previewGroup === next.previewGroup
             && previous.rollingPreview === next.rollingPreview && isSameSlice(previous.slice, next.slice);
@@ -336,7 +339,9 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
     const unread = superseded.unreadSince !== undefined && (line.answeredAt ?? 0) > superseded.unreadSince;
     built.push({ kind: 'turn-line', ...fields, key: lineKey(turnId), open, unread, wake, groups });
     if (open) {
-        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : { ...row, depth: row.depth + 1 });
+        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : {
+            ...row, depth: row.depth + 1, lineKeys: [lineKey(turnId), ...(row.lineKeys ?? [])],
+        });
     }
     return built;
 };

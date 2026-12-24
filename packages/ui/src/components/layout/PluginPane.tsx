@@ -1017,9 +1017,9 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
           setActivePopover(next);
         },
         closePopover: (id, reason) => {
-          if (childPopover || popover) {
-            const context = childPopover?.context ?? popover;
-            if (id !== context?.id) throw new HostRequestError('HOST_REJECTED', 'A popover may close only itself.');
+          const ownId = (childPopover?.context ?? popover)?.id ?? (blockRef.current?.call.placement === 'popover' ? blockRef.current.call.name : undefined);
+          if (ownId !== undefined) {
+            if (id !== ownId) throw new HostRequestError('HOST_REJECTED', 'A popover may close only itself.');
             onPopoverClosedRef.current?.({ id, reason: reason ?? 'closed' });
             return;
           }

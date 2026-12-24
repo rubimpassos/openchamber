@@ -1252,7 +1252,7 @@ const openCodeSessionClient = (directory?: string) => createOpenCodeClient({
   baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''), headers: getOpenCodeAuthHeaders(), directory, beforeRequest: assertSessionMoveWriteAllowed,
 });
 configureIntegrateSessions({ client: () => openCodeSessionClient(), listProjects: readProjectPaths(() => readSettingsFromDiskMigrated()) });
-const quietCompaction = createQuietCompaction({ client: () => openCodeSessionClient(), unreadSince: () => unreadBaseline.get(), onSettled: (sessionID) => messageQueueRuntime.release(sessionID) });
+const quietCompaction = createQuietCompaction({ client: () => openCodeSessionClient(), unreadSince: () => unreadBaseline.get(), onSettled: (sessionID) => { messageQueueRuntime.release(sessionID); void sessionWorkRuntime?.renewWaitingSign(sessionID); } });
 
 const mcpToolsRuntime = createMcpToolsRuntime({
   resolveProjectDirectory: async (projectId) => {
@@ -1378,7 +1378,7 @@ const sessionWorkRuntime = FRONT_DOOR ? null : createSessionWorkRuntime({
   isSessionArchived: isLocalSessionArchived,
   isWorktreePinned: isWorktreeDirectoryPinned,
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
-  lineage: sessionLineage,
+  lineage: sessionLineage, globalEventHub: globalMessageStreamHub,
   activityProbe: createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 2_000 }),
 });
 
@@ -2249,9 +2249,10 @@ const scheduledTasksRuntime: ProjectScheduledTasksRuntime | null = projectConfig
   readSessionMetadata: readStoredSessionMetadata,
   messageQueueRuntime: messageQueueRuntime ?? undefined,
   resolvePrimaryWorktreeRoot,
-  isSessionArchived: (sessionID) => {
-    if (!openChamberSessionService) throw new Error('The project session archive is unavailable');
-    return openChamberSessionService.sessionArchive.isArchived(sessionID);
+  sessionArchive: {
+    isArchived: isLocalSessionArchived,
+    archiveState: (id) => requireLocalRuntime(openChamberSessionService, 'Session archive').sessionArchive.archiveState(id),
+    unarchiveIf: (id, mayRestore) => requireLocalRuntime(openChamberSessionService, 'Session archive').sessionArchive.unarchiveIf(id, mayRestore),
   },
   createTaskWorktree: (input) => {
     const create = scheduledWorktreeBridge.create;
@@ -2366,7 +2367,7 @@ const memoryDreaming = agentMemoryRuntime ? createMemoryDreaming({
   readSettings: () => readSettingsFromDiskMigrated(),
   resolveProjectId: (directory) => resolveMemoryProjectId(directory),
   measureIndex: measureMemoryIndex,
-  hiddenSessions,
+  hiddenSessions, chatsScope: scheduledChatsScope,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   emitMemoryChanged: emitAgentMemoryChangedEvent,
@@ -3126,6 +3127,8 @@ async function main(options: WebUiServerOptions = {}) {
     ...(watchRuntime ? { watchReports: watchRuntime.reports } : {}),
     onSessionReport: (id) => { void dispatchResultsRuntime?.flushWhenNobodyWorks(id); },
     ...(poolRuntime ? { pendingWorkflowNodes: poolRuntime.pendingWorkflowNodes } : {}),
+    saveMachineIcon: async (changes) => { await settingsRuntime.persistResolvedSettings(changes); },
+    chatsRoots: () => [OPENCHAMBER_CHATS_DIR, path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), path.join(os.homedir(), '.config', 'openchamber', 'chats')],
     dataDir: OPENCHAMBER_DATA_DIR, version: OPENCHAMBER_VERSION, readSettings: readSettingsFromDiskMigrated,
     readSessionStates: () => sessionRuntime.getSessionStateSnapshot(true), openCodeClient: () => openCodeSessionClient(),
     getServerId: () => (relayServiceInstance ? relayServiceInstance.getServerId() : Promise.resolve(null)),
@@ -3291,8 +3294,8 @@ async function main(options: WebUiServerOptions = {}) {
     agentToolRuntime,
     limitFailoverRuntime,
     registerExternalBridgeRoutes: (expressApp) => managedConfigRuntime?.registerExternalBridgeRoutes(expressApp, async (directory) => (sessionKnowledgeRuntime ? sessionKnowledgeRuntime.isToolHost(directory) : null)),
-    desktopUpdater,
-    getOpenCodeCompatibility,
+    desktopUpdater, getOpenCodeCompatibility,
+    updateShellSource: { state: openCodeLifecycleState, skipStart: FRONT_DOOR || ENV_SKIP_OPENCODE_START, buildOpenCodeUrl, getOpenCodeAuthHeaders },
     skipBodyParsing: (req) => machines.skipsBodyParsing(req) || (FRONT_DOOR ? ['agent', 'space'].includes(classify(req)) : spacesHost?.skipsBodyParsing(req) === true),
   });
   uiAuthController = bootstrapResult.uiAuthController;
@@ -3549,7 +3552,7 @@ async function main(options: WebUiServerOptions = {}) {
       const address = server?.address?.();
       return address && !isString(address) ? address.address : null;
     },
-    devServerScanner,
+    devServerScanner, getActiveTunnel: () => { const tunnel = tunnelRuntimeContextHolder?.tunnelService; return tunnel ? { url: tunnel.getPublicUrl(), provider: tunnel.resolveActiveProvider(), mode: tunnel.resolveActiveMode() } : null; },
     buildAugmentedPath,
     projectConfigRuntime: requireLocalRuntime(projectConfigRuntime, 'Project configuration'),
     projectContextRuntime: requireLocalRuntime(projectContextRuntime, 'Project context'),

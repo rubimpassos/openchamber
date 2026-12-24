@@ -5,7 +5,6 @@ import type { SourceControlReferenceLink } from './references.js';
 
 export type { RepositoryReferenceReview };
 export type { ChangeRequestReviewState, ChangeRequestReviewerState, ReviewDraftComment, ReviewPerson, ReviewThread, ReviewerStateValue } from './review-types';
-export type { MergeChangeRequestInput } from './review-types';
 export type { SourceControlReferenceLink } from './references.js';
 
 export type SourceControlProvider = SourceControlProviderId;
@@ -668,6 +667,21 @@ export interface UpdateIssueInput extends SourceControlMutationContext<SourceCon
 export interface UpdateDiscussionInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
   title: string;
   body?: string;
+}
+
+export type MergeBypassHold =
+  | { kind: 'review' | 'changes_requested' | 'conversations' | 'behind' | 'queue' | 'unknown' }
+  | { kind: 'checks'; names: string[] };
+
+export interface MergeBypass {
+  headSha: string;
+  holds: MergeBypassHold[];
+}
+
+export interface MergeChangeRequestInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
+  method: MergeMethod;
+  cancel?: boolean;
+  bypassRules?: boolean;
 }
 
 export type ReadyChangeRequestInput = SourceControlMutationContext<SourceControlExistingMutationTarget>;

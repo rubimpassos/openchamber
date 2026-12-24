@@ -19,9 +19,11 @@ import {
   createEarlyWindow,
   deferAppEventsUntilMainLoads,
   isDev,
+  reclaimQuitSignals,
   recordEarlyStartupMark,
   shellEnvironmentProbeDelaysWindow,
   shouldStartInBackground,
+  startLinuxWindowBlur,
   startShellEnvironmentProbe,
 } from './early-startup.mjs';
 
@@ -135,6 +137,7 @@ app.on('child-process-gone', (_event, details) => {
 });
 
 deferAppEventsUntilMainLoads();
+await startLinuxWindowBlur();
 
 app.whenReady().then(async () => {
   recordEarlyStartupMark('electron.app.ready');
@@ -163,6 +166,7 @@ app.whenReady().then(async () => {
     }
     configureDevDataDir(process.env, false);
   }
+  await reclaimQuitSignals();
   return import('./main.mjs');
 }).catch((error) => {
   console.error('[electron] startup failed before the main module loaded:', error);

@@ -55,7 +55,7 @@ export function createAgentTunnelContext() {
   return {
     getActivePort: () => port,
     setActivePort: (value: number | null) => { port = value; },
-    tunnelService: { getPublicUrl: () => null },
+    tunnelService: { getPublicUrl: () => null, resolveActiveProvider: () => null, resolveActiveMode: () => null },
     startTunnelWithNormalizedRequest: async () => { throw new AgentServerModeError('agent_feature_disabled'); },
   };
 }

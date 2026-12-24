@@ -7,6 +7,7 @@ import { useGuestModelPickStore } from '@/lib/guests/model-pick';
 import { useGuestPageDirtyStore } from '@/lib/guests/page-dirty';
 import { useGuestResolveHostStore } from '@/lib/guests/run-command';
 import { useGuestActionHostStore } from '@/lib/guests/run-action';
+import { useGuestBlockPopoverStore } from '@/lib/guests/block-popover';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { useAutomaticBackgrounds } from '@/lib/guests/automatic-backgrounds';
 import { useGuestPlanFrameStore } from '@/lib/guests/plans/frames';
@@ -19,6 +20,8 @@ const GuestAttachDialog = lazyWithChunkRecovery(() => import('./GuestAttachDialo
 const GuestModelPicker = lazyWithChunkRecovery(() => import('./GuestModelPicker').then((module) => ({ default: module.GuestModelPicker })));
 
 const GuestPageLeaveDialog = lazyWithChunkRecovery(() => import('./GuestPageLeaveDialog').then((module) => ({ default: module.GuestPageLeaveDialog })));
+
+const GuestBlockPopover = lazyWithChunkRecovery(() => import('./GuestBlockPopover').then((module) => ({ default: module.GuestBlockPopover })));
 
 const GuestScopeSync: React.FC = () => {
   useGuestScopeSync();
@@ -36,6 +39,7 @@ export const GuestHosts: React.FC = () => {
   const machineRequests = useMachineInvocations((state) => state.requests);
   const pickingModel = useGuestModelPickStore((state) => Boolean(state.request));
   const confirmingPageLeave = useGuestPageDirtyStore((state) => Boolean(state.pendingLeave));
+  const blockPopoverOpen = useGuestBlockPopoverStore((state) => Boolean(state.request));
 
   return (
     <>
@@ -54,6 +58,11 @@ export const GuestHosts: React.FC = () => {
           </React.Suspense>
         </div>
       ))}
+      {blockPopoverOpen ? (
+        <React.Suspense fallback={null}>
+          <GuestBlockPopover />
+        </React.Suspense>
+      ) : null}
       {machineRequests.map((request) => (
         <div key={request.request.id} aria-hidden="true" inert className="pointer-events-none fixed top-0 -inset-s-[9999px] h-px w-px overflow-hidden">
           <React.Suspense fallback={null}>

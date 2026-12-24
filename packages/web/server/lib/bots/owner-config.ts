@@ -91,11 +91,11 @@ export function createOwnerBotConfig({ projectsDirPath, resolveProject = null, f
     } finally { await fsImpl.unlink(temporary).catch((error: unknown) => { if (!hasSourceControlErrorCode(error) || error.code !== 'ENOENT') throw error; }); }
   };
   const rows = (value: Pick<OwnerBotsProject, 'scheduledTasks'>) => (value.scheduledTasks ?? []).filter(isBotScheduledRow);
-  const updateScheduledTaskStateIf = (id: string, taskId: string, predicate: (task: BotScheduledTask) => boolean, patch: ScheduledTaskStatePatch) => locked(id, async () => {
+  const updateScheduledTaskStateIf = (id: string, taskId: string, predicate: (task: BotScheduledTask) => boolean, patch: ScheduledTaskStatePatch, options?: { resolvePatch?: (task: BotScheduledTask) => ScheduledTaskStatePatch }) => locked(id, async () => {
     const current = await read(id);
     const task = rows(current).find((row) => row.id === taskId);
     if (!task || !predicate(structuredClone(task))) return { task: task ?? null, tasks: rows(current), updated: false };
-    const next = { ...task, state: { ...task.state, ...patch, updatedAt: now() } };
+    const next = { ...task, state: { ...task.state, ...(options?.resolvePatch?.(structuredClone(task)) ?? patch), updatedAt: now() } };
     await write(id, { ...current, scheduledTasks: current.scheduledTasks?.map((row) => row.id === taskId ? next : row) ?? [] });
     return { task: next, tasks: rows(current).map((row) => row.id === taskId ? next : row), updated: true };
   });
@@ -130,6 +130,7 @@ export function createOwnerBotConfig({ projectsDirPath, resolveProject = null, f
       return { deleted: Boolean(existing), tasks: rows({ scheduledTasks: tasks }) };
     }),
     updateScheduledTaskStateIf,
-    updateScheduledTaskState: (id: string, taskId: string, patch: ScheduledTaskStatePatch) => updateScheduledTaskStateIf(id, taskId, () => true, patch),
+    updateScheduledTaskState: (id: string, taskId: string, patch: ScheduledTaskStatePatch, resolvePatch?: (task: BotScheduledTask) => ScheduledTaskStatePatch) =>
+      updateScheduledTaskStateIf(id, taskId, () => true, patch, resolvePatch && { resolvePatch }),
   };
 }

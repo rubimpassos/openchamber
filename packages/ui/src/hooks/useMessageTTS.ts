@@ -22,8 +22,12 @@ const TTS_SUMMARIZE_MIN_CHARS = 600;
 
 const SUMMARIZE_SYSTEM_PROMPT = 'Summarize the assistant reply for text-to-speech listening. Reply with 2-4 sentences of plain spoken prose in the same language as the reply. No markdown, no lists, no code — mention code changes briefly in words instead.';
 
-const reportReadingFailed = (description: string) => {
+export const reportReadingFailed = (description: string) => {
     toast.error(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.readFailed'), { description });
+};
+
+const reportNothingToRead = (options?: PlayMessageTTSOptions) => {
+    if (options?.fromUserGesture) toast.info(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.nothingToRead'));
 };
 
 const DESCRIBE_TABLE_SYSTEM_PROMPT = 'You describe one table from an assistant reply for someone listening, not reading. Reply with ONE short spoken sentence, at most 30 words, in the same language as the context (or the table when there is no context), that tells the listener what the table shows and its single most important takeaway. Natural speech, like a colleague pointing at the screen: e.g. "Na tabela dá para ver o tempo de cada provedor, e a OpenAI é a mais lenta." Never list columns or read cells. No markdown.';
@@ -85,6 +89,7 @@ const toServerSpeechParts = (segments: readonly SpeechSegment[], preferred: Pref
 
 export interface PlayMessageTTSOptions {
     canStart?: () => boolean;
+    fromUserGesture?: boolean;
     summarize?: boolean;
 }
 
@@ -140,7 +145,7 @@ export function usePlayMessageTTS() {
     const { speak: speakSayTTS, stop: stopSayTTS, isAvailable: isSayTTSAvailable } = useSayTTS({
         enabled: shouldCheckSayAvailability,
     });
-    const { speak: speakLocalTTS, stop: stopLocalTTS } = useLocalTTS();
+    const { speak: speakLocalTTS, stop: stopLocalTTS, unlockAudio: unlockLocalAudio } = useLocalTTS();
 
     const stopPlayback = useCallback(() => {
         stopServerTTS();
@@ -157,13 +162,26 @@ export function usePlayMessageTTS() {
     }, []);
 
     return useCallback(async (key: string, text: string, options?: PlayMessageTTSOptions, onStart?: (token: symbol) => void) => {
-        if (!text.trim()) return;
+        if (!text.trim()) {
+            reportNothingToRead(options);
+            return;
+        }
 
         const { token, finish, beforePlayback } = startFocusedReading(key, stopPlayback, options?.canStart);
         ownTokenRef.current = token;
         onStart?.(token);
 
+        let started = false;
+        const markStarted = () => { started = true; };
+        const fail = (error: string) => {
+            if (!isCurrentReading(token)) return;
+            finish();
+            if (!started && options?.canStart?.() === false) return;
+            reportReadingFailed(error);
+        };
+
         try {
+            if (voiceProvider === 'local' && options?.fromUserGesture) unlockLocalAudio();
             let sourceText = text;
             const shouldSummarize = options?.summarize !== false
                 && ttsInputMode === 'summarized'
@@ -193,6 +211,7 @@ export function usePlayMessageTTS() {
             const speaksServerParts = (voiceProvider === 'opencode' || (isServerProvider && isServerTTSAvailable)) && (shouldUseRaw || hasTables);
             if (!sanitizedText && !speaksServerParts) {
                 finish();
+                reportNothingToRead(options);
                 return;
             }
 
@@ -211,11 +230,9 @@ export function usePlayMessageTTS() {
                     pitch: speechPitch,
                     volume: speechVolume,
                     beforePlayback,
+                    onStart: markStarted,
                     onEnd: finish,
-                    onError: (error) => {
-                        finish();
-                        reportReadingFailed(error);
-                    },
+                    onError: fail,
                 });
             } else if (isServerProvider && isServerTTSAvailable) {
                 const voice = voiceProvider === 'openai-compatible' ? openaiCompatibleVoice : openaiVoice;
@@ -241,8 +258,9 @@ export function usePlayMessageTTS() {
                     beforePlayback,
                     endpointPath,
                     keyProvider,
+                    onStart: markStarted,
                     onEnd: finish,
-                    onError: finish,
+                    onError: fail,
                 });
             } else if (voiceProvider === 'local') {
                 await speakLocalTTS(sanitizedText, {
@@ -254,7 +272,10 @@ export function usePlayMessageTTS() {
                     language: ttsFollowTextLanguage ? 'auto' : undefined,
                     beforePlayback,
                     onEnd: finish,
-                    onError: finish,
+                    onError: (error) => {
+                        finish();
+                        if (options?.fromUserGesture) reportReadingFailed(error);
+                    },
                 });
             } else if (voiceProvider === 'say' && isSayTTSAvailable) {
                 const wordsPerMinute = Math.round(100 + (speechRate - 0.5) * 200);
@@ -314,6 +335,7 @@ export function usePlayMessageTTS() {
         speakServerTTS,
         speakSayTTS,
         speakLocalTTS,
+        unlockLocalAudio,
         localTtsVoiceId,
         localTtsModelId,
         ttsFollowTextLanguage,

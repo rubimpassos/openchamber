@@ -317,6 +317,9 @@ test('PR feedback helpers retain the selected Bot handle without requiring an un
   expect(await f.client.pullRequests.authorizeApp(authority, { login: 'review[bot]', bot: true }, { slug: 'review', appId: 777 })).toBe(true);
 });
 
+// A copy that is no TypeScript file gets no `.js` to `.ts` mapping from Vite.
+const sourceHref = (specifier, importer) => new URL(specifier.replace(/\.js$/, '.ts'), importer).href;
+
 test('removing the checkout reply ownership guard admits the substituted path in a disposable module copy', async () => {
   const f = await fixture();
   const input = { scope: { ...f.scope, item: { ...f.item, worktree: f.project.path } } };
@@ -326,7 +329,7 @@ test('removing the checkout reply ownership guard admits the substituted path in
   const guard = 'scope.item.worktree && directory !== scope.item.worktree';
   expect(source.split(guard)).toHaveLength(2);
   const mutated = source.replace(guard, 'false').replace(/from '([^']+)'/g, (_match, specifier) => {
-    const resolved = specifier.startsWith('.') ? new URL(specifier, original).href
+    const resolved = specifier.startsWith('.') ? sourceHref(specifier, original)
       : specifier.startsWith('node:') ? specifier : import.meta.resolve(specifier);
     return `from '${resolved}'`;
   });
@@ -334,7 +337,7 @@ test('removing the checkout reply ownership guard admits the substituted path in
   const entry = new URL('../bots/agent-execution.ts', import.meta.url);
   const entrySource = (await fs.readFile(entry, 'utf8')).replace(/from '([^']+)'/g, (_match, specifier) => {
     const resolved = specifier === './agent-execution-owner.js' ? pathToFileURL(ownerCopy).href
-      : specifier.startsWith('.') ? new URL(specifier, entry).href : specifier;
+      : specifier.startsWith('.') ? sourceHref(specifier, entry) : specifier;
     return `from '${resolved}'`;
   });
   const copy = path.join(f.root, 'ownership-mutation.mjs'); await fs.writeFile(copy, stripTypeScriptTypes(entrySource));

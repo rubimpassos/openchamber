@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { isMachineSignInRoute, isProviderToggle } from './policy.js';
+import { marksHubRoute } from './policy.js';
 import path from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -24,6 +24,7 @@ import type { NodeWorkflowAgentsOptions } from '../node-self/workflow-agents.js'
 import { registerHubAgentGate, registerNodeSelfRoutes } from '../node-self/routes.js';
 import type { HubCaller } from '../node-self/routes.js';
 import { createSlotReservations } from '../node-self/slots.js';
+import { machineIcon, seedMachineIcon, type SaveMachineIcon } from '../node-self/machine-icon.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { MachineWork } from '../openchamber-control/remote-children.js';
 import { repositoryIdentityOfRemotes } from '../projects/repository-identity.js';
@@ -66,7 +67,7 @@ import { createDomainPreviews } from './preview-domain.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { TerminalAdmissionOptions } from '../terminal/socket-upgrade.js';
-import { TURN_END_EVENT, admissionPatch, admittedSessionOf, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
+import { TURN_END_EVENT, admissionPatch, createTurnPushGate, createViaRecorder, deliverOnRemote, deliverOnce, pushNow, viaOf } from './push-rule.js';
 import type { TurnKind, ViaPatch } from './push-rule.js';
 import { createClaimsStore } from './claims-store.js';
 import { trackFinalWrite } from './final-writes.js';
@@ -103,6 +104,7 @@ export const closeMachinesRuntimes = () => {
 };
 
 const machineSettingsSchema = z.object({
+  nodeIcon: machineIcon.optional().catch(undefined),
   nodeAgentSlots: z.number().int().min(1).max(64).optional().catch(undefined),
   autoIncludesLocal: z.boolean().optional().catch(undefined),
   projects: z.array(z.object({ id: z.string().optional(), path: z.string().min(1), label: z.string().optional(), icon: z.string().optional().catch(undefined), color: z.string().optional().catch(undefined) }).passthrough().nullable().catch(null)).optional().catch(undefined),
@@ -111,7 +113,7 @@ const machineSettingsSchema = z.object({
 
 const readMachineSettings = async <Settings,>(readSettings: () => Promise<Settings>) => {
   const parsed = machineSettingsSchema.safeParse(await readSettings());
-  return parsed.success ? parsed.data : { nodeAgentSlots: undefined, autoIncludesLocal: undefined, projects: undefined, hiddenModels: undefined };
+  return parsed.success ? parsed.data : { nodeIcon: undefined, nodeAgentSlots: undefined, autoIncludesLocal: undefined, projects: undefined, hiddenModels: undefined };
 };
 
 const projectEntries = (projects: z.infer<typeof machineSettingsSchema>['projects']) => (projects ?? []).flatMap((entry) => (
@@ -232,6 +234,7 @@ export interface MachinesHubAccess {
   knownNodes: NodesHost['known'];
   liveOfNode: NodesHost['liveOf'];
   demandNodeStatus: NodesHost['demandStatus'];
+  rereadNodeProjects: NodesHost['rereadProjects'];
   prepareMachineFileSeal: PrepareMachineFileSeal;
   getRelayIdentity: () => Promise<RelayIdentity>;
   openMachineFilePayload: (sealed: string, purpose: string) => ReturnType<typeof openMachineFilePayload>;
@@ -251,8 +254,9 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend, cloudAgents }: {
+export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend, cloudAgents }: {
   executionRole?: 'owner' | 'executor';
+  saveMachineIcon: SaveMachineIcon;
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
   onSessionReport?: Parameters<typeof createResultDelivery>[0]['onSessionReport'];
   pendingWorkflowNodes?: () => Promise<Set<string>>;
@@ -260,6 +264,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   desktopForward?: DesktopForward | null;
   subscribeSettingsChanges?: (listener: (change: { changedKeys: readonly string[] }) => void) => () => void;
   isSpaceSessionId?: (sessionId: string) => boolean;
+  chatsRoots?: () => readonly string[];
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
   cloudAgents?: CloudAgents | null;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -305,9 +310,11 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   });
 
   const reservations = createSlotReservations();
+  const readIcon = () => readMachineSettings(readSettings).then(settings => settings.nodeIcon).catch(() => undefined);
+  let currentIcon = readIcon();
   const status = executionRole === 'owner' ? {
     read: async (): Promise<NodeStatus> => ({
-      v: 1, serverId: (await getServerId()) ?? '', name: readServerLabel(), version, platform: process.platform,
+      v: 1, serverId: (await getServerId()) ?? '', name: readServerLabel(), icon: await currentIcon, version, platform: process.platform,
       capabilities: ['node.hub.v1', NODE_UPDATE_CAPABILITY], slots: { total: 0, busy: 0, free: 0 },
       models: [], satellite: [], agentsOff: (await agentsOff?.hubs()) ?? [],
     }),
@@ -316,6 +323,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       throw new OpenChamberControlError('This server does not execute agents locally', 503);
     },
   } : createNodeStatusReader({
+    readIcon: () => currentIcon,
     reservations,
     readServerId: getServerId,
     readName: readServerLabel,
@@ -348,6 +356,10 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     },
   });
   const unsubscribeSettings = subscribeSettingsChanges((change) => {
+    if (change.changedKeys.includes('nodeIcon')) {
+      currentIcon = readIcon();
+      publisher.notify();
+    }
     if (executionRole === 'owner' || !change.changedKeys.includes('projects')) return;
     hubProjects.projectsSaved().catch((error: Error) => { console.warn(`[nodes] the hub's projects could not be read: ${error.message}`); });
   });
@@ -379,7 +391,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
         close: () => undefined,
       },
     },
-    sessions: { holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
+    sessions: { index: sessions.index, holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
   const delegation = createDelegation({
     host,
@@ -468,6 +480,8 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   };
 
   const publisher = createNodeStatusPublisher({ readStatus: status.read, publish: (event) => broadcastUiEvent({ type: event.type, properties: JSON.parse(JSON.stringify(event.properties)) }, { remote: false }) });
+  void currentIcon.then(icon => icon || !saveMachineIcon ? undefined : seedMachineIcon(saveMachineIcon))
+    .catch(() => console.warn('[nodes] Could not save the initial machine icon'));
   const prepareMachineFileSeal = createMachineFileSealing({ registry, request: host.request });
   const satelliteRuntime = executionRole === 'executor' ? createSatelliteRuntime({ dataDir, readSettings, updateSettings, readOwnProjects: projects, known: registry.list, update: registry.update, liveOf: host.liveOf, prepareMachineFileSeal, getRelayIdentity, request: host.request, want: host.want, hubOf: hubCallerOf, onChange: () => publisher.notify() }) : null;
   const unsubscribeSatellite = host.onChange((nodeId) => {
@@ -542,12 +556,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       const issued = urlTokenClientOf(req);
       return issued?.client?.clientKind === HUB_CLIENT_KIND ? { hubServerId: issued.hubServerId ?? null } : null;
     },
-    marksHub: (method, pathname) => admittedSessionOf(method, pathname) !== null || isMachineSignInRoute(method, pathname) || isProviderToggle(method, pathname)
-      || /^\/api\/(?:browser-control\/|openchamber\/secret\/)/i.test(pathname)
-      || /^\/api\/routing(?:\/|$)/i.test(pathname)
-      || /^\/api\/quota\/(?:credentials(?:\/|$)|[^/]+\/(?:gift-reset|limit-resets?)(?:\/|$))/i.test(pathname)
-      || /^\/api\/config\/plugins(?:\/|$)/i.test(pathname)
-      || /^\/api\/(?:provider\/[^/]+\/source|config(?:\/mcp(?:\/[^/]+)?)?)\/?$/i.test(pathname),
+    marksHub: marksHubRoute,
   });
 
   setHubIdentifier(noTransit.identify);
@@ -560,6 +569,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     knownNodes: host.known,
     liveOfNode: host.liveOf,
     demandNodeStatus: host.demandStatus,
+    rereadNodeProjects: host.rereadProjects,
     prepareMachineFileSeal,
     getRelayIdentity,
     openMachineFilePayload: async (sealed, purpose) => openMachineFilePayload(await getRelayIdentity(), sealed, purpose),
@@ -610,7 +620,13 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       if (!workflow) throw new Error('An executor needs its workflow session runtime');
       workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox: () => outbox, reserveSlot });
     }
-    registerNodeSelfRoutes(app, { statusOnly: executionRole === 'owner', readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })), isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting });
+    registerNodeSelfRoutes(app, {
+      statusOnly: executionRole === 'owner',
+      chatsRoots,
+      readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })),
+      isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting,
+      writeIcon: async icon => { await saveMachineIcon(() => ({ nodeIcon: icon })); },
+    });
     if (cloudAgents) registerCloudAgentsRoutes(app, cloudAgents);
     registerNodesRoutes(app, {
       express,
@@ -620,6 +636,11 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       domainPreviews,
       isHubCaller: async (req) => urlTokenClientOf(req)?.client?.clientKind === HUB_CLIENT_KIND || Boolean(await noTransit.identify(req)),
       setSlots: async (nodeId, total) => { await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/slots', body: { total }, timeoutMs: METADATA_TIMEOUT_MS }); },
+      setIcon: async (nodeId, icon) => {
+        const answer = await delegation.callJson(nodeId, { method: 'PUT', path: '/api/openchamber/node/icon', body: { icon }, timeoutMs: METADATA_TIMEOUT_MS });
+        z.object({ icon: z.literal(icon) }).parse(answer);
+        host.acceptIcon(nodeId, icon);
+      },
       chooseAuto,
       localName: readServerLabel,
       renewAccountNode: extension?.renewAccountNode,

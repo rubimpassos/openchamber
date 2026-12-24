@@ -21,6 +21,7 @@ import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import type { createLimitFailoverRuntime } from '../limit-failover/runtime.js';
 import type { registerNotificationRoutes } from '../notifications/routes.js';
 import type { OpenChamberRouteDependencies, registerOpenChamberRoutes } from '../self-update/openchamber-routes.js';
+import { readUpdateShells, type UpdateShellSource } from '../self-update/shells.js';
 import type { SayTtsCapability } from '../tts/capability-runtime.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { registerAccountLoginRoutes } from '../ui-auth/account-login.js';
@@ -51,8 +52,9 @@ type BaseRoutesOptions =
   & Pick<AuthAndAccessDependencies, 'clientRevoker' | 'verifyAccountGrant'>
   & Required<Omit<CommonRequestDependencies, 'express' | 'authenticateBearerToken'>>
   & Required<Omit<Notifications, 'uiAuthController' | keyof SessionSnapshots>>
-  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater' | 'server' | 'hostInstall'>>
+  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater' | 'readUpdateShells' | 'server' | 'hostInstall'>>
   & Pick<OpenChamberRouteDependencies, 'hostInstall'>
+  & { updateShellSource: UpdateShellSource }
   & { desktopUpdater: OpenChamberRouteDependencies['desktopUpdater'] }
   & SayTtsDependencies
   & {
@@ -308,12 +310,14 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     });
 
     registerOpenChamberRoutes(app, {
+      readUpdateShells: () => readUpdateShells(options.updateShellSource),
       fs,
       os,
       path,
       process,
       server,
       cliEntry,
+      openchamberVersion,
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,

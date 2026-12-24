@@ -6,6 +6,9 @@ import { classify, normalizedRequestUrl } from './ownership.js';
 import { isAgentPayloadAllowed } from './session-boundary.js';
 import { stripProvenance } from './stream-fields.js';
 import { CLAIMED_SOCKET_PATH } from '../nodes/sockets.js';
+import { HUB_REFUSAL } from '../environment/routes.js';
+import { stampClientConnection } from '../security/client-address.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -94,7 +97,10 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
     if (!url) return res.status(403).json({ code: 'front_door_refused' });
     const actedSession = /^\/api\/session\/([^/]+)/i.exec(url.pathname)?.[1];
     if (actedSession && isSpaceSession(actedSession)) return res.status(403).json({ code: 'agent_session_refused', error: 'The session belongs to a space.' });
+    // The agent cannot tell a hub from the owner: both arrive under the front door's own sign-in.
+    if (isHubRequest(req) && /^\/api\/environment(?:\/|$)/i.test(url.pathname)) return res.status(403).json(HUB_REFUSAL);
     stripCredentialQuery(url);
+    stampClientConnection(req);
     try {
       if (req.method === 'GET' && url.pathname.toLowerCase() === '/api/session') {
         const payload = listSchema.parse(await upstream.json(`${url.pathname}${url.search}`, { headers: forwardRequestHeaders(req.headers, '', upstream.host) }));
