@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Ajanlar testleri, derlemeleri ve diğer ağır işleri Claude Code cloud'da çalıştırsın, rapor sohbete gelsin.
+---
+
+# Claude Code cloud
+
+Bir ajan, bir görevi Anthropic'in bilgisayarlarındaki bir Claude oturumuna verebilir: test paketi, uygulama derlemesi, Android emülatörü, tarayıcı kontrolleri. Görev çalışırken sohbette bağlantısı görünür. Rapor aynı sohbete döner. Çalıştırmalar Claude planınızın kullanımına sayılır.
+
+## Açma
+
+OpenChamber'ın çalıştığı bilgisayarda, claude.ai hesabıyla oturum açılmış [Claude Code](https://code.claude.com) gerekir.
+
+1. **Ayarlar → Makineler** bölümünü açın ve **Ajanların Claude Code cloud'a iş göndermesine izin ver** seçeneğini etkinleştirin.
+2. Çalıştırmaların başlayacağı **Ortam**'ı ve isterseniz bir **Model** seçin. Ortamın paketlerini, ağ erişimini ve değişkenlerini [claude.ai](https://claude.ai/code) üzerinde ayarlarsınız.
+3. **Projeler** bölümüne bakın. Claude'un depoyu açamadığı yerde **GitHub'ı bağla** ya da **Claude uygulamasını ekle** seçeneğini kullanın. İlki Claude Code'da `/web-setup` komutunu çalıştırır. Bu, GitHub CLI oturumunuzu Claude'a verir; Claude da o oturumun eriştiği her depoya erişir.
+
+## İş gönderme
+
+Sohbette isteyin, örneğin "Tüm testleri bulutta çalıştır". Projenizin `AGENTS.md` dosyasına, bu bilgisayar meşgulken derlemelerin buluta gönderilmesi gibi bir kural da yazabilirsiniz. Ajan ortam ve model seçebilir. Bulut yalnızca Claude modellerini çalıştırır.
+
+## Bir çalıştırma neyi alır, neyi geri getirir
+
+- GitHub deponuzun geçerli commit'inizdeki bir kopyası üzerinde çalışır. Henüz GitHub'da olmayan commit'ler geçici bir `claude/oc-…` dalına gider; çalıştırma bitince OpenChamber bu dalı siler.
+- Commit edilmemiş dosyaları, Git'in yok saydığı dosyaları ya da bilgisayarınızdaki başka bir şeyi almaz.
+- Bir raporla yanıt verir. Görev APK gibi dosyalar istiyorsa bunlar bir `claude/oc-…` dalında geri gelir.
+- Sohbette beklemeyi durdurmak çalıştırmayı durdurmaz. Çalıştırmayı kendi sayfasından durdurun.
+
+## Ana dalınızı koruma
+
+Bir çalıştırma deponuza push yapabilir. GitHub bir projenin ana dalını korumuyorsa OpenChamber sizi uyarır; **Kural ekle** onu koruyacağınız sayfayı açar.

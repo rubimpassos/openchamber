@@ -1,5 +1,6 @@
 import { workflowRunsSettingsI18n } from './workflow-runs-settings.i18n';
 import { accountMachinesI18n } from './account-machines.i18n';
+import { cloudAgentsSettingsI18n } from './cloud-agents-settings.i18n';
 import { accountSettingsI18n } from './account-settings.i18n';
 import { accountStorageI18n } from './account-storage.i18n';
 import { desktopServerSettingsI18n } from './desktop-server-settings.i18n';
@@ -3015,6 +3016,7 @@ export const settingsDict = {
   ...extensionsSettingsI18n.fr,
   ...accountSettingsI18n.fr,
   ...accountMachinesI18n.fr,
+  ...cloudAgentsSettingsI18n.fr,
   ...accountStorageI18n.fr,
   ...projectKnowledgeSettingsI18n.fr,
   ...settingsLayoutI18n.fr,

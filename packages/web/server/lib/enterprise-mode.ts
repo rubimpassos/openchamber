@@ -388,6 +388,8 @@ export const DEVICES_BLOCKED_ERROR = "Your organization's policy keeps OpenChamb
 
 export const areRemoteMachinesBlocked = (options?: EnterprisePolicyOptions) => !readEnterprisePolicy(options).remoteMachines;
 
+export const areCloudAgentsBlocked = (options?: EnterprisePolicyOptions) => isEnterpriseMode(options);
+
 export const areRemoteMachineFilesBlocked = (options?: EnterprisePolicyOptions) => !readEnterprisePolicy(options).remoteMachineFiles;
 
 export const REMOTE_MACHINE_FILES_BLOCKED_ERROR = 'The administrator turned off sending project files to other machines: files that git ignores stay on the computer they are on.';

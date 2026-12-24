@@ -15,6 +15,7 @@ type NamedWait = {
 
 const TIMER_SOURCE = 'timer';
 const SCRIPT_SOURCE = 'script';
+const CLOUD_SOURCE = 'cloud';
 const MINUTE_MS = 60_000;
 
 export const waitSubject = (wait: NamedWait, t: Translate): string => {
@@ -28,6 +29,8 @@ export const waitSubject = (wait: NamedWait, t: Translate): string => {
   }
   return wait.label ? `${wait.title} (${wait.label})` : wait.title;
 };
+
+export const cloudRunUrl = (wait: NamedWait): string | undefined => (wait.source === CLOUD_SOURCE ? wait.args?.url : undefined);
 
 export const timerMinutesLeft = (wait: NamedWait & { startedAt: number }, now: number): number | undefined => {
   const minutes = wait.args?.minutes;

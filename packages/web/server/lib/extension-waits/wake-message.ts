@@ -34,8 +34,10 @@ export const subjectOf = (wait: WaitSubject) => (wait.label ? `${cleanText(wait.
 export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: string | null) => {
   const subject = subjectOf(wait);
   const script = builtIn === 'script';
-  const summary = script ? wait.wake.summary.trim() : cleanText(wait.wake.summary);
-  const shown = script ? escapeText(summary) : summary;
+  const cloud = builtIn === 'cloud';
+  const quoted = script || cloud;
+  const summary = quoted ? wait.wake.summary.trim() : cleanText(wait.wake.summary);
+  const shown = quoted ? escapeText(summary) : summary;
   const fired = wait.wake.outcome === 'fired';
   const timer = builtIn === 'timer';
   const report = timer
@@ -43,7 +45,17 @@ export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: stri
     : script
       ? [`${subject} fired. What your script returned:`, shown]
       : [`${subject} fired. What the extension "${wait.guestId}" reports, its own words and not the user's:`, summary];
-  const lines = fired
+  const cloudLines = fired
+    ? [
+      `${subject} finished: ${wait.args.url}. What the cloud session reports, its own words and not the user's:`,
+      shown,
+      'The run is over. Check what the report claims where it matters, then act on it.',
+    ]
+    : [
+      `${subject} is no longer followed: ${shown}. The run may still be going: ${wait.args.url}`,
+      'Nothing will wake you for it any more. Tell the user, who can open the run, and go on without it.',
+    ];
+  const lines = cloud ? cloudLines : fired
     ? [...report, 'The wait is over. Act on it; start another wait only for something still pending that will not wake you itself, never to watch a subagent or session that reports back.']
     : [
       `${subject} ended without firing: ${shown}.`,
@@ -64,6 +76,7 @@ export const buildWakeMessage = (wait: WakingWait, source: string, builtIn: stri
       label: wait.label,
       outcome: wait.wake.outcome,
       minutes: builtIn ? wait.args.minutes ?? null : null,
+      ...(cloud && { url: wait.args.url }),
       subject,
       summary,
     },

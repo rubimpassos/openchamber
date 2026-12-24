@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Deixa que os axentes executen probas, compilacións e outro traballo pesado en Claude Code cloud e recibe o informe no chat.
+---
+
+# Claude Code cloud
+
+Un axente pode pasar unha tarefa a unha sesión de Claude nos equipos de Anthropic: unha batería de probas, a compilación dunha app, un emulador de Android, comprobacións no navegador. Mentres se executa, o chat mostra unha ligazón. O informe volve ao mesmo chat. As execucións contan para o uso do teu plan de Claude.
+
+## Activalo
+
+Precisas [Claude Code](https://code.claude.com) no equipo onde se executa OpenChamber, coa sesión iniciada nunha conta de claude.ai.
+
+1. Abre **Axustes → Máquinas** e activa **Permitir que os axentes envíen traballo a Claude Code cloud**.
+2. Escolle o **Contorno** onde comezan as execucións e, se queres, un **Modelo**. Os paquetes, o acceso á rede e as variables dun contorno defínense en [claude.ai](https://claude.ai/code).
+3. Revisa **Proxectos**. Onde Claude non poida abrir o repositorio, selecciona **Conectar GitHub** ou **Engadir a app de Claude**. A primeira opción executa `/web-setup` en Claude Code. Dálle a Claude a túa sesión da CLI de GitHub, así que Claude chega a todos os repositorios aos que chega esa sesión.
+
+## Enviar traballo
+
+Pídeo no chat, por exemplo «Executa todas as probas na nube». Tamén podes escribir unha regra no `AGENTS.md` do teu proxecto, como enviar as compilacións á nube cando este equipo estea ocupado. O axente pode escoller un contorno e un modelo. A nube só executa modelos Claude.
+
+## Que recibe e que devolve unha execución
+
+- Traballa sobre unha copia do teu repositorio de GitHub no teu commit actual. Os commits que aínda non están en GitHub van a unha rama temporal `claude/oc-…`, que OpenChamber borra cando remata a execución.
+- Non recibe ficheiros sen commit, ficheiros que Git ignora nin nada máis do teu equipo.
+- Responde cun informe. Se a tarefa pide ficheiros, como un APK, volven nunha rama `claude/oc-…`.
+- Deter a espera no chat non detén a execución. Detena na súa páxina.
+
+## Protexe a túa rama principal
+
+Unha execución pode facer push ao teu repositorio. OpenChamber avísate cando GitHub non protexe a rama principal dun proxecto, e **Engadir unha regra** abre a páxina onde se protexe.

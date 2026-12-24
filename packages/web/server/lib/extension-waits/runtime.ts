@@ -23,9 +23,12 @@ import { createStopWaits } from './stop-notices.js';
 import { createWaitFile, parse, parseJson, sessionIdSchema } from './wait-file.js';
 import { createBuiltInWaits, isBuiltIn, isScript } from './builtin-waits.js';
 import { sourceOf, toPublicWait } from './public-wait.js';
+import { httpError } from './wait-error.js';
+import { MAX_WAITS, createWaitReservations } from './wait-reservations.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { PreparedWait } from './builtin-waits.js';
+import type { CloudRuns, CloudTask } from './cloud-wait.js';
 import type { PublicWait } from './public-wait.js';
 import type { GuestWaitParam, WaitContribution } from '@openchamber/sdk';
 import type { GuestRecord } from '../guests/contracts.js';
@@ -37,8 +40,6 @@ import type { WaitArgs, WakingWait } from './wake-message.js';
 
 export { EXTENSION_WAIT_SOURCE };
 
-const MAX_WAITS = 200;
-const MAX_WAITS_PER_SESSION = 20;
 const QUIET_MS = 500;
 const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
@@ -113,6 +114,7 @@ export interface ExtensionWaitsOptions extends Pick<SessionActivityOptions, 'bui
   routeWake?: (sessionID: string, wake: ReturnType<typeof buildWakeMessage>, deliveryKey: string) => Promise<boolean>;
   onComplete?: (sessionID: string) => Promise<void>;
   insideSpace?: boolean;
+  cloudRuns?: CloudRuns | null;
   fetchImpl?: typeof fetch;
   now?: () => number;
   createId?: () => string;
@@ -144,7 +146,6 @@ const failureStatus = (cause: unknown) => hasFailureStatus(cause) ? cause.status
 const isTextInput = (value: unknown): value is string => typeof value === 'string';
 const isWakingWait = (wait: Wait): wait is Wait & WakingWait => Boolean(wait.wake);
 
-const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 
 const retryDelay = (failures: number) => Math.min(RETRY_BASE_DELAY_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_DELAY_MS);
 
@@ -181,6 +182,7 @@ export function createExtensionWaitsRuntime({
   routeWake = async () => false,
   onComplete = async () => undefined,
   insideSpace = false,
+  cloudRuns = null,
   fetchImpl = fetch,
   now = Date.now,
   createId = () => randomUUID(),
@@ -206,11 +208,10 @@ export function createExtensionWaitsRuntime({
   const retryTimers = new Map<string, WaitTimer>();
   const delivering = new Set<string>();
   const deliveryFailures = new Map<string, number>();
-  const reservations = new Map<string, number>();
   const deletedSessions = new Set<string>();
-  let reservedTotal = 0;
 
   const waitsOf = (sessionID: string) => Array.from(waits.values()).filter((wait) => wait.sessionID === sessionID);
+  const reserve = createWaitReservations((sessionID) => ({ ofSession: waitsOf(sessionID).length, total: waits.size }));
   const readyWake = (sessionID: string) => waitsOf(sessionID).filter(isWakingWait).find((wait) => !retryTimers.has(wait.id));
   const isCurrent = (wait: Wait) => !stopped && waits.get(wait.id) === wait;
 
@@ -398,7 +399,7 @@ export function createExtensionWaitsRuntime({
       for (const sessionID of rung) arm(sessionID, 0);
     }
     try {
-      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkScripts(remaining)]);
+      if (remaining.length > 0) await Promise.all([checkExtensions(remaining.filter((wait) => !isBuiltIn(wait))), builtIns.checkScripts(remaining), builtIns.checkClouds(remaining)]);
     } finally {
       for (const wait of due) checking.delete(wait.id);
     }
@@ -453,6 +454,7 @@ export function createExtensionWaitsRuntime({
   const scriptRequest: ScriptAutomationRequest = (fetchPath, init) => openCodeRequest(fetchPath, init);
   const builtIns = createBuiltInWaits({
     request: scriptRequest,
+    cloudRuns,
     owner: createHash('sha256').update(dataDir).digest('hex').slice(0, 8),
     storedWaits: () => Array.from(waits.values()),
     isSessionArchived: async (sessionID) => (await readArchiveState(sessionID)) === 'archived',
@@ -645,6 +647,10 @@ export function createExtensionWaitsRuntime({
     }
   };
 
+  const startCloudRun = async (sessionID: string, directory: string | null, task: CloudTask) => (
+    startBuiltIn(sessionID, () => builtIns.prepareCloud({ sessionID, directory }, task))
+  );
+
   const parseArgs = (params: Record<string, GuestWaitParam> | undefined, rawArgs: StartWaitInput['args']) => {
     const given = isTextInput(rawArgs) ? parseJson(rawArgs) ?? rawArgs : rawArgs;
     const args = waitArgsSchema(params).safeParse(given ?? {});
@@ -667,25 +673,6 @@ export function createExtensionWaitsRuntime({
     } finally {
       release();
     }
-  };
-
-  const reserve = (sessionID: string) => {
-    const held = reservations.get(sessionID) ?? 0;
-    if (waitsOf(sessionID).length + held >= MAX_WAITS_PER_SESSION) {
-      throw httpError(`This session already waits on ${MAX_WAITS_PER_SESSION} things; stop one with wait.stop first`, 409);
-    }
-    if (waits.size + reservedTotal >= MAX_WAITS) throw httpError(`OpenChamber already follows ${MAX_WAITS} waits; try again once some have ended`, 409);
-    reservations.set(sessionID, held + 1);
-    reservedTotal += 1;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      reservedTotal -= 1;
-      const left = (reservations.get(sessionID) ?? 1) - 1;
-      if (left > 0) reservations.set(sessionID, left);
-      else reservations.delete(sessionID);
-    };
   };
 
   const admitWait = async ({ sessionID, directory, guest, type, typeId, args, release }: Admission) => {
@@ -817,6 +804,7 @@ export function createExtensionWaitsRuntime({
     snapshot,
     listWaits,
     startWait,
+    startCloudRun,
     stopWaits,
     reconcile,
     processPayload,

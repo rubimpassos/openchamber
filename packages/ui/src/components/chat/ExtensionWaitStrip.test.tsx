@@ -6,13 +6,24 @@ import { createRoot, type Root } from 'react-dom/client';
 // The app loads sync-context before the wait sync it reaches through host-session-status-seed.
 import '@/sync/sync-context';
 import { I18nProvider } from '@/lib/i18n';
+import { opencodeClient } from '@/lib/opencode/client';
+import { ChildStoreManager } from '@/sync/child-store';
 import { applyExtensionWaits, resetExtensionWaitsForRuntimeSwitch, type ExtensionWait } from '@/sync/extension-waits';
+import { SessionMessageLoader } from '@/sync/session-message-loader';
+import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { ExtensionWaitStrip } from './ExtensionWaitStrip';
 
 const wait = (waitId: string, title: string, extra: Partial<ExtensionWait> = {}): ExtensionWait => ({
   waitId, sessionID: 'ses_a', directory: '/repo', source: 'wait-kit/reply', extension: 'Wait Kit',
   title, label: null, startedAt: 1, status: 'waiting', ...extra,
 });
+
+const childStores = new ChildStoreManager();
+const sync: NonNullable<React.ContextType<typeof SyncRuntimeContext>> = {
+  childStores, runtimeKey: 'test', sdk: opencodeClient.getSdkClient(),
+  messageLoader: new SessionMessageLoader(childStores, { sdk: opencodeClient, runtimeKey: 'test' }),
+  currentDirectory: { get: () => '/repo', subscribe: () => () => {} },
+};
 
 describe('ExtensionWaitStrip', () => {
   let windowInstance: Window;
@@ -35,7 +46,7 @@ describe('ExtensionWaitStrip', () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root.render(<I18nProvider><ExtensionWaitStrip sessionId="ses_a" /></I18nProvider>);
+      root.render(<I18nProvider><SyncRuntimeContext.Provider value={sync}><ExtensionWaitStrip sessionId="ses_a" /></SyncRuntimeContext.Provider></I18nProvider>);
     });
   });
 
@@ -52,6 +63,19 @@ describe('ExtensionWaitStrip', () => {
     expect(host.textContent).toContain('Waiting on Deploy · Wait Kit');
     expect(host.querySelector('button[aria-expanded]')).toBeNull();
     expect(buttonLabels(host)).toEqual(['Stop waiting']);
+  });
+
+  test('a cloud run links to its page, alone and in the list', async () => {
+    const url = 'https://claude.ai/code/session_abc';
+    const run = wait('w1', 'Claude Code cloud', { source: 'cloud', extension: 'OpenChamber', label: 'Unit tests', args: { url } });
+    await act(async () => applyExtensionWaits(1, 'ses_a', [run]));
+    expect(host.querySelector('a')?.getAttribute('href')).toBe(url);
+    expect(host.querySelector('a')?.textContent).toBe('Waiting on Claude Code cloud (Unit tests)');
+
+    await act(async () => applyExtensionWaits(2, 'ses_a', [run, wait('w2', 'Deploy')]));
+    expect(host.querySelector('button a')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+    expect([...host.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([url]);
   });
 
   test('a label the extension updates in a later event reaches the row', async () => {

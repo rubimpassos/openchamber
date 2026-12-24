@@ -2932,6 +2932,31 @@ describe('pr.unwatch', () => {
   });
 });
 
+describe('cloud.run', () => {
+  const TASK = { title: 'Unit tests', prompt: 'Run them' };
+  const createCloud = (startCloudRun) => {
+    const { service } = createService({ extensionWaits: { startCloudRun } });
+    return (input) => service.execute('cloud.run', input, '/repo', { contextSessionId: 'ses_agent' });
+  };
+
+  it('starts a run for the calling session from its folder, or from the one the agent names', async () => {
+    const started = { waiting: { waitId: 'wait_c' }, next: 'x' };
+    const startCloudRun = vi.fn(async () => started);
+    const run = createCloud(startCloudRun);
+    await expect(run(TASK)).resolves.toEqual(started);
+    await run({ ...TASK, directory: '/repo-wt' });
+    expect(startCloudRun.mock.calls).toEqual([
+      ['ses_agent', '/repo', TASK],
+      ['ses_agent', '/repo-wt', { ...TASK, directory: '/repo-wt' }],
+    ]);
+  });
+
+  it('gives the agent the reason and status of a refusal', async () => {
+    const run = createCloud(async () => { throw Object.assign(new Error('Claude Code cloud is off'), { status: 409 }); });
+    await expect(run(TASK)).rejects.toMatchObject({ statusCode: 409, message: 'Claude Code cloud is off' });
+  });
+});
+
 describe('render.page with share', () => {
   const page = '<!doctype html><p>Pick</p><img src="https://example.com/a.png">';
   const call = { contextSessionId: 'ses_1', contextCallId: 'call_1' };

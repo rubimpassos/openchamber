@@ -67,6 +67,7 @@ export interface KnowledgeInput {
   projectActions?: boolean;
   readAloud?: boolean;
   machines?: boolean;
+  cloud?: boolean;
   checkout?: Checkout | null;
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
@@ -145,6 +146,7 @@ export interface SessionKnowledgeDependencies {
   isWorkflowAvailable?: () => boolean | Promise<boolean>;
   hasProjectActions?: (directory: string) => boolean | Promise<boolean>;
   isMachineWorkAvailable?: () => boolean | Promise<boolean>;
+  isCloudAvailable?: () => boolean | Promise<boolean>;
   readExtensionInstructions?: (directory: string) => Promise<string | null>;
   readLeadBrief?: ((sessionId: string) => Promise<string | null>) | null;
   isLeadModelApprovalEnabled?: () => Promise<boolean>;

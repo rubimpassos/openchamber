@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Laissez les agents exécuter des tests, des builds et d’autres travaux lourds dans Claude Code cloud et recevez le rapport dans le chat.
+---
+
+# Claude Code cloud
+
+Un agent peut confier une tâche à une session Claude sur les ordinateurs d’Anthropic : une suite de tests, le build d’une application, un émulateur Android, des vérifications dans le navigateur. Pendant l’exécution, le chat affiche un lien. Le rapport revient dans le même chat. Les exécutions comptent dans l’utilisation de votre forfait Claude.
+
+## L’activer
+
+Il vous faut [Claude Code](https://code.claude.com) sur l’ordinateur où tourne OpenChamber, connecté avec un compte claude.ai.
+
+1. Ouvrez **Paramètres → Machines** et activez **Autoriser les agents à envoyer du travail à Claude Code cloud**.
+2. Choisissez l’**Environnement** où démarrent les exécutions et, si vous le souhaitez, un **Modèle**. Les paquets, l’accès réseau et les variables d’un environnement se règlent sur [claude.ai](https://claude.ai/code).
+3. Regardez **Projets**. Là où Claude ne peut pas ouvrir le dépôt, choisissez **Connecter GitHub** ou **Ajouter l'application Claude**. Le premier exécute `/web-setup` dans Claude Code. Il donne à Claude votre connexion GitHub CLI, et Claude atteint donc tous les dépôts que cette connexion atteint.
+
+## Y envoyer du travail
+
+Demandez-le dans le chat, par exemple « Lance tous les tests dans le cloud ». Vous pouvez aussi écrire une règle dans le `AGENTS.md` de votre projet, comme envoyer les builds dans le cloud quand cet ordinateur est chargé. L’agent peut choisir un environnement et un modèle. Le cloud n’exécute que des modèles Claude.
+
+## Ce qu’une exécution reçoit et rapporte
+
+- Elle travaille sur une copie de votre dépôt GitHub au commit actuel. Les commits qui ne sont pas encore sur GitHub vont sur une branche temporaire `claude/oc-…`, qu’OpenChamber supprime à la fin de l’exécution.
+- Elle ne reçoit ni les fichiers sans commit, ni les fichiers que Git ignore, ni rien d’autre de votre ordinateur.
+- Elle répond par un rapport. Si la tâche demande des fichiers, comme un APK, ils reviennent sur une branche `claude/oc-…`.
+- Arrêter l’attente dans le chat n’arrête pas l’exécution. Arrêtez-la sur sa page.
+
+## Protéger votre branche principale
+
+Une exécution peut pousser vers votre dépôt. OpenChamber vous avertit quand GitHub ne protège pas la branche principale d’un projet, et **Ajouter une règle** ouvre la page où la protéger.

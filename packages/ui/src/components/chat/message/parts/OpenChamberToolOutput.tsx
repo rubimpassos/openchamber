@@ -879,7 +879,7 @@ const OpenChamberView: React.FC<{
         case 'session.status': return <SessionStatusBody data={data} />;
         case 'session.messages': return <SessionMessagesBody data={data} />;
         case 'pr.watch': return <PrWatchedBody data={data} />;
-        case 'wait.start': return <WaitStartedBody data={data} />;
+        case 'cloud.run': case 'wait.start': return <WaitStartedBody data={data} />;
         case 'wait.list': return <WaitListedBody data={data} />;
         case 'pr.unwatch':
         case 'wait.stop':

@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: 让智能体在 Claude Code cloud 中运行测试、构建等繁重工作，并在聊天中收到报告。
+---
+
+# Claude Code cloud
+
+智能体可以把任务交给 Anthropic 计算机上的 Claude 会话：测试套件、应用构建、Android 模拟器、浏览器检查。运行期间，聊天中会显示指向它的链接，报告会回到同一个聊天。运行计入你的 Claude 套餐用量。
+
+## 开启
+
+运行 OpenChamber 的计算机上需要有 [Claude Code](https://code.claude.com)，并已用 claude.ai 账户登录。
+
+1. 打开 **设置 → 机器**，开启 **允许智能体把工作发送到 Claude Code cloud**。
+2. 选择运行所用的 **环境**，也可以选择 **模型**。环境的软件包、网络访问和变量在 [claude.ai](https://claude.ai/code) 上设置。
+3. 查看 **项目**。如果 Claude 打不开某个仓库，选择 **连接 GitHub** 或 **添加 Claude 应用**。前者会在 Claude Code 中运行 `/web-setup`，把你的 GitHub CLI 登录交给 Claude，因此 Claude 能访问该登录可以访问的所有仓库。
+
+## 发送工作
+
+在聊天中提出要求，例如“在云端运行全部测试”。你也可以在项目的 `AGENTS.md` 中写一条规则，比如这台计算机繁忙时把构建发送到云端。智能体可以选择环境和模型。云端只运行 Claude 模型。
+
+## 运行会得到什么、带回什么
+
+- 它在你当前提交的 GitHub 仓库副本上工作。还不在 GitHub 上的提交会进入临时分支 `claude/oc-…`，运行结束后 OpenChamber 会删除它。
+- 它得不到你未提交的文件、Git 忽略的文件，以及你计算机上的其他内容。
+- 它以报告作答。如果任务需要文件，例如 APK，这些文件会通过 `claude/oc-…` 分支带回。
+- 在聊天中停止等待不会停止运行。请在运行自己的页面上停止它。
+
+## 保护主分支
+
+运行可以向你的仓库推送。如果 GitHub 没有保护项目的主分支，OpenChamber 会提醒你，**添加规则** 会打开设置保护的页面。

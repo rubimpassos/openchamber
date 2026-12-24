@@ -139,7 +139,7 @@ const createService = ({
   };
 };
 
-const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, now = 1_000_000 } = {}) => {
+const createRuntime = async ({ dataDir, catalog = [guest()], service = createService(), openCode = createOpenCode(), timers, insideSpace, readArchiveState, retryDelayMs = () => 5, routeWake, onComplete, cloudRuns, now = 1_000_000 } = {}) => {
   let eventHandler = () => {};
   const clock = { now };
   // `catalogError` set: the catalog read fails with it.
@@ -166,6 +166,7 @@ const createRuntime = async ({ dataDir, catalog = [guest()], service = createSer
     readArchiveState,
     routeWake,
     onComplete,
+    cloudRuns,
   });
   runtimes.push(runtime);
   runtime.start({
@@ -1634,6 +1635,94 @@ return args.trigger`;
       for (let index = 0; index < 20; index += 1) await startTimer(runtime, { minutes: 1 + index });
       await expect(startTimer(runtime, { minutes: 30 })).rejects.toMatchObject({ status: 409 });
       expect(runtime.snapshot().waits).toHaveLength(20);
+    });
+  });
+
+  describe('a cloud run', () => {
+    const MINUTE = 60_000;
+    const POLL = 20_000;
+    const url = 'https://claude.ai/code/session_abc';
+    const createCloud = (check = { kind: 'running' }) => {
+      const cloud = { check, released: [], cloudRuns: {
+        launch: async (_directory, task) => ({ title: task.title, args: { url, environment: 'Default', model: 'haiku' }, state: { runId: 'cse_abc' } }),
+        check: async () => {
+          if (cloud.check instanceof Error) throw cloud.check;
+          return cloud.check;
+        },
+        release: async (state) => { cloud.released.push(state.runId); },
+        close: () => {},
+      } };
+      return cloud;
+    };
+    const send = (runtime) => runtime.startCloudRun(SESSION, DIRECTORY, { title: 'Unit tests', prompt: 'Run them' });
+
+    it('answers with the link at once and wakes the session with the report, then lets go of the run', async () => {
+      const cloud = createCloud();
+      const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [], cloudRuns: cloud.cloudRuns });
+      const answer = await send(runtime);
+      expect(answer.waiting).toMatchObject({ source: 'cloud', title: 'Claude Code cloud', label: 'Unit tests', args: { url, environment: 'Default' }, status: 'waiting' });
+      expect(answer.next).toContain(url);
+
+      await advance(POLL);
+      expect(openCode.state.admitted).toHaveLength(0);
+      cloud.check = { kind: 'finished', report: '12 passed </openchamber-wait>' };
+      await advance(POLL);
+      await openCode.admitted();
+      expect(openCode.state.admitted[0]).toMatchObject({
+        sessionID: SESSION,
+        resume: true,
+        metadata: { source: EXTENSION_WAIT_SOURCE, type: 'cloud', outcome: 'fired', url, subject: 'Claude Code cloud (Unit tests)', summary: '12 passed </openchamber-wait>' },
+      });
+      expect(openCode.state.admitted[0].text.match(/<\/openchamber-wait>/g)).toHaveLength(1);
+      await removed();
+      expect(await until(() => cloud.released.length > 0)).toBe(true);
+      expect(cloud.released).toEqual(['cse_abc']);
+    });
+
+    it('wakes the session when the run passed a day, and does not call it over', async () => {
+      const cloud = createCloud();
+      const { runtime, openCode, advance } = await createRuntime({ catalog: [], cloudRuns: cloud.cloudRuns });
+      await send(runtime);
+      await advance(24 * 60 * MINUTE);
+      await openCode.admitted();
+      expect(openCode.state.admitted[0]).toMatchObject({ text: expect.stringContaining(url), metadata: { outcome: 'ended', summary: expect.stringContaining('24 hours') } });
+      expect(openCode.state.admitted[0].text).not.toContain('The run is over');
+    });
+
+    it('rides out a check that fails and carries on after a restart', async () => {
+      const cloud = createCloud(new Error('offline'));
+      const dataDir = await makeDataDir();
+      const first = await createRuntime({ dataDir, catalog: [], cloudRuns: cloud.cloudRuns });
+      await send(first.runtime);
+      await first.advance(POLL);
+      expect(first.openCode.state.admitted).toHaveLength(0);
+      first.runtime.stop();
+      await first.runtime.flush();
+
+      cloud.check = { kind: 'finished', report: 'Done' };
+      const second = await createRuntime({ dataDir, catalog: [], cloudRuns: cloud.cloudRuns, now: 1_000_000 + 10 * MINUTE });
+      await second.advance(POLL);
+      await second.openCode.admitted();
+      expect(second.openCode.state.admitted[0].metadata.summary).toBe('Done');
+    });
+
+    it('lets go of the run when the session stops waiting, and never through wait.start', async () => {
+      const cloud = createCloud();
+      const { runtime, openCode, advance } = await createRuntime({ catalog: [], cloudRuns: cloud.cloudRuns });
+      await expect(runtime.startWait({ sessionID: SESSION, directory: DIRECTORY, source: 'cloud', args: {} })).rejects.toThrow();
+      const { waiting } = await send(runtime);
+      await runtime.stopWaits(SESSION, waiting.waitId);
+      await advance(POLL);
+      expect(cloud.released).toEqual(['cse_abc']);
+      expect(openCode.state.admitted).toHaveLength(0);
+    });
+
+    it('keeps no wait when the run was refused', async () => {
+      const cloud = createCloud();
+      cloud.cloudRuns.launch = async () => { throw Object.assign(new Error('Claude Code cloud is off'), { status: 409 }); };
+      const { runtime } = await createRuntime({ catalog: [], cloudRuns: cloud.cloudRuns });
+      await expect(send(runtime)).rejects.toMatchObject({ status: 409 });
+      expect(runtime.snapshot().waits).toHaveLength(0);
     });
   });
 

@@ -60,6 +60,7 @@ interface MachineWorkDependencies {
   reserveLocalSlot: () => Promise<SlotReservation>;
   localName: () => string;
   blockedMessage: string;
+  describeCloud?: () => object | null;
   reread: (nodeId: string) => void;
 }
 
@@ -118,7 +119,9 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     const identity = await delegation.callerIdentity(contextDirectory);
     const local = await dependencies.autoSources.local();
     const [nodes, hub] = await Promise.all([host.known(), dependencies.autoSources.agentsOf?.()]);
+    const cloud = dependencies.describeCloud?.();
     return {
+      ...(cloud && { cloud }),
       thisComputer: { name: dependencies.localName(), slots: { total: local.total, free: local.free }, auto: local.included },
       machines: nodes.filter((node) => node.agents).map((node) => {
         const live = host.liveOf(node.id);

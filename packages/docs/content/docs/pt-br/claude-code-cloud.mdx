@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Deixe os agentes rodarem testes, builds e outros trabalhos pesados no Claude Code cloud e receba o relatório no chat.
+---
+
+# Claude Code cloud
+
+Um agente pode passar uma tarefa para uma sessão do Claude nos computadores da Anthropic: uma suíte de testes, o build de um app, um emulador Android, verificações no navegador. Enquanto ela roda, o chat mostra um link. O relatório volta para o mesmo chat. As execuções contam no uso do seu plano do Claude.
+
+## Ativar
+
+Você precisa do [Claude Code](https://code.claude.com) no computador em que o OpenChamber roda, conectado a uma conta claude.ai.
+
+1. Abra **Configurações → Máquinas** e ative **Permitir que agentes enviem trabalho ao Claude Code cloud**.
+2. Escolha o **Ambiente** em que as execuções começam e, se quiser, um **Modelo**. Os pacotes, o acesso à rede e as variáveis de um ambiente são definidos no [claude.ai](https://claude.ai/code).
+3. Confira **Projetos**. Onde o Claude não consegue abrir o repositório, selecione **Conectar o GitHub** ou **Adicionar o app do Claude**. O primeiro roda `/web-setup` no Claude Code. Ele entrega ao Claude o seu login da CLI do GitHub, então o Claude alcança todos os repositórios que esse login alcança.
+
+## Enviar trabalho
+
+Peça no chat, por exemplo "Rode todos os testes na nuvem". Você também pode escrever uma regra no `AGENTS.md` do projeto, como mandar os builds para a nuvem quando este computador estiver ocupado. O agente pode escolher um ambiente e um modelo. A nuvem só roda modelos Claude.
+
+## O que uma execução recebe e o que ela devolve
+
+- Ela trabalha em uma cópia do seu repositório do GitHub no commit atual. Commits que ainda não estão no GitHub vão para um branch temporário `claude/oc-…`, que o OpenChamber apaga quando a execução termina.
+- Ela não recebe arquivos sem commit, arquivos que o Git ignora nem qualquer outra coisa do seu computador.
+- Ela responde com um relatório. Quando a tarefa pede arquivos, como um APK, eles voltam em um branch `claude/oc-…`.
+- Parar a espera no chat não para a execução. Pare a execução na página dela.
+
+## Proteja o branch principal
+
+Uma execução pode fazer push para o seu repositório. O OpenChamber avisa quando o GitHub não protege o branch principal de um projeto, e **Adicionar uma regra** abre a página em que você o protege.

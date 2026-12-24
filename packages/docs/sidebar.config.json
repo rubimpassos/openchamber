@@ -900,6 +900,25 @@
           }
         },
         {
+          "label": "Claude Code cloud",
+          "link": "/claude-code-cloud/",
+          "translations": {
+            "nl": "Claude Code cloud",
+            "uk": "Claude Code cloud",
+            "zh-CN": "Claude Code cloud",
+            "es": "Claude Code cloud",
+            "pt-BR": "Claude Code cloud",
+            "ko": "Claude Code cloud",
+            "pl": "Claude Code cloud",
+            "fr": "Claude Code cloud",
+            "ja": "Claude Code cloud",
+            "de": "Claude Code cloud",
+            "tr": "Claude Code cloud",
+            "it": "Claude Code cloud",
+            "gl": "Claude Code cloud"
+          }
+        },
+        {
           "label": "Private Relay",
           "link": "/private-relay/",
           "translations": {

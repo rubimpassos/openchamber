@@ -1,10 +1,9 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { useClaudeSignInCommand } from '@/hooks/useClaudeSignInCommand';
-import { useRunInTerminal } from '@/hooks/useRunInTerminal';
+import { showTerminalOverSettings, useRunInTerminal } from '@/hooks/useRunInTerminal';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
-import { openMobileWorkspace } from '@/lib/mobileWorkspaceTabs';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useTerminalStore } from '@/stores/useTerminalStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -41,13 +40,10 @@ export const ClaudeTerminalSignInButton: React.FC<{ signIn: ClaudeTerminalSignIn
   };
 
   const start = async () => {
-    const ui = useUIStore.getState();
-    const tabId = await run({ directory, command, shell: shell ?? ui.terminalShell });
+    const tabId = await run({ directory, command, shell: shell ?? useUIStore.getState().terminalShell });
     if (!tabId) return;
     recheckAfterSignIn(tabId);
-    if (openMobileWorkspace({ tab: 'terminal', closeSurface: true })) return;
-    ui.setSettingsDialogOpen(false);
-    ui.openContextPanelTab(directory, { mode: 'terminal' });
+    showTerminalOverSettings(directory);
   };
 
   return (

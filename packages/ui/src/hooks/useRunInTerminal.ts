@@ -5,6 +5,7 @@ import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { TerminalShell } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
+import { openMobileWorkspace } from '@/lib/mobileWorkspaceTabs';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -51,4 +52,11 @@ export const useRunInTerminal = () => {
   };
 
   return { run, starting };
+};
+
+export const showTerminalOverSettings = (directory: string): void => {
+  if (openMobileWorkspace({ tab: 'terminal', closeSurface: true })) return;
+  const ui = useUIStore.getState();
+  ui.setSettingsDialogOpen(false);
+  ui.openContextPanelTab(directory, { mode: 'terminal' });
 };

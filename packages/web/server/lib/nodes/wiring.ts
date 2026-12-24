@@ -58,6 +58,8 @@ import { createHubProjects } from './hub-projects.js';
 import type { ExternalEnrollRequest } from './enroll.js';
 import type { RelayRoute } from './registry.js';
 import { registerNodesRoutes } from './http.js';
+import { registerCloudAgentsRoutes } from '../cloud-agents/routes.js';
+import type { CloudAgents } from '../cloud-agents/runtime.js';
 import { createNoTransitGuard, skipRemotesForHub } from './no-transit.js';
 import { createPreviewListeners, isOnHubComputer } from './preview-listeners.js';
 import { createDomainPreviews } from './preview-domain.js';
@@ -249,7 +251,7 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend }: {
+export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, extend, cloudAgents }: {
   executionRole?: 'owner' | 'executor';
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
   onSessionReport?: Parameters<typeof createResultDelivery>[0]['onSessionReport'];
@@ -259,6 +261,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   subscribeSettingsChanges?: (listener: (change: { changedKeys: readonly string[] }) => void) => () => void;
   isSpaceSessionId?: (sessionId: string) => boolean;
   extend?: (hub: MachinesHubAccess) => MachinesExtension;
+  cloudAgents?: CloudAgents | null;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
@@ -447,6 +450,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,
     blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
+    ...(cloudAgents && { describeCloud: cloudAgents.describe }),
     reread: (nodeId) => {
       sessions.invalidate(nodeId);
       events.reread(nodeId);
@@ -607,6 +611,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       workflowAgents = registerNodeWorkflowAgents(app, { ...workflow, dataDir, hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox: () => outbox, reserveSlot });
     }
     registerNodeSelfRoutes(app, { statusOnly: executionRole === 'owner', readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })), isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting });
+    if (cloudAgents) registerCloudAgentsRoutes(app, cloudAgents);
     registerNodesRoutes(app, {
       express,
       getHost: () => (areRemoteMachinesBlocked() ? null : host),

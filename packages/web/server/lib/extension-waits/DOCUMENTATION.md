@@ -49,6 +49,18 @@ names, once they are five minutes old so a start in flight keeps its own.
 `<owner>` comes from this server's data directory, so two OpenChamber
 servers on one OpenCode never delete each other's.
 
+Its third built-in source, `cloud` (`cloud-wait.ts`), is a run in Claude Code
+cloud. Only the agent action `cloud.run` starts one (`startCloudRun`):
+`wait.start` refuses the source and `wait.list` does not offer it, because
+starting a run costs plan usage and takes a task, not arguments. The runs
+belong to `../cloud-agents/DOCUMENTATION.md`; this module asks it every 20
+seconds whether the run finished, and wakes the session with the cloud's
+report, also when the run failed. `outcome: 'ended'` means only that nobody
+follows the run any more: after 24 hours, or by the six-hour rule below for
+failed checks. However the wait ends, and when saving a fresh one fails,
+`release` lets the module delete the branch it pushed for the run. Stopping
+the wait does not stop the run: `claude` offers no way to do that.
+
 The extension's service is reached through `../guests/service.js`
 (`proxyGuestServiceRequest`), with the guest proxy's own grant, pause and
 idle-stop rules. The proxy stops a service after ten minutes without a
@@ -200,8 +212,8 @@ after a restart every due wait is checked on the next tick.
 `description` `<title> (<label>): <first line of the summary>` (the chat shows
 it as a notice row), and `metadata` `{ source: 'openchamber-wait', waitId,
 extension, type, title, label, outcome }`, `extension` being `null` for a
-timer, which also carries `minutes` so the chat names it in the user's
-language. A timer's text is the host's own (`Timer (10 min) fired: 10 minutes
+built-in source. A timer also carries `minutes` so the chat names it in the
+user's language, and a cloud run its `url`, which the chat links. A timer's text is the host's own (`Timer (10 min) fired: 10 minutes
 passed.`), not quoted as an extension's words.
 
 ## Routes and events

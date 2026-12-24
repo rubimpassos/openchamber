@@ -16,7 +16,10 @@ import {
   scriptsUnsupported,
   supportsScripts,
 } from './script-wait.js';
+import { httpError } from './wait-error.js';
 import { scriptHistoryOf } from './script-history.js';
+import { CLOUD_LIMIT_MS, CLOUD_POLL_MS, CLOUD_SOURCE, CLOUD_TITLE, cloudStartedText, isCloud } from './cloud-wait.js';
+import type { CloudRuns, CloudTask } from './cloud-wait.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
 import type { StartWaitInput } from './runtime.js';
 import type { Wait } from './wait-file.js';
@@ -45,7 +48,6 @@ const scriptStateSchema = z.object({ automationID: z.string().min(1) });
 const scriptAutomationOf = (wait: Pick<Wait, 'state'>) => scriptStateSchema.safeParse(wait.state).data?.automationID;
 
 const minutesText = (minutes: WaitArgs[string]) => (minutes === 1 ? '1 minute' : `${minutes} minutes`);
-const httpError = (message: string, status: number) => Object.assign(new Error(message), { status });
 const failureText = (cause: Parameters<typeof String>[0]) => (cause instanceof Error ? cause.message : String(cause));
 
 const readArgs = (rawArgs: StartWaitInput['args']): StartWaitInput['args'] => {
@@ -67,6 +69,7 @@ type CollectTimer = ReturnType<typeof setTimeout>;
 
 interface BuiltInWaitsOptions {
   request: ScriptAutomationRequest;
+  cloudRuns: CloudRuns | null;
   owner: string;
   storedWaits: () => Wait[];
   isSessionArchived: (sessionID: string) => boolean | Promise<boolean>;
@@ -81,7 +84,7 @@ interface BuiltInWaitsOptions {
   warn: (...args: Parameters<typeof console.warn>) => void;
 }
 
-export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchived, dropWait, timers, now, createId, isCurrent, endWait, failingReason, failureLimitMs, warn }: BuiltInWaitsOptions) {
+export function createBuiltInWaits({ request, cloudRuns, owner, storedWaits, isSessionArchived, dropWait, timers, now, createId, isCurrent, endWait, failingReason, failureLimitMs, warn }: BuiltInWaitsOptions) {
   let version: { value: string | null; at: number } | null = null;
   let collectTimer: CollectTimer | null = null;
   let collecting = false;
@@ -159,6 +162,48 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     return undefined;
   };
 
+  const requireCloudRuns = () => {
+    if (!cloudRuns) throw httpError('Cloud runs are not available on this server', 503);
+    return cloudRuns;
+  };
+
+  const prepareCloud = async (input: Omit<StartInput, 'rawArgs'>, task: CloudTask): Promise<PreparedWait> => {
+    const runs = requireCloudRuns();
+    if (!input.directory) throw httpError('cloud.run needs a project folder', 400);
+    const started = await runs.launch(input.directory, task);
+    return {
+      record: recordOf({ ...input, rawArgs: undefined }, { type: CLOUD_SOURCE, title: CLOUD_TITLE, label: started.title, args: started.args, state: started.state, firstCheckInMs: CLOUD_POLL_MS }),
+      next: cloudStartedText(started),
+      discard: () => runs.release(started.state),
+    };
+  };
+
+  const postponeFailed = (wait: Wait, error: Parameters<typeof failureText>[0], retryMs: number) => {
+    warn(`[extension-waits] a ${wait.type} wait could not be checked: ${failureText(error)}`);
+    wait.failingSince ??= now();
+    if (now() - wait.failingSince >= failureLimitMs) endWait(wait, failingReason);
+    else wait.nextCheckAt = now() + retryMs;
+  };
+
+  const checkCloud = async (wait: Wait) => {
+    let run;
+    try {
+      run = await requireCloudRuns().check(wait.state);
+    } catch (error) {
+      postponeFailed(wait, error, CLOUD_POLL_MS * 3);
+      return;
+    }
+    wait.failingSince = null;
+    if (!isCurrent(wait) || wait.wake) return;
+    if (run.kind === 'finished') wait.wake = { outcome: 'fired', summary: run.report || 'It gave no report.', messageID: null };
+    else if (now() - wait.startedAt >= CLOUD_LIMIT_MS) endWait(wait, 'it had not finished after 24 hours');
+    else wait.nextCheckAt = now() + CLOUD_POLL_MS;
+  };
+
+  const checkClouds = async (due: Wait[]) => {
+    await Promise.all(due.filter(isCloud).map(checkCloud));
+  };
+
   const checkScript = async (wait: Wait) => {
     const automationID = scriptAutomationOf(wait);
     let check;
@@ -166,10 +211,7 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
       if (!automationID) throw new Error('the wait does not name its automation');
       check = await checkScriptAutomation(request, automationID);
     } catch (error) {
-      warn(`[extension-waits] a script wait could not be checked: ${failureText(error)}`);
-      wait.failingSince ??= now();
-      if (now() - wait.failingSince >= failureLimitMs) endWait(wait, failingReason);
-      else wait.nextCheckAt = now() + scriptPollMs(wait);
+      postponeFailed(wait, error, scriptPollMs(wait));
       return;
     }
     wait.failingSince = null;
@@ -195,6 +237,7 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
   };
 
   const release = (ended: Wait[]) => {
+    for (const wait of ended.filter(isCloud)) void cloudRuns?.release(wait.state);
     for (const automationID of ended.filter(isScript).map(scriptAutomationOf)) {
       if (!automationID) continue;
       void removeScriptAutomation(request, automationID).catch((error) => {
@@ -248,7 +291,8 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
   const stop = () => {
     if (collectTimer) timers.clearTimeout(collectTimer);
     collectTimer = null;
+    cloudRuns?.close();
   };
 
-  return { sources, prepare, markTimers, checkScripts, release, collectOrphans, onConnected, stop };
+  return { sources, prepare, prepareCloud, markTimers, checkScripts, checkClouds, release, collectOrphans, onConnected, stop };
 }

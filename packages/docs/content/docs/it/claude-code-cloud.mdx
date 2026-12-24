@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Lascia che gli agenti eseguano test, build e altro lavoro pesante in Claude Code cloud e ricevi il rapporto nella chat.
+---
+
+# Claude Code cloud
+
+Un agente può affidare un'attività a una sessione Claude sui computer di Anthropic: una suite di test, la build di un'app, un emulatore Android, verifiche nel browser. Durante l'esecuzione la chat mostra un link. Il rapporto torna nella stessa chat. Le esecuzioni contano nell'utilizzo del tuo piano Claude.
+
+## Attivarlo
+
+Ti serve [Claude Code](https://code.claude.com) sul computer su cui gira OpenChamber, con l'accesso a un account claude.ai.
+
+1. Apri **Impostazioni → Macchine** e attiva **Consenti agli agenti di inviare lavoro a Claude Code cloud**.
+2. Scegli l'**Ambiente** in cui partono le esecuzioni e, se vuoi, un **Modello**. Pacchetti, accesso alla rete e variabili di un ambiente si impostano su [claude.ai](https://claude.ai/code).
+3. Guarda **Progetti**. Dove Claude non può aprire il repository, seleziona **Collega GitHub** o **Aggiungi l'app Claude**. Il primo esegue `/web-setup` in Claude Code. Dà a Claude il tuo accesso della GitHub CLI, quindi Claude raggiunge ogni repository che quell'accesso raggiunge.
+
+## Inviare lavoro
+
+Chiedilo nella chat, per esempio "Esegui tutti i test nel cloud". Puoi anche scrivere una regola nel file `AGENTS.md` del progetto, come inviare le build al cloud quando questo computer è occupato. L'agente può scegliere un ambiente e un modello. Il cloud esegue solo modelli Claude.
+
+## Che cosa riceve e che cosa riporta un'esecuzione
+
+- Lavora su una copia del tuo repository GitHub al commit corrente. I commit che non sono ancora su GitHub vanno su un branch temporaneo `claude/oc-…`, che OpenChamber elimina al termine dell'esecuzione.
+- Non riceve file senza commit, file ignorati da Git né altro dal tuo computer.
+- Risponde con un rapporto. Se l'attività richiede file, come un APK, tornano su un branch `claude/oc-…`.
+- Interrompere l'attesa nella chat non ferma l'esecuzione. Fermala sulla sua pagina.
+
+## Proteggi il branch principale
+
+Un'esecuzione può fare push sul tuo repository. OpenChamber ti avvisa quando GitHub non protegge il branch principale di un progetto, e **Aggiungi una regola** apre la pagina in cui proteggerlo.

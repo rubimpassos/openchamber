@@ -286,7 +286,7 @@ describe('turning a scheduled task on from the hub', () => {
   });
 });
 
-const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf } = {}) => {
+const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, nodes = [ISLAND], local = { included: false, free: 0, total: 1, models: null }, reach = () => 'online', liveStatus = () => ({ ...LIVE_STATUS, capabilities: ['node.agent-tools.v1'] }), isBlocked = () => false, agentsOf, describeCloud } = {}) => {
   const delegations = createDelegations({ directory: await makeDirectory() });
   const host = {
     known: async () => nodes,
@@ -319,6 +319,7 @@ const createHub = async ({ machines = { [ISLAND.id]: createFakeMachine() }, node
     }).reserveSlot,
     localName: () => 'laptop',
     blockedMessage: 'blocked',
+    describeCloud,
     reread,
   });
   const context = { contextSessionId: 'ses_parent', contextDirectory: '/Users/me/app' };
@@ -353,6 +354,15 @@ describe('machines.list', () => {
       bare: [],
       new: null,
     });
+  });
+
+  it('names the cloud beside them only while it is on', async () => {
+    let cloud = null;
+    const hub = await createHub({ describeCloud: () => cloud });
+    const list = () => hub.work.route('machines.list', {}, hub.context, hub.here);
+    expect(await list()).not.toHaveProperty('cloud');
+    cloud = { name: 'Claude Code cloud', use: 'cloud.run' };
+    expect(await list()).toMatchObject({ cloud, machines: [{ name: 'island' }] });
   });
 });
 

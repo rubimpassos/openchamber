@@ -7,13 +7,24 @@ import { useI18n } from '@/lib/i18n';
 import { useExtensionWaitsStore, type ExtensionWait } from '@/sync/extension-waits';
 import { stopExtensionWaits } from '@/sync/extension-waits-sync';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
-import { timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
+import { ChatExternalLink } from './message/parts/ChatExternalLink';
+import { cloudRunUrl, timerMinutesLeft, waitOrigin, waitSubject } from './waitPresentation';
 
 const NO_WAITS: readonly ExtensionWait[] = [];
 
 const STOP_BUTTON_CLASS = 'typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
 const isRunningTimer = (wait: ExtensionWait | undefined) => wait?.source === 'timer' && wait.status === 'waiting';
+
+const WaitIcon = ({ wait }: { wait: ExtensionWait }) => (
+  <Icon name={cloudRunUrl(wait) === undefined ? 'timer' : 'cloud'} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+);
+
+const WaitLink = ({ wait, now }: { wait: ExtensionWait; now: number }) => {
+  const url = cloudRunUrl(wait);
+  if (url === undefined) return <WaitText wait={wait} now={now} />;
+  return <ChatExternalLink href={url} className="flex min-w-0 flex-1 hover:underline focus-visible:underline focus-visible:outline-none"><WaitText wait={wait} now={now} /></ChatExternalLink>;
+};
 
 const WaitText = ({ wait, now, more = 0 }: { wait: ExtensionWait; now: number; more?: number }) => {
   const { t } = useI18n();
@@ -72,8 +83,8 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             if (!wait) return <div key={waitId} aria-hidden="true" className="oc-composer-row" />;
             return (
               <div key={waitId} className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
-                <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
-                <WaitText wait={wait} now={now} />
+                <WaitIcon wait={wait} />
+                <WaitLink wait={wait} now={now} />
                 <Button
                   type="button"
                   variant="ghost"
@@ -92,8 +103,8 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
       <div className="flex oc-composer-row min-w-0 items-center gap-2 ps-3 pe-1.5">
         {others.length === 0 ? (
           <>
-            <Icon name="timer" className="size-3.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
-            <WaitText wait={shown} now={now} />
+            <WaitIcon wait={shown} />
+            <WaitLink wait={shown} now={now} />
           </>
         ) : (
           <Button
@@ -106,7 +117,7 @@ export const ExtensionWaitStrip = memo(({ sessionId }: { sessionId: string | nul
             aria-controls={expanded ? listId : undefined}
             className="typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
           >
-            <Icon name="timer" className="size-3.5 shrink-0" aria-hidden="true" />
+            <WaitIcon wait={shown} />
             <WaitText wait={shown} now={now} more={others.length} />
             <Icon name={expanded ? 'arrow-down-s' : 'arrow-up-s'} className="size-4 shrink-0" aria-hidden="true" />
           </Button>

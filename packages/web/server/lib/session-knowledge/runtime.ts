@@ -236,7 +236,9 @@ export const MACHINES_GUIDANCE = 'machines.list: free slots and project folders.
 
 export const WORKFLOW_MACHINES_GUIDANCE = 'Workflow agent target: {kind:"node",node:"name"} or {kind:"auto"} (includes local); omit with forkFrom. Remote uses host default model, needs project there and relative paths.';
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, readAloud = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput, { includeMemorySaveRule = true }: KnowledgeSyncOptions = {}) => {
+export const CLOUD_GUIDANCE = 'cloud.run ({action:"cloud.run",parameters:{title,prompt}} of tools.openchamber) hands one self-contained task (a test suite, a build such as an APK, an Android emulator, browser checks) to Claude Code cloud, apart from this computer, and its report wakes you. Use it when the user or their instructions ask for it, or when this computer is too loaded for heavy work that needs only committed code.';
+
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, machines = false, cloud = false, readAloud = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput, { includeMemorySaveRule = true }: KnowledgeSyncOptions = {}) => {
   const isLead = linking && Boolean(lead);
   const directTools = [rendering ? RENDER_TOOL : '', secrets ? SECRET_TOOL : '', workflows ? WORKFLOW_TOOL : ''].filter(Boolean);
   const entries: KnowledgeEntries = {
@@ -261,6 +263,7 @@ export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, n
     [KNOWLEDGE_ENTRY_KEYS.machines]: [
       machines && linking ? MACHINES_GUIDANCE : '',
       machines && workflows ? WORKFLOW_MACHINES_GUIDANCE : '',
+      cloud && linking ? CLOUD_GUIDANCE : '',
     ].filter(Boolean).join('\n\n'),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
@@ -299,6 +302,7 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     isWorkflowAvailable = async () => false,
     hasProjectActions = async () => false,
     isMachineWorkAvailable = async () => false,
+    isCloudAvailable = async () => false,
     readExtensionInstructions = async () => '',
     readLeadBrief = null,
     isLeadModelApprovalEnabled,
@@ -414,7 +418,9 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     const projectActions = has(ACTIONS_TOOL) && Boolean(directory) && await Promise.resolve(hasProjectActions(directory)).catch(() => false);
     const machines = (linking || workflows) && await Promise.resolve(isMachineWorkAvailable()).catch(() => false);
 
-    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, machines, readAloud: await Promise.resolve(isReadAloudEnabled()).catch(() => false), checkout, toolHost };
+    const cloud = linking && await Promise.resolve(isCloudAvailable()).catch(() => false);
+
+    return { notes, plans, memory, linking, naming, rendering, secrets, workflows, projectActions, machines, cloud, readAloud: await Promise.resolve(isReadAloudEnabled()).catch(() => false), checkout, toolHost };
   };
 
   const collectSummary = async (directory: string, pins: SessionPins = { notes: [], plans: [] }): Promise<KnowledgeSummary> => {

@@ -30,6 +30,7 @@ export const ACTION_PARAMETER_NAMES = new Map(Object.entries({
   'models.list': ['target'],
   'models.search': ['directory', 'query', 'provider', 'all', 'limit', 'offset', 'target'],
   'machines.list': [],
+  'cloud.run': ['title', 'prompt', 'environment', 'model', 'returnFiles', 'allowUncommitted', 'directory'],
   'session.list': [...project, 'limit', 'all', 'query', 'inWork', 'busy', 'mine', 'peers', 'leads', 'children', 'withStatus', 'target'],
   'session.archive': ['sessionId'],
   'session.markDone': ['sessionId'],

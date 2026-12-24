@@ -414,6 +414,11 @@ agents off (`../nodes/DOCUMENTATION.md`) is never told they exist. A switch
 flipped in Settings reaches the agent with the next sync, which runs before
 every message goes out; nothing pushes it into an idle session.
 
+`CLOUD_GUIDANCE` joins the same entry for a session with the control tool
+while the user has Claude Code cloud on (`isCloudAvailable`), with or without
+other machines. It spells out the call, because Code Mode's search does not
+find an action by its name.
+
 ## When to run a project action
 
 A session whose agent has the `openchamber_actions` tool (the setting on and

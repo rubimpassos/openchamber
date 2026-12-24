@@ -2,7 +2,7 @@ import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
-import { waitOrigin, waitSubject } from '../../waitPresentation';
+import { cloudRunUrl, waitOrigin, waitSubject } from '../../waitPresentation';
 import { prWatchedSchema, waitListedSchema, waitStartedSchema, type WaitEntry } from './openChamberToolEnvelope';
 import { Actions, List, ListRow, Section, WebLinkRow } from './ToolResultParts';
 
@@ -40,6 +40,14 @@ const WaitRow: React.FC<{ wait: WaitEntry }> = ({ wait }) => {
         return (
             <li className="min-w-0">
                 <WebLinkRow url={url} icon="git-pull-request" primary={wait.title} secondary={isPrStatus(wait.label) ? t(PR_STATUS_KEYS[wait.label]) : undefined} />
+            </li>
+        );
+    }
+    const runUrl = cloudRunUrl(wait);
+    if (runUrl !== undefined) {
+        return (
+            <li className="min-w-0">
+                <WebLinkRow url={runUrl} icon="cloud" primary={wait.label ?? wait.title} secondary={wait.args?.environment} />
             </li>
         );
     }

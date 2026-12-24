@@ -907,6 +907,9 @@ constructor retains its existing `Object.assign` behavior.
   offers it (never inside a space). A pull request's `waitId` is its address,
   every other one is `wait_…`, so `wait.stop` routes by the id and without
   one stops both kinds.
+- `cloud.run` hands a task to Claude Code cloud from the calling session's
+  folder, or from `directory`, and leaves a wait that brings the report
+  (`../cloud-agents/DOCUMENTATION.md`). It returns the run's link at once.
 - `pr.watch` and `pr.unwatch` are the same pull request wait under its older
   names. They stay for the CLI and for transcripts that call them, and are off
   the agent's tool (`agentExposed: false`): an agent that saw two ways to wait

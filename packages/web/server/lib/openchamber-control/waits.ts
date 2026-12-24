@@ -14,6 +14,8 @@ export interface WaitActionRequest {
   resolveDirectory: () => Promise<string | null>;
 }
 
+const directorySchema = z.string().trim().min(1);
+
 export const dispatchWait = async ({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory }: Omit<WaitActionRequest, 'extensionWaits'> & {
   extensionWaits: WaitActionRequest['extensionWaits'] | null;
 }) => {
@@ -25,6 +27,10 @@ export const dispatchWait = async ({ action, input, sessionID, extensionWaits, p
       return await prWatch.watch({ sessionID, directory: await resolveDirectory(), url: input.url });
     }
     if (!extensionWaits) throw new OpenChamberControlError('Waits are not available on this server', 503);
+    if (action === 'cloud.run') {
+      const directory = directorySchema.safeParse(input.directory);
+      return await extensionWaits.startCloudRun(sessionID, directory.success ? directory.data : await resolveDirectory(), input);
+    }
     return await runWaitAction({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });
   } catch (error) {
     if (error instanceof OpenChamberControlError) throw error;

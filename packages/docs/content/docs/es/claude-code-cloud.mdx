@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Deja que los agentes ejecuten pruebas, compilaciones y otro trabajo pesado en Claude Code cloud y recibe el informe en el chat.
+---
+
+# Claude Code cloud
+
+Un agente puede pasar una tarea a una sesión de Claude en los equipos de Anthropic: una batería de pruebas, la compilación de una app, un emulador de Android, comprobaciones en el navegador. Mientras se ejecuta, el chat muestra un enlace. El informe vuelve al mismo chat. Las ejecuciones cuentan para el uso de tu plan de Claude.
+
+## Activarlo
+
+Necesitas [Claude Code](https://code.claude.com) en el equipo donde se ejecuta OpenChamber, con la sesión iniciada en una cuenta de claude.ai.
+
+1. Abre **Ajustes → Máquinas** y activa **Permitir que los agentes envíen trabajo a Claude Code cloud**.
+2. Elige el **Entorno** donde empiezan las ejecuciones y, si quieres, un **Modelo**. Los paquetes, el acceso a la red y las variables de un entorno se definen en [claude.ai](https://claude.ai/code).
+3. Revisa **Proyectos**. Donde Claude no pueda abrir el repositorio, selecciona **Conectar GitHub** o **Añadir la app de Claude**. La primera opción ejecuta `/web-setup` en Claude Code. Le da a Claude tu sesión de la CLI de GitHub, así que Claude llega a todos los repositorios a los que llega esa sesión.
+
+## Enviar trabajo
+
+Pídelo en el chat, por ejemplo «Ejecuta todas las pruebas en la nube». También puedes escribir una regla en el `AGENTS.md` de tu proyecto, como enviar las compilaciones a la nube cuando este equipo esté ocupado. El agente puede elegir un entorno y un modelo. La nube solo ejecuta modelos Claude.
+
+## Qué recibe y qué devuelve una ejecución
+
+- Trabaja sobre una copia de tu repositorio de GitHub en tu commit actual. Los commits que aún no están en GitHub van a una rama temporal `claude/oc-…`, que OpenChamber borra cuando termina la ejecución.
+- No recibe archivos sin commit, archivos que Git ignora ni nada más de tu equipo.
+- Responde con un informe. Si la tarea pide archivos, como un APK, vuelven en una rama `claude/oc-…`.
+- Detener la espera en el chat no detiene la ejecución. Detenla en su página.
+
+## Protege tu rama principal
+
+Una ejecución puede hacer push a tu repositorio. OpenChamber te avisa cuando GitHub no protege la rama principal de un proyecto, y **Añadir una regla** abre la página donde se protege.

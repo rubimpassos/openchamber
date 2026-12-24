@@ -80,8 +80,9 @@ export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof us
             if (notice.timerMinutes !== undefined && notice.outcome === 'fired') {
                 return { mode: 'plain', icon: 'timer', title: t('chat.waits.timerFired', { minutes: notice.timerMinutes }) };
             }
-            return { mode: 'folded', group: 'wait', icon: 'timer', iconClass: notice.outcome === 'ended' ? SESSION_NOTICE_WARNING_ICON_CLASS : undefined,
-                title: notice.scriptMinutes === undefined ? notice.subject : t('chat.waits.script', { minutes: notice.scriptMinutes }), text: notice.summary };
+            return { mode: 'folded', group: 'wait', icon: notice.cloudRunUrl === undefined ? 'timer' : 'cloud', iconClass: notice.outcome === 'ended' ? SESSION_NOTICE_WARNING_ICON_CLASS : undefined,
+                title: notice.scriptMinutes === undefined ? notice.subject : t('chat.waits.script', { minutes: notice.scriptMinutes }),
+                text: notice.cloudRunUrl === undefined ? notice.summary : `${notice.summary}\n\n[${t('chat.waits.openRun')}](${notice.cloudRunUrl})` };
         case 'page-answer': {
             const title = notice.outcome === 'answered' ? t('chat.sessionNotice.pageAnswer.answered', { title: notice.title, summary: notice.summary })
                 : notice.outcome === 'declined' ? t('chat.sessionNotice.pageAnswer.declined', { title: notice.title })

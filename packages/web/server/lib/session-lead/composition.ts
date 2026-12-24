@@ -23,7 +23,7 @@ const remoteTeamEvents = new Set(['session.created', 'session.updated', 'session
   'session.archived', 'permission.asked', 'permission.replied', 'form.created', 'form.settled']);
 type Context = Pick<Knowledge, 'hasProjectActions' | 'isManagedOpenCode' | 'readExternalBridgeToken' | 'readSettings'
   | 'projectContextRuntime' | 'agentMemoryRuntime' | 'resolveProjectId' | 'isAgentMemoryEnabled' | 'isWorkflowToolEnabled'
-  | 'hasMachinesForAgents' | 'openCodeSessionClient' | 'isReadAloudEnabled'>;
+  | 'hasMachinesForAgents' | 'openCodeSessionClient' | 'isReadAloudEnabled' | 'isCloudAvailable'>;
 export type LeadPools = Pick<ReturnType<typeof createPoolServer>, 'list' | 'details' | 'executing' | 'openStatuses'>;
 export type LeadResults = Pick<ReturnType<typeof createDispatchResultsRuntime>, 'load' | 'pending' | 'register'>;
 interface Options extends Pick<Lead, 'dataDir' | 'readArchiveOverlay' | 'runInArchiveQueue' | 'readWorkflowSettings'

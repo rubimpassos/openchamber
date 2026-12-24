@@ -40,6 +40,14 @@ export const REMOTE_MACHINE_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false,
   },
   {
+    id: 'machines.cloud',
+    page: 'remote-instances',
+    titleKey: 'settings.cloudAgents.title',
+    descriptionKey: 'settings.cloudAgents.info',
+    keywords: ['claude code', 'anthropic', 'cloud agents', 'delegation', 'android emulator', 'apk', 'builds', 'environment', 'web-setup', 'github', 'protected branch', 'opus', 'sonnet', 'haiku'],
+    isAvailable: (ctx) => !ctx.isVSCode && ctx.policyKnown !== false && ctx.remoteMachines !== false && !ctx.enterpriseMode,
+  },
+  {
     id: 'machines.auto-local',
     page: 'remote-instances',
     titleKey: 'settings.machines.auto',

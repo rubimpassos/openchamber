@@ -174,6 +174,7 @@ const OPENCHAMBER_STATUS = new Map(Object.entries<ToolActionStatus>({
             'session.unlink': 'chat.agentStatus.sessions.unlink',
             'session.markDone': 'chat.agentStatus.sessions.markDone',
             'session.track': 'chat.agentStatus.sessions.track',
+            'cloud.run': 'chat.agentStatus.sessions.cloudRun',
             'file.open': 'chat.agentStatus.sessions.openFile',
         },
     },

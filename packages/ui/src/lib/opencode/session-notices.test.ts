@@ -156,6 +156,16 @@ describe("readSessionNotice: shown", () => {
       expect(notice).not.toHaveProperty("timerMinutes")
     })
 
+    test("keeps the link of a cloud run, and only from the built-in one", () => {
+      const url = "https://claude.ai/code/session_abc"
+      const cloud = { ...metadata, extension: null, type: "cloud", minutes: null, url, subject: "Claude Code cloud (Unit tests)", summary: "12 passed" }
+      const message = synthetic("Claude Code cloud (Unit tests): 12 passed", cloud, text)
+      const notice = readSessionNotice(message)!
+      expect(notice).toMatchObject({ kind: "extension-wait", cloudRunUrl: url, summary: "12 passed" })
+      expect(readSessionNoticePart(sessionNoticePart(message, notice, "assistant_1", "after"))).toEqual(notice)
+      expect(readSessionNotice(synthetic("Cloud: done", { ...cloud, extension: "wait-kit" }, text))).not.toHaveProperty("cloudRunUrl")
+    })
+
     test("an outcome this build does not know stays a plain notice", () => {
       expect(readSessionNotice(synthetic("Timer (8 s): snoozed", { ...metadata, outcome: "snoozed" }, text))?.kind).toBe("plugin")
     })

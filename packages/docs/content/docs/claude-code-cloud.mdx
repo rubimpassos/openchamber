@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Let agents run tests, builds and other heavy work in Claude Code cloud and get the report back in the chat.
+---
+
+# Claude Code cloud
+
+An agent can hand a task to a Claude session on Anthropic's computers: a test suite, an app build, an Android emulator, browser checks. While it runs, the chat shows a link to it. The report comes back to the same chat. Runs count toward your Claude plan's usage.
+
+## Turn it on
+
+You need [Claude Code](https://code.claude.com) on the computer that runs OpenChamber, signed in with a claude.ai account.
+
+1. Open **Settings → Machines** and turn on **Let agents send work to Claude Code cloud**.
+2. Pick the **Environment** where runs start and, if you like, a **Model**. You set an environment's packages, network access and variables on [claude.ai](https://claude.ai/code).
+3. Look at **Projects**. Where Claude can't open the repository, select **Connect GitHub** or **Add the Claude app**. The first one runs `/web-setup` in Claude Code. It gives Claude your GitHub CLI sign-in, so Claude reaches every repository that sign-in can.
+
+## Send work there
+
+Ask in the chat, for example "Run the full test suite in the cloud". You can also write a rule into your project's `AGENTS.md`, such as sending builds to the cloud when this computer is busy. The agent can pick an environment and a model. The cloud runs Claude models only.
+
+## What a run gets and brings back
+
+- It works on a copy of your GitHub repository at your current commit. Commits that aren't on GitHub yet go to a temporary `claude/oc-…` branch, and OpenChamber deletes it when the run ends.
+- It doesn't get files you haven't committed, files Git ignores or anything else from your computer.
+- It answers with a report. When the task asks for files, such as an APK, they come back on a `claude/oc-…` branch.
+- Stopping the wait in the chat doesn't stop the run. Stop the run on its page.
+
+## Protect your main branch
+
+A run can push to your repository. OpenChamber warns you when GitHub doesn't protect a project's main branch, and **Add a rule** opens the page where you protect it.

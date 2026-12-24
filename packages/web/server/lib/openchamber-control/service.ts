@@ -1072,7 +1072,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
         if (!owner || options.hubCaller) throw new OpenChamberControlError('Use Watch from the session receiving the reports', 400);
         return await watchRuntime.execute(owner, action, { ...input });
       }
-      if (action === 'pr.watch' || action === 'pr.unwatch' || action === 'wait.list' || action === 'wait.start' || action === 'wait.stop') {
+      if (action === 'pr.watch' || action === 'pr.unwatch' || action === 'wait.list' || action === 'wait.start' || action === 'wait.stop' || action === 'cloud.run') {
         const sessionID = asNonEmptyString(options.contextSessionId) || '';
         const resolveDirectory = async () => (await resolveSessionDirectory(sessionID)) || asNonEmptyString(contextDirectory);
         return dispatchWait({ action, input, sessionID, extensionWaits, prWatch, resolveDirectory });

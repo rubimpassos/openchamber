@@ -33,6 +33,7 @@ const extensionWaitNoticeSchema = z.object({
   summary: z.string(),
   timerMinutes: z.number().optional(),
   scriptMinutes: z.number().optional(),
+  cloudRunUrl: z.string().optional(),
   text: z.string(),
 })
 
@@ -131,16 +132,18 @@ const extensionWaitWakeSchema = extensionWaitNoticeSchema.pick({ subject: true, 
   extension: z.string().nullable().optional().catch(undefined),
   type: z.string().optional().catch(undefined),
   minutes: z.number().optional().catch(undefined),
+  url: z.string().optional().catch(undefined),
 })
 
 const readExtensionWaitWake = (text: string, metadata: Metadata): ExtensionWaitNotice | undefined => {
   const parsed = extensionWaitWakeSchema.safeParse(metadata)
   if (!parsed.success) return undefined
-  const { subject, outcome, summary, extension, type, minutes } = parsed.data
+  const { subject, outcome, summary, extension, type, minutes, url } = parsed.data
   if (extension === null && minutes !== undefined) {
     if (type === "timer") return { kind: "extension-wait", subject, outcome, summary, timerMinutes: minutes, text }
     if (type === "script") return { kind: "extension-wait", subject, outcome, summary, scriptMinutes: minutes, text }
   }
+  if (extension === null && type === "cloud") return { kind: "extension-wait", subject, outcome, summary, cloudRunUrl: url, text }
   return { kind: "extension-wait", subject, outcome, summary, text }
 }
 

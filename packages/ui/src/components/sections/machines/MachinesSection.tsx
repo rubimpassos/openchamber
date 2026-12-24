@@ -24,6 +24,7 @@ import type { AccountSummary } from '@/lib/account/status';
 import type { Machine } from '@/lib/locations/nodes-api';
 import { AccountMachineRow } from './AccountMachineRow';
 import { AddMachineDialog } from './AddMachineDialog';
+import { CloudAgentsSection } from './CloudAgentsSection';
 import { MachineAccountDialog } from './MachineAccountDialog';
 import { MachineRow, type MachineWindowControls } from './MachineRow';
 import { ProjectsFolderField } from './ProjectsFolderField';
@@ -116,7 +117,7 @@ export function ThisComputerSection() {
   );
 }
 
-export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdding, onWebAddingDone }: {
+function MachinesList({ windows, onAdd, canAdd, onConnectPhone, webAdding, onWebAddingDone }: {
   windows?: DesktopWindows;
   onAdd: () => void;
   canAdd: boolean;
@@ -255,6 +256,15 @@ export function MachinesSection({ windows, onAdd, canAdd, onConnectPhone, webAdd
       {accountFor && accountTargetVerified && <MachineAccountDialog machine={accountFor.machine} autoStart={accountFor.autoStart} onClose={() => { setAccountFor(null); reload(); }} />}
       {windows && <AccountKeysDialog />}
     </SettingsSection>
+  );
+}
+
+export function MachinesSection(props: React.ComponentProps<typeof MachinesList>) {
+  return (
+    <>
+      <MachinesList {...props} />
+      <CloudAgentsSection />
+    </>
   );
 }
 

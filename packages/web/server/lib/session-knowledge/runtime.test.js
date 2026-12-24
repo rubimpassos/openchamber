@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { BOT_LEAD_GUIDANCE } from '../session-lead/bot-guidance.js';
-import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, TABLE_SPEECH_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance, measureMemoryIndex } from './runtime.js';
+import { DISPATCH_GUIDANCE, KNOWLEDGE_ENTRY_KEYS, LEAD_ASKING_GUIDANCE, RENDER_PAGE_GUIDANCE, REPLY_COMMAND_GUIDANCE, SECRET_REQUEST_GUIDANCE, SESSION_LINK_GUIDANCE, TABLE_SPEECH_GUIDANCE, WAIT_GUIDANCE, WAKE_REPLY_GUIDANCE, WORK_NAME_GUIDANCE, WORKFLOW_GUIDANCE, PROJECT_ACTIONS_GUIDANCE, CLOUD_GUIDANCE, MACHINES_GUIDANCE, WORKFLOW_MACHINES_GUIDANCE, buildKnowledgeEntries, createSessionKnowledgeRuntime, directToolsGuidance, measureMemoryIndex } from './runtime.js';
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { createManagedSessionKnowledgeRuntime } from './managed-runtime.js';
 
@@ -52,7 +52,7 @@ const createRuntime = (overrides = {}) => {
   for (const key of [
     'isLeadModelApprovalEnabled', 'readLeadBrief',
     'readSessionMetadata', 'persistSessionMetadata', 'isAgentMemoryEnabled', 'isToolHost', 'readAgentRules', 'isMemoryToolAvailable', 'isSessionLinkingAvailable',
-    'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions', 'isMachineWorkAvailable',
+    'isPageRenderingAvailable', 'isSecretRequestAvailable', 'isWorkflowAvailable', 'readCheckoutBranch', 'readPlaceholderBranch', 'instructionEntries', 'isWorkNamingAvailable', 'hasProjectActions', 'isMachineWorkAvailable', 'isCloudAvailable',
     'isReadAloudEnabled', 'readExtensionInstructions',
   ]) {
     if (key in overrides) dependencies[key] = overrides[key];
@@ -673,6 +673,15 @@ describe('other machines', () => {
     isMemoryToolAvailable: async () => false,
     projectContextRuntime: { readContext: async () => ({ notes: [], todos: [], plans: [] }) },
   };
+
+  test('the cloud is explained only while the user has it on, with or without other machines', async () => {
+    const linking = { ...bare, isSessionLinkingAvailable: async () => true };
+    const on = await entriesFor(createRuntime({ ...linking, isCloudAvailable: async () => true }), NO_PINS);
+    expect(on[MACHINES]).toBe(CLOUD_GUIDANCE);
+    for (const runtime of [createRuntime(linking), createRuntime({ ...bare, isCloudAvailable: async () => true }), createRuntime({ ...linking, isCloudAvailable: async () => { throw new Error('settings unreadable'); } })]) {
+      expect((await entriesFor(runtime, NO_PINS))[MACHINES]).toBe('');
+    }
+  });
 
   test('are explained only while a machine lets agents use it, for the tools the agent has', async () => {
     const both = { ...bare, isSessionLinkingAvailable: async () => true, isWorkflowAvailable: async () => true };

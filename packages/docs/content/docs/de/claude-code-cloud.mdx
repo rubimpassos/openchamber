@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Lass Agenten Tests, Builds und andere aufwendige Arbeit in Claude Code cloud ausführen. Der Bericht kommt in den Chat zurück.
+---
+
+# Claude Code cloud
+
+Ein Agent kann eine Aufgabe an eine Claude-Sitzung auf Anthropics Computern abgeben: einen Testlauf, einen App-Build, einen Android-Emulator, Prüfungen im Browser. Solange sie läuft, zeigt der Chat einen Link dorthin. Der Bericht kommt in denselben Chat zurück. Die Läufe zählen zur Nutzung deines Claude-Tarifs.
+
+## Einschalten
+
+Du brauchst [Claude Code](https://code.claude.com) auf dem Computer, auf dem OpenChamber läuft, angemeldet mit einem claude.ai-Konto.
+
+1. Öffne **Einstellungen → Maschinen** und schalte **Agenten dürfen Arbeit an Claude Code cloud senden** ein.
+2. Wähle die **Umgebung**, in der Läufe starten, und bei Bedarf ein **Modell**. Pakete, Netzwerkzugriff und Variablen einer Umgebung legst du auf [claude.ai](https://claude.ai/code) fest.
+3. Sieh dir **Projekte** an. Kann Claude ein Repository nicht öffnen, wähle **GitHub verbinden** oder **Claude-App hinzufügen**. Das Erste führt `/web-setup` in Claude Code aus. Damit bekommt Claude deine Anmeldung der GitHub CLI und erreicht jedes Repository, das diese Anmeldung erreicht.
+
+## Arbeit dorthin senden
+
+Bitte im Chat darum, zum Beispiel „Führe alle Tests in der Cloud aus“. Du kannst auch eine Regel in die `AGENTS.md` deines Projekts schreiben, etwa dass Builds in die Cloud gehen, wenn dieser Computer ausgelastet ist. Der Agent kann eine Umgebung und ein Modell wählen. In der Cloud laufen nur Claude-Modelle.
+
+## Was ein Lauf bekommt und zurückbringt
+
+- Er arbeitet an einer Kopie deines GitHub-Repositorys auf dem Stand deines aktuellen Commits. Commits, die noch nicht auf GitHub sind, gehen auf einen temporären Branch `claude/oc-…`, den OpenChamber nach dem Lauf löscht.
+- Er bekommt keine Dateien, die nicht committet sind, keine von Git ignorierten Dateien und nichts anderes von deinem Computer.
+- Er antwortet mit einem Bericht. Verlangt die Aufgabe Dateien, etwa eine APK, kommen sie auf einem Branch `claude/oc-…` zurück.
+- Das Warten im Chat zu beenden beendet den Lauf nicht. Beende ihn auf seiner Seite.
+
+## Den Hauptbranch schützen
+
+Ein Lauf kann in dein Repository pushen. OpenChamber warnt dich, wenn GitHub den Hauptbranch eines Projekts nicht schützt, und **Regel hinzufügen** öffnet die Seite, auf der du ihn schützt.

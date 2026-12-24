@@ -91,10 +91,10 @@ The concurrent session limit is separate from the opt-in for auto machine
 selection because workflows can send agents to a specific machine. A linked
 machine without live slot data shows the limit action as unavailable.
 
-### Why the Machines page is three sections by direction
+### Why the Machines page is four sections by direction
 
 The page reads as "machines I use from here" (Other machines, with Add
-machine in its header), "this computer's own limits" (This computer, plain
+machine in its header, then Claude Code cloud), "this computer's own limits" (This computer, plain
 setting rows), and "who can come in" (Who can use this computer, with Connect
 a device in its header). Each machine is one tile: name and reach dot, how it
 is reached and its version, a busy-share meter with "N of M slots free",
@@ -102,6 +102,13 @@ project chips. A machine outside the account shows that one fact and its
 Set up action at the tile's foot; a machine in the account keeps the account
 facts and Remove from your account in its menu, so a settled fact takes no
 space at rest. Connected devices are rows in one tile, set apart by space.
+
+Claude Code cloud (`CloudAgentsSection`) is a section of its own because
+nothing on a machine tile applies to it: no reach, no slots, no sessions to
+open. Off, it is one checkbox and the account. On, it adds the environment,
+the model and the projects that can run there, each with what stands in its
+way: Claude cannot open the repository, or GitHub leaves the main branch
+open. Enterprise mode hides the section, as the server refuses all of it.
 
 When enrollment refuses a self-link, the current saved window uses its own
 probe for reach. The refusal describes the pairing attempt.

@@ -169,6 +169,7 @@ import type { AutomationClaim } from './lib/session-automation/runtime.js';
 import { createDispatchResultsRuntime } from './lib/dispatch-results/runtime.js';
 import { createWatchServer } from './lib/watch/server.js';
 import { createPrWatchRuntime } from './lib/pr-watch/runtime.js';
+import { wireCloudAgents } from './lib/cloud-agents/index.js';
 import { createExtensionWaitsRuntime } from './lib/extension-waits/runtime.js';
 import { createLaterPages } from './lib/openchamber-control/later-pages.js';
 import { createMergeFollowRuntime } from './lib/github/merge-follow.js';
@@ -1301,7 +1302,7 @@ const sessionContext: ReturnType<typeof createSessionContext> | null = FRONT_DOO
     resolveProjectId: (directory) => resolveMemoryProjectId(directory),
     isWorkflowToolEnabled: () => isWorkflowToolEnabled(),
     hasMachinesForAgents,
-    isReadAloudEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.showMessageTTSButtons === true,
+    isCloudAvailable: async () => cloudAgents?.isOn() === true, isReadAloudEnabled: async () => (await readSettingsFromDiskMigrated().catch(() => null))?.showMessageTTSButtons === true,
     openCodeSessionClient,
   },
 });
@@ -1594,17 +1595,16 @@ const prWatchRuntime: ReturnType<typeof createPrWatchRuntime> | null = FRONT_DOO
   routeWake: (...wake) => requireLocalRuntime(workflowRuntime, 'Workflows').triggers.receiveWake(...wake),
   insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
+const cloudAgents = FRONT_DOOR || isInsideBotSpace ? null : wireCloudAgents({ dataDir: OPENCHAMBER_DATA_DIR, readPath: () => buildAugmentedPath(), readProjects: () => listConfiguredProjects() });
 const extensionWaitsRuntime: ReturnType<typeof createExtensionWaitsRuntime> | null = FRONT_DOOR ? null : createExtensionWaitsRuntime({
   listGuests: () => listInstalledGuests({ persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR) }),
   proxyServiceRequest: proxyGuestServiceRequest,
   persistPath: extensionsPersistPath(OPENCHAMBER_DATA_DIR),
-  buildOpenCodeUrl, getOpenCodeAuthHeaders,
-  dataDir: OPENCHAMBER_DATA_DIR,
-  broadcastUiEvent: broadcastOpenChamberUiEvent,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, dataDir: OPENCHAMBER_DATA_DIR, broadcastUiEvent: broadcastOpenChamberUiEvent,
   readArchiveState: async (sessionID) => (isWorkflowTriggerOwner(sessionID) ? 'active' : requireLocalRuntime(openChamberSessionService, 'Session archive').sessionArchive.archiveState(sessionID)),
   routeWake: (...wake) => requireLocalRuntime(workflowRuntime, 'Workflows').triggers.receiveWake(...wake),
   onComplete: (owner) => requireLocalRuntime(workflowRuntime, 'Workflows').triggers.receiveCompletion(owner),
-  insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
+  cloudRuns: cloudAgents, insideSpace: Boolean(process.env.OPENCHAMBER_SPACE_IDLE_STOP_FILE),
 });
 const renderDeliveryFetch = botConversationDeliveryFetch(() =>
   botChildServer?.artifacts.delivery ?? botExecutionServices?.artifacts.delivery ?? botsHost?.artifacts.local?.delivery ?? null);
@@ -3135,7 +3135,7 @@ async function main(options: WebUiServerOptions = {}) {
     updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide),
     globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent,
     seedPendingRequests: sessionRuntime.replaceRemotePendingRequests, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null,
-    buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: isLocalSessionArchived,
+    buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: isLocalSessionArchived, cloudAgents,
     writeSlotSetting: async (total) => { await persistSettings({ nodeAgentSlots: total }); },
     updateSettings: settingsRuntime.updateSettingsFromDisk, subscribeSettingsChanges: settingsRuntime.subscribeSettingsChanges,
     desktopForward: desktopSshForward, extend: machineWorkExtension({

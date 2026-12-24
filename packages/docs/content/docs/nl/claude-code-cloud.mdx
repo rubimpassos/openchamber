@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Laat agents tests, builds en ander zwaar werk uitvoeren in Claude Code cloud en ontvang het rapport in de chat.
+---
+
+# Claude Code cloud
+
+Een agent kan een taak overdragen aan een Claude-sessie op de computers van Anthropic: een testsuite, een app-build, een Android-emulator, controles in de browser. Zolang die loopt, toont de chat een link ernaartoe. Het rapport komt terug in dezelfde chat. Runs tellen mee voor het gebruik van je Claude-abonnement.
+
+## Aanzetten
+
+Je hebt [Claude Code](https://code.claude.com) nodig op de computer waarop OpenChamber draait, aangemeld met een claude.ai-account.
+
+1. Open **Instellingen → Machines** en zet **Agents werk naar Claude Code cloud laten sturen** aan.
+2. Kies de **Omgeving** waarin runs starten en eventueel een **Model**. Pakketten, netwerktoegang en variabelen van een omgeving stel je in op [claude.ai](https://claude.ai/code).
+3. Bekijk **Projecten**. Kan Claude de repository niet openen, kies dan **GitHub verbinden** of **Claude-app toevoegen**. De eerste voert `/web-setup` uit in Claude Code. Claude krijgt daarmee je aanmelding van de GitHub CLI en kan bij elke repository waar die aanmelding bij kan.
+
+## Werk versturen
+
+Vraag het in de chat, bijvoorbeeld "Voer alle tests uit in de cloud". Je kunt ook een regel in de `AGENTS.md` van je project zetten, zoals builds naar de cloud sturen als deze computer het druk heeft. De agent kan een omgeving en een model kiezen. De cloud draait alleen Claude-modellen.
+
+## Wat een run krijgt en terugbrengt
+
+- Hij werkt op een kopie van je GitHub-repository op je huidige commit. Commits die nog niet op GitHub staan, gaan naar een tijdelijke branch `claude/oc-…`, die OpenChamber verwijdert als de run klaar is.
+- Hij krijgt geen bestanden die je niet hebt gecommit, geen bestanden die Git negeert en niets anders van je computer.
+- Hij antwoordt met een rapport. Vraagt de taak om bestanden, zoals een APK, dan komen ze terug op een branch `claude/oc-…`.
+- Stoppen met wachten in de chat stopt de run niet. Stop de run op zijn eigen pagina.
+
+## Bescherm je hoofdbranch
+
+Een run kan naar je repository pushen. OpenChamber waarschuwt je als GitHub de hoofdbranch van een project niet beschermt, en **Regel toevoegen** opent de pagina waar je dat instelt.

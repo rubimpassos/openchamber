@@ -132,6 +132,9 @@ export interface ControlInput {
   waitingFor?: unknown;
   waitingOn?: unknown;
   waitOver?: unknown;
+  environment?: unknown;
+  returnFiles?: unknown;
+  allowUncommitted?: unknown;
   minutes?: unknown;
   question?: unknown;
   leads?: unknown;

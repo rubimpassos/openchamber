@@ -1,0 +1,31 @@
+---
+title: Claude Code cloud
+description: Pozwól agentom uruchamiać testy, buildy i inną ciężką pracę w Claude Code cloud i odbieraj raport na czacie.
+---
+
+# Claude Code cloud
+
+Agent może przekazać zadanie sesji Claude na komputerach Anthropic: zestaw testów, build aplikacji, emulator Androida, sprawdzenia w przeglądarce. Gdy zadanie trwa, czat pokazuje do niego link. Raport wraca na ten sam czat. Uruchomienia wliczają się do użycia Twojego planu Claude.
+
+## Włączanie
+
+Potrzebujesz [Claude Code](https://code.claude.com) na komputerze, na którym działa OpenChamber, zalogowanego na konto claude.ai.
+
+1. Otwórz **Ustawienia → Maszyny** i włącz **Pozwól agentom wysyłać pracę do Claude Code cloud**.
+2. Wybierz **Środowisko**, w którym startują uruchomienia, i w razie potrzeby **Model**. Pakiety, dostęp do sieci i zmienne środowiska ustawiasz na [claude.ai](https://claude.ai/code).
+3. Zajrzyj do sekcji **Projekty**. Jeśli Claude nie może otworzyć repozytorium, wybierz **Połącz GitHub** albo **Dodaj aplikację Claude**. Pierwsza opcja uruchamia `/web-setup` w Claude Code. Claude dostaje Twoje logowanie z GitHub CLI, więc ma dostęp do każdego repozytorium, do którego ono sięga.
+
+## Wysyłanie pracy
+
+Poproś o to na czacie, na przykład „Uruchom wszystkie testy w chmurze”. Możesz też dodać regułę do pliku `AGENTS.md` projektu, na przykład żeby buildy szły do chmury, gdy ten komputer jest zajęty. Agent może wybrać środowisko i model. Chmura uruchamia tylko modele Claude.
+
+## Co uruchomienie dostaje i co zwraca
+
+- Pracuje na kopii Twojego repozytorium z GitHuba w bieżącym commicie. Commity, których nie ma jeszcze na GitHubie, trafiają na tymczasową gałąź `claude/oc-…`, którą OpenChamber usuwa po zakończeniu.
+- Nie dostaje plików bez commita, plików ignorowanych przez Git ani niczego innego z Twojego komputera.
+- Odpowiada raportem. Jeśli zadanie wymaga plików, na przykład APK, wracają na gałęzi `claude/oc-…`.
+- Przerwanie czekania na czacie nie zatrzymuje uruchomienia. Zatrzymaj je na jego stronie.
+
+## Chroń gałąź główną
+
+Uruchomienie może wypychać zmiany do Twojego repozytorium. OpenChamber ostrzega, gdy GitHub nie chroni głównej gałęzi projektu, a **Dodaj regułę** otwiera stronę, na której ją ochronisz.
