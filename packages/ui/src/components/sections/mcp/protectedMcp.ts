@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { I18nKey } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
-const credentialSchema = z.enum(['none', 'stored', 'missing', 'authorized', 'authorization_required']);
+import { connectionViewSchema, credentialSchema, type ProtectedDefinition } from './protectedMcpSchemas';
+export type { ProtectedConnectionView, ProtectedDefinition } from './protectedMcpSchemas';
 
 const connectionSchema = z.object({
   id: z.string(),
@@ -54,105 +55,6 @@ const statusSchema = z.object({
   selectionsError: z.string().nullable(),
 });
 export type ProtectedMcpStatus = z.infer<typeof statusSchema>;
-
-// The definition grammar of the broker (`service/definitions.js`), as it
-// answers it: normalized, so `args`, `env`, `headers` and `policy` are always
-// present. The broker validates every value; this only reads the shapes. Each
-// value that may be text or a reference is tagged here, once, with its kind.
-const stateSchema = z.object({ state: z.string() });
-const packageCommandSchema = z.object({ package: z.string(), version: z.string(), bin: z.string() });
-const secretSchema = z.object({ secret: z.string() });
-const secretFileSchema = z.object({ secretFile: z.string() });
-const secretHeaderSchema = z.object({ secret: z.string(), prefix: z.string().optional() });
-const commandSchema = z.union([
-  z.string().transform((path) => ({ kind: 'path' as const, path })),
-  packageCommandSchema.transform((command) => ({ kind: 'package' as const, ...command })),
-]);
-const argumentSchema = z.union([
-  z.string().transform((value) => ({ kind: 'text' as const, value })),
-  stateSchema.transform(({ state }) => ({ kind: 'state' as const, value: state })),
-]);
-const envValueSchema = z.union([
-  z.string().transform((text) => ({ kind: 'text' as const, text })),
-  secretSchema.transform(({ secret }) => ({ kind: 'secret' as const, slot: secret })),
-  secretFileSchema.transform(({ secretFile }) => ({ kind: 'secretFile' as const, slot: secretFile })),
-  stateSchema.transform(({ state }) => ({ kind: 'state' as const, text: state })),
-]);
-const headerValueSchema = z.union([
-  z.string().transform((text) => ({ kind: 'text' as const, text })),
-  secretHeaderSchema
-    .transform(({ secret, prefix }) => ({ kind: 'secret' as const, slot: secret, prefix: prefix ?? '' })),
-]);
-const oauthSchema = z.object({
-  scopes: z.array(z.string()),
-  clientId: z.string().optional(),
-  clientSecret: secretSchema.optional(),
-  issuer: z.string().optional(),
-  redirectUri: z.string().optional(),
-});
-const policySchema = z.object({
-  allowTools: z.array(z.string()).optional(),
-  denyTools: z.array(z.string()).optional(),
-  defaultArguments: z.record(z.string(), z.string()).optional(),
-});
-const stdioSchema = z.object({
-  command: z.union([z.string(), packageCommandSchema]),
-  args: z.array(z.union([z.string(), stateSchema])),
-  env: z.record(z.string(), z.union([z.string(), secretSchema, secretFileSchema, stateSchema])),
-});
-const httpSchema = z.object({
-  url: z.string(),
-  headers: z.record(z.string(), z.union([z.string(), secretHeaderSchema])),
-  oauth: oauthSchema.optional(),
-});
-const stdioDefinitionSchema = z.object({
-  name: z.string(),
-  enabled: z.boolean(),
-  transport: z.literal('stdio'),
-  stdio: stdioSchema,
-  policy: policySchema,
-});
-const httpDefinitionSchema = z.object({
-  name: z.string(),
-  enabled: z.boolean(),
-  transport: z.literal('http'),
-  http: httpSchema,
-  policy: policySchema,
-});
-const rawDefinitionSchema = z.discriminatedUnion('transport', [stdioDefinitionSchema, httpDefinitionSchema]);
-const definitionSchema = z.discriminatedUnion('transport', [
-  stdioDefinitionSchema.extend({
-    stdio: stdioSchema.extend({
-      command: commandSchema, args: z.array(argumentSchema), env: z.record(z.string(), envValueSchema),
-    }),
-  }),
-  httpDefinitionSchema.extend({
-    http: httpSchema.extend({ headers: z.record(z.string(), headerValueSchema) }),
-  }),
-]);
-/** A definition in the broker's grammar: what a create or an update submits. */
-export type ProtectedDefinition = z.infer<typeof rawDefinitionSchema>;
-
-/**
- * One connection as the administration sees it. `editable` is the definition
- * an update accepts, with its values tagged. `rawEditable` retains its parsed
- * broker grammar, including optional-field presence, for policy-only writes.
- * Neither representation contains stored secret values. The copies of the
- * definition the broker also puts at the top level are not read.
- */
-const connectionViewSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  revision: z.number(),
-  enabled: z.boolean(),
-  transport: z.enum(['stdio', 'http']),
-  secrets: z.record(z.string(), z.object({ set: z.boolean() })),
-  credential: credentialSchema,
-  oauth: z.object({ authorized: z.boolean(), expiresAt: z.number().nullable(), scope: z.string().nullable() }).optional(),
-  editable: rawDefinitionSchema,
-  runtime: z.enum(['ready', 'installing', 'failed', 'missing']).optional(),
-}).transform((view) => ({ ...view, rawEditable: view.editable, editable: definitionSchema.parse(view.editable) }));
-export type ProtectedConnectionView = z.infer<typeof connectionViewSchema>;
 
 /** A failed read is its own state, never an empty list. */
 type LoadState =

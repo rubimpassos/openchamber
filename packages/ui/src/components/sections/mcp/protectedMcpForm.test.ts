@@ -14,7 +14,7 @@ import {
 
 /**
  * A connection view as the broker answers it, parsed by the real client, so
- * the fixtures stay in the broker's grammar (`service/dev-server-manifest.js`
+ * the fixtures stay in the broker's grammar (`service/migrate.js`
  * shapes, normalized as `parseDefinition` returns them).
  */
 const viewOf = async (editable: ProtectedDefinition, secrets: Record<string, { set: boolean }> = {}): Promise<ProtectedConnectionView> => {
@@ -32,15 +32,15 @@ const viewOf = async (editable: ProtectedDefinition, secrets: Record<string, { s
 };
 
 const github: ProtectedDefinition = {
-  name: 'precocerto-github', enabled: true, transport: 'stdio',
+  name: 'example-github', enabled: true, transport: 'stdio',
   stdio: { command: '/usr/local/bin/github-mcp-server', args: ['stdio', '--toolsets', 'repos,issues,pull_requests,actions,code_security'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: { secret: 'token' } } },
   policy: {},
 };
 
 const microsoft: ProtectedDefinition = {
-  name: 'precocerto-microsoft', enabled: true, transport: 'stdio',
+  name: 'example-microsoft', enabled: true, transport: 'stdio',
   stdio: {
-    command: '/opt/mcp-microsoft/node_modules/.bin/ms-365-mcp-server',
+    command: '/usr/local/bin/ms-365-mcp-server',
     args: ['--org-mode'],
     env: {
       MS365_MCP_TOKEN_CACHE_PATH: { state: 'token-cache.json' },
@@ -53,9 +53,9 @@ const microsoft: ProtectedDefinition = {
 };
 
 const gcp: ProtectedDefinition = {
-  name: 'precocerto-gcp', enabled: true, transport: 'stdio',
+  name: 'example-gcp', enabled: true, transport: 'stdio',
   stdio: {
-    command: '/opt/mcp-gcp/node_modules/.bin/gcloud-mcp',
+    command: '/usr/local/bin/gcloud-mcp',
     args: [],
     env: {
       CLOUDSDK_CONFIG: { state: 'gcloud' },
@@ -68,19 +68,33 @@ const gcp: ProtectedDefinition = {
 };
 
 const harness: ProtectedDefinition = {
-  name: 'precocerto-harness', enabled: true, transport: 'http',
+  name: 'example-harness', enabled: true, transport: 'http',
   http: { url: 'https://mcp.harness.io/mcp', headers: {}, oauth: { scopes: ['openid', 'offline_access'], clientId: 'mcp-client' } },
   policy: { denyTools: ['harness_create', 'harness_update', 'harness_delete', 'harness_execute'], defaultArguments: { org_id: 'org', project_id: 'project' } },
 };
 
 const bridge: ProtectedDefinition = {
-  name: 'precocerto-atlassian', enabled: true, transport: 'http',
+  name: 'example-atlassian', enabled: true, transport: 'http',
   http: { url: 'http://127.0.0.1:18080/mcp', headers: {} },
   policy: {},
 };
 
 describe('migrated connections survive an edit unchanged', () => {
+  const restricted: ProtectedDefinition = {
+    ...harness,
+    instructions: 'Use only the acme organization.',
+    policy: {
+      ...harness.policy,
+      argumentPolicy: [
+        { tool: 'harness_*', argument: 'org_id', allow: ['acme'] },
+        { tool: 'harness_list', argument: 'project_id', allow: [], deny: [] },
+      ],
+    },
+  };
+  const explicitEmpty: ProtectedDefinition = { ...bridge, instructions: '', policy: { argumentPolicy: [] } };
   const cases: [string, ProtectedDefinition, Record<string, { set: boolean }>][] = [
+    ['argument rules with empty lists and instructions', restricted, {}],
+    ['explicitly empty instructions and argument rules', explicitEmpty, {}],
     ['GitHub, stdio with a secret environment value', github, { token: { set: true } }],
     ['Microsoft, stdio with private paths', microsoft, {}],
     ['GCP, stdio with a secret file, a private path and text', gcp, { service_account: { set: true } }],
@@ -132,7 +146,7 @@ describe('secret slots', () => {
     const form = emptyProtectedForm('api', 'http');
     form.url = 'https://api.test/mcp';
     form.headers.push({ name: 'X-Api-Key', kind: 'secret', text: '', prefix: '', slot: null, stored: false, secret: 'k' });
-    form.oauth = { enabled: true, scopes: ['read'], clientId: '', clientSecret: { slot: null, stored: false, secret: 'c' }, issuer: '', redirectUri: '' };
+    form.oauth = { enabled: true, scopes: ['read'], clientId: '', clientSecret: { slot: null, stored: false, secret: 'c' }, issuer: '', redirectUri: '', authorizationParams: [] };
     expect(definitionFromForm(form)).toEqual({
       definition: {
         name: 'api', enabled: true, transport: 'http',
@@ -186,6 +200,13 @@ describe('destination changes', () => {
     })).toBe(false);
   });
 
+  test('argument rules and instructions are not', async () => {
+    expect(await edit(harness, (form) => {
+      form.instructions = 'Prefer read-only tools.';
+      form.policy.argumentPolicy = [{ tool: 'harness_*', argument: 'org_id', deny: ['other*'] }];
+    })).toBe(false);
+  });
+
   test('reordering environment rows is not', async () => {
     expect(await edit(gcp, (form) => { form.env.reverse(); })).toBe(false);
   });
@@ -212,6 +233,14 @@ describe('what saving asks for', () => {
     const [row] = form.env;
     if (row) row.secret = 'retyped';
     expect(secretsToType(view, form)).toEqual([]);
+  });
+
+  test('argument rules and instructions autosave', async () => {
+    const view = await viewOf(harness);
+    const form = formFromConnection(view);
+    form.instructions = 'Prefer read-only tools.';
+    form.policy.argumentPolicy = [{ tool: 'harness_*', argument: 'org_id', deny: ['other*'] }];
+    expect(changeKind(view, form)).toBe('autosave');
   });
 
   test('an untouched form has nothing to save', async () => {

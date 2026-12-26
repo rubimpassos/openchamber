@@ -225,6 +225,43 @@ describe('protected connection admin view', () => {
     const error = await rejection(getProtectedConnection(ID));
     expect([error.code, error.status]).toEqual(['invalid_response', 200]);
   });
+
+  test('keeps unknown editable fields and argument rules for policy-only writes', async () => {
+    const editable = {
+      ...stdioView.editable,
+      futureTopLevel: { kept: true },
+      instructions: 'Use the read replica.',
+      stdio: { ...stdioView.editable.stdio, futureStdio: 1 },
+      policy: { futurePolicy: 'kept', argumentPolicy: [{ tool: 'list_*', argument: 'org', allow: ['acme'], futureRule: true }] },
+    };
+    answer = json({ connection: { ...stdioView, editable } });
+    expect((await getProtectedConnection(ID)).rawEditable).toEqual(editable);
+  });
+
+  const invalidRules: [string, Json][] = [
+    ['a tool with a final newline', { tool: 'list\n', argument: 'org', allow: ['a'] }],
+    ['an argument with a final newline', { tool: 'list', argument: 'org\n', allow: ['a'] }],
+    ['a value with a final newline', { tool: 'list', argument: 'org', allow: ['a\n'] }],
+    ['a value with an inner star', { tool: 'list', argument: 'org', deny: ['a*b'] }],
+    ['a bare star value', { tool: 'list', argument: 'org', deny: ['*'] }],
+    ['a rule without allow or deny', { tool: 'list', argument: 'org' }],
+    ['a value longer than 512 characters', { tool: 'list', argument: 'org', allow: ['a'.repeat(513)] }],
+  ];
+  for (const [label, rule] of invalidRules) {
+    test(`${label} is an invalid response`, async () => {
+      answer = json({ connection: { ...stdioView, editable: { ...stdioView.editable, policy: { argumentPolicy: [rule] } } } });
+      expect((await rejection(getProtectedConnection(ID))).code).toBe('invalid_response');
+    });
+  }
+
+  test('instructions over 4096 UTF-8 bytes or with NUL are invalid responses', async () => {
+    for (const instructions of ['é'.repeat(2049), 'a\0b']) {
+      answer = json({ connection: { ...stdioView, editable: { ...stdioView.editable, instructions } } });
+      expect((await rejection(getProtectedConnection(ID))).code).toBe('invalid_response');
+    }
+    answer = json({ connection: { ...stdioView, editable: { ...stdioView.editable, instructions: 'é'.repeat(2048) } } });
+    expect((await getProtectedConnection(ID)).rawEditable.instructions).toBe('é'.repeat(2048));
+  });
 });
 
 describe('protected MCP request errors', () => {

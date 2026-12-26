@@ -337,6 +337,44 @@ test('hidden tools autosave preserves the raw migrated destination, secret file 
   expect(container.querySelector('[data-protected-save]')).toBeNull();
 });
 
+test('argument rules and instructions autosave over the raw definition, keeping unknown fields', async () => {
+  // Given a definition carrying a field this client does not know.
+  const withFuture = { ...migrated, futureField: { kept: true } };
+  definition = withFuture;
+  await mount();
+  // When an argument rule is added and instructions are typed.
+  await click(button(dict['settings.mcp.protectedPage.addRule']));
+  await edit(field(dict['settings.mcp.protectedPage.ruleTool']), 'list_*');
+  await edit(field(dict['settings.mcp.protectedPage.ruleArgument']), 'org');
+  await click(button(dict['settings.mcp.protectedPage.actions.add'], container.querySelector('[data-protected-field="policy.argumentPolicy.0.deny"]') ?? container));
+  await edit(field(dict['settings.mcp.protectedPage.deniedValues']), 'other*');
+  await edit(field(dict['settings.mcp.protectedPage.instructions']), 'Only acme.', true);
+  // Then one policy write keeps the destination and the unknown field.
+  const request = changedRequests()[0];
+  if (!request) throw new Error('Missing autosave');
+  expect(await request.json()).toEqual({
+    expectedRevision: 3,
+    definition: { ...withFuture, instructions: 'Only acme.', policy: { ...migrated.policy, argumentPolicy: [{ tool: 'list_*', argument: 'org', deny: ['other*'] }] } },
+    secrets: {},
+  });
+  expect(container.querySelector('[data-protected-save]')).toBeNull();
+});
+
+test('an invalid argument rule stays local with an inline error', async () => {
+  // Given a rule whose value pattern contains an inner star.
+  await mount();
+  await click(button(dict['settings.mcp.protectedPage.addRule']));
+  await edit(field(dict['settings.mcp.protectedPage.ruleTool']), 'list');
+  await edit(field(dict['settings.mcp.protectedPage.ruleArgument']), 'org');
+  await click(button(dict['settings.mcp.protectedPage.actions.add'], container.querySelector('[data-protected-field="policy.argumentPolicy.0.deny"]') ?? container));
+  // When the value loses focus.
+  await edit(field(dict['settings.mcp.protectedPage.deniedValues']), 'a*b', true);
+  // Then nothing is written and the rule shows why.
+  expect(changedRequests()).toHaveLength(0);
+  expect(container.querySelector('[data-protected-field="policy.argumentPolicy.0.deny"] [role="alert"]')?.textContent)
+    .toBe(dict['settings.mcp.protectedPage.argumentPolicyInvalid']);
+});
+
 test('a destination edit names the stored secret and waits for retyping before explicit Save', async () => {
   // Given a stored secret file and a text environment value.
   await mount();
@@ -354,7 +392,7 @@ test('a destination edit names the stored secret and waits for retyping before e
   if (!request) throw new Error('Missing destination save');
   expect(await request.json()).toEqual({ expectedRevision: 3, definition: updatedDefinition, secrets: { token: 'synthetic-file-content' } });
   expect(container.querySelector('[data-protected-save]')).toBeNull();
-  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.querySelector('[data-protected-field="stdio.env.TOKEN_FILE"] textarea')).toBeNull();
 });
 
 test('policy autosave uses the saved destination while destination edits and typed secrets remain local', async () => {
@@ -402,7 +440,7 @@ test('Discard restores the saved destination and clears a typed secret', async (
   // Then neither change survives or reaches the server.
   expect(field('MODE').value).toBe('read');
   expect(container.querySelector('[data-protected-save]')).toBeNull();
-  expect(container.querySelector('textarea')).toBeNull();
+  expect(container.querySelector('[data-protected-field="stdio.env.TOKEN_FILE"] textarea')).toBeNull();
   expect(changedRequests()).toHaveLength(0);
 });
 
