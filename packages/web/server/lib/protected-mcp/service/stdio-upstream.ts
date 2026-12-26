@@ -9,15 +9,19 @@ import type { ConnectionId } from './contract.js';
 import type { StdioDefinition, StoredDefinition } from './definition-types.js';
 import { createLineReader } from './mcp-session.js';
 import type { McpBackend } from './mcp-session.js';
+import { prepareOAuthDelivery } from './oauth-delivery.js';
+import type { OAuthTokenSource } from './oauth-delivery.js';
 import { ensurePrivateDirectory, writePrivateFile } from './store.js';
 
 type StdioUpstreamOptions = {
   readonly definition: Extract<StoredDefinition, { transport: 'stdio' }>;
-  readonly credentials: { readonly secrets: Readonly<JsonObject> } | null;
+  readonly credentials: { readonly secrets: Readonly<JsonObject>; readonly oauth?: JsonValue } | null;
   readonly store: { readonly connectionDirectory: (id: ConnectionId) => Promise<string> };
   readonly resolveExecutable: (command: StdioDefinition['command']) => Promise<string>;
   readonly checkArgument?: (argument: string) => Promise<void>;
   readonly workerPath: string;
+  readonly oauth?: OAuthTokenSource;
+  readonly now?: () => number;
   readonly onStderr?: (tail: string) => void;
   readonly log?: (event: string, fields: { readonly connection: ConnectionId }) => void;
 };
@@ -32,15 +36,15 @@ const insideDirectory = (directory: string, relative: string) => {
   return target;
 };
 
-function redactSecrets(text: string, secrets: Readonly<JsonObject>) {
+function redactSecrets(text: string, secrets: Iterable<JsonValue | undefined>) {
   let result = text;
-  for (const value of Object.values(secrets)) {
+  for (const value of secrets) {
     if (isString(value) && value.length >= 4) result = result.split(value).join('[redacted]');
   }
   return result;
 }
 
-export async function startStdioUpstream({ definition, credentials, store, resolveExecutable, checkArgument = async () => {}, workerPath, onStderr = () => {}, log = () => {} }: StdioUpstreamOptions): Promise<McpBackend & { readonly pid: number | undefined }> {
+export async function startStdioUpstream({ definition, credentials, store, resolveExecutable, checkArgument = async () => {}, workerPath, oauth, now = Date.now, onStderr = () => {}, log = () => {} }: StdioUpstreamOptions): Promise<McpBackend & { readonly pid: number | undefined }> {
   const executable = await resolveExecutable(definition.stdio.command);
   for (const argument of definition.stdio.args) {
     if (isString(argument) && path.isAbsolute(argument)) await checkArgument(argument);
@@ -55,7 +59,12 @@ export async function startStdioUpstream({ definition, credentials, store, resol
 
   const secrets = credentials?.secrets ?? {};
   let child: ChildProcessWithoutNullStreams;
+  let delivery: Awaited<ReturnType<typeof prepareOAuthDelivery>> | null = null;
   try {
+    if (definition.stdio.oauth) {
+      if (!oauth) throw new ProtectedMcpError('oauth_not_configured', { status: 500 });
+      delivery = await prepareOAuthDelivery({ definition, record: credentials?.oauth, oauth, secretDirectory, now });
+    }
     const env: JsonObject = { PATH: workerPath, HOME: home, TMPDIR: temporary, LANG: 'C.UTF-8' };
     for (const [name, value] of Object.entries(definition.stdio.env)) {
       if (isString(value)) env[name] = value;
@@ -66,6 +75,9 @@ export async function startStdioUpstream({ definition, credentials, store, resol
         const file = path.join(secretDirectory, value.secretFile);
         await writePrivateFile(file, content);
         env[name] = file;
+      } else if ('oauth' in value) {
+        if (!delivery) throw new ProtectedMcpError('oauth_not_configured', { status: 500, message: `oauth_not_configured: ${name}` });
+        env[name] = delivery.environment(value.oauth);
       } else env[name] = insideDirectory(directory, value.state);
     }
     const workerEnvironment = Object.fromEntries(Object.entries(env).map(([name, value]) => {
@@ -100,7 +112,7 @@ export async function startStdioUpstream({ definition, credentials, store, resol
   }));
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => {
-    stderrTail = redactSecrets(`${stderrTail}${chunk}`, secrets).slice(-STDERR_TAIL_BYTES);
+    stderrTail = redactSecrets(`${stderrTail}${chunk}`, [...Object.values(secrets), ...(delivery?.tokens() ?? [])]).slice(-STDERR_TAIL_BYTES);
     onStderr(stderrTail);
   });
   child.stdin.on('error', () => {});
@@ -110,15 +122,29 @@ export async function startStdioUpstream({ definition, credentials, store, resol
     onClose();
   });
 
+  const forward = (message: JsonObject) => {
+    if (exited) return;
+    if (child.stdin.writableLength > MAX_FRAME_BYTES * 2) {
+      killGroup('SIGKILL');
+      return;
+    }
+    child.stdin.write(`${JSON.stringify(message)}\n`);
+  };
+  // Requests wait for a renewed token in order, so nothing overtakes a renewal.
+  let admitted = Promise.resolve();
+  const admitThenForward = (message: JsonObject, renewal: NonNullable<typeof delivery>) => {
+    admitted = admitted.then(() => renewal.admit(message)).then((refusal) => {
+      if (refusal) onMessage(refusal);
+      else forward(message);
+    });
+  };
+
   return {
     pid: child.pid,
     send(message) {
       if (exited) return;
-      if (child.stdin.writableLength > MAX_FRAME_BYTES * 2) {
-        killGroup('SIGKILL');
-        return;
-      }
-      child.stdin.write(`${JSON.stringify(message)}\n`);
+      if (delivery) admitThenForward(message, delivery);
+      else forward(message);
     },
     onMessage(callback) { onMessage = callback; },
     onClose(callback) { onClose = callback; },

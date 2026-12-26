@@ -69,7 +69,7 @@ export async function createProtectedMcpService({
     if (definition.transport === 'http') {
       return startHttpUpstream({ definition, credentials, oauth, fetchImpl, unavailable: unavailable(definition), log });
     }
-    return startStdioUpstream({ definition, credentials, store, resolveExecutable: runtimes.resolve, checkArgument: integrity.checkArgument, workerPath, log });
+    return startStdioUpstream({ definition, credentials, store, resolveExecutable: runtimes.resolve, checkArgument: integrity.checkArgument, workerPath, oauth, now, log });
   };
   const sessions: SessionManager = createSessionManager({ store, startBackend, version, log });
 

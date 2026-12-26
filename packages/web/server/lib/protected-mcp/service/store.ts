@@ -8,7 +8,7 @@ import type { ConnectionId, ConnectionName, CredentialState } from './contract.j
 import type { StoredDefinition } from './definition-types.js';
 import type { StoreOperation } from './store-operation.js';
 import type { Subject } from './subject-contract.js';
-import { destinationFingerprint, secretSlots } from './definitions.js';
+import { destinationFingerprint, oauthSettings, secretSlots } from './definitions.js';
 import { ensurePrivateDirectory, lockState, readDefinitions, readJson, writePrivateFile } from './state-files.js';
 export { ensurePrivateDirectory, readDefinitions, writePrivateFile } from './state-files.js';
 export { parseOperation } from './store-operation.js';
@@ -106,9 +106,7 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
 
   const credentialState = (definition: StoredDefinition): CredentialState => {
     const record = validCredentials(definition);
-    if (definition.transport === 'http' && definition.http.oauth) {
-      return oauthTokens(record) ? 'authorized' : 'authorization_required';
-    }
+    if (oauthSettings(definition)) return oauthTokens(record) ? 'authorized' : 'authorization_required';
     const slots = secretSlots(definition);
     if (slots.length === 0) return 'none';
     return record && slots.every((slot) => isString(record.secrets[slot])) ? 'stored' : 'missing';
@@ -120,9 +118,10 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
     for (const slot of secretSlots(definition)) secrets[slot] = { set: Boolean(record && isString(record.secrets[slot])) };
     const { id: _id, revision: _revision, ...editable } = structuredClone(definition);
     const view = { ...structuredClone(definition), secrets, credential: credentialState(definition), editable };
-    if (definition.transport === 'http' && definition.http.oauth) {
+    if (oauthSettings(definition)) {
       const tokens = oauthTokens(record);
-      return { ...view, oauth: { authorized: Boolean(tokens), expiresAt: isJsonObject(tokens) ? tokens.expiresAt ?? null : null, scope: isJsonObject(tokens) ? tokens.scope ?? null : null } };
+      const granted: JsonObject = isJsonObject(tokens) ? tokens : {};
+      return { ...view, oauth: { authorized: Boolean(tokens), expiresAt: granted.expiresAt ?? null, scope: granted.scope ?? null, account: granted.account ?? null } };
     }
     return view;
   };

@@ -7,19 +7,27 @@ export type PackageCommand = {
 };
 export type StateReference = { readonly state: string };
 export type SecretReference = { readonly secret: string };
-export type EnvironmentValue = string | StateReference | SecretReference | { readonly secretFile: string };
+/**
+ * What a stdio worker receives of its connection's OAuth sign-in:
+ * `workspace-mcp` is the path of a private directory holding the access token
+ * in workspace-mcp's credential file format, `account` the signed-in account.
+ */
+export type OAuthDelivery = 'workspace-mcp' | 'account';
+export type EnvironmentValue = string | StateReference | SecretReference | { readonly secretFile: string } | { readonly oauth: OAuthDelivery };
 export type HeaderValue = string | (SecretReference & { readonly prefix?: string });
-export type StdioDefinition = {
-  readonly command: string | PackageCommand;
-  readonly args: readonly (string | StateReference)[];
-  readonly env: Readonly<Record<string, EnvironmentValue>>;
-};
 export type OAuthDefinition = {
   readonly scopes: readonly string[];
   readonly clientId?: string;
   readonly clientSecret?: SecretReference;
   readonly issuer?: string;
   readonly redirectUri?: string;
+  readonly authorizationParams?: Readonly<Record<string, string>>;
+};
+export type StdioDefinition = {
+  readonly command: string | PackageCommand;
+  readonly args: readonly (string | StateReference)[];
+  readonly env: Readonly<Record<string, EnvironmentValue>>;
+  readonly oauth?: OAuthDefinition;
 };
 export type HttpDefinition = {
   readonly url: string;

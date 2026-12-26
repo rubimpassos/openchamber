@@ -1,8 +1,8 @@
 import { isPlainObject, isString } from '../../shared/guards.js';
 import { ProtectedMcpError } from './contract.js';
-import { destinationFingerprint, LOOPBACK_HOSTS } from './definitions.js';
+import { destinationFingerprint, LOOPBACK_HOSTS, oauthSettings } from './definitions.js';
 import { createOAuthAuthorization } from './oauth-authorization.js';
-import type { HttpConnection, OAuthAnswer, OAuthClient, OAuthCredentials, OAuthLog, OAuthServer, OAuthStore, OAuthTokens } from './oauth-authorization.js';
+import type { OAuthAnswer, OAuthClient, OAuthCredentials, OAuthLog, OAuthServer, OAuthSettings, OAuthStore, OAuthTokens } from './oauth-authorization.js';
 import type { ConnectionId } from './contract.js';
 import type { StoredDefinition } from './definition-types.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
@@ -11,10 +11,28 @@ import type { StoredOAuthTokens } from './oauth-storage.js';
 
 const REFRESH_MARGIN_MS = 60_000;
 const MAX_METADATA_BYTES = 256 * 1024;
+const ACCOUNT = /^[\w.!#$%&'*+/=?^`{|}~-]{1,64}@[A-Za-z0-9.-]{1,255}$/;
 type OAuthClientHeaders = { readonly authorization?: string };
 
 const authorizationRequired = () => new ProtectedMcpError('authorization_required', { status: 409 });
 const isFiniteNumber = (value: JsonValue | undefined): value is number => Number.isFinite(value);
+
+/**
+ * The e-mail address an OpenID Connect ID token names. The token arrives in the
+ * token endpoint's own answer, over TLS or loopback, so its signature is not
+ * checked (OpenID Connect Core 3.1.3.7); the address only labels the grant.
+ */
+function accountOf(idToken: JsonValue | undefined): string | null {
+  if (!isString(idToken)) return null;
+  const [, payload, signature] = idToken.split('.');
+  if (payload === undefined || signature === undefined) return null;
+  try {
+    const claims: JsonValue = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return isPlainObject(claims) && isString(claims.email) && ACCOUNT.test(claims.email) ? claims.email : null;
+  } catch {
+    return null;
+  }
+}
 
 const safeUrl = (value: JsonValue | undefined) => {
   if (!isString(value)) return null;
@@ -54,10 +72,10 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
     return null;
   };
 
-  const discover = async (definition: HttpConnection): Promise<OAuthServer> => {
-    const resource = new URL(definition.http.url);
-    let issuer: JsonValue | undefined = definition.http.oauth?.issuer ?? null;
-    if (!issuer) {
+  const discover = async ({ oauth, resource: resourceUrl }: OAuthSettings): Promise<OAuthServer> => {
+    let issuer: JsonValue | undefined = oauth.issuer ?? null;
+    if (!issuer && resourceUrl) {
+      const resource = new URL(resourceUrl);
       const resourcePath = resource.pathname === '/' ? '' : resource.pathname;
       const metadata = await firstMetadata([
         `${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`,
@@ -84,8 +102,8 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
     };
   };
 
-  const clientFor = async (definition: HttpConnection, server: OAuthServer, redirectUri: string): Promise<OAuthClient> => {
-    if (definition.http.oauth?.clientId) return { clientId: definition.http.oauth.clientId, clientSecret: null, redirectUri };
+  const clientFor = async ({ oauth }: OAuthSettings, server: OAuthServer, redirectUri: string): Promise<OAuthClient> => {
+    if (oauth.clientId) return { clientId: oauth.clientId, clientSecret: null, redirectUri };
     if (!server.registrationEndpoint) throw new ProtectedMcpError('oauth_client_required', { status: 400 });
     const { status, body } = await getJson(server.registrationEndpoint, {
       method: 'POST',
@@ -105,16 +123,15 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
   const clientAuthentication = (definition: StoredDefinition, credentials: { readonly secrets: Readonly<JsonObject>; readonly oauth: JsonObject }, form: URLSearchParams): OAuthClientHeaders => {
     const client = oauthObject(credentials.oauth.client);
     if (!client || !isString(client.clientId)) throw new ProtectedMcpError('oauth_client_required', { status: 400 });
-    const configured = definition.transport === 'http' && definition.http.oauth?.clientSecret
-      ? credentials.secrets[definition.http.oauth.clientSecret.secret]
-      : null;
+    const slot = oauthSettings(definition)?.oauth.clientSecret;
+    const configured = slot ? credentials.secrets[slot.secret] : null;
     const secret = isString(configured) ? configured : isString(client.clientSecret) ? client.clientSecret : null;
     form.set('client_id', client.clientId);
     if (!secret) return {};
     return { authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(secret)}`).toString('base64')}` };
   };
 
-  const tokenRequest = async (definition: HttpConnection, record: JsonObject, form: URLSearchParams) => {
+  const tokenRequest = async (definition: StoredDefinition, record: JsonObject, form: URLSearchParams) => {
     if (!isString(record.tokenEndpoint)) throw new ProtectedMcpError('oauth_discovery_failed', { status: 502 });
     const credentials = { secrets: store.credentialsFor(definition)?.secrets ?? {}, oauth: record };
     const headers = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', ...clientAuthentication(definition, credentials, form) };
@@ -128,27 +145,30 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
       refreshToken: isString(body.refresh_token) ? body.refresh_token : previous?.refreshToken ?? null,
       expiresAt: isFiniteNumber(body.expires_in) ? now() + body.expires_in * 1000 : null,
       scope: isString(body.scope) ? body.scope : previous?.scope ?? null,
+      account: accountOf(body.id_token) ?? previous?.account ?? null,
     };
   };
 
-  const markUnauthorized = async (definition: HttpConnection, { tokens }: { readonly tokens: Pick<OAuthTokens, 'accessToken'> | null }) => {
+  const markUnauthorized = async (definition: StoredDefinition, { tokens }: { readonly tokens: Pick<OAuthTokens, 'accessToken'> | null }) => {
     await store.updateOAuth(definition.id, destinationFingerprint(definition), (previous) => ({ ...oauthObject(previous), tokens: null }), {
       expect: (current) => oauthObject(current)?.tokens === tokens,
     });
   };
 
-  const currentTokens = (definition: HttpConnection) => {
+  const currentTokens = (definition: StoredDefinition) => {
     const latest = oauthObject(store.credentialsFor(definition)?.oauth)?.tokens;
     if (isStoredOAuthTokens(latest) && latest.accessToken) return latest;
     throw authorizationRequired();
   };
 
-  const refresh = async (definition: HttpConnection, record: JsonObject, grant: StoredOAuthTokens) => {
+  const refresh = async (definition: StoredDefinition, record: JsonObject, grant: StoredOAuthTokens) => {
     if (!grant.refreshToken) {
       await markUnauthorized(definition, { tokens: grant });
       return currentTokens(definition);
     }
-    const form = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: grant.refreshToken, resource: definition.http.url });
+    const form = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: grant.refreshToken });
+    const resource = oauthSettings(definition)?.resource;
+    if (resource) form.set('resource', resource);
     let answer;
     try {
       answer = await tokenRequest(definition, record, form);
@@ -174,7 +194,7 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
   return {
     ...createOAuthAuthorization({ store, now, discover, clientFor, tokenRequest, tokensFrom, log }),
 
-    async tokensFor(definition: HttpConnection, { refresh: force = false }: { readonly refresh?: boolean } = {}) {
+    async tokensFor(definition: StoredDefinition, { refresh: force = false }: { readonly refresh?: boolean } = {}) {
       const record = oauthObject(store.credentialsFor(definition)?.oauth);
       const tokens = record?.tokens;
       if (!record || !isStoredOAuthTokens(tokens)) throw authorizationRequired();

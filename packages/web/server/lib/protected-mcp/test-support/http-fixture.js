@@ -18,13 +18,15 @@ const json = (res, status, value, headers = {}) => {
  * tests can check which credential reached it, by hash only.
  */
 export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
-  const seen = { authorizations: [], deletes: 0, posts: 0, registrations: 0, revocations: [], refreshes: 0 };
+  const seen = { authorizations: [], authorizeRequests: [], deletes: 0, posts: 0, registrations: 0, revocations: [], refreshes: 0 };
   const state = {
     accessTokens: new Set(bearer ? [bearer] : []),
     refreshTokens: new Map(),
     codes: new Map(),
     rejectRefresh: false,
     expiresIn: 3600,
+    // With an address, every token answer carries an OpenID Connect ID token naming it.
+    idTokenEmail: null,
     redirectTo: null,
     // `{ grant, arrived, release }`: holds the next token answer of that grant
     // type after the request was accepted, so a test can act in between.
@@ -47,7 +49,10 @@ export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
     const refreshToken = `rt-${randomBytes(12).toString('hex')}`;
     state.accessTokens.add(accessToken);
     state.refreshTokens.set(refreshToken, true);
-    return { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer', expires_in: state.expiresIn, scope: 'read' };
+    const answer = { access_token: accessToken, refresh_token: refreshToken, token_type: 'Bearer', expires_in: state.expiresIn, scope: 'read' };
+    if (!state.idTokenEmail) return answer;
+    const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    return { ...answer, id_token: `${part({ alg: 'RS256' })}.${part({ iss: `${origin}/as`, email: state.idTokenEmail })}.unsigned` };
   };
 
   const server = http.createServer(async (req, res) => {
@@ -116,6 +121,7 @@ export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
     }
     if (url.pathname === '/as/authorize') {
       // Approves at once, as a person clicking "allow" would.
+      seen.authorizeRequests.push(Object.fromEntries(url.searchParams));
       const code = randomBytes(8).toString('hex');
       state.codes.set(code, { challenge: url.searchParams.get('code_challenge'), redirectUri: url.searchParams.get('redirect_uri'), resource: url.searchParams.get('resource') });
       const target = new URL(url.searchParams.get('redirect_uri'));

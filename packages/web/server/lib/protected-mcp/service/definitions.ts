@@ -4,7 +4,7 @@ import { assertNever, isConnectionName } from './contract.js';
 import { parseHttp } from './definition-http.js';
 import { parsePolicy } from './definition-policy.js';
 import { parseStdio } from './definition-stdio.js';
-import type { ConnectionDefinition, EnvironmentValue, HeaderValue } from './definition-types.js';
+import type { ConnectionDefinition, EnvironmentValue, HeaderValue, OAuthDefinition } from './definition-types.js';
 import type { JsonValue } from '../../shared/json-values.js';
 import { fail, onlyKeys, plainText } from './definition-values.js';
 export { LOOPBACK_HOSTS } from './definition-values.js';
@@ -47,12 +47,21 @@ export function secretSlots(definition: ConnectionDefinition): string[] {
       break;
     case 'http':
       Object.values(definition.http.headers).forEach(collect);
-      collect(definition.http.oauth?.clientSecret);
       break;
     default:
       return assertNever(definition);
   }
+  collect(oauthSettings(definition)?.oauth.clientSecret);
   return [...slots].sort();
+}
+
+/** The OAuth settings of either transport; `resource` is the URL an HTTP connection's tokens are for. */
+export function oauthSettings(definition: ConnectionDefinition): { readonly oauth: OAuthDefinition; readonly resource: string | null } | null {
+  switch (definition.transport) {
+    case 'stdio': return definition.stdio.oauth ? { oauth: definition.stdio.oauth, resource: null } : null;
+    case 'http': return definition.http.oauth ? { oauth: definition.http.oauth, resource: definition.http.url } : null;
+    default: return assertNever(definition);
+  }
 }
 
 type CanonicalValue = null | boolean | number | string | readonly CanonicalValue[] | { readonly [key: string]: CanonicalValue | undefined };
@@ -67,8 +76,12 @@ function canonicalJson(value: CanonicalValue | undefined): string {
 
 export function destinationFingerprint(definition: ConnectionDefinition): string {
   switch (definition.transport) {
-    case 'stdio':
-      return createHash('sha256').update(canonicalJson({ transport: 'stdio', command: definition.stdio.command, args: definition.stdio.args, env: definition.stdio.env })).digest('hex');
+    case 'stdio': {
+      // Stdio connections without OAuth keep the fingerprint they were stored with.
+      const base = { transport: 'stdio', command: definition.stdio.command, args: definition.stdio.args, env: definition.stdio.env };
+      const destination = definition.stdio.oauth ? { ...base, oauth: definition.stdio.oauth } : base;
+      return createHash('sha256').update(canonicalJson(destination)).digest('hex');
+    }
     case 'http':
       return createHash('sha256').update(canonicalJson({ transport: 'http', url: definition.http.url, headers: definition.http.headers, oauth: definition.http.oauth ?? null })).digest('hex');
     default:

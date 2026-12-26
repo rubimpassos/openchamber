@@ -16,5 +16,6 @@ export const isStoredOAuthTokens = (value: JsonValue | undefined): value is Stor
   return tokens !== null && isString(tokens.accessToken)
     && (tokens.refreshToken === undefined || tokens.refreshToken === null || isString(tokens.refreshToken))
     && (tokens.expiresAt === undefined || tokens.expiresAt === null || isNumber(tokens.expiresAt))
-    && (tokens.scope === undefined || tokens.scope === null || isString(tokens.scope));
+    && (tokens.scope === undefined || tokens.scope === null || isString(tokens.scope))
+    && (tokens.account === undefined || tokens.account === null || isString(tokens.account));
 };

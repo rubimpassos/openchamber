@@ -4,7 +4,7 @@ import type { ConnectionId } from './contract.js';
 import type { StoredDefinition } from './definition-types.js';
 import type { JsonObject } from '../../shared/json-values.js';
 import type { openStore } from './store.js';
-import { destinationFingerprint } from './definitions.js';
+import { destinationFingerprint, oauthSettings } from './definitions.js';
 import { parseRedirectUri } from './oauth-redirect.js';
 import { oauthGeneration, oauthObject } from './oauth-storage.js';
 
@@ -12,12 +12,13 @@ const PENDING_MS = 10 * 60_000;
 const MAX_PENDING = 16;
 const random = (bytes: number) => randomBytes(bytes).toString('base64url');
 
-export type HttpConnection = Extract<StoredDefinition, { transport: 'http' }>;
+export type OAuthSettings = NonNullable<ReturnType<typeof oauthSettings>>;
 export type OAuthTokens = {
   readonly accessToken: string;
   readonly refreshToken: string | null;
   readonly expiresAt: number | null;
   readonly scope: string | null;
+  readonly account: string | null;
 };
 export type OAuthServer = {
   readonly issuer: string;
@@ -43,9 +44,9 @@ type Pending = {
 type AuthorizationOptions = {
   readonly store: OAuthStore;
   readonly now: () => number;
-  readonly discover: (definition: HttpConnection) => Promise<OAuthServer>;
-  readonly clientFor: (definition: HttpConnection, server: OAuthServer, redirectUri: string) => Promise<OAuthClient>;
-  readonly tokenRequest: (definition: HttpConnection, record: TokenRequestRecord, form: URLSearchParams) => Promise<OAuthAnswer>;
+  readonly discover: (settings: OAuthSettings) => Promise<OAuthServer>;
+  readonly clientFor: (settings: OAuthSettings, server: OAuthServer, redirectUri: string) => Promise<OAuthClient>;
+  readonly tokenRequest: (definition: StoredDefinition, record: TokenRequestRecord, form: URLSearchParams) => Promise<OAuthAnswer>;
   readonly tokensFrom: (body: JsonObject | null, previous: OAuthTokens | null) => OAuthTokens | null;
   readonly log: OAuthLog;
 };
@@ -63,11 +64,12 @@ export function createOAuthAuthorization({ store, now, discover, clientFor, toke
       const definition = store.get(id);
       if (!definition) throw new ProtectedMcpError('connection_not_found', { status: 404 });
       if (definition.revision !== expectedRevision) throw new ProtectedMcpError('revision_conflict', { status: 409 });
-      if (definition.transport !== 'http' || !definition.http.oauth) throw new ProtectedMcpError('oauth_not_configured');
-      const redirectUri = definition.http.oauth.redirectUri ?? callerUri;
+      const settings = oauthSettings(definition);
+      if (!settings) throw new ProtectedMcpError('oauth_not_configured');
+      const redirectUri = settings.oauth.redirectUri ?? callerUri;
       const generation = oauthGeneration(store.credentialsFor(definition)?.oauth);
-      const server = await discover(definition);
-      const client = await clientFor(definition, server, redirectUri);
+      const server = await discover(settings);
+      const client = await clientFor(settings, server, redirectUri);
       expire();
       if (pending.size >= MAX_PENDING) {
         for (const [state, evicted] of pending) {
@@ -83,14 +85,15 @@ export function createOAuthAuthorization({ store, now, discover, clientFor, toke
       pending.set(state, { attempt, id, revision: definition.revision, fingerprint: destinationFingerprint(definition), verifier, redirectUri, server, client, generation, expires });
       attempts.set(attempt, { status: 'pending', expires });
       const url = new URL(server.authorizationEndpoint);
+      for (const [name, value] of Object.entries(settings.oauth.authorizationParams ?? {})) url.searchParams.set(name, value);
       url.searchParams.set('response_type', 'code');
       url.searchParams.set('client_id', client.clientId);
       url.searchParams.set('redirect_uri', redirectUri);
-      if (definition.http.oauth.scopes.length > 0) url.searchParams.set('scope', definition.http.oauth.scopes.join(' '));
+      if (settings.oauth.scopes.length > 0) url.searchParams.set('scope', settings.oauth.scopes.join(' '));
       url.searchParams.set('state', state);
       url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
       url.searchParams.set('code_challenge_method', 'S256');
-      url.searchParams.set('resource', definition.http.url);
+      if (settings.resource) url.searchParams.set('resource', settings.resource);
       return { attempt, url: url.href };
     },
 
@@ -106,9 +109,11 @@ export function createOAuthAuthorization({ store, now, discover, clientFor, toke
         return { outcome, name };
       };
       if (error !== undefined) return finish('oauth_denied');
-      if (!definition || definition.transport !== 'http' || definition.revision !== entry.revision || destinationFingerprint(definition) !== entry.fingerprint) return finish('oauth_connection_changed');
+      const settings = definition ? oauthSettings(definition) : null;
+      if (!definition || !settings || definition.revision !== entry.revision || destinationFingerprint(definition) !== entry.fingerprint) return finish('oauth_connection_changed');
       if (!code) return finish('oauth_state_invalid');
-      const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: entry.redirectUri, code_verifier: entry.verifier, resource: definition.http.url });
+      const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: entry.redirectUri, code_verifier: entry.verifier });
+      if (settings.resource) form.set('resource', settings.resource);
       let answer;
       try {
         answer = await tokenRequest(definition, { ...entry.server, client: entry.client }, form);

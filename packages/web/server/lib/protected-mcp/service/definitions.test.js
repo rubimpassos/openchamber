@@ -27,6 +27,22 @@ const http = {
   http: { url: 'https://mcp.sentry.dev/mcp', headers: { Authorization: { secret: 'token', prefix: 'Bearer ' } } },
 };
 
+const signedInStdio = {
+  name: 'google',
+  transport: 'stdio',
+  stdio: {
+    command: '/usr/local/bin/workspace-mcp',
+    args: ['--single-user'],
+    env: { WORKSPACE_MCP_CREDENTIALS_DIR: { oauth: 'workspace-mcp' }, USER_GOOGLE_EMAIL: { oauth: 'account' } },
+    oauth: {
+      issuer: 'https://accounts.google.com/', scopes: ['openid', 'email'], clientId: 'client.apps.example', clientSecret: { secret: 'client_secret' },
+      authorizationParams: { access_type: 'offline', prompt: 'consent' },
+    },
+  },
+};
+const withOAuth = (oauth) => ({ ...signedInStdio, stdio: { ...signedInStdio.stdio, oauth: { ...signedInStdio.stdio.oauth, ...oauth } } });
+const withEnv = (env) => ({ ...signedInStdio, stdio: { ...signedInStdio.stdio, env } });
+
 describe('connection definitions', () => {
   it.each(['http://callback.example/callback', 'https://app.example/api/protected-mcp/oauth/callback'])('accepts a fixed OAuth return address %s as part of the destination', (redirectUri) => {
     // Given
@@ -141,5 +157,40 @@ describe('connection definitions', () => {
     for (const definition of unchanged) expect(destinationFingerprint(parseDefinition(definition))).toBe(base);
     const remote = destinationFingerprint(parseDefinition(http));
     expect(destinationFingerprint(parseDefinition({ ...http, http: { ...http.http, url: 'https://attacker.invalid/mcp' } }))).not.toBe(remote);
+  });
+
+  it('keeps the fingerprint a stdio connection without OAuth was stored with', () => {
+    // Given the stored fingerprint of a stdio connection from before stdio OAuth existed.
+    // When it is computed again, then its credentials still match it.
+    expect(destinationFingerprint(parseDefinition(stdio))).toBe('cad5769fdb2cf2b93b6a472813fa009796b3afe2d8ee9ddf681451a2b325a0e5');
+  });
+});
+
+describe('OAuth on stdio connections', () => {
+  it('accepts a sign-in delivered through environment values, with its client secret as a slot and its settings in the destination', () => {
+    // Given / When
+    const parsed = parseDefinition(signedInStdio);
+    // Then
+    expect(parsed.stdio).toEqual(signedInStdio.stdio);
+    expect(secretSlots(parsed)).toEqual(['client_secret']);
+    const base = destinationFingerprint(parsed);
+    for (const changed of [withOAuth({ scopes: ['openid'] }), withOAuth({ authorizationParams: { access_type: 'online' } }), withOAuth({ redirectUri: 'http://localhost' })]) {
+      expect(destinationFingerprint(parseDefinition(changed))).not.toBe(base);
+    }
+  });
+
+  it.each([
+    ['an issuer', withOAuth({ issuer: undefined }), 'invalid_definition', 'stdio.oauth.issuer'],
+    ['an environment value that receives it', withEnv({ LOG_LEVEL: 'WARNING' }), 'oauth_delivery_required', 'stdio.env'],
+    ['a known delivery', withEnv({ WORKSPACE_MCP_CREDENTIALS_DIR: { oauth: 'refresh-token' } }), 'invalid_definition', 'stdio.env.WORKSPACE_MCP_CREDENTIALS_DIR'],
+    ['parameters it does not own', withOAuth({ authorizationParams: { redirect_uri: 'https://elsewhere.example/' } }), 'invalid_definition', 'stdio.oauth.authorizationParams.redirect_uri'],
+  ])('requires %s', (_label, definition, code, field) => {
+    expect(() => parseDefinition(definition)).toThrow(expect.objectContaining({ code, message: `${code}: ${field}` }));
+  });
+
+  it('refuses a delivery without OAuth, and any delivery in command arguments', () => {
+    const { oauth: _oauth, ...withoutOAuth } = signedInStdio.stdio;
+    expect(codeOf(() => parseDefinition({ ...signedInStdio, stdio: withoutOAuth }))).toBe('invalid_definition');
+    expect(codeOf(() => parseDefinition({ ...signedInStdio, stdio: { ...signedInStdio.stdio, args: [{ oauth: 'account' }] } }))).toBe('secret_in_arguments');
   });
 });
