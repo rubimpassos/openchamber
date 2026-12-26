@@ -30,7 +30,10 @@ type ReportLine = {
 const isJournal = (value: unknown): value is Journal => isPlainObject(value) && Array.isArray(value.created)
   && value.created.every((entry: unknown): entry is JsonObject => isPlainObject(entry));
 async function readJournal(file: string): Promise<Journal> {
-  const value: unknown = JSON.parse(await fs.readFile(file, 'utf8').catch(() => '{"version":1,"created":[]}'));
+  const value: unknown = JSON.parse(await fs.readFile(file, 'utf8').catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return '{"version":1,"created":[]}';
+    throw error;
+  }));
   if (!isJournal(value)) throw new TypeError('Invalid migration journal');
   return value;
 }
@@ -54,8 +57,12 @@ export function readEnvironmentValue(text: string, key: string): JsonValue {
 }
 
 const readCredential = async (from: CredentialSource): Promise<JsonValue> => {
-  if ('file' in from) return (await fs.readFile(from.file, 'utf8')).replace(/\r?\n$/, '');
-  return readEnvironmentValue(await fs.readFile(from.envFile, 'utf8'), from.key);
+  if (!('file' in from)) return readEnvironmentValue(await fs.readFile(from.envFile, 'utf8'), from.key);
+  const text = await fs.readFile(from.file, 'utf8');
+  if (!from.json) return text.replace(/\r?\n$/, '');
+  let value: JsonValue | undefined = JSON.parse(text);
+  for (const key of from.json) value = isPlainObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+  return value ?? null;
 };
 
 const fingerprintOf = (credential: string) => createHash('sha256').update(credential).digest('hex').slice(0, 12);
@@ -108,8 +115,9 @@ export async function migrate({ stateDir, manifest, dryRun = false, readCredenti
         fingerprints: Object.fromEntries(Object.entries(secrets).map(([slot, value]) => [slot, fingerprintOf(value)])), stateFiles: connection.stateFiles.map((file) => file.to) };
       if (existing) {
         const same = destinationFingerprint(existing) === destinationFingerprint(connection.definition)
-          && JSON.stringify(existing.policy) === JSON.stringify(connection.definition.policy);
-        if (!same) fail('conflicting_connection', `${connection.id} exists with another destination or policy`);
+          && JSON.stringify(existing.policy) === JSON.stringify(connection.definition.policy)
+          && existing.instructions === connection.definition.instructions;
+        if (!same) fail('conflicting_connection', `${connection.id} exists with another destination, policy or instructions`);
         if (entry && entry.state !== 'done') {
           line.action = dryRun ? 'would-resume' : 'resumed';
           if (store) {

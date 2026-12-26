@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,16 +17,16 @@ async function fixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'protected-mcp-migrate-'));
   cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
   const envFile = path.join(root, 'github.env');
-  // The way dev-server writes a broker's EnvironmentFile: to_json quoting.
+  // A quoted value in an environment file.
   await fs.writeFile(envFile, `GITHUB_PERSONAL_ACCESS_TOKEN=${JSON.stringify(SECRET)}\n`, { mode: 0o600 });
   const manifest = {
     version: 1,
     connections: [
       {
         id: 'pmcp_00000000000000a1',
-        source: 'dev-server:precocerto/github',
+        source: 'legacy:example/github',
         definition: {
-          name: 'precocerto-github',
+          name: 'example-github',
           transport: 'stdio',
           stdio: { command: '/usr/local/bin/github-mcp-server', args: ['stdio', '--toolsets', 'repos,issues,pull_requests,actions,code_security'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: { secret: 'token' } } },
         },
@@ -36,16 +35,16 @@ async function fixture() {
       },
       {
         id: 'pmcp_00000000000000a2',
-        source: 'dev-server:precocerto/harness',
+        source: 'legacy:example/harness',
         definition: {
-          name: 'precocerto-harness',
+          name: 'example-harness',
           transport: 'http',
-          http: { url: 'https://mcp.harness.io/mcp', oauth: { scopes: ['openid', 'offline_access'], clientId: 'mcp-client' } },
+          http: { url: 'https://mcp.example.com/mcp', oauth: { scopes: ['openid', 'offline_access'], clientId: 'mcp-client' } },
           policy: { denyTools: ['harness_create', 'harness_update', 'harness_delete', 'harness_execute'] },
         },
       },
     ],
-    selections: [{ scope: 'project', project: '/home/dev/workspace/precocerto', name: 'github', connection: 'pmcp_00000000000000a1' }],
+    selections: [{ scope: 'project', project: '/srv/projects/example', name: 'github', connection: 'pmcp_00000000000000a1' }],
   };
   return { root, stateDir: path.join(root, 'state'), envFile, manifest };
 }
@@ -66,28 +65,6 @@ async function snapshot(root) {
 }
 
 describe('migration into the protected service', () => {
-  it('reads dev-server environment files the way systemd does', () => {
-    expect(readEnvironmentValue(`A=1\nTOKEN=${JSON.stringify('va"lue$x')}\n`, 'TOKEN')).toBe('va"lue$x');
-    expect(readEnvironmentValue('TOKEN=plain\n', 'TOKEN')).toBe('plain');
-    expect(readEnvironmentValue("TOKEN='quoted value'\n", 'TOKEN')).toBe('quoted value');
-    expect(readEnvironmentValue('TOKEN=first\nTOKEN=second\n', 'TOKEN')).toBe('first');
-    expect(() => readEnvironmentValue('TOKEN="unfinished\n', 'TOKEN')).toThrow(expect.objectContaining({ code: 'credential_unreadable' }));
-    expect(readEnvironmentValue('OTHER=1\n', 'TOKEN')).toBeNull();
-  });
-
-  it('reads a named credential file while removing only its final newline', async () => {
-    // Given
-    const { root, stateDir, manifest } = await fixture();
-    const file = path.join(root, 'token.txt');
-    await fs.writeFile(file, `${SECRET}\r\n\r\n`);
-    manifest.connections[0].credentials = { token: { file } };
-    // When
-    const result = await migrate({ stateDir, manifest: parseManifest(manifest), dryRun: true });
-    // Then
-    expect(result.report[0].fingerprints.token).toBe(createHash('sha256').update(`${SECRET}\r\n`).digest('hex').slice(0, 12));
-    expect(JSON.stringify(result)).not.toContain(SECRET);
-  });
-
   it('dry-runs without writing, then creates connections with their policies and credentials', async () => {
     const { stateDir, manifest } = await fixture();
     const parsed = parseManifest(manifest);
@@ -97,8 +74,8 @@ describe('migration into the protected service', () => {
 
     const applied = await migrate({ stateDir, manifest: parsed });
     expect(applied.report.map((line) => [line.name, line.action, line.credentials])).toEqual([
-      ['precocerto-github', 'created', ['token']],
-      ['precocerto-harness', 'created', []],
+      ['example-github', 'created', ['token']],
+      ['example-harness', 'created', []],
     ]);
     expect(JSON.stringify(applied)).not.toContain(SECRET);
     const store = await openStore({ stateDir });

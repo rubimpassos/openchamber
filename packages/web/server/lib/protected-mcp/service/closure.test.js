@@ -41,7 +41,7 @@ describe('installed service import closure', () => {
     ]);
   });
 
-  it.each([['main.js', [], 64], ['relay.js', ['--help'], 0], ['install.js', ['--help'], 0]])(
+  it.each([['main.js', [], 64], ['relay.js', ['--help'], 0], ['install.js', ['--help'], 0], ['migrate.js', ['--help'], 0]])(
     'loads the installed %s with plain Node and no TypeScript loader', (entry, args, status) => {
       // Given the standalone installed tree, without node_modules.
       const command = path.join(installed, 'lib/protected-mcp/service', entry);

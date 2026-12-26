@@ -1,12 +1,13 @@
 import path from 'node:path';
 import { isPlainObject, isString } from '../../shared/guards.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
-import { isConnectionId, ProtectedMcpError } from './contract.js';
+import { isConnectionId, isConnectionName, ProtectedMcpError } from './contract.js';
 import type { ConnectionId } from './contract.js';
 import { parseDefinition, secretSlots } from './definitions.js';
 import type { ConnectionDefinition } from './definition-types.js';
 
-export type CredentialSource = { readonly envFile: string; readonly key: string } | { readonly file: string };
+/** A credential is an environment file's key, a whole file, or the string at a `json` key path of a JSON file. */
+export type CredentialSource = { readonly envFile: string; readonly key: string } | { readonly file: string; readonly json?: readonly string[] };
 type StateFile = { readonly from: string; readonly to: string };
 type Selection = Readonly<JsonObject> & { readonly connection: ConnectionId; readonly name: string; readonly scope: 'project' | 'global' };
 export type ManifestConnection = {
@@ -18,6 +19,8 @@ export type MigrationManifest = { readonly connections: readonly ManifestConnect
 const SOURCE = /^[a-z0-9][a-z0-9_.:/-]{0,127}$/;
 const PROJECT_PATH = (value: JsonValue | undefined) => isString(value) && path.isAbsolute(value) && !value.includes('\0');
 const object = (value: JsonValue | undefined): value is JsonObject => isPlainObject(value);
+const keyPath = (value: JsonValue | undefined) => Array.isArray(value) && value.length > 0 && value.length <= 8
+  && value.every((key) => isString(key) && key.length > 0 && key.length <= 128);
 export function fail(code: string, message?: string): never {
   throw new ProtectedMcpError(code, { status: 400, message: message ?? code });
 }
@@ -27,7 +30,7 @@ function requireCredentialSources(value: JsonObject, slots: readonly string[], f
     const from = value[slot];
     const valid = object(from) && (
       (isString(from.envFile) && path.isAbsolute(from.envFile) && isString(from.key) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(from.key) && Object.keys(from).length === 2)
-      || (isString(from.file) && path.isAbsolute(from.file) && Object.keys(from).length === 1));
+      || (isString(from.file) && path.isAbsolute(from.file) && (Object.keys(from).length === 1 || (Object.keys(from).length === 2 && keyPath(from.json)))));
     if (!valid) fail('invalid_manifest', `${field}.${slot}`);
   }
 }
@@ -39,7 +42,7 @@ export function parseManifest(value: JsonValue | undefined): MigrationManifest {
   const connections = value.connections.map((entry, index): ManifestConnection => {
     if (!object(entry)) fail('invalid_manifest', `connections.${index}`);
     if (!isConnectionId(entry.id) || ids.has(entry.id)) fail('invalid_manifest', `connections.${index}.id`);
-    if (!SOURCE.test(String(entry.source ?? ''))) fail('invalid_manifest', `connections.${index}.source`);
+    if (!isString(entry.source) || !SOURCE.test(entry.source)) fail('invalid_manifest', `connections.${index}.source`);
     const definition = parseDefinition(entry.definition);
     if (names.has(definition.name)) fail('invalid_manifest', `connections.${index}.definition.name`);
     ids.add(entry.id);
@@ -62,12 +65,12 @@ export function parseManifest(value: JsonValue | undefined): MigrationManifest {
       }
       return { from: file.from, to: file.to };
     });
-    return { id: entry.id, source: entry.source ?? null, definition, credentials: sources, stateFiles, expectedTools: entry.expectedTools ?? null };
+    return { id: entry.id, source: entry.source, definition, credentials: sources, stateFiles, expectedTools: entry.expectedTools ?? null };
   });
   const selected = value.selections ?? [];
   if (!Array.isArray(selected)) fail('invalid_manifest', 'selections');
   const selections = selected.map((selection, index): Selection => {
-    if (!object(selection) || !isConnectionId(selection.connection) || !ids.has(selection.connection) || !isString(selection.name)) fail('invalid_manifest', `selections.${index}`);
+    if (!object(selection) || !isConnectionId(selection.connection) || !ids.has(selection.connection) || !isConnectionName(selection.name)) fail('invalid_manifest', `selections.${index}`);
     if (selection.scope !== 'project' && selection.scope !== 'global') fail('invalid_manifest', `selections.${index}.scope`);
     if (selection.scope === 'project' && !PROJECT_PATH(selection.project)) fail('invalid_manifest', `selections.${index}.scope`);
     return { ...selection, connection: selection.connection, name: selection.name, scope: selection.scope };
