@@ -8,6 +8,7 @@ import type { ProtectedForm } from './protectedMcpForm';
 import type { FieldFailure } from './protectedMcpPageTypes';
 import { Field, KindSelect, SecretField, TextField } from './protectedMcpFields';
 import { ProtectedMcpOAuthFields } from './protectedMcpOAuthFields';
+import { ProtectedMcpAwsSso } from './ProtectedMcpAwsSso';
 
 type EnvKind = ProtectedForm['env'][number]['kind'];
 const ENV_KINDS: readonly EnvKind[] = ['text', 'secret', 'secretFile', 'state'];
@@ -48,6 +49,8 @@ export function ProtectedMcpDefinitionFields({ form, setForm, failure, revision,
       </> : <TextField path="http.url" label="settings.mcp.protectedPage.url" value={form.url} onChange={(url) => setForm({ ...form, url })} failure={failure} />}
       <ProtectedMcpOAuthFields form={form} setForm={setForm} failure={failure} revision={revision} missing={missing} />
     </SettingsSection>
+    {form.transport === 'stdio' ? <ProtectedMcpAwsSso value={form.awsSso} failure={failure}
+      disabled={form.oauth.enabled} onChange={(awsSso) => setForm((current) => ({ ...current, awsSso }))} /> : null}
     <SettingsSection title={t(form.transport === 'stdio' ? 'settings.mcp.page.env.title' : 'settings.mcp.protectedPage.headers')} contentClassName="space-y-4">
       {form.transport === 'stdio' ? form.env.map((row, index) => <Field key={index} path={`stdio.env.${row.key}`} label={row.key || t('settings.mcp.page.env.key')} failure={failure}>
         <div className="flex min-w-0 flex-wrap items-center gap-2"><Input value={row.key} aria-label={t('settings.mcp.page.env.key')} dir="ltr" className="min-w-24 flex-1 font-mono typography-meta" onChange={(event) => updateEnv(index, { key: event.target.value })} />

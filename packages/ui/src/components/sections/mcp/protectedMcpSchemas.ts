@@ -56,11 +56,20 @@ const policySchema = z.looseObject({
   defaultArguments: z.record(z.string(), z.string()).optional(),
   argumentPolicy: argumentPolicySchema.optional(),
 });
+const awsSsoSchema = z.object({
+  startUrl: z.string(),
+  region: z.string(),
+  defaultProfile: z.string(),
+  profiles: z.array(z.object({ name: z.string(), accountId: z.string(), roleName: z.string() })),
+});
+export type ProtectedAwsSso = z.infer<typeof awsSsoSchema>;
+
 const stdioSchema = z.looseObject({
   command: z.union([z.string(), packageCommandSchema]),
   args: z.array(z.union([z.string(), stateSchema])),
   env: z.record(z.string(), z.union([z.string(), secretSchema, secretFileSchema, stateSchema, oauthDeliverySchema])),
   oauth: oauthSchema.optional(),
+  awsSso: awsSsoSchema.optional(),
 });
 const httpSchema = z.looseObject({
   url: z.string(),
@@ -99,6 +108,7 @@ export const connectionViewSchema = z.object({
   secrets: z.record(z.string(), z.object({ set: z.boolean() })),
   credential: credentialSchema,
   oauth: z.object({ authorized: z.boolean(), expiresAt: z.number().nullable(), scope: z.string().nullable(), account: z.string().nullable().optional() }).optional(),
+  awsSso: z.object({ authorized: z.boolean(), expiresAt: z.number().nullable() }).optional(),
   editable: rawDefinitionSchema,
   runtime: z.enum(['ready', 'installing', 'failed', 'missing']).optional(),
 }).transform((view) => ({ ...view, rawEditable: view.editable, editable: definitionSchema.parse(view.editable) }));

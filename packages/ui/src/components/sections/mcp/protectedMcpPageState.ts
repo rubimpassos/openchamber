@@ -4,7 +4,7 @@ import { useI18n } from '@/lib/i18n';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { ProtectedMcpRequestError, getProtectedConnection, type ProtectedConnectionView } from './protectedMcp';
 import { emptyProtectedForm, fieldForSecretSlot, formFromConnection } from './protectedMcpForm';
-import { ERROR_KEYS, matchesField, type FieldFailure, type ProtectedOAuthFlow, type ProtectedPageMode } from './protectedMcpPageTypes';
+import { ERROR_KEYS, matchesField, type FieldFailure, type ProtectedSignInFlow, type ProtectedPageMode } from './protectedMcpPageTypes';
 
 const SECRET_ERRORS = new Set(['secret_missing', 'unknown_secret', 'invalid_secret', 'credential_rebind_required']);
 
@@ -20,7 +20,7 @@ export function useProtectedPageState(mode: ProtectedPageMode) {
   const conflictRef = React.useRef(false);
   const [busy, setBusy] = React.useState(false);
   const [confirm, setConfirm] = React.useState<'delete' | 'revoke' | null>(null);
-  const [flow, setFlow] = React.useState<ProtectedOAuthFlow>({ kind: 'idle' });
+  const [flow, setFlow] = React.useState<ProtectedSignInFlow>({ kind: 'idle' });
   const [address, setAddress] = React.useState('');
   const [outcome, setOutcome] = React.useState<string | null>(null);
   const alive = React.useRef(true);

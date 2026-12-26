@@ -27,7 +27,7 @@ export function ProtectedMcpOAuthFields({ form, setForm, failure, revision, miss
     authorizationParams: oauth.authorizationParams.map((entry, i) => (i === index ? { ...entry, ...patch } : entry)),
   });
   return <>
-    <SettingsFieldRow label="OAuth"><Switch checked={oauth.enabled} aria-label="OAuth" onCheckedChange={(enabled) => update({ enabled })} /></SettingsFieldRow>
+    <SettingsFieldRow label="OAuth"><Switch checked={oauth.enabled} disabled={form.awsSso !== null} aria-label="OAuth" onCheckedChange={(enabled) => update({ enabled })} /></SettingsFieldRow>
     {oauth.enabled ? <>
       <StringRows label="settings.mcp.protectedPage.scopes" path={`${path}.scopes`} values={oauth.scopes} failure={failure} onChange={(scopes) => update({ scopes })} onCommit={() => {}} />
       <TextField path={`${path}.clientId`} label="settings.mcp.protectedPage.clientId" value={oauth.clientId} onChange={(clientId) => update({ clientId })} failure={failure} />

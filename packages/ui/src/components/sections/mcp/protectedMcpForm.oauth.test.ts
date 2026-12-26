@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProtectedDefinition } from './protectedMcp';
-import { changeKind, definitionFromForm, destinationChanged, fieldForSecretSlot, formFromConnection, secretsToType, type ProtectedForm } from './protectedMcpForm';
+import { changeKind, definitionFromForm, fieldForSecretSlot, formFromConnection, secretsToType, type ProtectedForm } from './protectedMcpForm';
+import { destinationChanged } from './protectedMcpDestination';
 import { connectionViewSchema } from './protectedMcpSchemas';
 
 const viewOf = (editable: ProtectedDefinition, secrets: Record<string, { set: boolean }> = {}) => connectionViewSchema.parse({

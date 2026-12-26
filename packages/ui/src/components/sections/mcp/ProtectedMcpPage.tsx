@@ -97,7 +97,7 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
         {saved && (destinationDirty || typedSecrets) ? <div className="space-y-3 pb-6" data-protected-save>
           <p className={SETTINGS_HELPER_CLASS}>{t(destinationDirty ? 'settings.mcp.protectedPage.save.destination' : 'settings.mcp.protectedPage.save.credentials')}</p>
           {renewals.length ? <p className="typography-meta text-[var(--status-warning-text)]">{t('settings.mcp.protectedPage.save.retype', { labels: retypeLabels })}</p> : null}
-          {destinationDirty && form.oauth.enabled ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.mcp.protectedPage.save.signInAgain')}</p> : null}
+          {destinationDirty && (form.oauth.enabled || form.awsSso) ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.mcp.protectedPage.save.signInAgain')}</p> : null}
           <div className="flex items-center gap-2"><Button size="sm" onClick={() => void save()} disabled={!canSave}>{t('settings.mcp.protectedPage.actions.save')}</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => void discard()}>{t('settings.mcp.protectedPage.actions.discard')}</Button></div>
         </div> : null}
         <div className="flex items-center gap-2 pb-8">

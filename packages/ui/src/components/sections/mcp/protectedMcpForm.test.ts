@@ -4,13 +4,13 @@ import { getProtectedConnection, type ProtectedConnectionView, type ProtectedDef
 import {
   changeKind,
   definitionFromForm,
-  destinationChanged,
   emptyProtectedForm,
   formFromConnection,
   secretsToType,
   slotFor,
   type ProtectedForm,
 } from './protectedMcpForm';
+import { destinationChanged } from './protectedMcpDestination';
 
 /**
  * A connection view as the broker answers it, parsed by the real client, so

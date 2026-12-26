@@ -1,4 +1,6 @@
 import type { ProtectedConnectionView, ProtectedDefinition } from './protectedMcp';
+import { destinationChanged } from './protectedMcpDestination';
+import type { ProtectedAwsSso } from './protectedMcpSchemas';
 import { secretInputsOf, slotAssigner } from './protectedMcpSecrets';
 export { fieldForSecretSlot, slotFor } from './protectedMcpSecrets';
 
@@ -37,6 +39,7 @@ export type ProtectedForm = {
   url: string;
   headers: HeaderRow[];
   oauth: { enabled: boolean; scopes: string[]; clientId: string; clientSecret: SecretInput; issuer: string; redirectUri: string; authorizationParams: NamedValue[] };
+  awsSso: ProtectedAwsSso | null;
   policy: {
     allowTools: string[]; denyTools: string[]; defaultArguments: NamedValue[];
     argumentPolicy: NonNullable<Policy['argumentPolicy']>;
@@ -60,6 +63,7 @@ export const emptyProtectedForm = (name: string, transport: Transport): Protecte
   url: '',
   headers: [],
   oauth: noOAuth(),
+  awsSso: null,
   policy: { allowTools: [], denyTools: [], defaultArguments: [], argumentPolicy: [] },
 });
 
@@ -86,7 +90,7 @@ const formFromDefinition = (definition: SavedDefinition, secrets: ProtectedConne
     argumentPolicy: definition.policy.argumentPolicy ?? [],
   };
   if (definition.transport === 'stdio') {
-    const { command, args, env, oauth } = definition.stdio;
+    const { command, args, env, oauth, awsSso } = definition.stdio;
     form.command = { ...command };
     form.args = args.map((arg) => ({ ...arg }));
     form.env = Object.entries(env).map(([key, value]): EnvRow => {
@@ -107,6 +111,7 @@ const formFromDefinition = (definition: SavedDefinition, secrets: ProtectedConne
       }
     });
     form.oauth = oauthForm(oauth);
+    form.awsSso = awsSso ?? null;
     return form;
   }
   const { url, headers, oauth } = definition.http;
@@ -175,6 +180,7 @@ const stdioDefinition = (form: ProtectedForm, slotOf: SlotOf): StdioDefinition =
   const args = form.args.map((arg) => (arg.kind === 'text' ? arg.value : { state: arg.value }));
   const stdio: StdioDefinition['stdio'] = { command, args, env };
   if (form.oauth.enabled) stdio.oauth = oauthDefinition(form.oauth, form.original?.transport === 'stdio' ? form.original.stdio.oauth : undefined, slotOf);
+  if (form.awsSso) stdio.awsSso = form.awsSso;
   return { name: form.name, enabled: form.enabled, transport: 'stdio', stdio, policy: policyOf(form.policy, form.original?.policy) };
 };
 
@@ -213,33 +219,6 @@ export const definitionFromForm = (form: ProtectedForm) => {
 /** A record's entries in key order, so two records that differ only in row order compare equal. */
 const byKey = <T>(record: Readonly<Record<string, T>>): [string, T][] =>
   Object.entries(record).sort(([a], [b]) => (a < b ? -1 : Number(a > b)));
-
-/** A value with its object keys sorted at every level, as the broker's canonical JSON reads it. */
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : Number(a > b))).map(([key, item]) => [key, canonical(item)]));
-};
-
-/**
- * Where a credential goes and what runs with it. This mirrors
- * `destinationFingerprint` in `packages/web/server/lib/protected-mcp/service/definitions.js`:
- * the broker forgets stored credentials when it changes, so keep both in step.
- * A stdio connection without OAuth has no `oauth` key there either.
- */
-const destinationOf = (definition: ProtectedDefinition) => canonical(definition.transport === 'stdio'
-  ? { transport: 'stdio', command: definition.stdio.command, args: definition.stdio.args, env: definition.stdio.env, oauth: definition.stdio.oauth }
-  : { transport: 'http', url: definition.http.url, headers: definition.http.headers, oauth: definition.http.oauth ?? null });
-
-/**
- * Whether saving `next` over `saved` changes the destination, so the broker
- * drops the stored credentials. Records, such as environment values, headers
- * and authorization parameters, compare by sorted key, so reordering rows
- * changes nothing. An explicit empty optional field remains distinct from an
- * absent one, as in the broker's fingerprint.
- */
-export const destinationChanged = (saved: ProtectedDefinition, next: ProtectedDefinition): boolean =>
-  JSON.stringify(destinationOf(saved)) !== JSON.stringify(destinationOf(next));
 
 /**
  * The labels whose secret must be typed before saving: on a new destination

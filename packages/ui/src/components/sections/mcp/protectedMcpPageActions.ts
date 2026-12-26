@@ -8,7 +8,8 @@ import {
   createProtectedConnection, updateProtectedConnection, setProtectedConnectionEnabled,
   revokeProtectedCredentials, deleteProtectedConnection, type ProtectedConnectionView,
 } from './protectedMcp';
-import { changeKind, definitionFromForm, destinationChanged, emptyProtectedForm, formFromConnection, secretsToType } from './protectedMcpForm';
+import { changeKind, definitionFromForm, emptyProtectedForm, formFromConnection, secretsToType } from './protectedMcpForm';
+import { destinationChanged } from './protectedMcpDestination';
 import { policyEditsSchema } from './protectedMcpSchemas';
 import type { useProtectedPageState } from './protectedMcpPageState';
 import type { ProtectedPageProps } from './protectedMcpPageTypes';

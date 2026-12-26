@@ -108,6 +108,10 @@ const deleteAnswerSchema = z.object({ removed: z.literal(true), selectionsNotUpd
 const oauthStartSchema = z.object({ attempt: z.string(), authorizationUrl: z.string() });
 const oauthAttemptSchema = z.object({ status: z.enum(['pending', 'done', 'unknown']), outcome: z.string().optional() });
 const oauthCompleteSchema = z.object({ outcome: z.string(), name: z.string().nullable() });
+const awsStartSchema = z.object({
+  attempt: z.string().min(1), verificationUriComplete: z.url({ protocol: /^https$/ }),
+  userCode: z.string().min(1), expiresAt: z.number().finite(),
+});
 
 type Revision = { expectedRevision: number };
 /** Typed secret values by slot. They go to the server in this body and nowhere else. */
@@ -137,11 +141,17 @@ export const revokeProtectedCredentials = async (id: string, request: Revision) 
 export const deleteProtectedConnection = async (id: string, request: Revision) =>
   (await readAnswer(await runtimeFetch(connectionPath(id), sendJson('DELETE', JSON.stringify(request))), deleteAnswerSchema)).selectionsNotUpdated;
 
-export const startProtectedOAuth = async (id: string, request: Revision) =>
-  readAnswer(await runtimeFetch(`${connectionPath(id)}/oauth`, sendJson('POST', JSON.stringify(request))), oauthStartSchema);
+export const startProtectedOAuth = async (id: string, request: Revision, signal?: AbortSignal) =>
+  readAnswer(await runtimeFetch(`${connectionPath(id)}/oauth`, { ...sendJson('POST', JSON.stringify(request)), signal }), oauthStartSchema);
 
-export const getProtectedOAuthAttempt = async (attempt: string) =>
-  readAnswer(await runtimeFetch(`/api/protected-mcp/oauth/attempts/${encodeURIComponent(attempt)}`), oauthAttemptSchema);
+export const getProtectedOAuthAttempt = async (attempt: string, signal?: AbortSignal) =>
+  readAnswer(await runtimeFetch(`/api/protected-mcp/oauth/attempts/${encodeURIComponent(attempt)}`, { signal }), oauthAttemptSchema);
+
+export const startProtectedAwsSso = async (id: string, request: Revision, signal?: AbortSignal) =>
+  readAnswer(await runtimeFetch(`${connectionPath(id)}/aws-sso`, { ...sendJson('POST', JSON.stringify(request)), signal }), awsStartSchema);
+
+export const getProtectedAwsSsoAttempt = async (attempt: string, signal?: AbortSignal) =>
+  readAnswer(await runtimeFetch(`/api/protected-mcp/aws-sso/attempts/${encodeURIComponent(attempt)}`, { signal }), oauthAttemptSchema);
 
 /** The paste fallback: the address the sign-in tab ended on. */
 export const completeProtectedOAuthFromAddress = async (address: string) =>
