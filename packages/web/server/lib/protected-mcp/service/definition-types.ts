@@ -26,15 +26,24 @@ export type HttpDefinition = {
   readonly headers: Readonly<Record<string, HeaderValue>>;
   readonly oauth?: OAuthDefinition;
 };
+export type ArgumentPolicyRule = {
+  readonly tool: string;
+  readonly argument: string;
+} & (
+  | { readonly allow: readonly string[]; readonly deny?: readonly string[] }
+  | { readonly allow?: readonly string[]; readonly deny: readonly string[] }
+);
 export type ToolPolicy = {
   readonly allowTools?: readonly string[];
   readonly denyTools?: readonly string[];
   readonly defaultArguments?: Readonly<Record<string, string>>;
+  readonly argumentPolicy?: readonly ArgumentPolicyRule[];
 };
 type DefinitionBase = {
   readonly name: ConnectionName;
   readonly enabled: boolean;
   readonly policy: ToolPolicy;
+  readonly instructions?: string;
 };
 export type ConnectionDefinition = DefinitionBase & (
   | { readonly transport: 'stdio'; readonly stdio: StdioDefinition }

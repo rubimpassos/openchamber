@@ -101,7 +101,8 @@ it('applies live policy and declared argument defaults to a running backend', as
   }));
   await f.store.apply(parseOperation({ kind: 'update', id: f.definition.id, expectedRevision: f.definition.revision,
     definition: { name: 'fixture', transport: 'http', http: { url: 'https://example.test/mcp' },
-      policy: { allowTools: ['echo*'], defaultArguments: { org: 'default-org', undeclared: 'ignored' } } } }));
+      policy: { allowTools: ['echo*'], defaultArguments: { org: 'default-org', undeclared: 'ignored' },
+        argumentPolicy: [{ tool: 'echo', argument: 'org', allow: ['default-org', 'client-org'] }] } } }));
   // When the already-open client lists tools and calls the allowed tool.
   f.client.send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
   const listed = (await f.client.response(1)).message;
@@ -116,6 +117,92 @@ it('applies live policy and declared argument defaults to a running backend', as
   expect(defaulted.result.arguments).toEqual({ query: 'x', org: 'default-org' });
   expect(overridden.result.arguments).toEqual({ org: 'client-org' });
   expect(refused.result.isError).toBe(true);
+});
+
+it('enforces argument rules before forwarding and never echoes refused values', async () => {
+  let emit = () => {};
+  const forwarded = [];
+  const f = await setup(() => ({
+    send(message) { forwarded.push(message); emit({ jsonrpc: '2.0', id: message.id, result: message.params }); },
+    onMessage(callback) { emit = callback; }, onClose() {}, close() {},
+  }));
+  const cases = [
+    { rule: { deny: ['delete*'] }, value: 'getNewOperation', permitted: true },
+    { rule: { deny: ['delete*'] }, value: 'deleteSecret', permitted: false },
+    { rule: { deny: ['delete'] }, value: 'deleteIssue', permitted: true },
+    { rule: { allow: ['get*', 'search'] }, value: 'getIssue', permitted: true },
+    { rule: { allow: ['get*', 'search'] }, value: 'search', permitted: true },
+    { rule: { allow: ['get*', 'search'] }, value: 'writeSecret', permitted: false },
+    { rule: { allow: ['get*'], deny: ['getSecret*'] }, value: 'getSecretValue', permitted: false },
+    { rule: { allow: ['fixed'] }, value: 'fixed', permitted: true },
+    { rule: { allow: ['fixed'] }, value: 'other', permitted: false },
+    { rule: { allow: [] }, value: 'anything', permitted: false },
+    { rule: { deny: [] }, value: 'anything', permitted: true },
+    { rule: { allow: ['get*'] }, value: undefined, permitted: false },
+    { rule: { deny: ['delete*'] }, value: undefined, permitted: true },
+    { rule: { allow: ['get*'] }, value: ['getIssue'], permitted: false },
+    { rule: { allow: ['get*'] }, value: { name: 'getIssue' }, permitted: false },
+    { rule: { allow: ['get*'] }, extra: { tool: 'executeWrite', argument: 'name', deny: ['getSecret'] },
+      value: 'getSecret', permitted: false, refusedTool: 'executeWrite' },
+  ];
+  let revision = f.definition.revision;
+  for (const [index, entry] of cases.entries()) {
+    const updated = await f.store.apply(parseOperation({ kind: 'update', id: f.definition.id, expectedRevision: revision,
+      definition: { name: 'fixture', transport: 'http', http: { url: 'https://example.test/mcp' },
+        policy: { argumentPolicy: [{ tool: 'execute*', argument: 'name', ...entry.rule }, ...(entry.extra ? [entry.extra] : [])] } } }));
+    revision = updated.connection.revision;
+    const before = forwarded.length;
+    const params = { name: 'executeWrite', arguments: { name: entry.value } };
+    f.client.send({ jsonrpc: '2.0', id: index, method: 'tools/call', params });
+    const answer = (await f.client.response(index)).message;
+    if (entry.permitted) {
+      expect(answer.result).toEqual(JSON.parse(JSON.stringify(params)));
+      expect(forwarded).toHaveLength(before + 1);
+    } else {
+      expect(answer.result).toEqual({ isError: true, content: [{ type: 'text',
+        text: `The administrator does not allow argument "name" for tool "${entry.refusedTool ?? 'execute*'}" on this connection.` }] });
+      expect(forwarded).toHaveLength(before);
+    }
+  }
+  f.client.send({ jsonrpc: '2.0', id: 'unrelated', method: 'tools/call', params: { name: 'discover', arguments: {} } });
+  expect((await f.client.response('unrelated')).message.result).toEqual({ name: 'discover', arguments: {} });
+});
+
+it('checks queued calls against the current policy and drops tools/call notifications', async () => {
+  const startup = Promise.withResolvers();
+  const f = await setup(() => startup.promise);
+  const forwarded = [];
+  const backend = createFallbackBackend({ message: 'fixture', version: 'test' });
+  f.client.send([
+    { jsonrpc: '2.0', id: 0, method: 'tools/call', params: { name: 'executeWrite', arguments: { name: 'deleteIssue' } } },
+    { jsonrpc: '2.0', method: 'tools/call', params: { name: 'executeWrite', arguments: { name: 'deleteIssue' } } },
+    { jsonrpc: '2.0', id: null, method: 'tools/call', params: { name: 'executeWrite', arguments: { name: 'deleteIssue' } } },
+    { jsonrpc: '2.0', id: 'done', method: 'ping' },
+  ]);
+  await f.received;
+  await f.store.apply(parseOperation({ kind: 'update', id: f.definition.id, expectedRevision: f.definition.revision,
+    definition: { name: 'fixture', transport: 'http', http: { url: 'https://example.test/mcp' },
+      policy: { argumentPolicy: [{ tool: 'executeWrite', argument: 'name', deny: ['delete*'] }] } } }));
+  startup.resolve({ ...backend, send(message) { forwarded.push(message); backend.send(message); } });
+  expect((await f.client.response(0)).message.result.isError).toBe(true);
+  expect((await f.client.response('done')).message.result).toEqual({});
+  expect(forwarded.map((message) => message.method)).toEqual(['ping']);
+});
+
+it.each([undefined, 'Upstream guidance'])('appends owner instructions after upstream instructions %s', async (instructions) => {
+  let emit = () => {};
+  const f = await setup(() => ({
+    send(message) { emit({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 'fixture', instructions } }); },
+    onMessage(callback) { emit = callback; }, onClose() {}, close() {},
+  }));
+  f.client.send({ jsonrpc: '2.0', id: 'before', method: 'initialize' });
+  expect((await f.client.response('before')).message.result).toEqual({ protocolVersion: 'fixture', instructions });
+  await f.store.apply(parseOperation({ kind: 'update', id: f.definition.id, expectedRevision: f.definition.revision,
+    definition: { name: 'fixture', transport: 'http', http: { url: 'https://example.test/mcp' }, instructions: 'Owner guidance' } }));
+  f.client.send({ jsonrpc: '2.0', id: 'after', method: 'initialize' });
+  expect((await f.client.response('after')).message.result).toEqual({
+    protocolVersion: 'fixture', instructions: instructions ? `${instructions}\n\nOwner guidance` : 'Owner guidance',
+  });
 });
 
 it('keeps fragmented JSON and malformed-line recovery for stdio readers', () => {

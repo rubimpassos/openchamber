@@ -14,7 +14,7 @@ const stdio = {
   name: 'gitlab',
   transport: 'stdio',
   stdio: {
-    command: '/opt/mcp-gitlab/bin/mcp-gitlab',
+    command: '/usr/local/bin/mcp-gitlab',
     args: ['--read-only'],
     env: { GITLAB_PERSONAL_ACCESS_TOKEN: { secret: 'token' }, GITLAB_API_URL: 'https://gitlab.com/api/v4' },
   },
@@ -49,6 +49,47 @@ describe('connection definitions', () => {
     expect(parsed.stdio.env.GITLAB_PERSONAL_ACCESS_TOKEN).toEqual({ secret: 'token' });
     expect(secretSlots(parsed)).toEqual(['token']);
     expect(secretSlots(parseDefinition(http))).toEqual(['token']);
+  });
+
+  it('retains argument rules and connection instructions across parsing', () => {
+    const definition = { ...http, instructions: 'Use the approved groups.\nAsk before writing.',
+      policy: { argumentPolicy: [
+        { tool: 'execute*', argument: 'name', allow: ['get*', 'search'], deny: ['getSecret*'] },
+        { tool: 'executeWrite', argument: 'name', deny: [] },
+        { tool: 'restricted', argument: 'cloudId', allow: ['fixed-id'] },
+      ] } };
+    const parsed = parseDefinition(definition);
+    expect(parseDefinition(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(parsed.policy).toEqual(definition.policy);
+    expect(parsed.instructions).toBe(definition.instructions);
+    expect(parseDefinition({ ...http, instructions: 'é'.repeat(2048) }).instructions).toBe('é'.repeat(2048));
+  });
+
+  it.each([
+    null, {}, [null], [{ tool: 'execute*', argument: 'name' }],
+    [{ tool: 'exec*ute', argument: 'name', deny: [] }],
+    [{ tool: 'execute', argument: '', deny: [] }],
+    [{ tool: 'execute', argument: 'name', allow: [42] }],
+    [{ tool: 'execute', argument: 'name', deny: 'delete*' }],
+    [{ tool: 'execute', argument: 'name', allow: [''] }],
+    [{ tool: 'execute', argument: 'name', allow: ['*'] }],
+    [{ tool: 'execute', argument: 'name', allow: ['get**'] }],
+    [{ tool: 'execute', argument: 'name', deny: ['line\nbreak'] }],
+    [{ tool: 'execute\n', argument: 'name', deny: [] }],
+    [{ tool: 'execute', argument: 'name\n', deny: [] }],
+    [{ tool: 'execute', argument: 'name', deny: ['delete\n'] }],
+    [{ tool: 'execute', argument: 'name', deny: ['x'.repeat(513)] }],
+    [{ tool: 'execute', argument: 'name', deny: Array(513).fill('delete') }],
+    [{ tool: 'execute', argument: 'name', deny: [], extra: true }],
+    Array(65).fill({ tool: 'execute', argument: 'name', deny: [] }),
+  ])('rejects malformed argument policy %#', (argumentPolicy) => {
+    expect(() => parseDefinition({ ...http, policy: { argumentPolicy } }))
+      .toThrow(expect.objectContaining({ code: 'invalid_definition' }));
+  });
+
+  it.each([42, null, 'x\0y', 'x'.repeat(4097), 'é'.repeat(2049)])('rejects invalid instructions %#', (instructions) => {
+    expect(() => parseDefinition({ ...http, instructions }))
+      .toThrow(expect.objectContaining({ code: 'invalid_definition', message: 'invalid_definition: instructions' }));
   });
 
   it.each([
@@ -95,6 +136,7 @@ describe('connection definitions', () => {
       { ...stdio, name: 'gitlab-work' },
       { ...stdio, policy: { denyTools: [] } },
       { ...stdio, enabled: false },
+      { ...stdio, instructions: 'Owner guidance', policy: { argumentPolicy: [{ tool: 'execute*', argument: 'name', deny: ['delete*'] }] } },
     ];
     for (const definition of unchanged) expect(destinationFingerprint(parseDefinition(definition))).toBe(base);
     const remote = destinationFingerprint(parseDefinition(http));

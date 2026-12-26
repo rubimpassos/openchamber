@@ -1,10 +1,11 @@
 import { isPlainObject, isRecord, isString } from '../../shared/guards.js';
-import { MAX_FRAME_BYTES } from './contract.js';
+import { assertNever, MAX_FRAME_BYTES } from './contract.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import type { ConnectionId } from './contract.js';
-import type { StoredDefinition, ToolPolicy } from './definition-types.js';
+import type { StoredDefinition } from './definition-types.js';
 import type { EngineSocketSessions, EngineSocketStore } from './engine-socket.js';
 import type { Subject } from './subject-contract.js';
+import { applyToolPolicy, toolAllowed } from './mcp-policy.js';
 
 export type McpBackend = {
   readonly send: (message: JsonObject) => void;
@@ -30,14 +31,6 @@ const fields = (value: JsonValue | undefined): JsonObject => isPlainObject(value
 
 const FALLBACK_TOOL = 'authorization_required';
 const DEFAULT_PROTOCOL = '2025-06-18';
-
-const toolMatches = (patterns: readonly string[], name: string) => patterns.some((pattern) => (pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern));
-
-function toolAllowed(policy: ToolPolicy, name: JsonValue | undefined) {
-  if (!isString(name)) return false;
-  if (policy.allowTools && !toolMatches(policy.allowTools, name)) return false;
-  return !(policy.denyTools && toolMatches(policy.denyTools, name));
-}
 
 const isRequest = (message: JsonValue | undefined): message is Request => isPlainObject(message) && isString(message.method) && message.id !== undefined && message.id !== null;
 const isResponse = (message: JsonValue): message is JsonObject => isPlainObject(message) && message.method === undefined && message.id !== undefined;
@@ -144,8 +137,14 @@ export function createSessionManager({ store, startBackend, version, log = () =>
       if (isResponse(message)) {
         const method = pending.get(message.id);
         pending.delete(message.id);
+        const current = store.get(definition.id);
+        if (method === 'initialize' && isPlainObject(message.result) && current?.instructions) {
+          const upstream = isString(message.result.instructions) ? message.result.instructions : '';
+          return write({ ...message, result: { ...message.result,
+            instructions: upstream ? `${upstream}\n\n${current.instructions}` : current.instructions } });
+        }
         if (method === 'tools/list' && isPlainObject(message.result) && Array.isArray(message.result.tools)) {
-          const policy = store.get(definition.id)?.policy ?? {};
+          const policy = current?.policy ?? {};
           for (const tool of message.result.tools) {
             const entry = fields(tool);
             const properties = fields(entry.inputSchema).properties;
@@ -157,42 +156,32 @@ export function createSessionManager({ store, startBackend, version, log = () =>
       return write(message);
     };
 
-    const withDefaults = (message: Request, policy: ToolPolicy): Request => {
-      const defaults = policy.defaultArguments;
-      const params = fields(message.params);
-      const names = declared.get(params.name);
-      if (!defaults || !names) return message;
-      const given = fields(params.arguments);
-      const filled = { ...given };
-      for (const [name, value] of Object.entries(defaults)) {
-        if (names.has(name) && !Object.hasOwn(given, name)) filled[name] = value;
-      }
-      return { ...message, params: { ...params, arguments: filled } };
-    };
-
     const fromClient = (incoming: JsonValue): void => {
       if (session.closed) return undefined;
       if (Array.isArray(incoming)) return incoming.forEach(fromClient);
       if (!isPlainObject(incoming)) return undefined;
-      let message = incoming;
-      if (isRequest(message)) {
-        const method = message.method;
-        if (message.method === 'tools/call') {
-          const policy = store.get(definition.id)?.policy ?? {};
-          if (!toolAllowed(policy, fields(message.params).name)) {
-            return write({
-              jsonrpc: '2.0',
-              id: message.id,
-              result: { content: [{ type: 'text', text: 'The administrator does not allow this tool on this connection.' }], isError: true },
-            });
-          }
-          message = withDefaults(message, policy);
-        }
-        pending.set(message.id, method);
-      }
       if (!backend) {
-        queued.push(message);
+        queued.push(incoming);
         return undefined;
+      }
+      let message = incoming;
+      if (message.method === 'tools/call') {
+        if (!isRequest(message)) return undefined;
+        const params = fields(message.params);
+        const applied = applyToolPolicy(store.get(definition.id)?.policy ?? {}, params, declared.get(params.name));
+        switch (applied.permitted) {
+          case false:
+            return write({ jsonrpc: '2.0', id: message.id,
+              result: { content: [{ type: 'text', text: applied.message }], isError: true } });
+          case true:
+            message = { ...message, params: applied.params };
+            break;
+          default:
+            return assertNever(applied);
+        }
+      }
+      if (isRequest(message)) {
+        pending.set(message.id, message.method);
       }
       return backend.send(message);
     };
@@ -238,7 +227,7 @@ export function createSessionManager({ store, startBackend, version, log = () =>
         backend = started;
         backend.onMessage(fromBackend);
         backend.onClose(() => session.end('backend_closed'));
-        for (const message of queued.splice(0)) backend.send(message);
+        for (const message of queued.splice(0)) fromClient(message);
       });
   };
 
