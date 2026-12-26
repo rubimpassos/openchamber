@@ -17,7 +17,7 @@ export const PROTECTED_USE_LABEL_KEYS = {
 /**
  * A connection as the agent sees it: under one MCP name. A selection may give
  * a connection a name of its own, as migrated ones do (`github` for the
- * connection `precocerto-github`), so usage is keyed by name and connection id.
+ * connection `example-github`), so usage is keyed by name and connection id.
  */
 type ProtectedCard = {
   connection: ProtectedConnection;

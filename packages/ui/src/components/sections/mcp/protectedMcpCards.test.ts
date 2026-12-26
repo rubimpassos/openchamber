@@ -23,7 +23,7 @@ const status = (global: Selections, project: Selections | null): ProtectedMcpSta
   };
 };
 
-const github = connection('pmcp_00000000000000a1', 'precocerto-github');
+const github = connection('pmcp_00000000000000a1', 'example-github');
 const other = connection('pmcp_00000000000000b2', 'other-github');
 const plain = connection('pmcp_00000000000000c3', 'sentry');
 
@@ -33,7 +33,7 @@ describe('protected connection cards', () => {
   test('a migrated selection shows its connection in use under the selection\'s name', () => {
     const cards = protectedCards(status({}, { github: { connection: github.id } }), [github, plain]);
     expect(summary(cards)).toEqual([
-      ['precocerto-github', 'github', 'project', false, true],
+      ['example-github', 'github', 'project', false, true],
       ['sentry', 'sentry', 'unused', false, false],
     ]);
   });
@@ -41,7 +41,7 @@ describe('protected connection cards', () => {
   test('a name this project gives to another connection turns the global one off here', () => {
     const cards = protectedCards(status({ github: { connection: github.id } }, { github: { connection: other.id } }), [github, other]);
     expect(summary(cards)).toEqual([
-      ['precocerto-github', 'github', 'off-here', true, true],
+      ['example-github', 'github', 'off-here', true, true],
       ['other-github', 'github', 'project', false, true],
     ]);
   });
@@ -54,15 +54,15 @@ describe('protected connection cards', () => {
   test('a connection selected under two names gets a card for each', () => {
     const cards = protectedCards(status({ github: { connection: github.id } }, { 'github-work': { connection: github.id } }), [github]);
     expect(summary(cards)).toEqual([
-      ['precocerto-github', 'github', 'global', true, false],
-      ['precocerto-github', 'github-work', 'project', false, true],
+      ['example-github', 'github', 'global', true, false],
+      ['example-github', 'github-work', 'project', false, true],
     ]);
   });
 
   test('selections of connections the service no longer has are listed by name', () => {
     const current = status({ gone: { connection: 'pmcp_ffffffffffffffff' }, github: { connection: github.id } }, null);
     expect(orphanedSelections(current, [github])).toEqual([{ name: 'gone', global: true, project: false, use: 'global' }]);
-    expect(summary(protectedCards(current, [github]))).toEqual([['precocerto-github', 'github', 'global', true, false]]);
+    expect(summary(protectedCards(current, [github]))).toEqual([['example-github', 'github', 'global', true, false]]);
   });
 
   test('a removed connection turned off in this project still gets a card, with both entries removable', () => {
@@ -84,7 +84,7 @@ describe('protected connection cards', () => {
   test('only the stale entry of a name is offered for removal', () => {
     const current = status({ github: { connection: github.id } }, { github: { connection: 'pmcp_ffffffffffffffff' } });
     expect(orphanedSelections(current, [github])).toEqual([{ name: 'github', global: false, project: true, use: 'project' }]);
-    expect(summary(protectedCards(current, [github]))).toEqual([['precocerto-github', 'github', 'off-here', true, true]]);
+    expect(summary(protectedCards(current, [github]))).toEqual([['example-github', 'github', 'off-here', true, true]]);
   });
 });
 
