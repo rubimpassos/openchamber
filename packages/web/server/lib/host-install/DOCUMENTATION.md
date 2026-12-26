@@ -1,11 +1,10 @@
 # Host install module
 
 The host install puts OpenChamber on a Linux host with systemd as a system
-service, from one root command:
+service. From a trusted checkout of the distribution to install, run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/rubimpassos/openchamber/main/scripts/install.sh \
-  | sudo bash -s -- --host --owner <account> [--port 3000] [--host 127.0.0.1] [--repo owner/name]
+sudo bash scripts/install.sh --host --owner <account> [--port 3000] [--host 127.0.0.1] [--repo owner/name]
 ```
 
 Fresh installs separate the human, front door and agent accounts. Existing
@@ -176,7 +175,7 @@ human and could leave links in this data, and the copy runs as root: an entry
 whose target the human does not own is never read, and the manifest records it as
 `foreign-skipped`. Each file is read through a handle opened without following a
 last link and checked for the human's ownership. OpenCode config symlinks resolve to
-private regular copies, including versioned dev-server configuration. OpenCode
+private regular copies. OpenCode
 worktrees, logs and binaries are excluded from the OpenCode data copy; existing
 human worktrees are listed in the report. OpenCode itself installs as the agent
 through `runuser`. Each project in the source settings goes through

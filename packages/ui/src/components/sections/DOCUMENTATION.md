@@ -265,7 +265,7 @@ and Refresh reload that shared status, so opening a card uses the selections
 the grid just changed.
 
 A selection may give a connection another name, as migrated selections do:
-`github` for the connection `precocerto-github`. `mcp/protectedMcpCards.ts`
+`github` for the connection `example-github`. `mcp/protectedMcpCards.ts`
 builds one card per connection and selection name. The title is the name the
 agent sees, the subtitle adds the connection's own name when the two differ,
 and every selection action changes only entries of that name that point at that
@@ -310,8 +310,9 @@ stored values show only Stored or Missing. Destination changes wait for an
 explicit Save that names every credential to type again; Discard restores the
 latest saved destination after in-flight writes finish, preserving the current
 enabled and policy choices. Enabled autosaves through its dedicated endpoint.
-Allowed or hidden tools and default arguments autosave against the broker's
-exact `rawEditable`, replacing only policy and sending `secrets: {}`.
+Allowed or hidden tools, default arguments, argument restrictions and connection
+instructions autosave against the service's exact `rawEditable`. These writes
+replace only policy and instructions and send `secrets: {}`.
 Tools autosave also works after Forget stored credentials. Configured slots
 remain present, their values stay missing and the credential status stays
 Missing. Revision conflicts keep the edit for reload.
@@ -326,6 +327,11 @@ failed read until the attempt expires. The paste-the-final-address fallback
 also reads the attempt when the callback has already consumed that address.
 Every final outcome reloads the redacted connection, including a failed sign-in.
 Clients with a fixed redirect address use the same fallback.
+Stdio connections can use OAuth delivery to pass a token file or account name
+to workers, or AWS IAM Identity Center to provide temporary role credentials.
+The editor does not offer both sign-in methods on the same connection. AWS
+sign-in shows the device code and verification link in the same credentials
+section, and polls without the OAuth paste field.
 
 An enabled connection reconnects every effective name in the Settings directory
 after a saved destination change, typed credentials, enabling, credential

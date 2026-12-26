@@ -290,30 +290,29 @@ so a change applies to running sessions without restarting them:
   tools it matches. A removed tool is missing from `tools/list`, and
   `tools/call` refuses it. A pattern ending in `*` matches a prefix.
 - `defaultArguments` fills arguments the agent left out, only for tools whose
-  input schema declares them, and never replaces one the agent gave. This
-  carries dev-server's `MCP_DEFAULT_ARGS`, such as a Harness organization.
+  input schema declares them, and never replaces one the agent gave.
+- `argumentPolicy` restricts individual top-level string arguments. A rule
+  names a `tool` pattern and an `argument`, with `allow`, `deny`, or both.
+  Exact matches and prefixes ending in `*` are supported. The service fills
+  defaults first, then applies every rule matching the tool. A deny match
+  refuses the call; an allow list requires a match, so a missing argument,
+  a nonstring value or an empty allow list refuses the call too.
+
+Connection `instructions` are appended to the upstream instructions in
+the MCP `initialize` response. They are limited to 4096 UTF-8 bytes and
+cannot contain NUL. They do not affect credential binding.
 
 ## Migration
 
-`MIGRATION.md` is the cutover, step by step, with how to go back.
-
-`service/dev-server-manifest.ts`, emitted as `service/dev-server-manifest.js`, reads dev-server's non-secret workspace
-catalog and, optionally, the broker list it renders, and writes a manifest.
-With the broker list, a provider the service cannot take over yet becomes a
-credential-free connection to its running loopback broker, which keeps its
-credential and policy. Atlassian's group policy, AWS grants and Google
-`workspace-mcp` are cases the service cannot take over yet. Such a provider
-whose broker address is not plain `http` on `127.0.0.1` or `[::1]` is left out
-and reported as `check`, and a provider with no running broker is left out and
-reported as `skip`. Every other `check` is a provider migrated with a caveat.
+[MIGRATION.md](MIGRATION.md) documents the manifest, cutover and rollback.
 
 `service/migrate.ts`, emitted as `service/migrate.js`, applies the manifest as root with the service stopped. It
 reads credentials from the files the manifest names and writes them into
 protected state. Each connection's journal entry goes from `pending` to
 `created` to `done`. A rerun finishes every entry that is not `done`, state
 files included, and reports it `resumed`. `migrate.js` refuses a manifest that
-would change an existing connection's destination or policy, and `rollback`
-removes exactly what the migration created.
+would change an existing connection's destination, policy or instructions.
+`rollback` removes connections tracked by the migration journal.
 
 A dry run reads the definitions with `readDefinitions` and opens no store, so
 it takes no lock, creates no directory and deletes nothing. Run as root, the
@@ -329,8 +328,9 @@ journal and CLI avoids coupling manifest validation to migration execution;
 
 Credentials are read in manifest order before opening the store. Environment
 files use the first matching `KEY=value` line, decode JSON double quotes and
-strip matching single quotes. A credential file loses exactly one trailing
-newline. Reports contain slot names and short SHA-256 fingerprints, never
+strip matching single quotes. A whole credential file loses one trailing
+newline. A JSON credential source reads a string from a path of object keys.
+Reports contain slot names and short SHA-256 fingerprints, never
 credential values. Failed state-file copies leave the journal resumable;
 rollback keeps the journal until every recorded removal succeeds.
 
@@ -502,6 +502,8 @@ status route answers 501 `unsupported_platform`, and with an external OpenCode
 | `GET /api/protected-mcp/oauth/attempts/:attempt` | Report the attempt |
 | `POST /api/protected-mcp/oauth/complete` | Finish a sign-in from a pasted address |
 | `GET /api/protected-mcp/oauth/callback` | The address the browser returns to; public |
+| `POST /api/protected-mcp/connections/:id/aws-sso` | Start a device-code sign-in with `expectedRevision`; answers `attempt`, `verificationUriComplete`, `userCode` and `expiresAt` |
+| `GET /api/protected-mcp/aws-sso/attempts/:attempt` | Read an AWS sign-in attempt |
 
 Errors are `{ code, error }`. A route that needs a project answers 400
 `project_required` without one, and a bad directory answers 400
@@ -548,7 +550,7 @@ sign-ins, and a 17th evicts the oldest, whose attempt then reports
 `oauth_state_invalid`.
 
 A destination save, typed secrets, an enabled-state change, forgetting
-credentials and a completed OAuth sign-in end the connection's live sessions.
+credentials and a completed sign-in end the connection's live sessions.
 After a destination or typed-secret save, enabling, forgetting or signing in,
 Settings reconnects every name of that connection used in the current project
 in OpenCode, disconnecting and then connecting. Other projects show the server
@@ -594,14 +596,55 @@ sign-in cannot reach OpenChamber, `POST /api/protected-mcp/oauth/complete`
 accepts the final address from the address bar as `{ address }` and sends its
 `state`, `code` and `error` to the service. It answers `{ outcome, name }`, and
 a failed sign-in is an outcome in that answer, with no error status. A
-connection may also fix its return address with `http.oauth.redirectUri`,
+connection may also fix its return address with `http.oauth.redirectUri` or
+`stdio.oauth.redirectUri`,
 "Fixed redirect address" in Settings, for a client registered with fixed
 addresses. Like every OAuth setting, it is part of the destination. The service
 then uses that address in place of the one derived from the origin. The browser
 lands on it, so the sign-in ends with the paste fallback. The service accepts
 only an `http` or `https` address of at most 2048 characters without
 credentials or a fragment, and otherwise answers
-`invalid_redirect_uri: http.oauth.redirectUri` for a definition error.
+`invalid_redirect_uri` at the corresponding field for a definition error.
+
+### Stdio OAuth delivery
+
+`stdio.oauth` uses the same authorization flow as `http.oauth`. A stdio
+connection needs an explicit `issuer` and at least one delivery entry in
+`stdio.env`. For either transport, `authorizationParams` adds provider-specific
+query parameters to the authorization URL. Protocol fields such as `state`,
+`client_id`, `redirect_uri`, `scope` and PKCE parameters remain service-owned.
+
+Use the environment variable names the upstream tool expects:
+
+- `{ "oauth": "workspace-mcp" }` expands to a private, session-specific
+  directory containing an access-token credential file in the `workspace-mcp`
+  format.
+- `{ "oauth": "account" }` expands to the signed-in account's email address.
+
+Both formats use the email claim from the token endpoint's ID token as
+account metadata. Request scopes that make the provider return that claim.
+The service retains the refresh token and client secret, refreshes the access
+token file before forwarding requests as needed, and removes it when the
+worker exits. Use ordinary `secret` or `secretFile` references for workers that
+do not support these formats.
+
+### AWS IAM Identity Center
+
+`stdio.awsSso` has the portal `startUrl`, SSO `region`, one or more `profiles`
+with `name`, 12-digit string `accountId` and `roleName`, and a
+`defaultProfile` naming one of them. Each stdio connection can use either
+`awsSso` or `oauth`.
+
+Settings shows the verification link and device code. The service polls AWS
+until the attempt succeeds, fails or expires; closing Settings does not
+cancel an approval being completed on another device. Credentials stay
+bound to the connection's revision and destination during sign-in.
+
+Each worker receives a private `AWS_CONFIG_FILE` with a `credential_process`
+for every configured profile. A worker can use its configured `AWS_PROFILE`
+or the default profile. The helper obtains temporary role credentials when
+the worker asks for them. The service stops the worker at the SSO token's
+expiration and removes the session files. Sign in again to renew access.
 
 **Tunnel sessions.** The routes follow `requireApiAuth`. A request that arrives
 through a tunnel needs a valid tunnel session, which can administer protected
@@ -631,7 +674,7 @@ capture a secret while it is typed.
 `identity`, the project identity personal MCP entries use, and a reader refuses
 a project file whose `identity` differs. The MCP name need not be the
 connection's own name: migrated selections keep the provider names projects
-used before, such as `github` for the connection `precocerto-github`. A project
+used before, such as `github` for the connection `example-github`. A project
 entry wins over a global one of the same name, and a disabled project entry
 hides it. Protected selections win over ordinary MCP entries of the same name,
 and the routes refuse a new selection whose name an ordinary entry already uses
@@ -769,13 +812,6 @@ same numeric-generation interpretation even for older incomplete records.
 `main.js` is emitted from TypeScript and loads with Node alone, as do the
 installer and relay. Tests and source-loader compatibility entries stay outside
 the installed closure.
-
-### Why the catalog generator emits draft definitions
-
-The generator preserves catalog projections, including GitLab's configured API
-URL, without authorizing them. `migrate.parseManifest` validates the emitted
-definitions before applying them, so typing the generator does not add a second
-validation policy or change which catalog values it projects.
 
 ### Why selections are mirrored across accounts
 
@@ -962,15 +998,8 @@ reject non-string JSON values before regex checks, which otherwise coerce them.
   a Node process of about 50 MB, and every stdio session runs its own worker
   in the service. A connection selected for all projects therefore costs one
   relay per open location, and the service accepts 64 sessions at a time.
-- A connection that bridges to a dev-server loopback broker sends no credential;
-  the broker's own account keeps it. The engine can reach that broker directly,
-  as it could before, so a bridge adds no exposure and no protection beyond what
-  the broker gives.
-- `dev-server-manifest.js` reads a catalog in the engine account's home, so in
-  stage 1 an agent acting on purpose can change the paths, arguments and
-  environment values that `migrate.js` then binds to real credentials, while
-  URL origins and executables are fixed in the code; MIGRATION.md has root read
-  every destination in the manifest before applying it.
+- A manifest supplies destinations and credential source paths to a root
+  command. Keep it outside agent-writable directories and review it before use.
 - The unit's systemd hardening, such as `NoNewPrivileges` and
   `ProtectSystem=strict`, is written and tested as text. The proof between
   accounts runs without systemd and does not exercise it.
