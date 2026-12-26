@@ -2,9 +2,10 @@ import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClie
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
-import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
 import { CLIENT_POLICY_REFUSAL } from './client-policy.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
+import { writeJsonAtomic } from '../shared/atomic-json.js';
 
 const STORE_VERSION = 1;
 const TOKEN_PREFIX = 'oc_client_';
@@ -104,6 +105,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   const generateId = () => crypto.randomBytes(12).toString('hex');
   const generateToken = () => `${TOKEN_PREFIX}${crypto.randomBytes(TOKEN_BYTES).toString('base64url')}`;
   let storeMutationQueue = Promise.resolve();
+  let usageWriteFailing = false;
   const revokedListeners = new Set<(clientId: string) => void>();
   const agentsOffListeners = new Set<() => void>();
 
@@ -150,10 +152,11 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       : [],
   });
 
-  const readStore = async () => {
+  const readStore = async (unreadable: 'empty' | 'throw' = 'empty') => {
     try {
-      const raw = await fsPromises.readFile(storePath, 'utf8');
-      return normalizeStore(safeJsonParse(raw));
+      const payload = safeJsonParse(await fsPromises.readFile(storePath, 'utf8'));
+      if (!payload && unreadable === 'throw') throw new Error(`Device list is unreadable: ${storePath}`);
+      return normalizeStore(payload);
     } catch (error) {
       if (isMissingFile(error)) return normalizeStore(null);
       throw error;
@@ -162,10 +165,8 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
 
   const writeStore = async (store: ClientStore) => {
     await fsPromises.mkdir(path.dirname(storePath), { recursive: true, mode: 0o700 });
-    await fsPromises.writeFile(storePath, JSON.stringify(normalizeStore(store), null, 2), { mode: 0o600 });
-    if (hasChmod(fsPromises)) {
-      await fsPromises.chmod(storePath, 0o600).catch(() => {});
-    }
+    await writeJsonAtomic(fsPromises, storePath, JSON.stringify(normalizeStore(store), null, 2), 'follow', 0o600);
+    await fsPromises.chmod(storePath, 0o600).catch(() => {});
   };
 
   const publicClient = (client: StoredClient): RemoteClient => ({
@@ -213,7 +214,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
 
   const hasActiveRelayClients = async () => {
     return withStoreMutation(async () => {
-      const store = await readStore();
+      const store = await readStore('throw');
       return store.clients.some((client) =>
         (client.usesRelay === true || client.lastTransport === 'relay') && !client.accountId && client.authMethod !== 'account-grant' && isActiveClient(client));
     });
@@ -384,9 +385,19 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
         client.lastUsedAt = new Date(now).toISOString();
         client.lastTransport = transport;
       }
-      if (recordUsage) await writeStore(store);
+      if (recordUsage) await saveUsage(store);
       return { ok: true, clientId: client.id, sessionToken: client.id, client: publicClient(client), hubServerId: hubServerIdOf(client) };
     });
+  };
+
+  const saveUsage = async (store: ClientStore) => {
+    try {
+      await writeStore(store);
+      usageWriteFailing = false;
+    } catch (error) {
+      if (!usageWriteFailing) console.warn('Failed to record device usage:', error instanceof Error ? error.message : error);
+      usageWriteFailing = true;
+    }
   };
 
   const subscribeRevoked = (listener: (clientId: string) => void) => {
@@ -410,7 +421,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   };
 
   const hubsWithAgentsOff = async () => {
-    const { clients } = await withStoreMutation(readStore);
+    const { clients } = await withStoreMutation(() => readStore());
     return [...new Set(clients.flatMap((client) => (client.agentsOff && isActiveClient(client) ? hubServerIdOf(client) ?? [] : [])))];
   };
 

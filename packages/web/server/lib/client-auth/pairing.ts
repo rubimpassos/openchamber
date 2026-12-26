@@ -1,8 +1,9 @@
 import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoreDependencies, StoredPairingSession } from './contracts.js';
-import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
 import { CLIENT_POLICY_REFUSAL, refusesClientKindByPolicy } from './client-policy.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { resolveClientDedupeKey } from './hub-clients.js';
+import { writeJsonAtomic } from '../shared/atomic-json.js';
 
 const STORE_VERSION = 1;
 const PAIRING_ID_PREFIX = 'pair_';
@@ -164,10 +165,8 @@ export const createClientPairingRuntime = ({
 
   const writeStore = async (store: PairingStore) => {
     await fsPromises.mkdir(path.dirname(storePath), { recursive: true, mode: 0o700 });
-    await fsPromises.writeFile(storePath, JSON.stringify(normalizeStore(store), null, 2), { mode: 0o600 });
-    if (hasChmod(fsPromises)) {
-      await fsPromises.chmod(storePath, 0o600).catch(() => {});
-    }
+    await writeJsonAtomic(fsPromises, storePath, JSON.stringify(normalizeStore(store), null, 2), 'follow', 0o600);
+    await fsPromises.chmod(storePath, 0o600).catch(() => {});
   };
 
   const sweepExpiredSessionsFromStore = (store: PairingStore) => {

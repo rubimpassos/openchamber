@@ -4,7 +4,7 @@ import type * as crypto from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 
 export interface StoreDependencies {
-  fsPromises: Pick<typeof fs, 'readFile' | 'mkdir' | 'writeFile'> & Partial<Pick<typeof fs, 'chmod'>>;
+  fsPromises: Pick<typeof fs, 'readFile' | 'mkdir' | 'writeFile' | 'chmod' | 'rename' | 'rm' | 'realpath' | 'lstat' | 'readlink'>;
   path: Pick<typeof path, 'dirname'>;
   crypto: Pick<typeof crypto, 'createHash' | 'randomBytes' | 'timingSafeEqual'>;
   storePath: string;

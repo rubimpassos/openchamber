@@ -14,7 +14,8 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 
 - A bearer token, pairing secret or client token is persisted only as its SHA-256 hex digest. The plaintext value leaves the module once, in the creation or redemption answer.
 - Token and secret comparison is constant-time over decoded hex buffers of equal length.
-- Store writes create their directory `0o700` and write the file `0o600`; the mode is applied again after every write.
+- Store writes create their directory `0o700` and write the file `0o600`; the mode is applied again after every write. A write goes to a temporary file that replaces the store, so a failed write such as a full disk leaves the previous store intact.
+- Recording `lastUsedAt` and the transport never decides access: when that write fails, a valid device still authenticates.
 - Every store read-modify-write runs through `withStoreMutation`, so two concurrent requests cannot drop each other's client or resurrect a revoked record.
 - A pairing session is redeemable only when it is not used, not cancelled, not expired, allows the redeeming client kind, and its secret matches. Every failed check answers the same generic `Invalid or expired pairing session`, so a caller cannot learn which check failed.
 - A stored label of `null` means the operator did not name the device, and the stored value stays `null` until someone does. Labels are capped at 80 characters.
@@ -32,6 +33,7 @@ This module owns the two stores behind trusted-device access to an OpenChamber s
 - An owner revoking a hub also blocks issuance of new hub credentials for its server ID. This applies to every hub, including one paired by link. A successful hub pairing clears that denial for the ID; it does not clear account denials or restore revoked tokens.
 - `agentsOff` on a hub's record says this machine refuses that hub's agents. It is false until the owner turns it on with `PATCH /api/client-auth/clients/:id { agentsOff }`, which no client token but the desktop window's may call, so a hub cannot turn itself back on. It is set on every record with the hub's dedupe key, and a new record with that key takes it over, so pairing again does not reset it. `../node-self/routes.ts` enforces it.
 - A stream is tracked under a client only when that request or upgrade authenticated as a client (a bearer token, or a URL token issued for a client). A stream of a browser or tunnel session with an account claim, or of a URL token issued from one, is tracked under `account:<accountId>:<accessEpoch>` (`rememberRequestAccount`) and closed by `closeAccount` when that account ends or its epoch moves past it. When the session names its browser device, the stream is also tracked under `browser:<accountId>:<browserDeviceId>` and closed by `closeBrowsersExcept` once that browser is no longer a live member of the machine's key chain. Other browser-session streams are never tracked and never closed by a revocation.
+- `hasActiveRelayClients` rejects when `remote-clients.json` exists but cannot be parsed, so the relay keeps its state instead of switching off. Other reads treat such a file as empty, which lets a new pairing start a fresh list.
 - Relay demand counts any active (not revoked, not expired) client with `usesRelay === true` or `lastTransport === 'relay'`, and any still-redeemable pairing session with `usesRelay === true`.
 
 ## Decisions
@@ -76,9 +78,8 @@ records use normalized types; a stored pairing label can be null while its publi
 label is always the display placeholder or a supplied name. A newly minted client
 has no `lastTransport` until normalization or authentication supplies it.
 
-The injected filesystem requires read, write and directory creation. `chmod`
-remains an optional capability checked at runtime, preserving adapters that omit
-it. The mutation queue initializes its release callback before constructing the
+The injected filesystem requires everything `writeJsonAtomic` uses, `rename`,
+`chmod` and link resolution included, on top of reading. The mutation queue initializes its release callback before constructing the
 promise; the synchronous executor always replaces it before the first await.
 
 ### Why the pending-device placeholder is display-only

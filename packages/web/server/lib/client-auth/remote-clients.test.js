@@ -307,6 +307,59 @@ describe('remote client auth runtime', () => {
     }
   });
 
+  // A full disk lets writeFile truncate its target and then fails, as ENOSPC does.
+  const withFullDisk = () => {
+    const disk = { full: false };
+    const fsPromises = {
+      ...fs,
+      writeFile: async (file, data, options) => {
+        if (!disk.full) return fs.writeFile(file, data, options);
+        await fs.writeFile(file, '', options);
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+      },
+    };
+    return { disk, fsPromises };
+  };
+
+  it('keeps the stored devices and their access when the disk is full', async () => {
+    const { disk, fsPromises } = withFullDisk();
+    const { dir, runtime } = await createRuntime({ fsPromises });
+    try {
+      const phone = await runtime.createClient({ label: 'Phone', usesRelay: true });
+      const stored = await fs.readFile(path.join(dir, 'remote-clients.json'), 'utf8');
+
+      disk.full = true;
+      expect(await runtime.authenticateBearerToken(phone.token)).toMatchObject({ ok: true, clientId: phone.client.id });
+      await expect(runtime.createClient({ label: 'Laptop' })).rejects.toMatchObject({ code: 'ENOSPC' });
+      await expect(runtime.revokeClient(phone.client.id)).rejects.toMatchObject({ code: 'ENOSPC' });
+
+      expect(await fs.readFile(path.join(dir, 'remote-clients.json'), 'utf8')).toBe(stored);
+      expect(await fs.readdir(dir)).toEqual(['remote-clients.json']);
+      expect(await runtime.hasActiveRelayClients()).toBe(true);
+
+      disk.full = false;
+      await runtime.authenticateBearerToken(phone.token);
+      expect(typeof (await runtime.listClients())[0].lastUsedAt).toBe('string');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports relay demand as unknown, not absent, when the store is unreadable', async () => {
+    const { dir, runtime } = await createRuntime();
+    try {
+      expect(await runtime.hasActiveRelayClients()).toBe(false);
+      await fs.writeFile(path.join(dir, 'remote-clients.json'), '');
+      await expect(runtime.hasActiveRelayClients()).rejects.toThrow('remote-clients.json');
+
+      const created = await runtime.createClient({ label: 'Phone', usesRelay: true });
+      expect(await runtime.hasActiveRelayClients()).toBe(true);
+      expect((await runtime.authenticateBearerToken(created.token))?.ok).toBe(true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('does not resurrect revoked clients after concurrent auth traffic', async () => {
     const { dir, runtime } = await createRuntime();
     try {

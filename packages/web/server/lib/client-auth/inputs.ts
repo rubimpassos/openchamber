@@ -1,4 +1,4 @@
-import type { StoreDependencies, StoredInput, StoreInput } from './contracts.js';
+import type { StoredInput, StoreInput } from './contracts.js';
 
 export const isString = (value: unknown): value is string => typeof value === 'string';
 
@@ -12,7 +12,3 @@ export const isInputArray = (value: unknown): value is unknown[] => Array.isArra
 
 export const isMissingFile = (value: unknown): value is { code: 'ENOENT' } =>
   value !== null && typeof value === 'object' && 'code' in value && value.code === 'ENOENT';
-
-export const hasChmod = (value: StoreDependencies['fsPromises']): value is StoreDependencies['fsPromises'] & {
-  chmod: NonNullable<StoreDependencies['fsPromises']['chmod']>;
-} => typeof value.chmod === 'function';
