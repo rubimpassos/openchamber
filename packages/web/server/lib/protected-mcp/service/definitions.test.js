@@ -159,8 +159,8 @@ describe('connection definitions', () => {
     expect(destinationFingerprint(parseDefinition({ ...http, http: { ...http.http, url: 'https://attacker.invalid/mcp' } }))).not.toBe(remote);
   });
 
-  it('keeps the fingerprint a stdio connection without OAuth was stored with', () => {
-    // Given the stored fingerprint of a stdio connection from before stdio OAuth existed.
+  it('keeps the fingerprint a stdio connection without managed sign-in was stored with', () => {
+    // Given the stored fingerprint of a stdio connection from before managed sign-in existed.
     // When it is computed again, then its credentials still match it.
     expect(destinationFingerprint(parseDefinition(stdio))).toBe('cad5769fdb2cf2b93b6a472813fa009796b3afe2d8ee9ddf681451a2b325a0e5');
   });

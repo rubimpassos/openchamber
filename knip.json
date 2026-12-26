@@ -69,6 +69,7 @@
         "src/sw.ts",
         "server/lib/protected-mcp/service/main.js",
         "server/lib/protected-mcp/service/migrate.ts",
+        "server/lib/protected-mcp/service/aws-credential-process.ts",
         "server/lib/host-install/main.js",
         "server/lib/hostd/main.ts",
         "server/lib/protected-mcp/test-support/qa-service.js",

@@ -4,23 +4,25 @@ import path from 'node:path';
 import { isPlainObject, isString } from '../../shared/guards.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { assertNever, isConnectionId, ProtectedMcpError } from './contract.js';
-import type { ConnectionId, ConnectionName, CredentialState } from './contract.js';
+import type { ConnectionId, ConnectionName } from './contract.js';
 import type { StoredDefinition } from './definition-types.js';
 import type { StoreOperation } from './store-operation.js';
 import type { Subject } from './subject-contract.js';
-import { destinationFingerprint, oauthSettings, secretSlots } from './definitions.js';
+import { destinationFingerprint, secretSlots } from './definitions.js';
 import { ensurePrivateDirectory, lockState, readDefinitions, readJson, writePrivateFile } from './state-files.js';
 export { ensurePrivateDirectory, readDefinitions, writePrivateFile } from './state-files.js';
 export { parseOperation } from './store-operation.js';
 import { parseStoredSubjects, parseSubject, parseSubjectConnections, subjectViews } from './subject-contract.js';
+import { credentialState as recordState, credentialView, readCredentialRecords } from './credential-records.js';
+import type { CredentialRecord } from './credential-records.js';
+import type { AwsSsoRecord } from './aws-sso-storage.js';
+import { awsSsoRecord } from './aws-sso-storage.js';
 
 const STATE_VERSION = 1;
 
-type CredentialRecord = Readonly<JsonObject> & {
-  readonly fingerprint: string; readonly secrets: Readonly<JsonObject>;
-};
 type StoreOptions = {
   readonly stateDir: string;
+  readonly now?: () => number;
   readonly onChange?: (id: ConnectionId, change: { readonly restart: boolean }) => void;
   readonly onSubjectChange?: (subject: Subject, connections: readonly ConnectionId[]) => void;
 };
@@ -33,10 +35,6 @@ type OAuthUpdateOptions = {
   readonly restart?: boolean;
   readonly expect?: ((current: JsonValue | undefined, definition: StoredDefinition) => boolean) | null;
 };
-const isJsonObject = (value: JsonValue | undefined): value is JsonObject => isPlainObject(value);
-const isCredentialRecord = (value: JsonValue): value is CredentialRecord =>
-  isJsonObject(value) && isString(value.fingerprint) && isJsonObject(value.secrets);
-const oauthTokens = (record: CredentialRecord | null) => isJsonObject(record?.oauth) ? record.oauth.tokens : undefined;
 
 const notFound = () => new ProtectedMcpError('connection_not_found', { status: 404 });
 const conflict = () => new ProtectedMcpError('revision_conflict', { status: 409 });
@@ -53,7 +51,7 @@ const refuseUnknownSecrets = (slots: readonly string[], secrets: Readonly<Record
   }
 };
 
-export async function openStore({ stateDir, onChange = () => {}, onSubjectChange = () => {} }: StoreOptions) {
+export async function openStore({ stateDir, now = Date.now, onChange = () => {}, onSubjectChange = () => {} }: StoreOptions) {
   await ensurePrivateDirectory(stateDir);
   const unlock = await lockState(stateDir);
   const credentialsDir = path.join(stateDir, 'credentials');
@@ -66,22 +64,7 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
     subjects = parseStoredSubjects(isPlainObject(state) ? state.subjects : undefined, definitions);
   }
   catch (error) { await unlock(); throw error; }
-  const credentials = new Map<ConnectionId, CredentialRecord>();
-  for (const name of await fs.readdir(credentialsDir)) {
-    const id = name.replace(/\.json$/, '');
-    const file = path.join(credentialsDir, name);
-    if (!name.endsWith('.json') || !isConnectionId(id) || !definitions.has(id)) {
-      await fs.rm(file, { force: true });
-      continue;
-    }
-    let record: JsonValue;
-    try { record = JSON.parse(await fs.readFile(file, 'utf8')); }
-    catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
-      throw error;
-    }
-    if (isCredentialRecord(record)) credentials.set(id, record);
-  }
+  const credentials = await readCredentialRecords(credentialsDir, definitions);
 
   const credentialFile = (id: ConnectionId) => path.join(credentialsDir, `${id}.json`);
   const persistDefinitions = (nextDefinitions = definitions, nextSubjects = subjects, onCommit?: () => void) => writePrivateFile(stateFile, `${JSON.stringify({
@@ -104,27 +87,8 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
     return record && record.fingerprint === destinationFingerprint(definition) ? record : null;
   };
 
-  const credentialState = (definition: StoredDefinition): CredentialState => {
-    const record = validCredentials(definition);
-    if (oauthSettings(definition)) return oauthTokens(record) ? 'authorized' : 'authorization_required';
-    const slots = secretSlots(definition);
-    if (slots.length === 0) return 'none';
-    return record && slots.every((slot) => isString(record.secrets[slot])) ? 'stored' : 'missing';
-  };
-
-  const adminView = (definition: StoredDefinition) => {
-    const record = validCredentials(definition);
-    const secrets: Record<string, { readonly set: boolean }> = {};
-    for (const slot of secretSlots(definition)) secrets[slot] = { set: Boolean(record && isString(record.secrets[slot])) };
-    const { id: _id, revision: _revision, ...editable } = structuredClone(definition);
-    const view = { ...structuredClone(definition), secrets, credential: credentialState(definition), editable };
-    if (oauthSettings(definition)) {
-      const tokens = oauthTokens(record);
-      const granted: JsonObject = isJsonObject(tokens) ? tokens : {};
-      return { ...view, oauth: { authorized: Boolean(tokens), expiresAt: granted.expiresAt ?? null, scope: granted.scope ?? null, account: granted.account ?? null } };
-    }
-    return view;
-  };
+  const credentialState = (definition: StoredDefinition) => recordState(definition, validCredentials(definition), now());
+  const adminView = (definition: StoredDefinition) => credentialView(definition, validCredentials(definition), now());
 
   const nameTaken = (name: ConnectionName, exceptId?: ConnectionId) => [...definitions.values()].some((definition) => definition.name === name && definition.id !== exceptId);
   const current = (id: ConnectionId, expectedRevision: number) => {
@@ -169,7 +133,8 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
           if (value !== undefined) merged[slot] = value;
         }
         const oauth = kept?.oauth ?? null;
-        await persistCredentials(id, slots.length > 0 || oauth ? { version: 1, fingerprint, secrets: merged, oauth } : null);
+        const awsSso = kept?.awsSso ?? null;
+        await persistCredentials(id, slots.length > 0 || oauth || awsSso ? { version: 1, fingerprint, secrets: merged, oauth, awsSso } : null);
       }
       definitions.set(id, next);
       await persistDefinitions();
@@ -273,6 +238,16 @@ export async function openStore({ stateDir, onChange = () => {}, onSubjectChange
       if (expect && !expect(base.oauth, definition)) return false;
       await persistCredentials(id, { ...base, oauth: update(base.oauth) });
       onChange(id, { restart });
+      return true;
+    }),
+    updateAwsSso: (definition: StoredDefinition, update: (record: AwsSsoRecord) => AwsSsoRecord, options: { readonly generation: number; readonly restart?: boolean }) => serialized(async () => {
+      const latest = definitions.get(definition.id);
+      if (!latest || latest.revision !== definition.revision || destinationFingerprint(latest) !== destinationFingerprint(definition)) return false;
+      const base: CredentialRecord = validCredentials(latest) ?? { version: 1, fingerprint: destinationFingerprint(latest), secrets: {} };
+      const record = awsSsoRecord(base.awsSso);
+      if (record.generation !== options.generation) return false;
+      await persistCredentials(definition.id, { ...base, awsSso: update(record) });
+      onChange(definition.id, { restart: options.restart === true });
       return true;
     }),
     connectionDirectory: async (id: ConnectionId) => {

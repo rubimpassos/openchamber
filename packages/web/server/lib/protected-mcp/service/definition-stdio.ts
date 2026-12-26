@@ -4,6 +4,7 @@ import type { EnvironmentValue, OAuthDelivery, PackageCommand, StateReference, S
 import { parseOAuth } from './definition-oauth.js';
 import { fail, MAX_ITEMS, onlyKeys, plainText, relativeStatePath, slotReference } from './definition-values.js';
 import type { JsonValue } from '../../shared/json-values.js';
+import { parseAwsSso } from './definition-aws-sso.js';
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const PACKAGE_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
@@ -57,7 +58,8 @@ function parseCommand(value: JsonValue | undefined): string | PackageCommand {
 
 export function parseStdio(value: JsonValue | undefined): StdioDefinition {
   if (!isPlainObject(value)) fail('invalid_definition', 'stdio');
-  onlyKeys(value, ['command', 'args', 'env', 'oauth'], 'stdio');
+  onlyKeys(value, ['command', 'args', 'env', 'oauth', 'awsSso'], 'stdio');
+  if (value.awsSso !== undefined && value.oauth !== undefined) fail('conflicting_authorization', 'stdio.awsSso');
   const args = value.args ?? [];
   if (!Array.isArray(args) || args.length > MAX_ITEMS) fail('invalid_definition', 'stdio.args');
   const env = value.env ?? {};
@@ -76,7 +78,7 @@ export function parseStdio(value: JsonValue | undefined): StdioDefinition {
   const delivered = Object.entries(parsedEnv).filter(([, item]) => deliversOAuth(item)).map(([name]) => name);
   if (value.oauth === undefined) {
     if (delivered[0] !== undefined) fail('invalid_definition', `stdio.env.${delivered[0]}`);
-    return stdio;
+    return value.awsSso === undefined ? stdio : { ...stdio, awsSso: parseAwsSso(value.awsSso) };
   }
   const oauth = parseOAuth(value.oauth, 'stdio.oauth');
   // A worker has no URL to discover its authorization server from.

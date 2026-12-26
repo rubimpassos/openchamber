@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isString } from '../../shared/guards.js';
 import type { JsonObject, JsonValue } from '../../shared/json-values.js';
 import { MAX_FRAME_BYTES, ProtectedMcpError } from './contract.js';
+import { prepareAwsWorkerCredentials } from './aws-worker-credentials.js';
 import type { ConnectionId } from './contract.js';
 import type { StdioDefinition, StoredDefinition } from './definition-types.js';
 import { createLineReader } from './mcp-session.js';
@@ -15,12 +16,13 @@ import { ensurePrivateDirectory, writePrivateFile } from './store.js';
 
 type StdioUpstreamOptions = {
   readonly definition: Extract<StoredDefinition, { transport: 'stdio' }>;
-  readonly credentials: { readonly secrets: Readonly<JsonObject>; readonly oauth?: JsonValue } | null;
+  readonly credentials: { readonly secrets: Readonly<JsonObject>; readonly oauth?: JsonValue; readonly awsSso?: JsonValue } | null;
   readonly store: { readonly connectionDirectory: (id: ConnectionId) => Promise<string> };
   readonly resolveExecutable: (command: StdioDefinition['command']) => Promise<string>;
   readonly checkArgument?: (argument: string) => Promise<void>;
   readonly workerPath: string;
   readonly oauth?: OAuthTokenSource;
+  readonly awsSsoPortalEndpoint?: string | undefined;
   readonly now?: () => number;
   readonly onStderr?: (tail: string) => void;
   readonly log?: (event: string, fields: { readonly connection: ConnectionId }) => void;
@@ -44,7 +46,7 @@ function redactSecrets(text: string, secrets: Iterable<JsonValue | undefined>) {
   return result;
 }
 
-export async function startStdioUpstream({ definition, credentials, store, resolveExecutable, checkArgument = async () => {}, workerPath, oauth, now = Date.now, onStderr = () => {}, log = () => {} }: StdioUpstreamOptions): Promise<McpBackend & { readonly pid: number | undefined }> {
+export async function startStdioUpstream({ definition, credentials, store, resolveExecutable, checkArgument = async () => {}, workerPath, oauth, awsSsoPortalEndpoint, now = Date.now, onStderr = () => {}, log = () => {} }: StdioUpstreamOptions): Promise<McpBackend & { readonly pid: number | undefined }> {
   const executable = await resolveExecutable(definition.stdio.command);
   for (const argument of definition.stdio.args) {
     if (isString(argument) && path.isAbsolute(argument)) await checkArgument(argument);
@@ -58,6 +60,8 @@ export async function startStdioUpstream({ definition, credentials, store, resol
   const discardSecrets = () => fs.rm(secretDirectory, { recursive: true, force: true }).catch(() => {});
 
   const secrets = credentials?.secrets ?? {};
+  const redactions = { ...secrets };
+  let awsExpiresAt: number | undefined;
   let child: ChildProcessWithoutNullStreams;
   let delivery: Awaited<ReturnType<typeof prepareOAuthDelivery>> | null = null;
   try {
@@ -80,6 +84,16 @@ export async function startStdioUpstream({ definition, credentials, store, resol
         env[name] = delivery.environment(value.oauth);
       } else env[name] = insideDirectory(directory, value.state);
     }
+    if (definition.stdio.awsSso) {
+      const aws = await prepareAwsWorkerCredentials({
+        definition: definition.stdio.awsSso, credentials: credentials?.awsSso, secretDirectory, now, portalEndpoint: awsSsoPortalEndpoint,
+      });
+      env.AWS_CONFIG_FILE = aws.configFile;
+      env.AWS_PROFILE ??= aws.profile;
+      env.AWS_MCP_PROXY_PROFILES ??= aws.profiles;
+      redactions.awsSsoAccessToken = aws.accessToken;
+      awsExpiresAt = aws.expiresAt;
+    }
     const workerEnvironment = Object.fromEntries(Object.entries(env).map(([name, value]) => {
       if (!isString(value)) throw new ProtectedMcpError('secret_missing', { status: 500, message: `secret_missing: ${name}` });
       return [name, value] as const;
@@ -98,6 +112,7 @@ export async function startStdioUpstream({ definition, credentials, store, resol
   let onClose = () => {};
   let exited = false;
   let stderrTail = '';
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
   const killGroup = (signal: NodeJS.Signals) => {
     try {
@@ -105,6 +120,17 @@ export async function startStdioUpstream({ definition, credentials, store, resol
       process.kill(-child.pid, signal);
     } catch { return; }
   };
+  const enforceExpiry = () => {
+    if (awsExpiresAt === undefined || exited) return;
+    const remaining = awsExpiresAt - now();
+    if (remaining <= 0) {
+      killGroup('SIGKILL');
+      return;
+    }
+    expiryTimer = setTimeout(enforceExpiry, Math.min(remaining, 2_147_483_647));
+    expiryTimer.unref();
+  };
+  enforceExpiry();
   child.stdout.on('data', createLineReader({
     onValue: (value) => onMessage(value),
     onInvalid: () => log('worker_invalid_output', { connection: definition.id }),
@@ -112,12 +138,13 @@ export async function startStdioUpstream({ definition, credentials, store, resol
   }));
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => {
-    stderrTail = redactSecrets(`${stderrTail}${chunk}`, [...Object.values(secrets), ...(delivery?.tokens() ?? [])]).slice(-STDERR_TAIL_BYTES);
+    stderrTail = redactSecrets(`${stderrTail}${chunk}`, [...Object.values(redactions), ...(delivery?.tokens() ?? [])]).slice(-STDERR_TAIL_BYTES);
     onStderr(stderrTail);
   });
   child.stdin.on('error', () => {});
   child.once('exit', () => {
     exited = true;
+    clearTimeout(expiryTimer);
     discardSecrets();
     onClose();
   });
@@ -150,6 +177,11 @@ export async function startStdioUpstream({ definition, credentials, store, resol
     onClose(callback) { onClose = callback; },
     close() {
       if (exited) return;
+      clearTimeout(expiryTimer);
+      if (awsExpiresAt !== undefined) {
+        killGroup('SIGKILL');
+        return;
+      }
       child.stdin.end();
       setTimeout(() => {
         if (exited) return;

@@ -51,6 +51,21 @@ describe('requestAdmin', () => {
       frame: { type: 'apply', operation: { kind: 'remove', id: 'pmcp_0000000000000001', expectedRevision: 1 } } });
     expect(result).toEqual({ ok: true, answer: { type: 'applied', connection: null } });
   });
+  it.each([
+    ['aws-sso-start', { type: 'aws-sso-started', attempt: 'a', verificationUriComplete: 'https://example.test/', expiresAt: 1_800_000_000_000 }],
+    ['aws-sso-start', { type: 'aws-sso-started', attempt: 'a', verificationUriComplete: 'https://example.test/', userCode: 'ABCD', expiresAt: '1800000000000' }],
+    ['aws-sso-start', { type: 'aws-sso-attempt', status: 'pending' }],
+    ['aws-sso-attempt', { type: 'aws-sso-attempt', status: 'done', outcome: 'oauth_denied' }],
+    ['aws-sso-attempt', { type: 'aws-sso-attempt', status: 'authorized' }],
+    ['aws-sso-attempt', { type: 'oauth-attempt', status: 'pending' }],
+  ])('refuses an invalid or mismatched %s answer: %j', async (type, answer) => {
+    const fixture = await peer((socket) => socket.end(`${JSON.stringify(answer)}\n`));
+    const frame = type === 'aws-sso-start'
+      ? { type, id: 'pmcp_0123456789abcdef', expectedRevision: 1 }
+      : { type, attempt: 'a'.repeat(22) };
+    const result = await requestAdmin({ clientConfigPath: fixture.clientConfigPath, frame });
+    expect(result).toEqual({ ok: false, status: 502, code: 'invalid_response', message: 'invalid_response' });
+  });
   it.each(['not json\n', '{}\n', '{"type":"oauth-attempt","status":"pending"}', `${'x'.repeat(1024 * 1024 + 1)}\n`])('refuses malformed, incomplete or oversized socket answers', async (answer) => {
     // Given bytes outside the answer contract.
     const fixture = await peer((socket) => socket.end(answer));

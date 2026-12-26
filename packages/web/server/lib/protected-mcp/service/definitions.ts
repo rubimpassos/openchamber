@@ -77,10 +77,8 @@ function canonicalJson(value: CanonicalValue | undefined): string {
 export function destinationFingerprint(definition: ConnectionDefinition): string {
   switch (definition.transport) {
     case 'stdio': {
-      // Stdio connections without OAuth keep the fingerprint they were stored with.
-      const base = { transport: 'stdio', command: definition.stdio.command, args: definition.stdio.args, env: definition.stdio.env };
-      const destination = definition.stdio.oauth ? { ...base, oauth: definition.stdio.oauth } : base;
-      return createHash('sha256').update(canonicalJson(destination)).digest('hex');
+      // Optional fields are absent on older connections, preserving their fingerprints.
+      return createHash('sha256').update(canonicalJson({ transport: 'stdio', ...definition.stdio })).digest('hex');
     }
     case 'http':
       return createHash('sha256').update(canonicalJson({ transport: 'http', url: definition.http.url, headers: definition.http.headers, oauth: definition.http.oauth ?? null })).digest('hex');

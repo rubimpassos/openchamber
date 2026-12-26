@@ -10,6 +10,7 @@ import type { openStore } from './store.js';
 import { parseSubject, parseSubjectConnections } from './subject-contract.js';
 import type { createSubjectListeners } from './subject-listeners.js';
 import type { createRuntimes } from './runtimes.js';
+import type { createAwsSso } from './aws-sso.js';
 
 type Store = Awaited<ReturnType<typeof openStore>>;
 type AdminView = ReturnType<Store['adminViews']>[number] & { readonly runtime?: Awaited<ReturnType<ReturnType<typeof createRuntimes>['status']>> };
@@ -27,6 +28,7 @@ export type AdminSocketOptions = {
   readonly status: () => ReturnType<typeof toPublicStatus>;
   readonly views: () => Promise<readonly AdminView[]> | readonly AdminView[];
   readonly oauth: AdminOAuth;
+  readonly awsSso: ReturnType<typeof createAwsSso>;
   readonly subjectListeners: Pick<ReturnType<typeof createSubjectListeners>, 'set' | 'remove'>;
   readonly log?: (event: string, fields: { readonly connection: ConnectionId | undefined; readonly kind?: string } | { readonly name: unknown } | { readonly code: string }) => void;
   readonly requestTimeoutMs?: number;
@@ -40,6 +42,8 @@ type AdminAnswer =
   | { readonly type: 'oauth-started'; readonly attempt: string; readonly authorizationUrl: string }
   | ({ readonly type: 'oauth-completed' } & Awaited<ReturnType<AdminOAuth['complete']>>)
   | ({ readonly type: 'oauth-attempt' } & ReturnType<AdminOAuth['attempt']>)
+  | ({ readonly type: 'aws-sso-started' } & Awaited<ReturnType<ReturnType<typeof createAwsSso>['start']>>)
+  | ({ readonly type: 'aws-sso-attempt' } & Awaited<ReturnType<ReturnType<typeof createAwsSso>['attempt']>>)
   | { readonly type: 'error'; readonly code: string; readonly status: number; readonly message: string };
 
 const MAX_BYTES = 1024 * 1024;
@@ -65,7 +69,7 @@ async function clearStaleSocket(path: string): Promise<void> {
   await fs.unlink(path);
 }
 
-export function createAdminSocketServer({ path, group = null, store, status, views, oauth, subjectListeners, log = () => {}, requestTimeoutMs = 5000 }: AdminSocketOptions) {
+export function createAdminSocketServer({ path, group = null, store, status, views, oauth, awsSso, subjectListeners, log = () => {}, requestTimeoutMs = 5000 }: AdminSocketOptions) {
   const sockets = new Set<net.Socket>();
   const requests = new Set<Promise<void>>();
   let closing = false;
@@ -118,6 +122,12 @@ export function createAdminSocketServer({ path, group = null, store, status, vie
       case 'oauth-attempt':
         if (!isString(frame.attempt) || !ATTEMPT.test(frame.attempt)) invalid();
         return { type: 'oauth-attempt', ...oauth.attempt(frame.attempt) };
+      case 'aws-sso-start':
+        if (!isConnectionId(frame.id) || !isNumber(frame.expectedRevision) || !Number.isSafeInteger(frame.expectedRevision)) invalid();
+        return { type: 'aws-sso-started', ...await awsSso.start({ id: frame.id, expectedRevision: frame.expectedRevision }) };
+      case 'aws-sso-attempt':
+        if (!isString(frame.attempt) || !ATTEMPT.test(frame.attempt)) invalid();
+        return { type: 'aws-sso-attempt', ...await awsSso.attempt(frame.attempt) };
       default:
         throw new ProtectedMcpError('unsupported_request');
     }

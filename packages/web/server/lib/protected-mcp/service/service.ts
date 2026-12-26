@@ -8,6 +8,7 @@ import { startHttpUpstream } from './http-upstream.js';
 import { createIntegrity } from './integrity.js';
 import { createFallbackBackend, createSessionManager, unavailableMessage } from './mcp-session.js';
 import { createOAuth } from './oauth.js';
+import { createAwsSso } from './aws-sso.js';
 import { createRuntimes } from './runtimes.js';
 import { startStdioUpstream } from './stdio-upstream.js';
 import { openStore } from './store.js';
@@ -22,6 +23,7 @@ type ServiceOptions = {
   readonly integrity: Parameters<typeof createIntegrity>[0];
   readonly enforcement: () => Promise<Enforcement & { readonly administration?: 'shared' | 'separate' }>;
   readonly workerPath?: string;
+  readonly awsSsoPortalEndpoint?: string | undefined;
   readonly npmCommand?: Parameters<typeof createRuntimes>[0]['npmCommand'];
   readonly now?: () => number; readonly fetchImpl?: typeof fetch;
   readonly log?: (event: string, fields: Readonly<object>) => void;
@@ -41,6 +43,7 @@ export async function createProtectedMcpService({
   integrity: integrityOptions,
   enforcement,
   workerPath = DEFAULT_WORKER_PATH,
+  awsSsoPortalEndpoint,
   npmCommand = null,
   now = Date.now,
   fetchImpl = fetch,
@@ -48,6 +51,7 @@ export async function createProtectedMcpService({
 }: ServiceOptions) {
   const store = await openStore({
     stateDir,
+    now,
     onSubjectChange: (subject, allowed) => sessions.restrictSubject(subject, allowed),
     onChange: (id, { restart }) => {
       if (restart) sessions?.endConnection(id);
@@ -58,6 +62,7 @@ export async function createProtectedMcpService({
   const integrity = createIntegrity(integrityOptions);
   const runtimes = createRuntimes({ directory: path.join(stateDir, 'runtimes'), npmCommand, workerPath, integrity, log });
   const oauth = createOAuth({ store, fetchImpl, now, log });
+  const awsSso = createAwsSso({ store, fetchImpl, now });
   const unavailable = (definition: StoredDefinition) => (reason: string) => unavailableMessage({ name: definition.name, reason });
 
   const startBackend = async (definition: StoredDefinition): Promise<McpBackend> => {
@@ -69,7 +74,9 @@ export async function createProtectedMcpService({
     if (definition.transport === 'http') {
       return startHttpUpstream({ definition, credentials, oauth, fetchImpl, unavailable: unavailable(definition), log });
     }
-    return startStdioUpstream({ definition, credentials, store, resolveExecutable: runtimes.resolve, checkArgument: integrity.checkArgument, workerPath, oauth, now, log });
+    return startStdioUpstream({
+      definition, credentials, store, resolveExecutable: runtimes.resolve, checkArgument: integrity.checkArgument, workerPath, oauth, now, log, awsSsoPortalEndpoint,
+    });
   };
   const sessions: SessionManager = createSessionManager({ store, startBackend, version, log });
 
@@ -86,7 +93,7 @@ export async function createProtectedMcpService({
     ? { ...view, runtime: await runtimes.status(view.stdio.command) }
     : view)));
   const subjectListeners = createSubjectListeners({ subjectsDir, store, sessions, log });
-  const adminServer = createAdminSocketServer({ path: adminSocketPath, group: adminSocketGroup, store, status, views, oauth, subjectListeners, log });
+  const adminServer = createAdminSocketServer({ path: adminSocketPath, group: adminSocketGroup, store, status, views, oauth, awsSso, subjectListeners, log });
   const engineServer = createEngineSocketServer({ path: engineSocketPath, group: engineSocketGroup, store, status, sessions, log });
   let timer: NodeJS.Timeout | undefined;
 
@@ -117,6 +124,7 @@ export async function createProtectedMcpService({
       const listenerClosed = engineServer.close();
       const adminClosed = adminServer.close();
       await adminClosed;
+      await awsSso.close();
       const subjectsClosed = subjectListeners.close();
       sessions.closeAll();
       await listenerClosed;

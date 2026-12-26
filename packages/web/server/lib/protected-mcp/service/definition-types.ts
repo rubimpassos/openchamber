@@ -15,6 +15,17 @@ export type SecretReference = { readonly secret: string };
 export type OAuthDelivery = 'workspace-mcp' | 'account';
 export type EnvironmentValue = string | StateReference | SecretReference | { readonly secretFile: string } | { readonly oauth: OAuthDelivery };
 export type HeaderValue = string | (SecretReference & { readonly prefix?: string });
+export type AwsSsoProfile = {
+  readonly name: string;
+  readonly accountId: string;
+  readonly roleName: string;
+};
+export type AwsSsoDefinition = {
+  readonly startUrl: string;
+  readonly region: string;
+  readonly profiles: readonly AwsSsoProfile[];
+  readonly defaultProfile: string;
+};
 export type OAuthDefinition = {
   readonly scopes: readonly string[];
   readonly clientId?: string;
@@ -28,6 +39,7 @@ export type StdioDefinition = {
   readonly args: readonly (string | StateReference)[];
   readonly env: Readonly<Record<string, EnvironmentValue>>;
   readonly oauth?: OAuthDefinition;
+  readonly awsSso?: AwsSsoDefinition;
 };
 export type HttpDefinition = {
   readonly url: string;

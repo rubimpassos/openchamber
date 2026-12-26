@@ -65,12 +65,15 @@ export type AdminRequest =
   | ({ readonly type: 'oauth-start'; readonly redirectUri: string } & ExistingConnectionFields)
   | { readonly type: 'oauth-complete'; readonly state: string; readonly code?: string | undefined; readonly error?: string | undefined }
   | { readonly type: 'oauth-attempt'; readonly attempt: string }
+  | ({ readonly type: 'aws-sso-start' } & ExistingConnectionFields)
+  | { readonly type: 'aws-sso-attempt'; readonly attempt: string }
   | { readonly type: 'subject-set'; readonly subject: string; readonly connections: readonly string[] }
   | { readonly type: 'subject-remove'; readonly subject: string };
 
 const answerTypeFor = {
   list: 'connections', get: 'connection', apply: 'applied',
   'oauth-start': 'oauth-started', 'oauth-complete': 'oauth-completed', 'oauth-attempt': 'oauth-attempt',
+  'aws-sso-start': 'aws-sso-started', 'aws-sso-attempt': 'aws-sso-attempt',
   subjects: 'subjects', 'subject-set': 'subject', 'subject-remove': 'subject-removed',
 } as const satisfies Readonly<Record<AdminRequest['type'], AdminAnswer['type']>>;
 export type AdminAnswerFor<Request extends AdminRequest> = Extract<AdminAnswer, { type: typeof answerTypeFor[Request['type']] }>;
@@ -133,6 +136,7 @@ const adminConnectionSchema = z.object({
   id: z.custom<ConnectionId>(isConnectionId), name: z.string(), revision: z.number().int(),
 }).passthrough();
 const outcomeSchema = z.enum(['authorized', 'oauth_denied', 'oauth_state_invalid', 'oauth_connection_changed', 'oauth_exchange_failed']);
+const awsSsoOutcomeSchema = z.enum(['authorized', 'aws_sso_expired', 'aws_sso_denied', 'aws_sso_connection_changed', 'aws_sso_exchange_failed']);
 const subjectSchema = z.string().regex(/^(?:agent|space-[0-9a-f]{12})$/).transform(parseSubject);
 const subjectViewSchema = z.object({ subject: subjectSchema, connections: z.array(z.custom<ConnectionId>(isConnectionId)) });
 const adminAnswerSchema = z.discriminatedUnion('type', [
@@ -146,6 +150,11 @@ const adminAnswerSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oauth-started'), attempt: z.string(), authorizationUrl: z.string() }),
   z.object({ type: z.literal('oauth-completed'), outcome: outcomeSchema, name: z.string().nullable() }),
   z.object({ type: z.literal('oauth-attempt'), status: z.enum(['pending', 'done', 'unknown']), outcome: outcomeSchema.optional() }),
+  z.object({
+    type: z.literal('aws-sso-started'), attempt: z.string(), verificationUriComplete: z.string().url(),
+    userCode: z.string(), expiresAt: z.number().int().safe(),
+  }),
+  z.object({ type: z.literal('aws-sso-attempt'), status: z.enum(['pending', 'done', 'unknown']), outcome: awsSsoOutcomeSchema.optional() }),
 ]);
 const adminFailure = (status: number, code: string): AdminFailure => ({ ok: false, status, code, message: code });
 const socketFailure = (error: unknown): AdminFailure => adminFailure(503, isPermissionError(error) ? 'service_permission_denied' : 'service_unavailable');

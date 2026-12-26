@@ -2,7 +2,7 @@ import express from 'express';
 import { z } from 'zod';
 import { createProtectedSelectionStore } from './selections.js';
 import { readServiceState, resolveClientConfigPath, requestAdmin } from './service-client.js';
-import { requestOrigin, renderOauthCallbackPage } from '../shared/oauth-callback.js';
+import { registerProtectedMcpSignInRoutes } from './sign-in-routes.js';
 import { createAgentSubjectSync } from './agent-subject.js';
 import { hasProperties } from '../shared/guards.js';
 import type { Application, Request, RequestHandler, Response } from '../shared/http-contracts.js';
@@ -40,18 +40,6 @@ const secretsSchema = z.record(z.string(), z.string()).optional();
 const createSchema = z.object({ definition: definitionSchema, secrets: secretsSchema, use: removalBodySchema });
 const updateSchema = revisionSchema.extend({ definition: definitionSchema, secrets: secretsSchema });
 const enabledSchema = revisionSchema.extend({ enabled: z.boolean() });
-const callbackSchema = z.object({ state: z.string().max(4096), code: z.string().max(4096).optional(), error: z.string().max(4096).optional() });
-const publicCallbackSchema = callbackSchema.extend({ state: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/) });
-const OAUTH_START_TIMEOUT_MS = 80_000;
-const OAUTH_COMPLETE_TIMEOUT_MS = 20_000;
-const addressSchema = z.object({ address: z.string().max(4096).url() });
-const callbackOutcomes = {
-  authorized: [200, 'Signed in'],
-  oauth_denied: [400, 'The sign-in was cancelled.'],
-  oauth_state_invalid: [400, 'This sign-in link has expired or was already used. Start the sign-in again in OpenChamber.'],
-  oauth_connection_changed: [409, 'The server changed during the sign-in. Start the sign-in again in OpenChamber.'],
-  oauth_exchange_failed: [502, 'The sign-in server did not accept the code. Start the sign-in again in OpenChamber.'],
-} as const;
 
 export function registerProtectedMcpRoutes(app: Application, {
   dataDir,
@@ -64,7 +52,6 @@ export function registerProtectedMcpRoutes(app: Application, {
   env = process.env,
 }: ProtectedMcpRouteOptions) {
   const selections = createProtectedSelectionStore({ dataDir, resolveProjectIdentity, enforceMirrorCapacity: Boolean(selectionMirror) });
-  let callbacksInFlight = 0;
   const host = () => {
     if (platform !== 'linux') return { supported: false, reason: 'unsupported_platform' } as const;
     if (!isSupported()) return { supported: false, reason: 'external_opencode' } as const;
@@ -213,47 +200,5 @@ export function registerProtectedMcpRoutes(app: Application, {
       void selectionMirror?.push();
     }
   });
-  app.post<unknown, { id: string }>('/api/protected-mcp/connections/:id/oauth', supported, jsonBody, async (req, res) => {
-    const body = revisionSchema.safeParse(req.body);
-    if (!body.success) return fail(res, 400, 'invalid_request', 'expectedRevision is required');
-    const origin = requestOrigin(req);
-    if (!origin) return fail(res, 400, 'origin_unknown', 'The request origin is unknown');
-    const answer = await ask(res, { type: 'oauth-start', id: req.params.id, ...body.data, redirectUri: `${origin}/api/protected-mcp/oauth/callback` }, OAUTH_START_TIMEOUT_MS);
-    if (answer) res.json({ attempt: answer.attempt, authorizationUrl: answer.authorizationUrl });
-  });
-  app.get<unknown, { attempt: string }>('/api/protected-mcp/oauth/attempts/:attempt', supported, async (req, res) => {
-    const answer = await ask(res, { type: 'oauth-attempt', attempt: req.params.attempt });
-    if (answer) { const { type: _type, ...attempt } = answer; res.json(attempt); }
-  });
-  app.post('/api/protected-mcp/oauth/complete', supported, jsonBody, async (req, res) => {
-    const body = addressSchema.safeParse(req.body);
-    if (!body.success) return fail(res, 400, 'invalid_request', 'A final sign-in address is required');
-    const url = new URL(body.data.address);
-    const fields = callbackSchema.safeParse(Object.fromEntries(url.searchParams));
-    if (!fields.success) return fail(res, 400, 'invalid_request', 'The sign-in address is invalid');
-    const answer = await ask(res, { type: 'oauth-complete', ...fields.data }, OAUTH_COMPLETE_TIMEOUT_MS);
-    if (answer) res.json({ outcome: answer.outcome, name: answer.name });
-  });
-  app.get('/api/protected-mcp/oauth/callback', supported, async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    const fields = publicCallbackSchema.safeParse(req.query);
-    type Completed = AdminAnswerFor<{ type: 'oauth-complete'; state: string }>;
-    let outcome: Completed['outcome'] | null = 'oauth_state_invalid';
-    let name: Completed['name'] = null;
-    if (fields.success) {
-      if (callbacksInFlight >= 4) outcome = null;
-      else {
-        callbacksInFlight += 1;
-        try {
-          const result = await admin({ type: 'oauth-complete', ...fields.data }, OAUTH_COMPLETE_TIMEOUT_MS);
-          outcome = result.ok ? result.answer.outcome : null;
-          name = result.ok ? result.answer.name : null;
-        }
-        finally { callbacksInFlight -= 1; }
-      }
-    }
-    const [status, text] = outcome ? callbackOutcomes[outcome] : [503, 'The protected MCP service is not answering.'];
-    const message = outcome === 'authorized' ? `Signed in to ${name}. You can close this tab and return to OpenChamber.` : text;
-    return res.status(status).type('html').send(renderOauthCallbackPage({ title: status === 200 ? 'Signed in' : 'Could not sign in', message }));
-  });
+  registerProtectedMcpSignInRoutes(app, { supported, jsonBody, admin, ask });
 }
