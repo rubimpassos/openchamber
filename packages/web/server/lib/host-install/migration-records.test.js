@@ -9,11 +9,15 @@ import { readBotItem, readBotWatchAuthority, readQueuedItem, validateOwnerBotsPr
 const accepts = (read, value) => { try { read(value); return true; } catch { return false; } };
 const item = () => createBotItem({ id: 'i', botId: 'b', source: { kind: 'manual', id: 'original' }, title: 'Work', now: 1 });
 
-it.each(['plain', 'effects', 'future-field', 'bad-state', 'duplicate-effect', 'terminal-missing-time', 'bad-session', 'bad-source', 'oversize-title', 'malformed-effect'])('retains runtime item acceptance for %s without normalizing records', (kind) => {
+it.each(['plain', 'effects', 'conversation', 'future-field', 'bad-state', 'duplicate-effect', 'terminal-missing-time', 'bad-session', 'bad-source', 'oversize-title', 'malformed-effect'])('retains runtime item acceptance for %s without normalizing records', (kind) => {
   const value = item();
   const effect = { key: 'effect', kind: 'git.push', inputDigest: 'a'.repeat(64), authority: { service: 'git', identityId: 'identity', revision: 1, target: 'origin' },
     state: 'outcome-unknown', code: 'lost', createdAt: 1, updatedAt: 2 };
   if (kind === 'effects') value.effects = [effect];
+  if (kind === 'conversation') {
+    value.conversation = { sessionId: 'ses_chat', directory: '/bot/home', createdAt: 1 };
+    value.tokens.conversation = 5;
+  }
   if (kind === 'future-field') value.future = true;
   if (kind === 'bad-state') value.state = 'unknown';
   if (kind === 'duplicate-effect') value.effects = [effect, effect];

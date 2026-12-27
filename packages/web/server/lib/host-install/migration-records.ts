@@ -81,12 +81,13 @@ const item = fields({ id: itemText, botId: itemText, source: fields({ kind: choi
   title: itemText, description: optional(string(0, 100_000)), state: states, revision: count, createdAt: count, updatedAt: count, finishedAt: optional(count),
   owner: optional(nullable(actor)), worktree: optional(itemText), branch: optional(itemText), publicationBranch: optional(itemText),
   sessions: optional(fields({ investigation: optional(itemText), fixing: optional(itemText), judge: optional(itemText) })),
+  conversation: optional(fields({ sessionId: itemText, directory: itemText, createdAt: count })),
   pr: optional(fields({ number: positive, url: itemText, headSha: itemText, baseSha: optional(itemText) })),
   evidence: optional(array(fields({ source: itemText, summary: itemText, url: optional(itemText) }))), proof: optional(proof),
   judgment: optional(fields({ decision: choice('auto', 'review', 'ask'), reason: itemText, headSha: itemText, baseSha: itemText, policyFingerprint: itemText,
     reviewers: optional(array(itemText)), questions: optional(array(itemText)) })),
   wait: optional(fields({ reason: itemText, since: count, channel: choice('ui', 'jira', 'discord', 'github'), people: optional(array(itemText)) })),
-  tokens: optional(fields({ total: count, byStage: fields({ investigation: count, fixing: count, judge: count }), byDay: dictionary(count, string(10, 10, /^\d{4}-\d{2}-\d{2}$/)) })),
+  tokens: optional(fields({ total: count, conversation: optional(count), byStage: fields({ investigation: count, fixing: count, judge: count }), byDay: dictionary(count, string(10, 10, /^\d{4}-\d{2}-\d{2}$/)) })),
   transitions: optional(array(fields({ from: nullable(states), to: states, at: count, revision: count, owner: actor, reason: itemText }))), effects: optional(array(effect)),
 });
 export const readBotItem = (value: StoredValue) => read(refine(item, (value) => unique((value.effects ?? []).map((entry) => entry.key))
