@@ -135,11 +135,14 @@ keeps `NoNewPrivileges=yes`, `LockPersonality=yes` and umask 0077. It has no
 `LockPersonality` but without `CAP_SETUID`, and creating any host space fails
 with "setresuid failed" (measured in the harness).
 
-`setup-agent-docker` checks rootless Docker tools and both subordinate-ID
-ranges, enables linger, then invokes the setup tool as the agent. Installation
-attempts it once on first separation. Unavailability is reported without failing
-the install. Success persists the Docker choice and writes the agent's own
-`DOCKER_HOST` socket into its unit. It never joins the host docker group.
+Installation attempts `setup-agent-docker` once on first separation. Setup checks
+both subordinate-ID ranges, enables lingering and starts the account's user
+manager and `docker.service`. It runs the rootless setup tool as the agent
+only if the user unit does not exist. Both setup commands wait up to 10 seconds for
+`docker version` to reach that account's own Unix socket. An unavailable daemon
+is reported with the reason without failing first separation. Successful setup
+persists the Docker choice and writes the account's `DOCKER_HOST` into its unit.
+Neither account joins the host docker group.
 
 `setup-front-docker` does the same for the front door account, whose Docker
 runs the Docker place of isolated spaces: a daemon the agent cannot reach, where
