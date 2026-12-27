@@ -1,14 +1,19 @@
 import http from 'node:http';
+import net from 'node:net';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentUpstream } from './agent-upstream.js';
 import { createFrontDoor, frontDoorRequestGate } from './front-door.js';
-import { createNodeSockets } from '../nodes/sockets.js';
+import { CLAIMED_SOCKET_PATH, createNodeSockets } from '../nodes/sockets.js';
+import { createNoTransitGuard } from '../nodes/no-transit.js';
 import { openRouteConnection } from '../nodes/transport.js';
+import { createDictationRuntime } from '../dictation/runtime.js';
+import { createRequestSecurityRuntime } from '../security/request-security.js';
 import { markHubRequest } from '../upstreams/own-origin.js';
 
 const cleanup = [];
+const security = createRequestSecurityRuntime({ readSettingsFromDiskMigrated: async () => null });
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 async function listen(server) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -26,7 +31,7 @@ async function fixture(handle, { spaces = null, fromHub = false } = {}) {
   const agentUrl = await listen(agent);
   const upstream = createAgentUpstream({ url: agentUrl, token: 'disposable-test' });
   const app = express();
-  const server = http.createServer(app);
+  const server = security.guardServer(http.createServer(app), () => true);
   const door = createFrontDoor({
     upstream, getSpacesHost: () => spaces, hub: {},
     uiAuthController: { enabled: true, ensureSessionToken: async (req) => req.headers.cookie === 'owner=authorized' ? 'owner' : null },
@@ -41,8 +46,14 @@ async function fixture(handle, { spaces = null, fromHub = false } = {}) {
   server.on('upgrade', door.upgradeHandler);
   const url = await listen(server);
   const fetchDoor = (path, options = {}) => fetch(`${url}${path}`, { ...options, headers: { authorization: 'Bearer owner-only', ...options.headers } });
-  return { agent, upstream, url, fetchDoor, server };
+  return { agent, upstream, url, fetchDoor, server, app };
 }
+
+const refusedStatus = (address, headers) => new Promise((resolve) => {
+  const ws = new WebSocket(address.replace('http:', 'ws:'), { headers });
+  ws.on('unexpected-response', (_req, res) => { res.resume(); ws.terminate(); resolve(res.statusCode); });
+  ws.on('error', () => {});
+});
 
 describe('agent forwarding through the space dispatcher', () => {
   it('leaves a machine terminal upgrade to the machine router alone', async () => {
@@ -203,6 +214,48 @@ describe('agent forwarding through the space dispatcher', () => {
     expect(detail.status).toBe(502);
     expect(await detail.json()).toMatchObject({ code: 'agent_session_refused' });
   });
+  it('serves dictation on the owner server after its own sign-in and origin checks', async () => {
+    const { server, app, url } = await fixture((_req, res) => res.end('{}'));
+    const dictation = createDictationRuntime({
+      app, server, express, modelsDir: '/unused',
+      service: { createSttSession: async () => ({ error: 'unused', retryable: false }), shutdown: async () => {} },
+      uiAuthController: { enabled: true, ensureSessionToken: async (req) => req.headers.cookie === 'owner=authorized' ? 'owner' : null },
+      isRequestOriginAllowed: async (req) => req.headers.origin === 'http://owner.test',
+      rejectWebSocketUpgrade: security.rejectWebSocketUpgrade,
+    });
+    cleanup.push(() => dictation.stop());
+    expect(await refusedStatus(`${url}/api/dictation/ws`, { origin: 'http://owner.test' })).toBe(401);
+    expect(await refusedStatus(`${url}/api/dictation/ws`, { cookie: 'owner=authorized', origin: 'http://evil.test' })).toBe(403);
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/API/Dictation/WS`, { headers: { cookie: 'owner=authorized', origin: 'http://owner.test' } });
+    cleanup.push(() => ws.terminate());
+    const first = await new Promise((resolve, reject) => { ws.once('message', (bytes) => resolve(JSON.parse(bytes.toString()))); ws.once('error', reject); });
+    expect(first).toEqual({ type: 'ready', opencodeVoice: true });
+  });
+  it('leaves no refused socket for a later handler to answer again', async () => {
+    const { server, url } = await fixture((_req, res) => res.end('{}'));
+    const offered = [];
+    server.on('upgrade', (req) => offered.push(req.url));
+    expect(await refusedStatus(`${url}/api/openchamber/realtime-proxy/ws`, {})).toBe(403);
+    expect(await refusedStatus(`${url}/api/spaces/012345abcdef/api/terminal/ws`, {})).toBe(404);
+    expect(offered).toEqual([CLAIMED_SOCKET_PATH, CLAIMED_SOCKET_PATH]);
+  });
+  it.each(['/api/openchamber/nodes/socket', '/api/event/ws', '/'])('survives a client that resets the socket nobody answered at %s', async (path) => {
+    const { server, url } = await fixture((_req, res) => res.end('{}'));
+    const upgraded = new Promise((resolve) => server.once('upgrade', (_req, socket) => resolve(socket)));
+    const client = net.connect(Number(new URL(url).port), '127.0.0.1');
+    client.on('error', () => {});
+    client.write(`GET ${path} HTTP/1.1\r\nHost: owner.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+    const socket = await upgraded;
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    client.resetAndDestroy();
+    await closed;
+  });
+  it('waits for the machine router to tell a hub from the owner before refusing a space socket', async () => {
+    const { server, url } = await fixture((_req, res) => res.end('{}'));
+    const guard = createNoTransitGuard({ hubOfToken: async () => null });
+    server.prependListener('upgrade', guard.guardUpgrade((_req, socket) => socket.end('HTTP/1.1 418 Space\r\nConnection: close\r\n\r\n')));
+    expect(await refusedStatus(`${url}/api/spaces/012345abcdef/api/terminal/ws`, { authorization: 'Bearer oc_client_owner' })).toBe(418);
+  });
   it('forwards terminal frames both ways only after owner auth and origin checks', async () => {
     // Given an agent socket endpoint that echoes frames.
     const { agent, url } = await fixture((_req, res) => res.end('{}'));
@@ -215,11 +268,7 @@ describe('agent forwarding through the space dispatcher', () => {
       wsServer.handleUpgrade(req, socket, head, (ws) => ws.on('message', (bytes) => ws.send(bytes)));
     });
     cleanup.push(() => { for (const ws of wsServer.clients) ws.terminate(); wsServer.close(); });
-    const denied = (headers) => new Promise((resolve) => {
-      const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/terminal/ws`, { headers });
-      ws.on('unexpected-response', (_req, res) => { res.resume(); ws.terminate(); resolve(res.statusCode); });
-      ws.on('error', () => {});
-    });
+    const denied = (headers) => refusedStatus(`${url}/api/terminal/ws`, headers);
     // When owner auth or origin is missing, then the upstream sees no handshake.
     expect(await denied({ origin: 'http://owner.test' })).toBe(401);
     expect(await denied({ cookie: 'owner=authorized', origin: 'http://evil.test' })).toBe(403);

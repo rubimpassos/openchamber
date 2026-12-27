@@ -15,6 +15,10 @@ HTTP and WebSocket consumers. `../ui-auth` owns credentials and session cookies;
   403, for HTTP requests and WebSocket upgrades alike. A request without
   `Host` passes: browsers always send one. With a password the check is off
   and sign-in decides.
+- Node removes its own `error` listener from a socket before it emits `upgrade`,
+  so a client that resets the connection while sign-in is checked, or on a path
+  nobody answers, would end the process with an uncaught `ECONNRESET`.
+  `guardServer` puts a listener on every upgraded socket for all handlers.
 - `Origin: null` is refused even without a UI password. Sandboxed untrusted
   previews and extension frames produce it, and no OpenChamber client needs it.
 - Passwordless sockets still validate a supplied browser origin. A browser

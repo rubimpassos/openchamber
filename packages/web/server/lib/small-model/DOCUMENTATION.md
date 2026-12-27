@@ -53,8 +53,10 @@ leave each caller responsible for choosing the right error object.
 - `routes.ts` — `GET /api/small-model` (resolution preview, including the
   thinking variant) and
   `POST /api/small-model/generate` (`{ prompt, system?, maxOutputTokens?,
-  model?, directory?, cache? }` → `{ text, providerID, modelID, source,
-  cached? }`). With `cache: true` the same resolved model, thinking variant and full prompt are
+  model?, directory?, cache?, onOverflow?, timeoutMs? }` → `{ text, providerID, modelID,
+  source, cached? }`). `onOverflow: 'error'` refuses a prompt the model cannot take
+  whole instead of cutting it. A caller that stops waiting sends its `timeoutMs`,
+  because closing the request does not stop the generation. With `cache: true` the same resolved model, thinking variant and full prompt are
   answered from `<data-dir>/cache/small-model` (20 MB, least recently used out,
   `../disk-cache.js`); spoken summaries and table descriptions ask this way so
   a replay costs nothing. Structured-output calls are never cached, and callers

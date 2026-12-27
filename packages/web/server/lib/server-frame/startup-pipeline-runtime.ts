@@ -1,3 +1,4 @@
+import { generateAgentText } from '../agent-server/text-generation.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
 import type { DictationRuntimeDependencies, createDictationRuntime } from '../dictation/runtime.js';
 import type { MessageStreamWsRuntimeOptions, createMessageStreamWsRuntime } from '../event-stream/runtime.js';
@@ -124,9 +125,11 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       attachSignals,
       apiOnly,
       dictationModelsDir,
+      frontDoor,
+      fetchImpl,
     } = options;
 
-    const terminalRuntime = options.frontDoor ? null : createTerminalRuntime({
+    const terminalRuntime = frontDoor ? null : createTerminalRuntime({
       app,
       server,
       express,
@@ -154,6 +157,7 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       isRequestOriginAllowed,
       rejectWebSocketUpgrade,
       modelsDir: dictationModelsDir,
+      generateCorrection: frontDoor && fetchImpl ? (input) => generateAgentText(fetchImpl, input) : undefined,
     });
 
     const messageStreamRuntime = createMessageStreamWsRuntime({
@@ -164,8 +168,8 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       buildOpenCodeUrl,
       getOpenCodeAuthHeaders,
       globalEventHub,
-      fetchImpl: options.fetchImpl,
-      frontDoor: options.frontDoor,
+      fetchImpl,
+      frontDoor,
       processForwardedEventPayload,
       wsClients: messageStreamWsClients,
       triggerHealthCheck,

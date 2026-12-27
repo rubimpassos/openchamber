@@ -3104,7 +3104,7 @@ async function main(options: WebUiServerOptions = {}) {
     threshold: 1024,
   }));
   expressApp = app;
-  server = requestSecurityRuntime.guardPasswordlessHosts(http.createServer(app), () => uiAuthController?.enabled === true);
+  server = requestSecurityRuntime.guardServer(http.createServer(app), () => uiAuthController?.enabled === true);
   const containerInstanceId = configureHttpServer(server, process.env.OPENCHAMBER_DOCKER_HEALTH_TARGET);
   trackServerConnections(server);
   if (isNetworkExposedBindHost(effectiveBindHost)) {

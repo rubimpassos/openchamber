@@ -59,6 +59,7 @@ export const OWNERSHIP: readonly OwnershipRule[] = Object.freeze(([
   { methods: ['*'], path: '/api/system', family: true, owner: 'refused' },
   { methods: ['GET'], path: '/api/global/event/ws', upgrade: true, owner: 'local' },
   { methods: ['GET'], path: '/api/event/ws', upgrade: true, owner: 'local' },
+  { methods: ['GET'], path: '/api/dictation/ws', upgrade: true, owner: 'local' },
   { methods: ['GET'], path: '/api/terminal/ws', upgrade: true, owner: 'agent' },
   { methods: ['GET'], path: '/api/dev-tunnel', upgrade: true, owner: 'agent' },
   { methods: ['GET'], path: '/api/spaces', family: true, upgrade: true, owner: 'space' },

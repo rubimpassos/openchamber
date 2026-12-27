@@ -52,7 +52,7 @@ describe('front door ownership', () => {
   it.each([
     ['/api/event/ws', 'local'], ['/api/global/event/ws', 'local'],
     ['/api/terminal/ws', 'agent'], ['/api/dev-tunnel', 'agent'],
-    ['/api/dictation/ws', 'refused'], ['/other', 'refused'],
+    ['/api/dictation/ws', 'local'], ['/api/openchamber/realtime-proxy/ws', 'refused'], ['/other', 'refused'],
   ])('classifies upgrade %s as %s', (url, expected) => {
     // Given a socket handshake. When classified, then only explicit upgrades pass.
     expect(classify(request(url, 'GET', { upgrade: 'websocket' }))).toBe(expected);

@@ -8,7 +8,7 @@ import type { GenerationOptions } from './index.js';
 import type { TextGenerationCacheKey } from './contracts.js';
 
 type GenerationFields = Partial<Pick<GenerationOptions,
-  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>> & { readonly cache?: unknown; readonly purpose?: unknown };
+  'prompt' | 'system' | 'maxOutputTokens' | 'model' | 'directory' | 'preferredProviderID' | 'preferredModelID'>> & { readonly cache?: unknown; readonly purpose?: unknown; readonly onOverflow?: unknown; readonly timeoutMs?: unknown };
 
 const SESSION_TITLE_PURPOSE = 'session-title';
 const TEXT_CACHE_MAX_BYTES = 20 * 1024 * 1024;
@@ -79,7 +79,7 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
   app.post('/api/small-model/generate', async (req, res) => {
     try {
       const { generateSmallModelText } = await getSmallModelService();
-      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID, cache, purpose } = hasGenerationFields(req.body) ? req.body : {};
+      const { prompt, system, maxOutputTokens, model, directory, preferredProviderID, preferredModelID, cache, purpose, onOverflow, timeoutMs } = hasGenerationFields(req.body) ? req.body : {};
       const titleModel = purpose === SESSION_TITLE_PURPOSE ? readTitleModel() : null;
       const input: GenerationOptions = {
         prompt,
@@ -91,6 +91,8 @@ export function registerSmallModelRoutes(app: Application, { getSmallModelServic
         preferredProviderID,
         preferredModelID,
       };
+      if (onOverflow === 'error') input.onOverflow = 'error';
+      if (Number(timeoutMs) > 0) input.timeoutMs = timeoutMs;
       const options = cache === true ? { ...input, cache: textCache } : input;
       const result = await generateSmallModelText(options);
       res.json(result);

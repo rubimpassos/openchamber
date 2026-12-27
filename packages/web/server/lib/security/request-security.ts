@@ -236,7 +236,8 @@ export const createRequestSecurityRuntime = (deps: RequestSecurityDependencies) 
     return candidates.origins.has(origin.origin) || candidates.hosts.has(origin.host.toLowerCase());
   };
 
-  const guardPasswordlessHosts = (server: http.Server, hasUiPassword: () => boolean) => {
+  const guardServer = (server: http.Server, hasUiPassword: () => boolean) => {
+    server.on('upgrade', (_req, socket) => socket.on('error', () => undefined));
     const lanUrl = readAdvertisedLanUrl(process.env, { warn: () => undefined });
     return guardServerHosts(server, {
       isActive: () => !hasUiPassword(),
@@ -249,6 +250,6 @@ export const createRequestSecurityRuntime = (deps: RequestSecurityDependencies) 
     getUiSessionTokenFromRequest,
     rejectWebSocketUpgrade,
     isRequestOriginAllowed,
-    guardPasswordlessHosts,
+    guardServer,
   };
 };

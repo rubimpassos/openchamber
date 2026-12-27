@@ -5,10 +5,12 @@ import { sanitizeSessionListItem, writeSseChunkWithBackpressure } from '../openc
 import { classify, normalizedRequestUrl } from './ownership.js';
 import { isAgentPayloadAllowed } from './session-boundary.js';
 import { stripProvenance } from './stream-fields.js';
+import { PENDING_UPGRADE_PATH } from '../nodes/no-transit.js';
 import { CLAIMED_SOCKET_PATH } from '../nodes/sockets.js';
 import { HUB_REFUSAL } from '../environment/routes.js';
 import { stampClientConnection } from '../security/client-address.js';
 import { isHubRequest } from '../upstreams/own-origin.js';
+import { refuseUpgrade } from '../upstreams/sockets.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -17,6 +19,7 @@ import type { createSpacesHost } from '../spaces/host.js';
 import type { AgentUpstream } from './agent-upstream.js';
 
 type SocketOptions = Parameters<typeof createSpaceWebSocketForwarder>[0];
+type UpgradeArguments = Parameters<ReturnType<typeof createSpaceWebSocketForwarder>['upgradeHandler']>;
 type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOriginAllowed'> & {
   readonly upstream: AgentUpstream;
   readonly getSpacesHost: () => Pick<ReturnType<typeof createSpacesHost>, 'index' | 'middleware' | 'mergeSessionList'> | null;
@@ -122,22 +125,26 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
       res.status(code === 'agent_session_expired' ? 503 : 502).json({ error: code, code });
     }
   };
+  const refuse = (req: UpgradeArguments[0], socket: UpgradeArguments[1], status: number, code: string, message: string) => {
+    req.url = CLAIMED_SOCKET_PATH;
+    refuseUpgrade(socket, status, code, message);
+  };
   const upgradeHandler: typeof sockets.upgradeHandler = (req, socket, head) => {
-    if (req.url === CLAIMED_SOCKET_PATH) return;
+    if (req.url === CLAIMED_SOCKET_PATH || req.url === PENDING_UPGRADE_PATH) return;
     const url = normalizedRequestUrl(req);
     if (url) {
-      if (['/api/global/event/ws', '/api/event/ws', '/api/terminal/ws', '/api/dev-tunnel'].includes(url.pathname.toLowerCase())) url.pathname = url.pathname.toLowerCase();
+      if (['/api/global/event/ws', '/api/event/ws', '/api/dictation/ws', '/api/terminal/ws', '/api/dev-tunnel'].includes(url.pathname.toLowerCase())) url.pathname = url.pathname.toLowerCase();
       req.url = `${url.pathname}${url.search}`;
       req.originalUrl = req.url;
     }
     const owner = classify(req);
     if (owner === 'space') {
-      if (!getSpacesHost()) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      if (!getSpacesHost()) refuse(req, socket, 404, 'space_not_found', 'There is no such space.');
       return;
     }
     if (owner === 'local') return;
     if (owner === 'agent') return sockets.upgradeHandler(req, socket, head);
-    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    refuse(req, socket, 403, 'front_door_refused', 'This action is unavailable in front door mode.');
   };
   return { middleware, serveEvents, upgradeHandler, close() { sockets.close(); dispatcher.close(); upstream.close(); } };
 }

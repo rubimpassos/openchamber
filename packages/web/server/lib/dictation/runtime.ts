@@ -10,6 +10,7 @@ import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import { DictationStreamManager } from './stream-manager.js';
 import { createDictationService, languageVoicesSchema } from './service.js';
 import { createTranscriptCorrector } from './transcript-correction.js';
+import type { TranscriptCorrectorDependencies } from './transcript-correction.js';
 import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 
@@ -29,6 +30,7 @@ export interface DictationRuntimeDependencies {
   rejectWebSocketUpgrade: (socket: Duplex, statusCode: number, reason: string) => void;
   modelsDir: string;
   service?: ReturnType<typeof createDictationService>;
+  generateCorrection?: TranscriptCorrectorDependencies['generate'] | undefined;
 }
 
 type DictationWireMessage = { type: 'ready'; opencodeVoice: true } | { type: 'pong' } | {
@@ -105,10 +107,11 @@ export function createDictationRuntime({
   rejectWebSocketUpgrade,
   modelsDir,
   service: providedService,
+  generateCorrection,
 }: DictationRuntimeDependencies) {
   const service = providedService ?? createDictationService({ modelsDir });
   const correctTranscript = createTranscriptCorrector({
-    generate: async (args) => (await import('../small-model/index.js')).generateSmallModelText({
+    generate: generateCorrection ?? (async (args) => (await import('../small-model/index.js')).generateSmallModelText({
       ...args,
       directory: undefined,
       maxOutputTokens: undefined,
@@ -117,7 +120,7 @@ export function createDictationRuntime({
       preferredProviderID: undefined,
       responseSchema: undefined,
       variant: undefined,
-    }),
+    })),
   });
 
   app.post('/api/dictation/tts/speak', express.json({ limit: '1mb' }), async (req, res) => {

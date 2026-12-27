@@ -13,7 +13,7 @@ const CLIENT_BEARER = /^Bearer\s+(oc_client_\S+)$/i;
 const OWN_STATE_ROUTES = new Set(['/api/session', '/api/event', '/api/global/event', '/api/openchamber/events', '/api/sessions/status']);
 const SPACE_PREFIX = '/api/spaces/';
 const HUB_MEMORY = 256;
-const PENDING_UPGRADE_PATH = '/api/openchamber/nodes/socket-pending';
+export const PENDING_UPGRADE_PATH = '/api/openchamber/nodes/socket-pending';
 
 export const NO_TRANSIT = { status: 400, code: 'no_transit', message: 'A hub may reach this machine\'s own sessions only, not another machine or a space through it.' };
 

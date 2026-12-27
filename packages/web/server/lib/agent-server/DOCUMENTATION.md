@@ -30,8 +30,18 @@ the request has neither a directory nor a cursor.
   in memory, renews at 90% of Max-Age and gets one fresh login after a 401.
   A consumed body is never replayed. Redirects are errors.
   Machine upgrades carry `CLAIMED_SOCKET_PATH` while their router owns the
-  socket; the front door leaves that marker untouched before classifying or
-  writing a handshake.
+  socket, and `PENDING_UPGRADE_PATH` while it checks whether the caller is a
+  hub; the front door leaves both untouched before classifying or writing a
+  handshake. A refused upgrade gets the same marker: every `upgrade`
+  listener still runs, and a second answer on the ended socket is an uncaught
+  exception that any unauthenticated client could cause.
+- A socket is reachable only when `OWNERSHIP` lists it with `upgrade: true`. The
+  HTTP family of the same path does not cover it, so a feature that owns both
+  needs both rules.
+- Dictation runs on the owner server, which holds the speech models and voice
+  keys but has no OpenCode. Transcript correction therefore asks the agent's
+  `POST /api/small-model/generate` (`text-generation.ts`). A failed correction
+  keeps the text as transcribed.
 - JSON reads have byte and whole-read time bounds. SSE readers bound both the
   unfinished line and cumulative event, including chunks split across CRLF.
 - The dispatcher owns response header filtering and content neutralization.
