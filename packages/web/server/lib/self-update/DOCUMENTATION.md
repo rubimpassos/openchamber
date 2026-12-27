@@ -117,7 +117,8 @@ proof of a restart and does not count.
       channel and dist-tags never decide for a desktop host.
     - Foreground servers running under a systemd unit check for managed shell
       commands before queuing the install. A running command or an incomplete
-      check returns 409. The transient unit installs the package and sets the
+      check returns 409 (*How a user updates over running commands*). The
+      transient unit installs the package and sets the
       new release aside (*Why the old release stays in place until the
       restart*). The running server checks again when the unit ends and
       restarts only on a confirmed idle result. A late refusal leaves the
@@ -221,8 +222,7 @@ A session shell can run with no active agent or background job. The server
 checks the shell list of each loaded OpenCode location under one deadline.
 Reading every saved project would start locations and their MCP servers.
 On Linux a command can survive location eviction in OpenCode's process
-daemon. When the API lists no running commands, the server also checks
-`/proc` for live children without a controlling terminal under OpenCode's
+daemon, so the server also checks `/proc` for live children without a controlling terminal under OpenCode's
 `opencode-pty` child. The PID from `/api/info` must be the managed launcher
 or one of its descendants: a wrapper may stay alive as the server's parent.
 Interactive PTYs have a controlling terminal.
@@ -232,6 +232,26 @@ The systemd service stays online during installation, so a command can start
 after the first check. Keeping the second check in the server keeps its
 OpenCode credentials out of the transient unit. Neither check reserves the
 server against new work after the last read.
+
+### How a user updates over running commands
+
+An agent can keep commands running for days, such as watchers and reminders, so
+a refusal alone can block an update forever. The 409 carries `commands`: each
+running command with the ID and title of its session where they are known.
+`POST update-install` with `{ "interruptShells": true }` skips both checks, so a
+command started during the install cannot hold the restart either. The restart
+stops every command on the server, also those the user did not see listed.
+
+`commands` is present, empty for an unknown state, exactly when the server
+understands `interruptShells`. Clients offer "Update anyway" only when they see
+it: an older server ignores the field and would refuse again. The list joins the
+OpenCode shells of the loaded locations with the live children of the
+`opencode-pty` daemon, whose session comes from `OPENCODE_SESSION_ID` in their
+environment. A partial read is still `busy` with what it found, and a title that
+cannot be read leaves the command listed without it. Titles have their own
+deadline, because a hung location uses up the one for the shells; both together
+stay under the 4 seconds `openchamber update` waits for `update-shells`. `openchamber update` has no
+such option and keeps refusing.
 
 ### Why the old release stays in place until the restart
 

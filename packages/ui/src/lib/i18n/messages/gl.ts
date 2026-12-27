@@ -37,7 +37,7 @@ import { browserAuthI18n } from './browser-auth.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
-import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
+import { updateDialogCanaryI18n } from './update-dialog-canary.i18n'; import { updateIdleI18n } from './update-idle.i18n'; import { updateShellsI18n } from './update-shells.i18n'; import { connectLinkHeadersI18n } from './connect-link-headers.i18n'; import { machineUpdateI18n } from './machine-update.i18n';
 import { aboutReleaseNotesI18n } from './about-release-notes.i18n';
 import { themePackageI18n } from './theme-package.i18n';
 import { connectionUnavailableI18n } from './connection-unavailable.i18n';
@@ -401,7 +401,7 @@ export const dict: LocaleDictionary = {
   ...documentToolbarI18n.gl,
   ...uiBlocksI18n.gl,
   ...updateDialogCanaryI18n.gl,
-  ...updateIdleI18n.gl,
+  ...updateIdleI18n.gl, ...updateShellsI18n.gl,
   ...connectLinkHeadersI18n.gl,
   ...machineUpdateI18n.gl,
   ...aboutReleaseNotesI18n.gl,

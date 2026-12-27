@@ -18,10 +18,21 @@ const npmPermissionResponse = errorResponse.extend({
   directory: z.string().min(1),
 });
 
+const updateShellCommand = z.object({
+  command: z.string(),
+  sessionId: z.string().optional(),
+  sessionTitle: z.string().optional(),
+});
+const runningShellsResponse = errorResponse.extend({
+  code: z.enum(['UPDATE_SHELL_BUSY', 'UPDATE_SHELL_UNKNOWN']),
+  commands: z.array(updateShellCommand),
+});
+
+export type UpdateShellCommand = z.infer<typeof updateShellCommand>;
 type UpdateTarget = { owner: 'electron'; version: string } | { owner: 'package-manager' };
 type InstallResult =
   | { success: true; autoRestart: boolean; target: UpdateTarget }
-  | { success: false; error?: string; unwritableDirectory?: string; refusedInContainer?: true };
+  | { success: false; error?: string; unwritableDirectory?: string; refusedInContainer?: true; runningShells?: UpdateShellCommand[] };
 type AppliedResult =
   | { status: 'applied' }
   | { status: 'timeout' }
@@ -29,17 +40,22 @@ type AppliedResult =
   | { status: 'install-failed'; currentVersion?: string }
   | { status: 'unchanged'; currentVersion: string };
 
-export async function installWebUpdate(fetchUpdate = runtimeFetch): Promise<InstallResult> {
+export async function installWebUpdate(fetchUpdate = runtimeFetch, { interruptShells = false } = {}): Promise<InstallResult> {
   try {
     const response = await fetchUpdate('/api/openchamber/update-install', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ interruptShells }),
     });
     const payload = await response.json();
     if (!response.ok) {
       const denied = npmPermissionResponse.safeParse(payload);
       if (denied.success) {
         return { success: false, error: denied.data.error, unwritableDirectory: denied.data.directory };
+      }
+      const shells = runningShellsResponse.safeParse(payload);
+      if (shells.success) {
+        return { success: false, error: shells.data.error, runningShells: shells.data.commands };
       }
       const error = errorResponse.safeParse(payload);
       if (error.success && error.data.code === 'CONTAINER_UPDATE_MANUAL') {

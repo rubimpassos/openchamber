@@ -15,11 +15,12 @@ import { updateProgressPercent } from './updateProgress';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
-import { installWebUpdate, waitForUpdateApplied } from '@/lib/web-update';
+import { installWebUpdate, waitForUpdateApplied, type UpdateShellCommand } from '@/lib/web-update';
 import { formatCanaryBuild, parseCanaryVersion } from '@/lib/updateChannel';
 import { formatReleaseDate, linkReleaseNoteMentions, parseReleaseNotesMarkdown, type ReleaseNotesContent } from '@/components/update/releaseNotes';
 import { ContainerUpdateNotice } from '@/components/update/ContainerUpdateNotice';
 import { ReleaseNotesBody } from '@/components/update/ReleaseNotesBody';
+import { UpdateShellsNotice } from '@/components/update/UpdateShellsNotice';
 import { ReleaseIllustration } from '@/components/update/ReleaseIllustration';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 import { formatFileSize } from '@/lib/fileSize';
@@ -172,6 +173,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   const [webError, setWebError] = useState<string | null>(null);
   const [unwritableDirectory, setUnwritableDirectory] = useState<string | null>(null);
   const [refusedInContainer, setRefusedInContainer] = useState(false);
+  const [runningShells, setRunningShells] = useState<UpdateShellCommand[] | null>(null);
   const [stillRunningVersion, setStillRunningVersion] = useState<string | null>(null);
 
   const releaseUrl = info?.version
@@ -217,6 +219,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
       setWebError(null);
       setUnwritableDirectory(null);
       setRefusedInContainer(false);
+      setRunningShells(null);
       setStillRunningVersion(null);
     }
   }, [open]);
@@ -232,17 +235,23 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   const handleOpenExternal = useCallback(async (url: string) => {
     await openExternalUrl(url);
   }, []);
-  const handleWebUpdate = useCallback(async () => {
+  const handleWebUpdate = useCallback(async (interruptShells = false) => {
     setWebUpdateState('updating');
     setWebError(null);
     setUnwritableDirectory(null);
+    setRunningShells(null);
 
-    const result = await installWebUpdate();
+    const result = await installWebUpdate(undefined, { interruptShells });
 
     if (!result.success) {
       if (result.refusedInContainer) {
         setWebUpdateState('idle');
         setRefusedInContainer(true);
+        return;
+      }
+      if (result.runningShells) {
+        setWebUpdateState('idle');
+        setRunningShells(result.runningShells);
         return;
       }
       setWebUpdateState('error');
@@ -513,6 +522,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
         {updateError && (
           <p role="alert" className="mb-3 max-h-[18dvh] overflow-y-auto text-sm text-[var(--status-error)] [overflow-wrap:anywhere]">{updateError}</p>
         )}
+        {runningShells && <UpdateShellsNotice commands={runningShells} />}
         {runtimeType === 'desktop' && downloading && (
           <div className="mb-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between typography-meta text-muted-foreground">
@@ -619,14 +629,18 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
               </button>
             )}
 
+            {runningShells && (
+              <Button variant="destructive" size="lg" onClick={() => void handleWebUpdate(true)}>{t('updateDialog.actions.updateAnyway')}</Button>
+            )}
+
             {isWebRuntime && !isWebUpdating && webUpdateState !== 'failed' && !webInstallBlocked && (
               <button
-                onClick={handleWebUpdate}
+                onClick={() => void handleWebUpdate()}
                 disabled={needsNewerOpenCode}
                 className="flex items-center justify-center gap-2 px-5 py-2 rounded-md text-sm font-medium bg-[var(--primary-base)] text-[var(--primary-foreground)] hover:opacity-90 transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Icon name="download" className="h-4 w-4" />
-                {t('updateDialog.actions.updateNow')}
+                {runningShells ? t('common.image.retry') : t('updateDialog.actions.updateNow')}
               </button>
             )}
 

@@ -1,6 +1,6 @@
 import * as childProcess from 'child_process';
 import type { RetainedRelease } from './retained-release.js';
-import { shellUpdateError, type UpdateShellState } from './shells.js';
+import { shellUpdateError, type UpdateShells } from './shells.js';
 
 const START_LIMIT_MS = 5000;
 const STOPPED_POLL_MS = 2000;
@@ -15,6 +15,7 @@ interface SystemdUpdateJob {
   version: string;
   command: string;
   environment: string[];
+  interruptShells: boolean;
 }
 
 async function untilJobStopped({ execFile }: ProcessRunner, managerFlags: string[], name: string) {
@@ -56,7 +57,7 @@ function runSystemdJob(processes: ProcessRunner, managerFlags: string[], name: s
 }
 
 export function createSystemdUpdate(
-  readUpdateShells: () => Promise<UpdateShellState>,
+  readUpdateShells: () => Promise<UpdateShells>,
   markFailed: () => void,
   processes: ProcessRunner = childProcess,
 ) {
@@ -92,7 +93,7 @@ export function createSystemdUpdate(
         markFailed();
         return;
       }
-      const hold = shellUpdateError(await readUpdateShells());
+      const hold = job.interruptShells ? null : shellUpdateError((await readUpdateShells()).state);
       if (hold) {
         restartError = `Update installed. The server did not restart. ${hold.error}`;
         return;

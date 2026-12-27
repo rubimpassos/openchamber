@@ -10,8 +10,8 @@ import type { JsonValue } from '../shared/json-values.js';
 import type { UpdateCheckOptions, UpdateCheckResult } from '../package-manager.js';
 import type { DesktopUpdater } from '../../index.js';
 import type { createNotificationTemplateRuntime } from '../notifications/template-runtime.js';
-import { isString } from '../shared/object-guards.js';
-import { shellUpdateError, type UpdateShellState } from './shells.js';
+import { isRecord, isString } from '../shared/object-guards.js';
+import { shellUpdateError, type UpdateShells } from './shells.js';
 import { openRetainedRelease } from './retained-release.js';
 import { createSystemdUpdate } from './systemd-install.js';
 
@@ -21,7 +21,7 @@ export interface OpenChamberRouteDependencies {
   path: typeof import('node:path');
   process: Pick<NodeJS.Process, 'env' | 'platform' | 'execPath' | 'execArgv' | 'argv' | 'exit' | 'pid'> & Partial<Pick<NodeJS.Process, 'getuid' | 'execve'>>;
   openchamberVersion: string;
-  readUpdateShells: () => Promise<UpdateShellState>;
+  readUpdateShells: () => Promise<UpdateShells>;
   server: Pick<import('node:http').Server, 'address' | 'close'>;
   cliEntry?: string;
   openchamberDataDir: string;
@@ -260,7 +260,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
   app.get('/api/openchamber/update-shells', async (req, res) => {
     if ((await refuseHubInEnterprise(req, res)).refused) return;
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ pid: process.pid, unit: resolveSystemdServiceUnit(process.env), state: await readUpdateShells() });
+    res.json({ pid: process.pid, unit: resolveSystemdServiceUnit(process.env), state: (await readUpdateShells()).state });
   });
 
   app.get('/api/openchamber/update-check', async (req, res) => {
@@ -524,8 +524,12 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
               error: `OpenChamber runs as a system service (${systemdServiceUnit}) under a non-root user, so it can't update itself. Update the copy this service runs with the package manager and account that installed it, then run systemctl restart ${systemdServiceUnit}.`,
             });
           }
-          const blocked = shellUpdateError(await readUpdateShells());
-          if (blocked) return res.status(409).json(blocked);
+          const interruptShells = isRecord(req.body) && req.body.interruptShells === true;
+          if (!interruptShells) {
+            const { state, commands } = await readUpdateShells();
+            const blocked = shellUpdateError(state);
+            if (blocked) return res.status(409).json({ ...blocked, commands });
+          }
           if (systemdUpdate.isPending()) return res.status(409).json({ error: 'An update is already running.' });
           const userManagerFlags = startedByUserManager ? ['--user'] : [];
           fs.rmSync(failedMarkPath, { force: true });
@@ -538,6 +542,7 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
               release: openRetainedRelease(pmDetails.packagePath ?? webPackagePaths.root, pm),
               version: String(updateInfo.version),
               command: updateCmd,
+              interruptShells,
               environment: [
                 `--setenv=PATH=${process.env.PATH || ''}`,
                 ...INSTALL_TARGET_ENV.filter((name) => process.env[name]).map((name) => `--setenv=${name}=${process.env[name]}`),

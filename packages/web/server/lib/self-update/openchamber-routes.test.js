@@ -28,6 +28,7 @@ const { spawn, spawnSync: runShell } = await vi.importActual('child_process');
 const packageManager = await import('../package-manager.js');
 const { registerOpenChamberRoutes } = await import('./openchamber-routes.js');
 const { readUpdateShells } = await import('./shells.js');
+const { registerCommonRequestMiddleware } = await import('../server-frame/common-request-middleware.js');
 
 function systemdJob() {
   const job = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
@@ -110,7 +111,7 @@ const createApp = ({
     },
     openchamberDataDir,
     openchamberVersion: '1.17.0',
-    readUpdateShells: vi.fn(async () => 'idle'),
+    readUpdateShells: vi.fn(async () => ({ state: 'idle', commands: [] })),
     gracefulShutdown: vi.fn(async () => {}),
     cliEntry: '/opt/openchamber/bin/cli.js',
     modelsDevApiUrl: 'https://models.example.test',
@@ -128,6 +129,7 @@ const createApp = ({
     dependencies.openchamberVersion = openchamberVersion;
   }
 
+  registerCommonRequestMiddleware(app, { express });
   registerOpenChamberRoutes(app, dependencies);
   return { app, dependencies };
 };
@@ -174,32 +176,62 @@ describe('managed shells during a web update', () => {
   it.skipIf(process.platform !== 'linux')('protects daemon commands that outlive their loaded location', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/api/session/ses_evicted') return Response.json({ data: { id: 'ses_evicted', title: 'Release watch' } });
       return Response.json(url.pathname === '/api/info' ? { pid: process.pid } : []);
     });
     const source = {
       state: { openCodeProcess: { pid: process.pid }, isOpenCodeReady: true },
       buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}),
     };
+    const script = path.join(installRoot, 'watch.sh');
+    realFs.writeFileSync(script, 'read line\n');
+    const commands = [['cat', '-u'], ['bash', '+O', 'extglob', '-c', 'read line; exit'], ['bash', script, '-c', '30']];
     const daemon = spawn(process.execPath, ['-e', `
       process.title = 'opencode-pty';
-      const command = require('node:child_process').spawn('cat', { stdio: ['pipe', 'ignore', 'ignore'] });
-      process.stdin.pipe(command.stdin);
-      command.once('spawn', () => process.stdout.write('ready'));
+      const { once } = require('node:events');
+      Promise.all(${JSON.stringify(commands)}.map(([file, ...args]) => {
+        const command = require('node:child_process').spawn(file, args, {
+          stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, OPENCODE_SESSION_ID: 'ses_evicted' },
+        });
+        process.stdin.pipe(command.stdin);
+        return once(command, 'spawn');
+      })).then(() => process.stdout.write('ready'));
     `]);
     const closed = once(daemon, 'close');
     try {
       await once(daemon.stdout, 'data');
-      expect(await readUpdateShells(source)).toBe('busy');
+      const running = await readUpdateShells(source);
+      expect(running.commands.map(({ command }) => command).sort()).toEqual([`bash ${script} -c 30`, 'cat -u', 'read line; exit']);
+      expect(running.commands[0]).toMatchObject({ sessionId: 'ses_evicted', sessionTitle: 'Release watch' });
       source.state.openCodeProcess = { pid: process.ppid };
-      expect(await readUpdateShells(source)).toBe('busy');
+      expect((await readUpdateShells(source)).state).toBe('busy');
       source.state.openCodeProcess = { pid: daemon.pid };
-      expect(await readUpdateShells(source)).toBe('unknown');
+      expect((await readUpdateShells(source)).state).toBe('unknown');
       source.state.openCodeProcess = { pid: process.pid };
     } finally {
       daemon.stdin.end();
       await closed;
     }
-    expect(await readUpdateShells(source)).toBe('idle');
+    expect((await readUpdateShells(source)).state).toBe('idle');
+  });
+
+  it('still names the session when another location uses up the time for the check', async () => {
+    const check = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(check.signal);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      const signal = init?.signal ?? input.signal;
+      if (url.searchParams.get('location[directory]') === '/hung') check.abort();
+      signal?.throwIfAborted();
+      if (url.pathname === '/api/debug/location') return Response.json([{ directory: '/open' }, { directory: '/hung' }]);
+      if (url.pathname === '/api/session/ses_tests') return Response.json({ data: { id: 'ses_tests', title: 'Fix tests' } });
+      return Response.json({ data: [{ status: 'running', command: 'bun test', metadata: { sessionID: 'ses_tests' } }] });
+    });
+    const source = {
+      state: { openCodeProcess: { pid: process.pid }, isOpenCodeReady: true },
+      buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}),
+    };
+    expect(await readUpdateShells(source)).toEqual({ state: 'busy', commands: [{ command: 'bun test', sessionId: 'ses_tests', sessionTitle: 'Fix tests' }] });
   });
 
   it('finds a shell in a second loaded location without an active session or job', async () => {
@@ -207,7 +239,10 @@ describe('managed shells during a web update', () => {
     const source = { state, buildOpenCodeUrl: () => 'http://opencode.test/', getOpenCodeAuthHeaders: () => ({}) };
     const locations = [{ directory: '/empty' }, { directory: '/also open' }];
     const seen = [];
-    let second = Response.json({ data: [{ status: 'running' }] });
+    let second = Response.json({ data: [
+      { status: 'running', command: ' bun test\n', metadata: { sessionID: 'ses_tests' } },
+      { status: 'running', command: 'sleep 300', metadata: {} },
+    ] });
     const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = new URL(input instanceof Request ? input.url : input);
       if (url.pathname === '/api/debug/location') return Response.json(locations);
@@ -217,15 +252,16 @@ describe('managed shells during a web update', () => {
       seen.push(directory);
       return directory === '/also open' ? second : Response.json({ data: [] });
     });
-    expect(await readUpdateShells(source)).toBe('busy');
+    // The session's title could not be read, which does not hide its command.
+    expect(await readUpdateShells(source)).toEqual({ state: 'busy', commands: [{ command: 'bun test', sessionId: 'ses_tests' }, { command: 'sleep 300' }] });
     expect(seen).toEqual(['/empty', '/also open']);
     second = new Response(null, { status: 503 });
-    expect(await readUpdateShells(source)).toBe('unknown');
+    expect((await readUpdateShells(source)).state).toBe('unknown');
     second = Response.json({ data: [] });
-    expect(await readUpdateShells(source)).toBe('idle');
+    expect((await readUpdateShells(source)).state).toBe('idle');
     fetch.mockClear();
     state.isExternalOpenCode = true;
-    expect(await readUpdateShells(source)).toBe('idle');
+    expect((await readUpdateShells(source)).state).toBe('idle');
     expect(fetch).not.toHaveBeenCalled();
   });
 });
@@ -568,11 +604,17 @@ describe('OpenChamber foreground update route', () => {
   for (const state of ['busy', 'unknown']) {
     it(`refuses to install when the managed shell state is ${state}`, async () => {
       const { app, dependencies } = createApp({ environment: { INVOCATION_ID: 'unit', MANAGERPID: '1' } });
-      dependencies.readUpdateShells.mockResolvedValue(state);
+      const commands = state === 'busy' ? [{ command: 'bun test', sessionId: 'ses_tests', sessionTitle: 'Fix tests' }] : [];
+      dependencies.readUpdateShells.mockResolvedValue({ state, commands });
       const result = await request(app).post('/api/openchamber/update-install').expect(409);
       expect(result.body.code).toBe(state === 'busy' ? 'UPDATE_SHELL_BUSY' : 'UPDATE_SHELL_UNKNOWN');
+      expect(result.body.commands).toEqual(commands);
       expect(dependencies.fs.rmSync).not.toHaveBeenCalled();
       expect(childProcess.spawn).not.toHaveBeenCalled();
+
+      systemdJob();
+      await request(app).post('/api/openchamber/update-install').send({ interruptShells: true }).expect(200);
+      expect(childProcess.spawn).toHaveBeenCalledTimes(1);
     });
   }
 
@@ -583,12 +625,12 @@ describe('OpenChamber foreground update route', () => {
     await request(app).post('/api/openchamber/update-install').expect(200);
     await request(app).get(status).expect(200, { available: true, currentVersion: '1.17.0' });
     await request(app).post('/api/openchamber/update-install').expect(409, { error: 'An update is already running.' });
-    dependencies.readUpdateShells.mockResolvedValue('busy');
+    dependencies.readUpdateShells.mockResolvedValue({ state: 'busy', commands: [] });
     realFs.mkdirSync(path.join(installRoot, '.web.openchamber-next-1.17.1'));
     job.emit('close', 0);
     const held = await vi.waitFor(() => request(app).get(status).expect(503));
     expect(held.body.code).toBe('UPDATE_RESTART_FAILED');
-    dependencies.readUpdateShells.mockResolvedValue('idle');
+    dependencies.readUpdateShells.mockResolvedValue({ state: 'idle', commands: [] });
     systemdJob();
     await request(app).post('/api/openchamber/update-install').expect(200);
     expect(packageManager.checkForUpdates).toHaveBeenLastCalledWith({ currentVersion: '1.17.0' });

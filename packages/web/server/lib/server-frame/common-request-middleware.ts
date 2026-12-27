@@ -75,6 +75,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
       req.path.startsWith('/api/terminal') ||
       req.path.startsWith('/api/opencode') ||
       req.path === '/api/openchamber/directory' ||
+      req.path === '/api/openchamber/update-install' ||
       req.path.startsWith('/api/push') ||
       req.path.startsWith('/api/notifications') ||
       req.path.startsWith('/api/message-queue') ||

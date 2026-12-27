@@ -1,0 +1,105 @@
+/** Refusal of a server update while shell commands run, merged into each locale's main dictionary. */
+export const updateShellsI18n = {
+  en: {
+    'updateDialog.shells.busy': 'The update restarts the server and stops every running command. Retry once the work below is done, or update anyway.',
+    'updateDialog.shells.unknown': "Couldn't check for running commands. The update restarts the server and stops every running command.",
+    'updateDialog.shells.otherCommands': 'Other commands',
+    'updateDialog.actions.updateAnyway': 'Update anyway',
+  },
+  de: {
+    'updateDialog.shells.busy': 'Das Update startet den Server neu und beendet jeden laufenden Befehl. Versuche es erneut, sobald die Arbeit unten fertig ist, oder aktualisiere trotzdem.',
+    'updateDialog.shells.unknown': 'Es ließ sich nicht prüfen, ob Befehle laufen. Das Update startet den Server neu und beendet jeden laufenden Befehl.',
+    'updateDialog.shells.otherCommands': 'Andere Befehle',
+    'updateDialog.actions.updateAnyway': 'Trotzdem aktualisieren',
+  },
+  fr: {
+    'updateDialog.shells.busy': 'La mise à jour redémarre le serveur et arrête toute commande en cours. Réessayez une fois le travail ci-dessous terminé, ou mettez à jour quand même.',
+    'updateDialog.shells.unknown': 'Impossible de vérifier si des commandes sont en cours. La mise à jour redémarre le serveur et arrête toute commande en cours.',
+    'updateDialog.shells.otherCommands': 'Autres commandes',
+    'updateDialog.actions.updateAnyway': 'Mettre à jour quand même',
+  },
+  nl: {
+    'updateDialog.shells.busy': 'De update herstart de server en stopt elke lopende opdracht. Probeer het opnieuw zodra het werk hieronder klaar is, of werk toch bij.',
+    'updateDialog.shells.unknown': 'Kon niet controleren of er opdrachten draaien. De update herstart de server en stopt elke lopende opdracht.',
+    'updateDialog.shells.otherCommands': 'Andere opdrachten',
+    'updateDialog.actions.updateAnyway': 'Toch bijwerken',
+  },
+  es: {
+    'updateDialog.shells.busy': 'La actualización reinicia el servidor y detiene todo comando en ejecución. Reintenta cuando termine el trabajo de abajo o actualiza de todos modos.',
+    'updateDialog.shells.unknown': 'No se pudo comprobar si hay comandos en ejecución. La actualización reinicia el servidor y detiene todo comando en ejecución.',
+    'updateDialog.shells.otherCommands': 'Otros comandos',
+    'updateDialog.actions.updateAnyway': 'Actualizar de todos modos',
+  },
+  ja: {
+    'updateDialog.shells.busy': '更新するとサーバーが再起動し、実行中のコマンドはすべて停止します。以下の作業が終わってから再試行するか、このまま更新してください。',
+    'updateDialog.shells.unknown': '実行中のコマンドを確認できませんでした。更新するとサーバーが再起動し、実行中のコマンドはすべて停止します。',
+    'updateDialog.shells.otherCommands': 'その他のコマンド',
+    'updateDialog.actions.updateAnyway': 'このまま更新',
+  },
+  'pt-BR': {
+    'updateDialog.shells.busy': 'A atualização reinicia o servidor e interrompe todo comando em execução. Tente novamente quando o trabalho abaixo terminar ou atualize mesmo assim.',
+    'updateDialog.shells.unknown': 'Não foi possível verificar se há comandos em execução. A atualização reinicia o servidor e interrompe todo comando em execução.',
+    'updateDialog.shells.otherCommands': 'Outros comandos',
+    'updateDialog.actions.updateAnyway': 'Atualizar mesmo assim',
+  },
+  uk: {
+    'updateDialog.shells.busy': 'Оновлення перезапускає сервер і зупиняє кожну запущену команду. Спробуйте ще раз, коли роботу нижче буде завершено, або все одно оновіть.',
+    'updateDialog.shells.unknown': 'Не вдалося перевірити, чи виконуються команди. Оновлення перезапускає сервер і зупиняє кожну запущену команду.',
+    'updateDialog.shells.otherCommands': 'Інші команди',
+    'updateDialog.actions.updateAnyway': 'Усе одно оновити',
+  },
+  ko: {
+    'updateDialog.shells.busy': '업데이트하면 서버가 다시 시작되고 실행 중인 명령이 모두 중지됩니다. 아래 작업이 끝난 뒤 다시 시도하거나 그대로 업데이트하세요.',
+    'updateDialog.shells.unknown': '실행 중인 명령을 확인하지 못했습니다. 업데이트하면 서버가 다시 시작되고 실행 중인 명령이 모두 중지됩니다.',
+    'updateDialog.shells.otherCommands': '기타 명령',
+    'updateDialog.actions.updateAnyway': '그대로 업데이트',
+  },
+  pl: {
+    'updateDialog.shells.busy': 'Aktualizacja uruchamia serwer ponownie i zatrzymuje każde działające polecenie. Spróbuj ponownie, gdy praca poniżej się zakończy, albo zaktualizuj mimo to.',
+    'updateDialog.shells.unknown': 'Nie udało się sprawdzić, czy działają jakieś polecenia. Aktualizacja uruchamia serwer ponownie i zatrzymuje każde działające polecenie.',
+    'updateDialog.shells.otherCommands': 'Inne polecenia',
+    'updateDialog.actions.updateAnyway': 'Zaktualizuj mimo to',
+  },
+  'zh-CN': {
+    'updateDialog.shells.busy': '更新会重启服务器，并停止所有正在运行的命令。请在下面的工作完成后重试，或仍然更新。',
+    'updateDialog.shells.unknown': '无法检查是否有命令正在运行。更新会重启服务器，并停止所有正在运行的命令。',
+    'updateDialog.shells.otherCommands': '其他命令',
+    'updateDialog.actions.updateAnyway': '仍然更新',
+  },
+  'zh-TW': {
+    'updateDialog.shells.busy': '更新會重新啟動伺服器，並停止所有執行中的指令。請在下方的工作完成後重試，或仍要更新。',
+    'updateDialog.shells.unknown': '無法檢查是否有指令正在執行。更新會重新啟動伺服器，並停止所有執行中的指令。',
+    'updateDialog.shells.otherCommands': '其他指令',
+    'updateDialog.actions.updateAnyway': '仍要更新',
+  },
+  tr: {
+    'updateDialog.shells.busy': 'Güncelleme sunucuyu yeniden başlatır ve çalışan her komutu durdurur. Aşağıdaki iş bitince yeniden deneyin veya yine de güncelleyin.',
+    'updateDialog.shells.unknown': 'Çalışan komut olup olmadığı denetlenemedi. Güncelleme sunucuyu yeniden başlatır ve çalışan her komutu durdurur.',
+    'updateDialog.shells.otherCommands': 'Diğer komutlar',
+    'updateDialog.actions.updateAnyway': 'Yine de güncelle',
+  },
+  ar: {
+    'updateDialog.shells.busy': 'يعيد التحديث تشغيل الخادم ويوقف كل أمر قيد التشغيل. أعد المحاولة عند انتهاء العمل أدناه، أو حدّث على أي حال.',
+    'updateDialog.shells.unknown': 'تعذّر التحقق من وجود أوامر قيد التشغيل. يعيد التحديث تشغيل الخادم ويوقف كل أمر قيد التشغيل.',
+    'updateDialog.shells.otherCommands': 'أوامر أخرى',
+    'updateDialog.actions.updateAnyway': 'التحديث على أي حال',
+  },
+  he: {
+    'updateDialog.shells.busy': 'העדכון מפעיל מחדש את השרת ועוצר כל פקודה שפועלת. נסו שוב כשהעבודה שלמטה תסתיים, או עדכנו בכל זאת.',
+    'updateDialog.shells.unknown': 'לא ניתן היה לבדוק אם יש פקודות שפועלות. העדכון מפעיל מחדש את השרת ועוצר כל פקודה שפועלת.',
+    'updateDialog.shells.otherCommands': 'פקודות אחרות',
+    'updateDialog.actions.updateAnyway': 'עדכן בכל זאת',
+  },
+  it: {
+    'updateDialog.shells.busy': "L'aggiornamento riavvia il server e interrompe ogni comando in esecuzione. Riprova quando il lavoro qui sotto è finito oppure aggiorna comunque.",
+    'updateDialog.shells.unknown': "Impossibile verificare se ci sono comandi in esecuzione. L'aggiornamento riavvia il server e interrompe ogni comando in esecuzione.",
+    'updateDialog.shells.otherCommands': 'Altri comandi',
+    'updateDialog.actions.updateAnyway': 'Aggiorna comunque',
+  },
+  gl: {
+    'updateDialog.shells.busy': 'A actualización reinicia o servidor e detén toda orde en execución. Téntao de novo cando remate o traballo de abaixo ou actualiza de todos os xeitos.',
+    'updateDialog.shells.unknown': 'Non se puido comprobar se hai ordes en execución. A actualización reinicia o servidor e detén toda orde en execución.',
+    'updateDialog.shells.otherCommands': 'Outras ordes',
+    'updateDialog.actions.updateAnyway': 'Actualizar de todos os xeitos',
+  },
+} as const;

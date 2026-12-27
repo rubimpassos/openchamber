@@ -109,3 +109,72 @@ for (const installBlocked of ['service-manager', 'container', 'manual-install'] 
     }
   });
 }
+
+test('web dialog lists the commands that hold the update and installs over them when asked', async () => {
+  const dom = new Window({ url: 'http://localhost' });
+  const bodies: unknown[] = [];
+  const values = {
+    window: dom, document: dom.document, navigator: dom.navigator, location: dom.location, localStorage: dom.localStorage,
+    Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    IS_REACT_ACT_ENVIRONMENT: false,
+    fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return bodies.length === 1
+        ? Response.json({ code: 'UPDATE_SHELL_BUSY', error: 'busy', commands: [
+          { command: 'bash watch-queue.sh', sessionId: 'ses_1', sessionTitle: 'Merge queue' },
+          { command: 'sleep 300', sessionId: 'ses_1', sessionTitle: 'Merge queue' },
+          { command: 'bun run build', sessionId: 'ses_2' },
+          { command: 'bun test' },
+        ] }, { status: 409 })
+        : Response.json({ error: 'An update is already running.' }, { status: 409 });
+    },
+  };
+  const previous = Object.entries(values).map(([key]) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const appears = (text: string) => new Promise<void>((resolve) => {
+    new dom.MutationObserver((_records, observer) => {
+      if (!document.body.textContent?.includes(text)) return;
+      observer.disconnect();
+      resolve();
+    }).observe(dom.document.body, { childList: true, subtree: true, characterData: true });
+  });
+  const press = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)?.click();
+  try {
+    const { I18nProvider } = await import('@/lib/i18n');
+    const { UpdateDialog } = await import('./UpdateDialog');
+    const ready = appears('Update Now');
+    root.render(
+      <I18nProvider>
+        <UpdateDialog open onOpenChange={() => {}} info={{ available: true, version: '2.10.2', currentVersion: '2.10.1' }}
+          downloading={false} downloaded={false} progress={null} error={null} onDownload={() => {}} onRestart={() => {}} runtimeType="web" />
+      </I18nProvider>,
+    );
+    await ready;
+    const listed = appears('Update anyway');
+    press('Update Now');
+    await listed;
+    const notice = document.querySelector('[role="alert"]')?.textContent ?? '';
+    expect(notice.split('Merge queue')).toHaveLength(2);
+    for (const text of ['bash watch-queue.sh', 'sleep 300', 'Untitled Sessionbun run build', 'Other commandsbun test']) expect(notice).toContain(text);
+    expect(document.body.textContent).not.toContain('openchamber update');
+
+    const refusedAgain = appears('An update is already running.');
+    press('Update anyway');
+    await refusedAgain;
+    expect(bodies).toEqual([{ interruptShells: false }, { interruptShells: true }]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe('An update is already running.');
+  } finally {
+    root.unmount();
+    await dom.happyDOM.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

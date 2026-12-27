@@ -32,6 +32,15 @@ describe('browser host updates', () => {
     }, { status: 409 }))).toEqual({ success: false, error: 'Update it from the host', refusedInContainer: true });
   });
 
+  test('names the running commands only when the server can update over them', async () => {
+    const refusal = { code: 'UPDATE_SHELL_BUSY', error: 'A shell command is running.' };
+    const commands = [{ command: 'bun test', sessionId: 'ses_1', sessionTitle: 'Fix tests' }, { command: 'sleep 300' }];
+    expect(await installWebUpdate(async () => Response.json({ ...refusal, commands }, { status: 409 })))
+      .toEqual({ success: false, error: refusal.error, runningShells: commands });
+    expect(await installWebUpdate(async () => Response.json(refusal, { status: 409 })))
+      .toEqual({ success: false, error: refusal.error });
+  });
+
   test('keeps native polling on the web host route until the target is installed', async () => {
     let requests = 0;
     const result = await waitForUpdateApplied({ owner: 'electron', version: '1.22.3' }, '1.22.2', {

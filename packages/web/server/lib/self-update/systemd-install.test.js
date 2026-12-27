@@ -25,10 +25,11 @@ const job = async (index) => {
 };
 
 function createUpdate({ command = installCommand() } = {}) {
-  const readUpdateShells = vi.fn(async () => 'idle');
+  const readUpdateShells = vi.fn(async () => ({ state: 'idle', commands: [] }));
   const markFailed = vi.fn();
   const update = createSystemdUpdate(readUpdateShells, markFailed, processes);
-  const start = (nextCommand = command) => update.start({
+  const start = (nextCommand = command, interruptShells = false) => update.start({
+    interruptShells,
     managerFlags: ['--user'], serviceUnit: 'openchamber@wsl.service', serverPid: process.pid,
     release: openRetainedRelease(packagePath, 'npm'), version: '2.0.0', command: nextCommand, environment: ['--setenv=PATH=/usr/bin:/bin'],
   });
@@ -73,7 +74,7 @@ describe('systemd update', () => {
     it(`keeps the running release's files after a late ${state} hold and restarts on retry without reinstalling`, async () => {
       const update = createUpdate();
       await update.start();
-      update.readUpdateShells.mockResolvedValue(state);
+      update.readUpdateShells.mockResolvedValue({ state, commands: [] });
       const install = await job(0);
       expect(install.run()).toBe(0);
       expect(update.isPending()).toBe(true);
@@ -83,7 +84,7 @@ describe('systemd update', () => {
       expect(liveFile()).toBe('1.0.0');
       expect(jobs).toHaveLength(1);
 
-      update.readUpdateShells.mockResolvedValue('idle');
+      update.readUpdateShells.mockResolvedValue({ state: 'idle', commands: [] });
       const name = await update.start();
       const restart = await job(1);
       expect(restart.args).toContain(`--unit=${name}`);
@@ -93,6 +94,19 @@ describe('systemd update', () => {
       expect(update.getRestartError()).toBeNull();
     });
   }
+
+  it('restarts over a running command once the user agreed to stop it', async () => {
+    const update = createUpdate();
+    update.readUpdateShells.mockResolvedValue({ state: 'busy', commands: [{ command: 'sleep 300' }] });
+    await update.start(installCommand(), true);
+    const install = await job(0);
+    expect(install.run()).toBe(0);
+    install.ends(0);
+    const restart = await job(1);
+    expect(restart.script).toContain("systemctl --user restart 'openchamber@wsl.service'");
+    expect(liveFile()).toBe('2.0.0');
+    expect(update.getRestartError()).toBeNull();
+  });
 
   const untilRestart = async (update) => {
     await update.start();

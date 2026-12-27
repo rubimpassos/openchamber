@@ -1,4 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import type { OpenCodeClient } from '@opencode/client';
 import type { OpenCodeLifecycleState } from '../opencode/lifecycle.js';
 import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import { isString } from '../shared/object-guards.js';
@@ -9,6 +11,23 @@ export type UpdateShellSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' 
 };
 
 export type UpdateShellState = 'idle' | 'busy' | 'unknown';
+
+export interface UpdateShellCommand {
+  command: string;
+  sessionId?: string | undefined;
+  sessionTitle?: string | undefined;
+}
+
+export interface UpdateShells {
+  state: UpdateShellState;
+  commands: UpdateShellCommand[];
+}
+
+type RunningShell = Pick<UpdateShellCommand, 'command' | 'sessionId'> & { pid: number | undefined };
+
+const COMMAND_TEXT_LIMIT = 500;
+const SHELL_CHECK_LIMIT_MS = 3000;
+const SESSION_TITLES_LIMIT_MS = 500;
 
 export function shellUpdateError(state: UpdateShellState) {
   if (state === 'idle') return null;
@@ -32,6 +51,9 @@ async function linuxProcess(pid: number) {
   return { parent: Number(parent), terminal: tty !== '0', exited: status === 'Z' || status === 'X' };
 }
 
+const linuxStrings = async (pid: number, file: 'cmdline' | 'environ') =>
+  (await readFile(`/proc/${pid}/${file}`, 'utf8').catch(() => '')).split('\0').filter(Boolean);
+
 async function belongsToLaunch(server: number, launcher: number) {
   const visited = new Set<number>();
   let pid = server;
@@ -43,42 +65,74 @@ async function belongsToLaunch(server: number, launcher: number) {
   return true;
 }
 
-async function daemonHasCommands(pid: number) {
+function commandText(argv: string[]) {
+  const flag = argv.indexOf('-c');
+  const operand = argv.findIndex((value, index) => index > 0 && !/^[-+]/.test(value) && !/^[-+]o$/i.test(argv[index - 1] ?? ''));
+  const runsText = /^(?:ba|da|fi|k|z)?sh$/.test(path.basename(argv[0] ?? '')) && flag > 0 && flag < operand;
+  return runsText ? argv[flag + 1] ?? '' : argv.join(' ');
+}
+
+async function addDaemonCommands(pid: number, running: RunningShell[]) {
+  const listed = new Set(running.map(shell => shell.pid));
   for (const child of await linuxChildren(pid)) {
     if ((await readFile(`/proc/${child}/comm`, 'utf8')).trim() !== 'opencode-pty') continue;
     for (const command of await linuxChildren(child)) {
       const { parent, terminal, exited } = await linuxProcess(command);
       if (parent !== child) throw new Error('The shell process changed during the check');
-      if (!terminal && !exited) return true;
+      if (terminal || exited || listed.has(command)) continue;
+      const sessionId = (await linuxStrings(command, 'environ')).find(entry => entry.startsWith('OPENCODE_SESSION_ID='))?.split('=')[1];
+      running.push({ pid: command, command: commandText(await linuxStrings(command, 'cmdline')), sessionId });
     }
   }
-  return false;
 }
 
-export async function readUpdateShells({ state, skipStart, buildOpenCodeUrl, getOpenCodeAuthHeaders }: UpdateShellSource): Promise<UpdateShellState> {
-  if (state.isExternalOpenCode || skipStart) return 'idle';
+async function withSessionTitles(client: OpenCodeClient, shells: RunningShell[]): Promise<UpdateShellCommand[]> {
+  const signal = AbortSignal.timeout(SESSION_TITLES_LIMIT_MS);
+  const sessions = new Set(shells.flatMap(({ sessionId }) => sessionId ? [sessionId] : []));
+  const titles = new Map(await Promise.all([...sessions].map(async sessionID => {
+    const session = await client.session.get({ sessionID }, { signal }).catch(() => null);
+    return [sessionID, session?.title] as const;
+  })));
+  return shells.map(({ pid, command, sessionId }) => ({
+    command: command.trim().slice(0, COMMAND_TEXT_LIMIT) || `PID ${pid}`,
+    sessionId,
+    sessionTitle: sessionId && titles.get(sessionId),
+  }));
+}
+
+export async function readUpdateShells({ state, skipStart, buildOpenCodeUrl, getOpenCodeAuthHeaders }: UpdateShellSource): Promise<UpdateShells> {
+  const answer = (shells: UpdateShellState): UpdateShells => ({ state: shells, commands: [] });
+  if (state.isExternalOpenCode || skipStart) return answer('idle');
   const owner = state.openCodeProcess;
-  if (!owner || !state.isOpenCodeReady || state.isRestartingOpenCode) return 'unknown';
+  if (!owner || !state.isOpenCodeReady || state.isRestartingOpenCode) return answer('unknown');
   try {
     const { OpenCode } = await import('@opencode/client');
     const client = OpenCode.make({ baseUrl: String(buildOpenCodeUrl('/', '')).replace(/\/$/, ''), headers: getOpenCodeAuthHeaders() });
-    const options = { signal: AbortSignal.timeout(3000) };
-    const locations = await client.debug.location.list(options);
-    if (!Array.isArray(locations)) return 'unknown';
-    for (const { directory } of locations) {
-      if (!isString(directory) || !directory) return 'unknown';
-      const { data } = await client.shell.list({ location: { directory } }, options);
-      if (!Array.isArray(data)) return 'unknown';
-      if (data.some(shell => shell.status === 'running')) return 'busy';
-      if (data.length > 0) return 'unknown';
-    }
-    if (process.platform === 'linux') {
+    const options = { signal: AbortSignal.timeout(SHELL_CHECK_LIMIT_MS) };
+    const running: RunningShell[] = [];
+    const readAll = async () => {
+      const locations = await client.debug.location.list(options);
+      if (!Array.isArray(locations)) return false;
+      let complete = true;
+      for (const { directory } of locations) {
+        if (!isString(directory) || !directory) return false;
+        const { data } = await client.shell.list({ location: { directory } }, options);
+        if (!Array.isArray(data)) return false;
+        for (const shell of data) {
+          if (shell.status !== 'running') complete = false;
+          else running.push({ pid: shell.pid, command: shell.command, sessionId: isString(shell.metadata.sessionID) ? shell.metadata.sessionID : undefined });
+        }
+      }
+      if (process.platform !== 'linux') return complete;
       const { pid } = await client.server.info(options);
-      if (!owner.pid || !await belongsToLaunch(pid, owner.pid)) return 'unknown';
-      if (await daemonHasCommands(pid)) return 'busy';
-    }
-    return owner === state.openCodeProcess && state.isOpenCodeReady && !state.isRestartingOpenCode ? 'idle' : 'unknown';
+      if (!owner.pid || !await belongsToLaunch(pid, owner.pid)) return false;
+      await addDaemonCommands(pid, running);
+      return complete;
+    };
+    const complete = await readAll().catch(() => false);
+    if (running.length > 0) return { state: 'busy', commands: await withSessionTitles(client, running) };
+    return answer(complete && owner === state.openCodeProcess && state.isOpenCodeReady && !state.isRestartingOpenCode ? 'idle' : 'unknown');
   } catch {
-    return 'unknown';
+    return answer('unknown');
   }
 }
