@@ -10,6 +10,12 @@ import type { MigrationContext, MigrationObject, MigrationValue, SplitDestinatio
 
 export const FIX_LOOPS = 'pr-fix-loops.json';
 const PROJECT_BOTS = new Set(['bots.json', 'bots-archive', 'bot-executions']);
+const BOT_CONTROL_RECORDS = new Set([
+  'agent-stage-executions', 'artifact-captures', 'artifacts', 'conversation-delivery', 'conversation-delivery-pending',
+  'conversation-dispatch', 'conversation-queue', 'conversation-sessions', 'definitions.json', 'discovery', 'host-queues',
+  'host-tool-receipts', 'isolated-queues', 'isolated-stages', 'isolated-tool-inbox', 'isolated-tool-receipts', 'main-sessions',
+  'migration-paths.json', 'placements', 'provider-links', 'published-snapshots',
+]);
 type FixLoop = MigrationObject & { readonly id: MigrationValue; readonly sessionId: MigrationValue; readonly internal: MigrationObject | readonly MigrationValue[] };
 const isFixLoop = (value: MigrationValue): value is FixLoop => isMigrationObject(value) && Boolean(value['id']) && Boolean(value['sessionId'])
   && (isMigrationObject(value['internal']) || Array.isArray(value['internal']));
@@ -51,7 +57,7 @@ export async function splitBotControl(context: MigrationContext) {
     if (name.endsWith('.lock') || name.endsWith('.lock.guard')) continue;
     const execution = name === 'proof';
     await copyEntry(context, { source: path.join(source, 'bots', name), target: path.join(execution ? agentData : frontData, 'bots', name),
-      account: execution ? 'agent' : 'front', kind: execution ? 'agent' : 'front-door', strict: !execution });
+      account: execution ? 'agent' : 'front', kind: execution ? 'agent' : 'front-door', strict: BOT_CONTROL_RECORDS.has(name) });
   }
 }
 

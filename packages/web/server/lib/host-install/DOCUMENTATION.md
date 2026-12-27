@@ -193,6 +193,8 @@ Placement records, stage bindings, discovery, pending isolated queues, tool
 receipts, provider links and published snapshots keep their existing paths and
 exact bytes. Existing host placement remains host placement. Definitions do not
 convert already captured executions to isolated runs.
+Only known Bot records undergo record validation. `bots/home` is user data:
+its files are copied as bytes, subject to the same ownership and link checks.
 
 `bot-identities.json`, source-control mutation/audit ledgers and `bot-worktrees`
 Git authority remain agent-owned. Executable proof scratch under `bots/proof`
