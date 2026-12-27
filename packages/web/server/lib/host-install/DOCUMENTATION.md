@@ -23,8 +23,8 @@ The protected MCP service and root updater keep their own identities.
   injectable into the fake system used by the tests.
 - `migrate-accounts.ts` emits `migrate-accounts.js` and owns first-separation copies
   and the migration journal. Its `migration-copy`, `migration-projects`,
-  `migration-queue` and `migration-worktrees` helpers retain the same copy, split
-  and retained-path operations. `migration-types.ts` supplies their type-only
+  `migration-queue`, `migration-settings` and `migration-worktrees` helpers own
+  the copy, split and retained-path operations. `migration-types.ts` supplies their type-only
   contracts, including pending service identities accepted only during dry-run.
   `migration-records.ts` emits `migration-records.js` and validates version-1 migration records using Node alone;
   it preserves raw records and leaves runtime normalization to the data owner.
@@ -169,8 +169,11 @@ agent classes go to the agent. UI authentication, pairing, relay, Spaces,
 preferences, voice and notification data stay with the front door. Unknown
 entries also stay there and are reported as `unclassified`. The front door's
 settings are authoritative; the agent copy uses `pickAgentSettings` from
-`agent-server/settings-mirror.js`. Cache, temporary, runtime, log, binary and
-lock entries are skipped.
+`agent-server/settings-mirror.js`. An absolute `opencodeBinary` in the human home,
+including an alias resolving there, is omitted from the new settings copies and
+reported in the migration journal. The live mirror also clears the human-home
+override so the agent can use its own OpenCode. Cache, temporary, runtime, log,
+binary and lock entries are skipped.
 
 Copies never replace an existing target. Repeating migration preserves existing
 files and fills missing directory entries. Before the split the agents ran as the

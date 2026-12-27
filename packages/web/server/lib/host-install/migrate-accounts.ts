@@ -1,17 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { pickAgentSettings } from '../agent-server/settings-mirror.js';
 import { isRecord, isString } from '../shared/guards.js';
 import { fail, FRONT_HOME } from './accounts.js';
-import { hasCode } from './host-inputs.js';
 import type { JsonValue } from './host-inputs.js';
 import { readOptionalText as readOptional } from './host-files.js';
 import { oldDataDirectory } from './host-paths.js';
-import { AGENT_BOT_RECORDS, copyEntry, entries, isMigrationObject, ownTree, readOwned, requirePhysicalDirectory } from './migration-copy.js';
+import { AGENT_BOT_RECORDS, copyEntry, entries, isMigrationObject, ownTree, requirePhysicalDirectory } from './migration-copy.js';
 import { FIX_LOOPS, splitBotControl, splitFixLoops, splitProjects } from './migration-projects.js';
 import { splitMessageQueue } from './migration-queue.js';
+import { migrateSettings } from './migration-settings.js';
 import { retainBotWorktrees } from './migration-worktrees.js';
-import type { MigrateAccountsOptions, MigrationContext, MigrationManifest, MigrationFile, MigrationValue, ProjectSharing, RefusedProject } from './migration-types.js';
+import type { MigrateAccountsOptions, MigrationContext, MigrationManifest, MigrationValue, ProjectSharing, RefusedProject } from './migration-types.js';
 export { ownTree, requirePhysicalDirectory } from './migration-copy.js';
 export { readOptionalText as readOptional } from './host-files.js';
 export { oldDataDirectory } from './host-paths.js';
@@ -74,6 +73,7 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
   }
   try {
     for (const name of await entries(source)) {
+      if (name === 'settings.json') continue;
       const kind = classify(name);
       if (name === 'projects') { await splitProjects(context); continue; }
       if (name === 'bots') { await splitBotControl(context); continue; }
@@ -87,18 +87,7 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
       if (kind === 'unclassified') say(`Unclassified data retained by the front door: ${name}`);
     }
     if (manifest.blockedProjects.length) fail('migration_bots_blocked', 'Repair the blocked Bots projects before starting either runtime');
-    const settingsText = await readOptional(path.join(frontData, 'settings.json')) ?? await readOwned(path.join(source, 'settings.json'), human);
-    const settings: JsonValue = settingsText ? JSON.parse(settingsText) : {};
-    const mirror = path.join(agentData, 'settings.json');
-    const mirrorRecord: MigrationFile = { source: path.join(source, 'settings.json'), target: mirror, class: 'agent-settings', status: dryRun ? 'planned' : 'existing' };
-    manifest.files.push(mirrorRecord);
-    if (!context.dryRun) {
-      try {
-        await fs.writeFile(mirror, `${JSON.stringify(pickAgentSettings(settings), null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-        await system.chown(mirror, context.agent.uid, context.agent.gid);
-        mirrorRecord.status = 'copied';
-      } catch (error) { if (!hasCode(error, 'EEXIST')) throw error; }
-    }
+    const settings = await migrateSettings(context, say);
     for (const [suffix, filter] of [['.local/share/opencode', (name: string) => !['worktree', 'log', 'bin'].includes(name)], ['.config/opencode', null]] as const) {
       const from = at(path.join(human.home, suffix));
       if (await fs.lstat(from).catch(() => null)) await copyEntry(context, { source: from, target: at(path.join(agent.home, suffix)), account: 'agent', kind: 'opencode', filter, sourceRoot: at(human.home) });

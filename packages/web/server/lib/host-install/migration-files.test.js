@@ -64,3 +64,40 @@ it('reports a dangling OpenCode config symlink and still migrates its sibling', 
   await expect(fs.lstat(path.join(agentConfig, 'instructions'))).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await fs.readFile(path.join(agentConfig, 'opencode.json'), 'utf8')).toBe('{}');
 });
+
+it.each([
+  ['/home/alice/.opencode/bin/opencode', false],
+  ['/usr/local/bin/owner-opencode', true],
+])('reports and drops the migrated agent binary at %s', async (binary, alias) => {
+  const { root, source, front, options } = await fixture();
+  const from = path.join(source, 'settings.json');
+  const settings = { opencodeBinary: binary, locale: 'pt-BR' };
+  await fs.mkdir(source, { recursive: true });
+  await fs.writeFile(from, JSON.stringify(settings));
+  if (alias) {
+    const link = path.join(root, binary);
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(path.join(root, OWNER.home, '.opencode/bin/opencode'), link);
+  }
+  const messages = [];
+
+  const report = await migrateAccounts({ ...options, say: (line) => messages.push(line) });
+
+  const agentSettings = path.join(root, AGENT.home, '.config/openchamber/settings.json');
+  expect(JSON.parse(await fs.readFile(agentSettings, 'utf8'))).toEqual({ locale: 'pt-BR' });
+  expect(JSON.parse(await fs.readFile(path.join(front, 'settings.json'), 'utf8'))).toEqual({ locale: 'pt-BR' });
+  expect(JSON.parse(await fs.readFile(from, 'utf8'))).toEqual(settings);
+  expect(report.files).toContainEqual(expect.objectContaining({ target: agentSettings, code: 'owner_home_executable_dropped' }));
+  expect(messages.some((line) => line.includes('opencodeBinary'))).toBe(true);
+});
+
+it('keeps an executable setting outside the human home even with a common prefix', async () => {
+  const { root, source, options } = await fixture();
+  const settings = { opencodeBinary: `${AGENT.home}/bin/opencode` };
+  await fs.mkdir(source, { recursive: true });
+  await fs.writeFile(path.join(source, 'settings.json'), JSON.stringify(settings));
+
+  await migrateAccounts(options);
+
+  expect(JSON.parse(await fs.readFile(path.join(root, AGENT.home, '.config/openchamber/settings.json'), 'utf8'))).toEqual(settings);
+});
