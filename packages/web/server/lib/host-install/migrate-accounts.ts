@@ -101,7 +101,7 @@ export async function migrateAccounts<Result = JsonValue>(options: MigrateAccoun
     }
     for (const [suffix, filter] of [['.local/share/opencode', (name: string) => !['worktree', 'log', 'bin'].includes(name)], ['.config/opencode', null]] as const) {
       const from = at(path.join(human.home, suffix));
-      if (await fs.lstat(from).catch(() => null)) await copyEntry(context, { source: from, target: at(path.join(agent.home, suffix)), account: 'agent', kind: 'opencode', filter });
+      if (await fs.lstat(from).catch(() => null)) await copyEntry(context, { source: from, target: at(path.join(agent.home, suffix)), account: 'agent', kind: 'opencode', filter, sourceRoot: at(human.home) });
     }
     manifest.worktrees = (await entries(at(`${human.home}/.local/share/opencode/worktree`))).map((name) => `${human.home}/.local/share/opencode/worktree/${name}`);
     if (!dryRun && sharing) manifest.projects = await shareSettingsProjects({ settings, sharing, say });

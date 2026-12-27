@@ -48,8 +48,14 @@ async function openOwned(file: string, owner: Pick<MigrationAccount, 'uid'>) {
   return null;
 }
 
-export async function readOwned(file: string, owner: Pick<MigrationAccount, 'uid'>) {
+function insideTree(tree: string, file: string) {
+  const relative = path.relative(tree, file);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+export async function readOwned(file: string, owner: Pick<MigrationAccount, 'uid'>, sourceRoot?: string) {
   const real = await fs.realpath(file).catch(missing);
+  if (real && sourceRoot && !insideTree(sourceRoot, real)) return null;
   const handle = real && await openOwned(real, owner);
   if (!handle) return null;
   try { return await handle.readFile('utf8'); } finally { await handle.close(); }
@@ -76,13 +82,24 @@ export async function copyEntry(context: MigrationContext, destination: CopyDest
   const record: MigrationFile = { source, target, class: kind, status: 'planned' };
   manifest.files.push(record);
   const existing = await fs.lstat(target).catch(missing);
-  const real = await fs.realpath(source);
+  const real = await fs.realpath(source).catch(async (error) => {
+    if (!strict && (hasCode(error, 'ENOENT') || hasCode(error, 'ENOTDIR'))
+      && (await fs.lstat(source).catch(missing))?.isSymbolicLink()) return null;
+    throw error;
+  });
+  if (real === null) { record.status = 'dangling-skipped'; return; }
   if (ancestors.includes(real)) { if (strict) fail('migration_bots_malformed', 'Cyclic Bots migration source'); record.status = 'cycle-skipped'; return; }
   const stats = await fs.stat(real);
   if (!stats.isDirectory() && !stats.isFile()) { if (strict) fail('migration_bots_malformed', 'Unsupported Bots migration source'); record.status = 'special-skipped'; return; }
   if (stats.uid !== owner.uid) { if (strict) fail('migration_bots_malformed', 'Unreadable Bots migration source'); record.status = 'foreign-skipped'; return; }
+  const sourceRoot = destination.sourceRoot ?? context.source;
+  if (!insideTree(sourceRoot, real)) {
+    if (strict) fail('migration_bots_malformed', 'Bots migration source is outside its tree');
+    record.status = 'outside-skipped';
+    return;
+  }
   if (strict && stats.isFile()) {
-    const content = await readOwned(source, owner);
+    const content = await readOwned(real, owner, sourceRoot);
     if (/\.json$/.test(source)) {
       const parsed = parseMigrationRecord(content);
       if (!(isRecord(parsed) || Array.isArray(parsed) && AGENT_BOT_RECORDS.has(path.basename(source)))) fail('migration_bots_malformed', 'Invalid Bots migration record');

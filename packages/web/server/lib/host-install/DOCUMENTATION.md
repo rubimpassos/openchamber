@@ -177,9 +177,10 @@ files and fills missing directory entries. Before the split the agents ran as th
 human and could leave links in this data, and the copy runs as root: an entry
 whose target the human does not own is never read, and the manifest records it as
 `foreign-skipped`. Each file is read through a handle opened without following a
-last link and checked for the human's ownership. OpenCode config symlinks resolve to
-private regular copies. OpenCode
-worktrees, logs and binaries are excluded from the OpenCode data copy; existing
+last link and checked for the human's ownership. Resolved entries outside their
+source tree are reported as `outside-skipped`. OpenCode config symlinks within
+the human home resolve to private regular copies; dangling links are recorded as
+`dangling-skipped`. OpenCode worktrees, logs and binaries are excluded from the data copy; existing
 human worktrees are listed in the report. OpenCode itself installs as the agent
 through `runuser`. Each project in the source settings goes through
 `createProjectSharing`; a refusal is reported per project and installation

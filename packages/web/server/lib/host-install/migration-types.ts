@@ -16,7 +16,7 @@ export type MigrationSystem = {
 export type MigrationClass = 'skipped' | 'agent' | 'front-door' | 'unclassified' | 'agent-settings' | 'opencode';
 export type MigrationFile = {
   readonly source: string; readonly target: string | null; readonly class: MigrationClass;
-  status: 'planned' | 'copied' | 'existing' | 'skipped' | 'cycle-skipped' | 'special-skipped' | 'foreign-skipped' | 'conflict' | 'blocked';
+  status: 'planned' | 'copied' | 'existing' | 'skipped' | 'cycle-skipped' | 'special-skipped' | 'foreign-skipped' | 'dangling-skipped' | 'outside-skipped' | 'conflict' | 'blocked';
   readonly code?: string;
 };
 export type RefusedProject = { readonly path: string; readonly status: 'refused'; readonly code: string | undefined; readonly message: string | undefined };
@@ -48,6 +48,7 @@ export type MigrateAccountsOptions<Result = JsonValue> = AccountInput & {
 export type CopyDestination = {
   readonly source: string; readonly target: string; readonly account: 'front' | 'agent'; readonly kind: MigrationClass;
   readonly filter?: ((name: string) => boolean) | null | undefined; readonly ancestors?: readonly string[];
+  readonly sourceRoot?: string;
   readonly strict?: boolean;
 };
 export type SplitDestination = Pick<CopyDestination, 'source' | 'target' | 'account' | 'kind'> & { readonly value: MigrationValue };

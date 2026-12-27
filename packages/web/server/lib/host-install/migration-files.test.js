@@ -30,3 +30,37 @@ it('copies arbitrary Bot home files byte for byte without interpreting them as r
 
   expect(await fs.readFile(path.join(front, relative))).toEqual(bytes);
 });
+
+it('does not copy a Bot home symlink that escapes its source tree even if the human owns the target', async () => {
+  const { source, front, options } = await fixture();
+  const relative = 'bots/home/bot-id/escaped.json';
+  const file = path.join(source, relative);
+  const external = path.join(source, 'preferences.json');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(external, '{"locale":"pt-BR"}');
+  await fs.symlink(external, file);
+
+  const report = await migrateAccounts(options);
+
+  const target = path.join(front, relative);
+  await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(report.files).toContainEqual({ source: file, target, class: 'front-door', status: 'outside-skipped' });
+});
+
+it('reports a dangling OpenCode config symlink and still migrates its sibling', async () => {
+  const { root, options } = await fixture();
+  const config = path.join(root, OWNER.home, '.config/opencode');
+  const agentConfig = path.join(root, AGENT.home, '.config/opencode');
+  await fs.mkdir(config, { recursive: true });
+  await fs.symlink('missing-dir', path.join(config, 'instructions'));
+  await fs.writeFile(path.join(config, 'opencode.json'), '{}');
+
+  const report = await migrateAccounts(options);
+
+  expect(report.files).toContainEqual({
+    source: path.join(config, 'instructions'), target: path.join(agentConfig, 'instructions'),
+    class: 'opencode', status: 'dangling-skipped',
+  });
+  await expect(fs.lstat(path.join(agentConfig, 'instructions'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await fs.readFile(path.join(agentConfig, 'opencode.json'), 'utf8')).toBe('{}');
+});
