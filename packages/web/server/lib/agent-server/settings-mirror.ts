@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { isBoolean, isRecord, isString } from '../shared/guards.js';
 import type { createAgentUpstream } from './agent-upstream.js';
@@ -95,7 +97,26 @@ export type SettingsMirrorOptions = {
   readonly upstream: Pick<ReturnType<typeof createAgentUpstream>, 'json'>;
   readonly ownOrigins?: (settings: Readonly<Record<string, unknown>>) => Promise<unknown>;
   readonly logger?: Pick<Console, 'warn'>;
+  readonly ownerHome?: string;
 };
+
+export function isOwnerHomeExecutable(value: unknown, { ownerHome, root = '/' }: { readonly ownerHome: string; readonly root?: string }): boolean {
+  if (!isString(value) || !path.isAbsolute(value.trim()) || !path.isAbsolute(ownerHome)) return false;
+  const home = path.join(root, ownerHome);
+  const executable = path.join(root, value.trim());
+  const inside = (directory: string, candidate: string) => {
+    const relative = path.relative(directory, candidate);
+    return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  };
+  if (inside(home, executable)) return true;
+  try {
+    const real = realpathSync(executable);
+    return inside(home, real) || inside(realpathSync(home), real);
+  } catch (error) {
+    if (isRecord(error) && ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP'].some((code) => error['code'] === code)) return false;
+    throw error;
+  }
+}
 
 const projectOf = (value: unknown): MirroredProject[] => {
   if (!isRecord(value) || !isString(value.id) || !isString(value.path)) return [];
@@ -143,7 +164,7 @@ export const pickAgentSettings = (settings: unknown): AgentSettingsSnapshot => {
  * Call start(ownerSnapshot) during boot before accepting settings mutations. `ownOrigins(settings)`
  * answers the front door's own origins: the agent's Server Browser refuses to open them.
  */
-export const createSettingsMirror = ({ upstream, ownOrigins = async () => [], logger = console }: SettingsMirrorOptions) => {
+export const createSettingsMirror = ({ upstream, ownOrigins = async () => [], logger = console, ownerHome = process.env['OPENCHAMBER_HOST_OWNER_HOME'] ?? '' }: SettingsMirrorOptions) => {
   let pending = Promise.resolve();
   const enqueue = (operation: () => Promise<void>) => {
     pending = pending.then(operation).catch(() => { logger.warn('agent_settings_mirror_failed'); });
@@ -159,7 +180,10 @@ export const createSettingsMirror = ({ upstream, ownOrigins = async () => [], lo
     const picked = { ...structuredClone(CLEAR_VALUES_V1), ...pickAgentSettings(settings) };
     const snapshot = structuredClone(isRecord(settings) ? settings : {});
     // An origin list that cannot be made is a failed mirror, never a mirror without the refusal.
-    return enqueue(async () => send({ ...picked, serverBrowserOpenChamberOrigins: httpOrigins(await ownOrigins(snapshot)) }));
+    return enqueue(async () => {
+      if (isOwnerHomeExecutable(picked.opencodeBinary, { ownerHome })) picked.opencodeBinary = '';
+      await send({ ...picked, serverBrowserOpenChamberOrigins: httpOrigins(await ownOrigins(snapshot)) });
+    });
   };
   return { start: onSettingsWritten, onSettingsWritten, flush: () => pending };
 };

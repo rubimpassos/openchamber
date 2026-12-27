@@ -89,6 +89,16 @@ describe('agent settings mirror', () => {
     expect(settings).toEqual({ locale: 'uk', projects: [{ id: 'a', path: '/human/repo' }] });
   });
 
+  it('clears a human-home executable at startup but still mirrors a system executable on save', async () => {
+    const upstream = { json: vi.fn(async () => ({})) };
+    const mirror = createSettingsMirror({ upstream, ownerHome: '/home/alice' });
+
+    await mirror.start({ opencodeBinary: '/home/alice/.opencode/bin/opencode' });
+    await mirror.onSettingsWritten({ opencodeBinary: '/usr/bin/opencode' });
+
+    expect(upstream.json.mock.calls.map(([, options]) => JSON.parse(options.body).opencodeBinary)).toEqual(['', '/usr/bin/opencode']);
+  });
+
   it('captures clones on enqueue and serializes later snapshots behind startup', async () => {
     let release;
     const gate = new Promise((resolve) => { release = resolve; });

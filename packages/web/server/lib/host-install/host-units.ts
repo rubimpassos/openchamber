@@ -36,7 +36,7 @@ Environment=HOME=${home}
 Environment=${quote(`PATH=${separated ? SYSTEM_PATH : ownerPath(owner).join(':')}`)}
 Environment=OPENCHAMBER_UPDATE_REPO=${config.repo}
 EnvironmentFile=-${live.envFile}
-${separated ? 'EnvironmentFile=/etc/openchamber/agent-link.env\nProtectHome=tmpfs\nPrivateTmp=yes\n' : ''}${docker}ExecStart=${toolchain.node} ${live.app}/build/bin/cli.js serve --foreground --port ${config.port} --host ${quote(config.host)}
+${separated ? `Environment=${quote(`OPENCHAMBER_HOST_OWNER_HOME=${owner.home.replace(/%/g, '%%')}`)}\nEnvironmentFile=/etc/openchamber/agent-link.env\nProtectHome=tmpfs\nPrivateTmp=yes\n` : ''}${docker}ExecStart=${toolchain.node} ${live.app}/build/bin/cli.js serve --foreground --port ${config.port} --host ${quote(config.host)}
 Restart=always
 RestartSec=5
 SuccessExitStatus=143
