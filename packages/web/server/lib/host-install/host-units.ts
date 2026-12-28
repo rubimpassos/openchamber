@@ -19,7 +19,9 @@ export function appUnit({ config, owner, front = null, toolchain, live }: UnitRu
   const separated = config.separation;
   const name = separated ? separated.frontDoor : owner.name;
   const home = separated ? '/var/lib/openchamber' : owner.home;
-  const docker = separated && separated.frontDocker && front ? `Environment=DOCKER_HOST=unix:///run/user/${front.uid}/docker.sock\n` : '';
+  const docker = separated && separated.frontDocker && front
+    ? `Environment=DOCKER_HOST=unix:///run/user/${front.uid}/docker.sock\nBindPaths=-/run/user/${front.uid}\n`
+    : '';
   return `${MANAGED_MARKER}
 # Add settings in /etc/systemd/system/${APP_UNIT}.d/*.conf; this file is rewritten on every update.
 [Unit]

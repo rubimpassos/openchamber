@@ -248,4 +248,15 @@ describe('the front door\'s own rootless Docker', () => {
     expect(appUnit({ config: { ...config, separation: { ...config.separation, frontDocker: true } }, owner: OWNER, front: FRONT, toolchain, live }))
       .toContain(`Environment=DOCKER_HOST=unix:///run/user/${FRONT.uid}/docker.sock\n`);
   });
+
+  it('makes the front door\'s runtime directory visible through ProtectHome so its Docker socket is reachable', () => {
+    const config = { repo: 'rubimpassos/openchamber', port: 41731, host: '127.0.0.1', owner: OWNER.name, separation: { frontDoor: FRONT.name, agent: AGENT.name, agentPort: 41890, frontDocker: true } };
+    const unit = appUnit({ config, owner: OWNER, front: FRONT, toolchain: { node: '/usr/bin/node' }, live: { envFile: '/etc/openchamber/openchamber.env', app: '/usr/lib/openchamber/current' } });
+    const protect = unit.indexOf('ProtectHome=tmpfs\n');
+    const bind = unit.indexOf(`BindPaths=-/run/user/${FRONT.uid}\n`);
+    expect(protect).toBeGreaterThanOrEqual(0);
+    expect(bind).toBeGreaterThan(protect);
+    expect(appUnit({ config: { ...config, separation: { ...config.separation, frontDocker: false } }, owner: OWNER, front: FRONT, toolchain: { node: '/usr/bin/node' }, live: { envFile: '/etc/openchamber/openchamber.env', app: '/usr/lib/openchamber/current' } }))
+      .not.toContain('BindPaths=-/run/user/');
+  });
 });
