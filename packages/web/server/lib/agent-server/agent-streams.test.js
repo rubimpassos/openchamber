@@ -184,6 +184,18 @@ describe('agent server streams', () => {
     expect(broadcastUiEvent.mock.calls[0][0].properties.metadata).toEqual({ openchamber });
   });
 
+  it('carries a goal OpenChamber runs itself, and its notice without a known directory', async () => {
+    const { send, broadcastUiEvent, broadcastGlobalUiEvent } = setup();
+    const goal = {
+      id: 'goal_1', objective: '', objectiveFile: true, status: 'blocked', tokensUsed: 0, turnsUsed: 0, blockedStreak: 0, note: '',
+      statusReason: 'provider.auth', lastAccountedMessageID: 'msg_1', evaluationProviderID: '', evaluationModelID: '', createdAt: 1, updatedAt: 2, driver: '',
+    };
+    await send('openchamber:session-metadata', { sessionID: 'ses_agent', metadata: { openchamber: { goal } } });
+    expect(broadcastUiEvent.mock.calls[0][0].properties.metadata).toEqual({ openchamber: { goal } });
+    await send('openchamber:notification', { kind: 'goal', title: 'Goal blocked', body: 'provider.auth', tag: 'goal-ses_agent', sessionId: 'ses_agent', directory: '' }, 'notifications');
+    expect(broadcastGlobalUiEvent.mock.calls[0][0].properties).toMatchObject({ kind: 'goal', sessionId: 'ses_agent', directory: '' });
+  });
+
   it('reconstructs metadata and tracked-item states without carrying nested authority claims', async () => {
     const { send, broadcastUiEvent } = setup();
     await send('openchamber:session-metadata', { sessionID: 'ses_agent', metadata: {

@@ -8,7 +8,8 @@ const goal = z.object({
   tokenBudget: optional(time), tokensUsed: time.optional(), turnsUsed: time.optional(), blockedStreak: time.optional(),
   note: text.optional(), statusReason: text.optional(), lastAccountedMessageID: text.optional(),
   evaluationProviderID: text.optional(), evaluationModelID: text.optional(), createdAt: time, updatedAt: time,
-  driver: optional(id),
+  // Empty when OpenChamber runs the goal itself.
+  driver: optional(id.or(z.literal(''))),
 });
 const metadata = z.object({ openchamber: z.object({
   kind: text.optional(), originalSessionID: optional(sessionId), reviewSessionID: optional(sessionId),
@@ -58,7 +59,8 @@ export const notificationEventSchemas = {
   'openchamber:notification': z.object({
     title: text.optional(), body: text.optional(), tag: id.optional(),
     kind: z.enum(['ready', 'error', 'question', 'permission', 'goal', 'review', 'share-answer', 'plugin', 'browser-help', 'pull-request']).optional(),
-    sessionId: optional(sessionId), directory: optional(directory), guestId: optional(id),
+    // A goal's notice has no directory when the agent could not tell the session's.
+    sessionId: optional(sessionId), directory: optional(directory.or(z.literal(''))), guestId: optional(id),
     requireHidden: z.boolean().optional(), showWhenFocused: z.boolean().optional(),
     toastOnly: z.boolean().optional(), skipTurnStart: z.boolean().optional(),
     goalStatus: z.enum(['complete', 'budgetLimited', 'blocked']).optional(),
