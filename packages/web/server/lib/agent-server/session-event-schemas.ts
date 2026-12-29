@@ -21,7 +21,11 @@ const metadata = z.object({ openchamber: z.object({
     autoFusion: z.object({ providerID: id, modelID: id, variant: id.optional(), agent: id.optional(), launcherId: id }).optional(),
   })),
   goal: optional(goal),
-  assist: optional(z.object({ recap: text, suggestion: text, forMessageID: id, generatedAt: time })),
+  assist: optional(z.object({
+    recap: text, suggestion: text, replies: z.array(text).max(16).optional(), quote: text.optional(), asked: z.boolean().optional(),
+    forMessageID: id, generatedAt: time,
+  })),
+  lastRecap: optional(z.object({ recap: text, generatedAt: time })),
   work: optional(z.object({ state: z.enum(['open', 'done']), openedAt: time.optional(), openedBy: z.enum(['auto', 'jev', 'user']).optional(), doneAt: time.optional(), suggestDoneAt: time.optional() })),
   reviewOffer: optional(z.object({ at: time })), priority: optional(z.object({ at: time })),
   pinned: optional(z.object({ at: time, list: id.optional() })),

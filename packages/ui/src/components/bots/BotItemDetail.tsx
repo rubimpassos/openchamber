@@ -1,3 +1,4 @@
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Button } from '@/components/ui/button';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 import { actOnBotItem, type BotItemDetailRead } from '@/lib/botsApi';
@@ -68,13 +69,13 @@ export function BotItemRecord({ item, detail, busy, onLeave }: {
     </SettingsSection>
     <SettingsSection title={t('bots.effects')} contentClassName="space-y-2 typography-meta">
       {item.effects.map((effect) => <details key={effect.key} className="min-w-0">
-        <summary className="cursor-pointer break-words py-1" dir="auto">{effect.kind} · {effect.state}</summary>
+        <DisclosureSummary className="break-words py-1" dir="auto">{effect.kind} · {effect.state}</DisclosureSummary>
         <pre className="whitespace-pre-wrap break-all font-mono" dir="ltr">{JSON.stringify(effect, null, 2)}</pre>
       </details>)}
     </SettingsSection>
     <SettingsSection title={t('bots.stageReports')} contentClassName="space-y-3 typography-meta">
       {detail ? <>
-        {Object.entries(detail.reports).map(([stage, report]) => <details key={stage}><summary className="cursor-pointer py-1">{stage}</summary><pre dir="auto" className="whitespace-pre-wrap break-words">{JSON.stringify(report, null, 2)}</pre></details>)}
+        {Object.entries(detail.reports).map(([stage, report]) => <details key={stage}><DisclosureSummary className="py-1">{stage}</DisclosureSummary><pre dir="auto" className="whitespace-pre-wrap break-words">{JSON.stringify(report, null, 2)}</pre></details>)}
         {detail.snapshot ? <pre dir="ltr" className="whitespace-pre-wrap break-words font-mono">{detail.snapshot.diff}</pre> : null}
       </> : <p className="text-muted-foreground">{busy ? t('common.loading') : t('common.unavailable')}</p>}
     </SettingsSection>

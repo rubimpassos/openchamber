@@ -10,7 +10,7 @@ import { getWebPackagePaths } from './web-package-paths.js';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { compareVersions } from './version-order.js';
 import { isUsageReportingAllowed } from './usage-reporting.js';
-import { getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
+import { detectPackageManagerInWorker, getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 import {
   getComparablePaths,
   getNpmGlobalNodeModulesRoot,
@@ -452,7 +452,6 @@ function getCurrentPackagePath(): string {
 }
 
 function getPackagePathForGlobalRoot(rootPath: string) {
-  if (!rootPath) return null;
   return path.join(rootPath, ...PACKAGE_PATH_SEGMENTS);
 }
 
@@ -567,10 +566,6 @@ function getOwnedPackagePathsFromGlobalBins(pm: string) {
   return getUniquePaths(packagePaths);
 }
 
-function detectPackageManagerFromCurrentInstallPath() {
-  return detectPackageManagerFromInstallPath(getCurrentPackagePath());
-}
-
 function packageManagerOwnsCurrentInstall(pm: string) {
   const currentPackagePath = getCurrentPackagePath();
   const currentPackagePaths = getComparablePaths(currentPackagePath);
@@ -580,7 +575,6 @@ function packageManagerOwnsCurrentInstall(pm: string) {
   ];
 
   for (const candidatePath of candidatePackagePaths) {
-    if (!candidatePath) continue;
     if (sharesAnyPath(currentPackagePaths, getComparablePaths(candidatePath))) {
       return true;
     }
@@ -618,7 +612,7 @@ function rememberDetection(packageManager: PackageManager, reason: DetectionReas
   return { ...cachedDetection };
 }
 
-export function detectPackageManagerDetails(): PackageManagerDetection {
+export function detectPackageManagerDetails(fromWorker?: PackageManagerDetection): PackageManagerDetection {
   if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
     return {
       packageManager: 'electron',
@@ -629,9 +623,8 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     };
   }
 
-  if (cachedDetection) {
-    return { ...cachedDetection };
-  }
+  cachedDetection ??= fromWorker ?? null;
+  if (cachedDetection) return { ...cachedDetection };
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();
   if (forcedPm && isPackageManager(forcedPm)) {
@@ -640,7 +633,7 @@ export function detectPackageManagerDetails(): PackageManagerDetection {
     }
   }
 
-  const installPathPm = detectPackageManagerFromCurrentInstallPath();
+  const installPathPm = detectPackageManagerFromInstallPath(getCurrentPackagePath());
   if (installPathPm && packageManagerOwnsCurrentInstall(installPathPm)) {
     return rememberDetection(installPathPm, 'install-path-owner');
   }
@@ -712,7 +705,6 @@ export function detectPackageManager() {
 }
 
 function detectPackageManagerFromInstallPath(pkgPath: string) {
-  if (!pkgPath) return null;
   const normalized = pkgPath.replace(/\\/g, '/').toLowerCase();
   if (normalized.includes('/.pnpm/') || normalized.includes('/pnpm/') || normalized.includes('/pnpm-store/')) return 'pnpm';
   if (normalized.includes('/.yarn/')) return 'yarn';
@@ -1012,7 +1004,8 @@ async function checkChannelForUpdates(channel: string, currentVersion: VersionVa
 
 export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion || getCurrentVersion();
-  const pm = detectPackageManager();
+  const detection = cachedDetection ?? await detectPackageManagerInWorker(detectPackageManagerDetails);
+  const pm = detection.packageManager;
   const appType = normalizeAppType(options.appType);
   const platform = normalizePlatform(options.platform);
 

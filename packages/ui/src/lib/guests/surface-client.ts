@@ -35,9 +35,8 @@ export type SurfaceClientHandlers = {
   onFrame: (frame: SurfaceFrame) => void;
   onControl: (state: SurfaceControlState) => void;
   onConnection: (state: SurfaceConnectionState) => void;
-  onResized?: (size: { width: number; height: number }) => void;
   onClipboard?: (id: string, text: string) => void;
-  onError?: (code: string, message: string) => void;
+  onError?: () => void;
   onViewer?: (viewerId: string) => void;
   onPresented?: (presentation: SurfacePresentation) => void;
   /** Sound while it is on; see `setAudio`. */
@@ -223,9 +222,6 @@ export class SurfaceClient {
       if (this.socket !== socket) return;
       this.handleMessage(event.data);
     };
-    socket.onerror = () => {
-      // `onclose` follows and decides what to do.
-    };
     socket.onclose = () => {
       if (this.socket !== socket) return;
       this.socket = null;
@@ -285,14 +281,11 @@ export class SurfaceClient {
       case 'control':
         this.handlers.onControl({ controller: message.controller, mine: message.mine });
         return;
-      case 'resized':
-        this.handlers.onResized?.({ width: message.width, height: message.height });
-        return;
       case 'clipboard':
         this.handlers.onClipboard?.(message.id, message.text);
         return;
       case 'error':
-        this.handlers.onError?.(message.code, message.message);
+        this.handlers.onError?.();
         return;
       case 'ended':
         this.ended = true;

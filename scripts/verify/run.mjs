@@ -12,7 +12,9 @@ import { enterNamespace } from "./namespace.mjs"
 import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
 import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
-import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
+import { parseShard, splitByWeight } from "../lib/shard.mjs"
+import { readDurations, usualSeconds } from "./durations.mjs"
+import { ACTION_NAMES, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 import { createRunResources, validateIsolation } from "./resources.mjs"
 
@@ -38,8 +40,9 @@ Options:
   --repeat <n>      Run the selection n times, honoring scenario isolation
   --retry-failed    Play a failed scenario once more; one that then passes is
                     reported as flaky and does not fail the run
-  --shard <k>/<n>   Run the k-th of n equal parts of the selection, so n
-                    machines play it between them
+  --shard <k>/<n>   Run the k-th of n parts of about equal length, so n
+                    machines play the selection between them. A short
+                    selection fills only the first parts
   --out <dir>       Artifacts directory (default: tmp/verify/<time>)
   --keep            Keep the stand running after the run; prints how to attach
   --cold            Ignore the local Babel snapshot and rebuild it on success
@@ -59,7 +62,10 @@ const parseArgs = (argv) => {
     else if (value === "--changed") options.changed = true
     else if (value === "--base") options.base = argv[++index]
     else if (value === "--list") options.list = true
-    else if (value === "--repeat") options.repeat = Math.max(1, Number(argv[++index]))
+    else if (value === "--repeat") {
+      options.repeat = Number(argv[++index])
+      if (!Number.isInteger(options.repeat) || options.repeat < 1) throw new Error("--repeat takes a whole number of at least 1")
+    }
     else if (value === "--retry-failed") options.retryFailed = true
     else if (value === "--shard") options.shard = argv[++index]
     else if (value === "--out") options.out = resolve(argv[++index])
@@ -146,13 +152,22 @@ const selectChanged = ({ zones, vocabulary }, scenarios, base) => {
   return chosen
 }
 
-/** Part `k` of `n`: every n-th scenario starting at the k-th, so each part gets its share of every zone. */
-export const shardOf = (scenarios, shard) => {
-  const match = /^(\d+)\/(\d+)$/.exec(shard ?? "")
-  const part = Number(match?.[1])
-  const parts = Number(match?.[2])
-  if (!match || part < 1 || part > parts) throw new Error(`--shard takes <k>/<n> with k from 1 to n, got: ${shard}`)
-  return scenarios.filter((_, index) => index % parts === part - 1)
+// A stand spends about this long starting and warming up, so a part shorter
+// than this costs a machine more than it saves.
+const WORTH_A_STAND_SECONDS = 60
+
+/**
+ * Part `k` of `n`, split by how long each scenario took when last recorded
+ * (durations.json). A selection too short for `n` stands fills only the first
+ * parts and leaves the others empty.
+ */
+export const shardOf = (scenarios, shard, durations = readDurations()) => {
+  const { part, parts } = parseShard(shard)
+  const usual = usualSeconds(durations)
+  const secondsOf = (scenario) => durations[scenario.id] ?? usual
+  const total = scenarios.reduce((sum, scenario) => sum + secondsOf(scenario), 0)
+  const filled = Math.min(parts, Math.max(1, Math.ceil(total / WORTH_A_STAND_SECONDS)))
+  return splitByWeight(scenarios, filled, secondsOf)[part - 1] ?? []
 }
 
 const printMap = (zones, chosen) => {
@@ -180,14 +195,36 @@ const WARMUP = [
   { do: "see", on: "files.row", path: "src", timeout: 60 },
 ]
 
-const warmUp = async ({ stand, browser, vocabulary }) => {
+const warmUp = async ({ stand, browser, vocabulary, outDir }) => {
   const page = await browser.newPage()
   const ctx = { page, stand, vocabulary, vars: { project: stand.project }, background: [], defaultModel: DEFAULT_MODEL }
   try {
     for (const step of WARMUP) await runStep(step, ctx)
-    return !page.sourceUpdates.length && !page.consoleErrors.length
+  } catch (error) {
+    const shot = join(outDir, "warm-up-failure.png")
+    const shown = await page.screenshot(shot).then(() => `\n     ${relative(REPO_ROOT, shot)}`, () => "")
+    const errors = [...new Set(page.consoleErrors)].slice(0, 5).map((line) => `\n     page error: ${line}`).join("")
+    throw new Error(`The warm-up failed: ${error.message}${shown}${errors}`, { cause: error })
   } finally {
     await page.dispose()
+  }
+}
+
+/**
+ * A cold first load can outlast the wait for the composer on a busy runner.
+ * With `retry` the warm-up gets the second try a scenario gets, on modules the
+ * first one already compiled. A second failure stops the run.
+ */
+export const warmUpOrRetry = async (play, reset, { retry, log }) => {
+  try {
+    return await play()
+  } catch (error) {
+    if (!retry) throw error
+    log(`the warm-up failed and is played again: ${error.message}`)
+    const again = await reset()
+    if (again?.failure) throw new Error(again.failure)
+    await play()
+    return false
   }
 }
 
@@ -227,7 +264,7 @@ export const runScenario = async ({ scenario, stand, browser, vocabulary, outDir
       await runStep(step, ctx)
     } catch (error) {
       result.ok = false
-      result.failure = { step: index + 1, do: step.do, on: step.on ?? null, message: error instanceof StepFailure ? error.message : `${error.message}` }
+      result.failure = { step: index + 1, do: step.do, on: step.on ?? null, message: error.message }
       break
     }
   }
@@ -306,15 +343,13 @@ const main = async () => {
   const resources = createRunResources({ options, outDir, log }, {
     startStand, startBrowser, attachKeptStand, acquireSlot,
     warmUp: async (running) => {
-      const clean = await warmUp({ ...running, vocabulary })
+      await warmUpOrRetry(() => warmUp({ ...running, vocabulary, outDir }), () => running.stand.reset(), { retry: options.retryFailed, log })
       const requests = hostedRequestsOf(running.stand)()
       if (requests.length) throw new Error(`The warm-up ${describeHostedRequests(requests)}`)
-      return clean
     },
   })
   let active
   let snapshot
-  let publish = false
   let exiting = false
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     process.on(signal, () => {
@@ -326,6 +361,15 @@ const main = async () => {
   }
   const results = []
   const standFile = join(outDir, "stand.json")
+  // Before the stand's home goes away. An entry is keyed by the module's code, so
+  // what a failed run compiled is as good as a green one's. After --cold only a
+  // green run replaces the old snapshot.
+  let kept = false
+  const keepCompiled = () => {
+    if (kept || options.keep || exiting) return
+    kept = true
+    if (!options.cold || (results.length > 0 && results.every((result) => result.ok))) resources.stageSnapshot()
+  }
   try {
     if (!options.attach) snapshot = babelSnapshot({ scope: "verify", cold: options.cold, log })
     resources.useSnapshot(snapshot)
@@ -334,7 +378,7 @@ const main = async () => {
       for (const scenario of chosen) {
         const result = await playOrRetry(async (dir) => {
           active = await resources.acquire(scenario)
-          return runScenario({ scenario, ...active, vocabulary, outDir: dir, round: options.repeat > 1 ? round : 1, hostedRequests: hostedRequestsOf(active.stand) })
+          return runScenario({ scenario, ...active, vocabulary, outDir: dir, round, hostedRequests: hostedRequestsOf(active.stand) })
         }, outDir, options.retryFailed)
         if (result.flaky) console.log(`FLAKY ${scenario.id}: failed, then passed when played again\n     ${describeFailure(result.flaky)}${result.flaky.artifacts.length ? `\n     ${result.flaky.dir}/${result.flaky.artifacts.at(-1)}` : ""}`)
         result.round = round
@@ -346,10 +390,8 @@ const main = async () => {
       }
     }
     await resources.stopBrowser()
-    if (resources.cleanWarmup && !options.keep && results.length && results.every(result => result.ok && !result.flaky && !result.pageErrors.length)) {
-      resources.stageSnapshot()
-    }
     // Work in the background can still ask a model until the server is down.
+    keepCompiled()
     if (!options.keep) await resources.close()
     const late = [...guardReaders.values()].flatMap((read) => read())
     if (late.length) {
@@ -360,15 +402,14 @@ const main = async () => {
     const totalSeconds = Math.round((Date.now() - startedAt) / 1000)
     const flaky = results.filter((result) => result.flaky).map((result) => result.id)
     writeFileSync(join(outDir, "summary.json"), JSON.stringify({ passed: results.length - failedCount, failed: failedCount, flaky, seconds: totalSeconds, results }, null, 2))
-    publish = !failedCount && !exiting
     log(`${results.length - failedCount} passed${flaky.length ? ` (${flaky.length} flaky: ${flaky.join(", ")})` : ""}, ${failedCount} failed in ${totalSeconds}s; artifacts in ${relative(REPO_ROOT, outDir)}`)
     if (options.keep && !options.attach) {
       log(`the stand keeps running at ${active.stand.uiUrl}; descriptor: ${relative(REPO_ROOT, standFile)}; Ctrl-C stops it`)
       await new Promise(() => undefined)
     }
   } finally {
-    snapshot?.finish(publish && !exiting)
-    await resources.close()
+    keepCompiled()
+    try { await resources.close() } finally { snapshot?.finish(!exiting) }
   }
   return results.some((result) => !result.ok) ? 1 : 0
 }

@@ -36,8 +36,6 @@ export type GoalInput = { ok: true; enabled: boolean; tokenBudget: number | null
 interface DispatchInput extends SessionSelectionInput {
   readonly operationId?: string | undefined;
   readonly sessionID: string;
-  readonly baseUrl: string;
-  readonly authHeaders: ReturnType<SessionServiceDependencies['getOpenCodeAuthHeaders']>;
   readonly prompt: string;
   readonly goalInput: Extract<GoalInput, { ok: true }>;
   readonly clearResponseStyle?: boolean;
@@ -70,7 +68,7 @@ const readPromptOrigin = async (client: SessionClient, sessionID: string): Promi
 
 export function createPromptDispatch({ select, getAdmission, resolveAutoSelection, createGoal, sessionKnowledgeRuntime, writeMetadata }: DispatchOwners) {
   return async ({
-    client, baseUrl, authHeaders, sessionID, directory, projectId, prompt, goalInput,
+    client, sessionID, directory, projectId, prompt, goalInput,
     requestedModel, requestedAgent, requestedVariant, reuseSessionSelection = false,
     clearResponseStyle = true, promptedBySessionId = null, operationId = randomUUID(),
   }: DispatchInput): Promise<DispatchResult> => {
@@ -100,7 +98,7 @@ export function createPromptDispatch({ select, getAdmission, resolveAutoSelectio
     const parsedCommand = parseScheduledCommandPrompt(prompt);
     if (goalInput.enabled) {
       await createGoal({
-        baseUrl, authHeaders, sessionID, directory, objective: expandedPrompt, tokenBudget: goalInput.tokenBudget,
+        sessionID, directory, objective: expandedPrompt, tokenBudget: goalInput.tokenBudget,
         providerID: model.providerID, modelID: model.modelID,
         onWarning: (message: string, cause: unknown) => console.warn(`[OpenChamberSessions] ${message}:`, (hasMessage(cause) ? cause.message : undefined) || cause),
         persistSessionGoal: async (goalSessionID: string, goalDirectory: string, goal: Awaited<ReturnType<typeof createSessionGoal>>) => {

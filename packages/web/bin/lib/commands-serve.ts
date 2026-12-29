@@ -1,3 +1,4 @@
+import { endProcess } from './end-process.js';
 import fs from 'fs';
 import path from 'node:path';
 import { pathToFileURL } from 'url';
@@ -28,6 +29,14 @@ import type { CliOptions } from './cli-args.js';
 import type { CliNotice } from './cli-process.js';
 import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
+
+const NODE_YOUNG_GENERATION_MB = 16;
+
+const serverMemoryArgs = (runtimeBin: string, nodeOptions = process.env.NODE_OPTIONS ?? '') => (
+  /^node(\.exe)?$/i.test(path.basename(runtimeBin)) && !/semi[-_]space/.test(nodeOptions)
+    ? [`--max-semi-space-size=${NODE_YOUNG_GENERATION_MB}`]
+    : []
+);
 
 export type ServeMessage = { level: string; code: string | undefined; message: string };
 
@@ -68,14 +77,6 @@ function isReadyMessage(value: unknown): value is ServerReadyMessage {
     && typeof value.unauthenticatedLan === 'boolean';
 }
 
-function isNoticeObject(value: unknown): value is { message?: unknown } {
-  return Boolean(value) && typeof value === 'object';
-}
-
-function isCliNotice(value: unknown): value is { message: string } {
-  return isNoticeObject(value) && typeof value.message === 'string';
-}
-
 function isServePort(value: unknown): value is number {
   return Number.isFinite(value);
 }
@@ -94,7 +95,6 @@ async function serveCommand(options: ServeOptions) {
     const showOutput = shouldRenderHumanOutput(options);
     const jsonMessages = options.jsonMessages ?? [];
     const emitNotice = (notice: CliNotice) => {
-      if (!isCliNotice(notice)) return;
       const level = notice.level === 'error' ? 'error' : (notice.level === 'warning' ? 'warning' : 'info');
 
       if (isJsonMode(options)) {
@@ -111,15 +111,6 @@ async function serveCommand(options: ServeOptions) {
         return;
       }
 
-      if (!isQuietMode(options)) {
-        const prefix = level === 'warning' ? 'Warning' : level === 'error' ? 'Error' : 'Info';
-        const line = `${prefix}: ${notice.message}`;
-        if (level === 'error') {
-          console.error(line);
-        } else {
-          console.warn(line);
-        }
-      }
     };
     const explicitPort = options.explicitPort === true;
     const effectiveHost = resolveServeHost(isString(options.host) ? options.host : undefined);
@@ -306,7 +297,7 @@ async function serveCommand(options: ServeOptions) {
         setForegroundServerActive(false);
         setForegroundShutdown(null);
         const exitCode = signal === 'SIGINT' ? 130 : signal === 'SIGQUIT' ? 131 : 143;
-        process.exit(exitCode);
+        endProcess(exitCode, signal);
       };
 
       setForegroundShutdown(shutdownForegroundServer);
@@ -319,7 +310,7 @@ async function serveCommand(options: ServeOptions) {
       await new Promise(() => {});
     }
 
-    const serverArgs = [serverPath, '--port', String(targetPort)];
+    const serverArgs = [...serverMemoryArgs(runtimeBin), serverPath, '--port', String(targetPort)];
     serverArgs.push('--host', effectiveHost);
     if (options.apiOnly === true) {
       serverArgs.push('--api-only');

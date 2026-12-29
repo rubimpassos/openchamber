@@ -1,4 +1,5 @@
 import React from 'react';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -77,9 +78,9 @@ const ProjectMcpToolPermissionsEditor: React.FC<EditorProps> = ({ projectId, val
         const disabled = !saved && value.length >= 10;
         return (
           <details key={server} className="min-w-0">
-            <summary className="cursor-pointer truncate py-1 typography-ui-label text-foreground" title={server}>
-              <bdi>{server}</bdi>
-            </summary>
+            <DisclosureSummary className="py-1 typography-ui-label text-foreground" title={server}>
+              <bdi className="block truncate">{server}</bdi>
+            </DisclosureSummary>
             <div className="space-y-2 ps-3">
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('mcpToolPermissions.serverActions', { server })}>
                 {MCP_TOOL_EFFECTS.map((effect) => (

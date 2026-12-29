@@ -70,7 +70,7 @@ test('the union includes files unchanged in either history, staged changes and u
 });
 
 for (const [label, count, expected] of [['inherited', 2, []], ['new net debt', 3, [{ rule: timerRule, base: 2, current: 3, files: [`${ui}/a.ts`] }]]]) {
-  test(`same-file debt uses the maximum when checking ${label}`, (t) => {
+  test(`same-file debt uses the maximum when checking ${label}`, async (t) => {
     const { root, put, commit } = fixture(t);
     put(`${ui}/a.ts`, timers(1));
     const fork = commit();
@@ -79,13 +79,13 @@ for (const [label, count, expected] of [['inherited', 2, []], ['new net debt', 3
     put(`${ui}/a.ts`, timers(count));
     const histories = [fork, incoming].map((base) => compareHistory(base, root));
 
-    const violations = checkRatchet(histories, listChangedFiles(histories, root), root);
+    const violations = await checkRatchet(histories, listChangedFiles(histories, root), root);
 
     assert.deepEqual(violations, expected);
   });
 }
 
-test('independent inherited files combine without allowing a rule absent from both histories', (t) => {
+test('independent inherited files combine without allowing a rule absent from both histories', async (t) => {
   const { root, put, commit } = fixture(t);
   put(`${ui}/a.ts`, timers(1));
   put(`${ui}/b.ts`, 'export const b = 1;\n');
@@ -97,12 +97,12 @@ test('independent inherited files combine without allowing a rule absent from bo
   put(`${ui}/new.ts`, 'export const type = typeof 1;\n');
   const histories = [fork, incoming].map((base) => compareHistory(base, root));
 
-  const violations = checkRatchet(histories, listChangedFiles(histories, root), root);
+  const violations = await checkRatchet(histories, listChangedFiles(histories, root), root);
 
   assert.deepEqual(violations, [{ rule: 'anti-slop(no-runtime-typeof)', base: 0, current: 1, files: [`${ui}/new.ts`] }]);
 });
 
-test('a proven rename normalizes duplicate debt across differently named histories', (t) => {
+test('a proven rename normalizes duplicate debt across differently named histories', async (t) => {
   const { root, git, put, commit } = fixture(t);
   put(`${ui}/old.ts`, timers(2));
   const fork = commit();
@@ -112,12 +112,12 @@ test('a proven rename normalizes duplicate debt across differently named histori
   git('add', '--all');
   const histories = [fork, incoming].map((base) => compareHistory(base, root));
 
-  const violations = checkRatchet(histories, listChangedFiles(histories, root), root);
+  const violations = await checkRatchet(histories, listChangedFiles(histories, root), root);
 
   assert.deepEqual(violations, [{ rule: timerRule, base: 2, current: 3, files: [`${ui}/renamed.ts`] }]);
 });
 
-test('a moved body behind a rewritten entry spends its predecessor debt only once', (t) => {
+test('a moved body behind a rewritten entry spends its predecessor debt only once', async (t) => {
   const { root, git, put, commit } = fixture(t);
   put(`${ui}/entry.ts`, source(100) + timers(1));
   const base = commit();
@@ -126,7 +126,7 @@ test('a moved body behind a rewritten entry spends its predecessor debt only onc
   git('add', '--all');
   const history = compareHistory(base, root);
 
-  const violations = checkRatchet([history], listChangedFiles([history], root), root);
+  const violations = await checkRatchet([history], listChangedFiles([history], root), root);
 
   assert.equal(history.renames.get(`${ui}/body.ts`), `${ui}/entry.ts`);
   assert.deepEqual(violations, [{ rule: timerRule, base: 1, current: 2, files: [`${ui}/body.ts`] }]);

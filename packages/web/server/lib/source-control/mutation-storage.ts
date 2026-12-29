@@ -1,4 +1,4 @@
-import { isPlainObject, isString } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject, isString } from '../shared/guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -50,10 +50,6 @@ export interface MutationRecord {
 
 export type MutationClaim = Omit<MutationRecord, 'state' | 'startedAt' | 'updatedAt' | 'expiresAt' | 'result' | 'target'> & {
   target: StoredMutationTarget;
-  state?: 'running';
-  startedAt?: number;
-  updatedAt?: number;
-  expiresAt?: number;
 };
 
 export interface MutationCompletion {
@@ -84,9 +80,6 @@ interface MutationStoreOptions {
   maxRecords?: number;
   terminalTtlMs?: number;
 }
-
-type MutationValue = MutationSnapshot | MutationRecord | MutationClaim | MutationCompletionInput | AccountIdentity
-  | SourceControlProjectRef | StoredMutationTarget | MutationResultInput | NonNullable<MutationResult['commitMap']>[number];
 
 const VERSION = 1;
 const DEFAULT_MAX_RECORDS = 500;
@@ -143,11 +136,6 @@ const emptyState = (): MutationSnapshot => ({ version: VERSION, records: {} });
 const isBoolean = (value: boolean) => Object.prototype.toString.call(value) === '[object Boolean]';
 const isFunction = (value: () => number) => Object.prototype.toString.call(value) === '[object Function]';
 const isNonEmptyString = (value: unknown): value is string => isString(value) && value.length > 0;
-const hasExactKeys = (value: MutationValue, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
 const isTimestamp = (value: number) => Number.isSafeInteger(value) && value >= 0;
 const isPositiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 const isNonNegativeInteger = (value: number) => Number.isSafeInteger(value) && value >= 0;
@@ -342,9 +330,7 @@ export function createMutationStore({
   };
   const normalizeClaim = (record: MutationClaim, timestamp: number) => {
     if (!isPlainObject(record)
-      || !hasExactKeys(record, ['key', 'inputDigest', 'kind', 'actor', 'target'], ['state', 'startedAt', 'updatedAt', 'expiresAt'])
-      || (record.state !== undefined && record.state !== 'running')) throw invalidState();
-    const startedAt = record.startedAt ?? timestamp;
+      || !hasExactKeys(record, ['key', 'inputDigest', 'kind', 'actor', 'target'])) throw invalidState();
     const candidate: MutationRecord = {
       key: record.key,
       inputDigest: record.inputDigest,
@@ -352,9 +338,9 @@ export function createMutationStore({
       actor: record.actor,
       target: record.target,
       state: 'running',
-      startedAt,
-      updatedAt: record.updatedAt ?? startedAt,
-      expiresAt: record.expiresAt ?? (startedAt + terminalTtlMs),
+      startedAt: timestamp,
+      updatedAt: timestamp,
+      expiresAt: timestamp + terminalTtlMs,
     };
     if (!isRecord(candidate, candidate.key)) throw invalidState();
     return {

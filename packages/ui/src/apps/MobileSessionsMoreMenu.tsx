@@ -50,6 +50,7 @@ export const MobileSessionsMoreMenu = ({ footer, guestPages, t }: {
           type="button"
           variant="chip"
           size="sm"
+          className="active:text-foreground"
           aria-label={t('sessions.sidebar.header.actions.more')}
           title={t('sessions.sidebar.header.actions.more')}
           style={{ touchAction: 'manipulation' }}

@@ -18,4 +18,20 @@ describe('notification trigger delegated transport', () => {
     expect(sendPushToAllUiSessions.mock.calls[0][0].data.sessionName).toBe('Agent session');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it('hands a settled goal from an agent server to the front door without the owner preferences', async () => {
+    const broadcastUiNotification = vi.fn();
+    const runtime = createNotificationTriggerRuntime({
+      buildOpenCodeUrl: (route) => `http://agent${route}`, getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => Response.json({ data: { id: 'ses_1', title: 'Agent session' } }),
+      readSettingsFromDisk: async () => ({}), deliveredByFrontDoor: true,
+      emitDesktopNotification: () => false, broadcastUiNotification, sendPushToAllUiSessions: async () => {}, sendApnsToAllUiSessions: async () => {},
+    });
+    await runtime.notifyGoalSettled({ sessionId: 'ses_1', directory: '/agent/repo', status: 'blocked', goal: { objective: 'Ship it', statusReason: 'no access' } });
+    expect(broadcastUiNotification).toHaveBeenCalledTimes(1);
+    const [payload] = broadcastUiNotification.mock.calls[0];
+    expect(payload).toMatchObject({ kind: 'goal', sessionId: 'ses_1', directory: '/agent/repo', tag: 'goal-ses_1' });
+    // Only the clients know whether the owner wants notices while a page is in front.
+    expect(payload).not.toHaveProperty('requireHidden');
+  });
 });

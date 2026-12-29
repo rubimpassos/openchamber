@@ -49,6 +49,7 @@ export function createSpaceCleanup<Archive, Removal extends { readonly removed: 
     let running = space.state === 'running';
     let started = false;
     if (startStopped && !running && space.state === 'exited' && placeKindOf(space.placeId) !== 'host-root') {
+      await strayStops.get(space.id);
       try {
         await manager.startSpace({ spaceId: space.id });
         running = true;

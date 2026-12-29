@@ -68,7 +68,7 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
                 </SettingsFieldRow>
                 {matchesField(failure, 'name') ? <p role="alert" className="typography-meta text-[var(--status-error-text)]">{failure?.message}</p> : null}
               </div>
-              <SettingsCheckboxRow checked onChange={() => mode.onUnprotect(form.name, form.transport)} disabled={controlsDisabled} settingsItem="mcp.protect"
+              <SettingsCheckboxRow control={mode.kind === 'create' ? 'checkbox' : 'switch'} checked onChange={() => mode.onUnprotect(form.name, form.transport)} disabled={controlsDisabled} settingsItem="mcp.protect"
                 label={t('settings.mcp.page.server.protect')} ariaLabel={t('settings.mcp.page.server.protect')}
                 info={t('settings.mcp.page.scope.protectedInfo')}
                 description={service?.administration === 'shared' ? t('settings.mcp.page.scope.sharedAdministration') : undefined} />
@@ -91,7 +91,7 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
             ]} /></SettingsFieldRow>
           </SettingsSection>
           <ProtectedMcpDefinitionFields form={form} setForm={setForm} failure={failure} revision={saved?.revision} missing={missing} />
-          <ProtectedMcpPolicyFields form={form} setForm={setForm} failure={failure} onCommit={autosave.requestSave} disabled={controlsDisabled} />
+          <ProtectedMcpPolicyFields form={form} setForm={setForm} failure={failure} onCommit={autosave.requestSave} disabled={controlsDisabled} control={mode.kind === 'create' ? 'checkbox' : 'switch'} />
         </fieldset>
         <ProtectedMcpCredentials state={state} actions={actions} reloadProtected={protectedMcp.reload} />
         {saved && (destinationDirty || typedSecrets) ? <div className="space-y-3 pb-6" data-protected-save>

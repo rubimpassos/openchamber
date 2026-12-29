@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { updateBrowserURL } from './serializeRoute';
 import type { AppRouteState } from './serializeRoute';
 import { parseRoute } from './parseRoute';
@@ -9,7 +9,6 @@ type HistoryStub = {
   state: unknown;
   lastURL: string | null;
   replaceState(state: unknown, _title: string, url?: string): void;
-  pushState(state: unknown, _title: string, url?: string): void;
 };
 
 const installWindow = (href: string): HistoryStub => {
@@ -18,10 +17,6 @@ const installWindow = (href: string): HistoryStub => {
     state: null,
     lastURL: null,
     replaceState(state, _title, url) {
-      this.state = state;
-      this.lastURL = url ?? null;
-    },
-    pushState(state, _title, url) {
       this.state = state;
       this.lastURL = url ?? null;
     },
@@ -41,21 +36,7 @@ const installWindow = (href: string): HistoryStub => {
   return history;
 };
 
-const historyOf = (): HistoryStub =>
-  (globalThis.window as unknown as { history: HistoryStub }).history;
-
-beforeEach(() => {
-  installWindow('http://127.0.0.1:5173/app');
-});
-
 afterEach(() => {
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: originalWindow,
-  });
-});
-
-afterAll(() => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: originalWindow,
@@ -70,23 +51,24 @@ const sessionState = (sessionId: string): AppRouteState => ({
 
 describe('updateBrowserURL', () => {
   test('rewrites the URL with the selected session', () => {
-    installWindow('http://127.0.0.1:5173/app');
+    const history = installWindow('http://127.0.0.1:5173/app');
 
     updateBrowserURL(sessionState('ses_main'), { replace: true, force: true });
 
-    const writtenURL = historyOf().lastURL ?? '';
+    const writtenURL = history.lastURL ?? '';
     expect(writtenURL).toContain('session=ses_main');
   });
 
   test('round-trips an explicit bot item target without a session', () => {
     // Given a notification target and an unrelated currently open session.
+    const history = installWindow('http://127.0.0.1:5173/app');
     const botsTarget = { projectId: 'project-1', itemId: 'item_2' };
 
     // When the explicit target is serialized.
     updateBrowserURL({ ...sessionState('ses_unrelated'), botsTarget }, { replace: true });
 
     // Then the URL names only the item and parses back to the same target.
-    const url = new URL(historyOf().lastURL ?? '', 'http://localhost');
+    const url = new URL(history.lastURL ?? '', 'http://localhost');
     const route = parseRoute(url.searchParams);
     expect(route.botsTarget).toEqual(botsTarget);
     expect(route.sessionId).toBeNull();
@@ -94,12 +76,12 @@ describe('updateBrowserURL', () => {
 
   test('removes a consumed bot target when ordinary app state replaces the entry', () => {
     // Given an incoming item URL whose target has already been applied.
-    installWindow('http://127.0.0.1:5173/app?botsProject=project-1&botItem=item-1');
+    const history = installWindow('http://127.0.0.1:5173/app?botsProject=project-1&botItem=item-1');
 
     // When normal app state is serialized without a pending target.
     updateBrowserURL({ sessionId: null, isSettingsOpen: false, settingsPath: '' }, { replace: true });
 
     // Then the one-shot target cannot be reapplied by a later URL sync.
-    expect(historyOf().lastURL).toBe('/app');
+    expect(history.lastURL).toBe('/app');
   });
 });

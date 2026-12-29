@@ -961,8 +961,6 @@ const failureFromIssue = (issue: ManifestIssue): ParseManifestFailure => {
       return fail('invalid-panel', 'panel.badge must be "unread" or "count".');
     case 'contributes.panel.mobile':
       return fail('invalid-panel', 'panel.mobile is true or left out.');
-    case 'contributes.capabilities':
-      return fail('invalid-capabilities', DECLARED_CAPABILITIES_MESSAGE);
     default:
       break;
   }

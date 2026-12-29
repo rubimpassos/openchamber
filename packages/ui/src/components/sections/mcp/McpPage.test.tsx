@@ -9,7 +9,7 @@ Object.assign(globalThis, {
   window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
   HTMLInputElement: browser.HTMLInputElement, HTMLTextAreaElement: browser.HTMLTextAreaElement,
-  HTMLButtonElement: browser.HTMLButtonElement, ShadowRoot: browser.ShadowRoot,
+  HTMLButtonElement: browser.HTMLButtonElement, NodeFilter: browser.NodeFilter, ShadowRoot: browser.ShadowRoot,
   DocumentFragment: browser.DocumentFragment, KeyboardEvent: browser.KeyboardEvent,
   Event: browser.Event, FocusEvent: browser.FocusEvent, CustomEvent: browser.CustomEvent,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
@@ -343,4 +343,81 @@ test('using a protected grid card here is immediately reflected in its edit page
   await act(async () => { rowActions.click(); });
   expect([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((item) => item.textContent))
     .toContain(dict['settings.mcp.protected.action.resetHere']);
+});
+
+test('removing a variable keeps the reveal state on the rows below it', async () => {
+  await act(async () => {
+    useMcpConfigStore.setState({
+      selectedMcpName: 'env',
+      serversByDirectory: { __default__: [{ name: 'env', type: 'local', command: ['npx'], environment: { A: 'one', B: 'two', C: 'three' } }] },
+      updateMcp: async () => ({ ok: true }),
+    });
+  });
+  await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+  const typeOf = (value: string) => [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === value)?.type;
+  await act(async () => { container.querySelectorAll<HTMLElement>('button[title="Show"]')[1]?.click(); });
+  expect([typeOf('two'), typeOf('three')]).toEqual(['text', 'password']);
+  await act(async () => { container.querySelector<HTMLElement>('button[aria-label="Remove variable"]')?.click(); });
+  expect(typeOf('one')).toBe(undefined);
+  expect([typeOf('two'), typeOf('three')]).toEqual(['text', 'password']);
+});
+
+test('a link typed into the command box continues in the link field', async () => {
+  await act(async () => {
+    useMcpConfigStore.setState({ selectedMcpName: 'local', serversByDirectory: { __default__: [{ name: 'local', type: 'local', command: ['npx'] }] } });
+  });
+  await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+  const box = [...container.querySelectorAll<HTMLTextAreaElement>('textarea')].find((entry) => entry.value === 'npx');
+  if (!box) throw new Error('Missing MCP command field');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  if (!setValue) throw new Error('Missing textarea setter');
+  await act(async () => {
+    box.focus();
+    setValue.call(box, 'https://m');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const link = [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === 'https://m');
+  if (!link) throw new Error('Missing MCP URL field');
+  expect(document.activeElement === link).toBe(true);
+  expect(link.selectionStart).toBe('https://m'.length);
+});
+
+test('importing a JSON snippet keeps its OAuth client settings', async () => {
+  const { MCP_DRAFT_OAUTH_UNSET } = await import('./mcpDraft');
+  const created: McpDraft[] = [];
+  await act(async () => {
+    useMcpConfigStore.setState({
+      selectedMcpName: 'new-mcp-server',
+      serversByDirectory: { __default__: [] },
+      mcpDraft: {
+        name: 'new-mcp-server', scope: 'user', type: 'local', command: [], url: '', environment: [], headers: [],
+        ...MCP_DRAFT_OAUTH_UNSET, oauthAuthServerMetadataUrl: '', protocol: 'auto',
+        timeoutStartup: '', timeoutCatalog: '', timeoutExecution: '', codemode: 'default', disabled: false,
+      },
+      createMcp: async (config) => { created.push(config); return { ok: true }; },
+    });
+  });
+  await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+  const click = async (scope: string, label: string) => {
+    const button = [...document.querySelectorAll<HTMLElement>(`${scope} button`)].find((entry) => entry.textContent?.trim() === label);
+    if (!button) throw new Error(`Missing button: ${label}`);
+    await act(async () => { button.click(); });
+  };
+  await click('body', 'Import from JSON snippet');
+  const box = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea');
+  if (!box) throw new Error('Missing import field');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  if (!setValue) throw new Error('Missing textarea setter');
+  await act(async () => {
+    setValue.call(box, JSON.stringify({
+      mcp: { docs: { type: 'remote', url: 'https://docs.test/mcp', oauth: { client_id: 'abc', client_secret: 'shh', callback_port: 4242 } } },
+    }));
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('[role="dialog"]', 'Import');
+  await click('body', 'Create');
+  expect(created).toHaveLength(1);
+  expect(created[0]).toMatchObject({
+    name: 'docs', oauthEnabled: true, oauthClientId: 'abc', oauthClientSecret: 'shh', oauthCallbackPort: '4242',
+  });
 });

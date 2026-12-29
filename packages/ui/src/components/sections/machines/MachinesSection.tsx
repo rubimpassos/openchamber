@@ -73,6 +73,7 @@ function AutoIncludesLocalField() {
     <SettingsCheckboxRow
       checked={included ?? true}
       disabled={included === undefined || saving}
+      loading={saving}
       onChange={(next) => void save(next)}
       label={label}
       ariaLabel={label}
@@ -93,6 +94,7 @@ export function MachineAccessField({ onChange }: { onChange: () => void }) {
     <SettingsCheckboxRow
       checked={allowed}
       disabled={saving}
+      loading={saving}
       onChange={(next) => void save(next).then(onChange)}
       label={t('settings.machines.accountHubs.label')}
       ariaLabel={t('settings.machines.accountHubs.label')}

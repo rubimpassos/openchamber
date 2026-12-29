@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { requestOrigin, renderOauthCallbackPage } from '../shared/oauth-callback.js';
+import { requestOrigin } from '../shared/oauth-callback.js';
+import { renderOauthCallbackPage } from '../shared/oauth-callback-page.js';
 import type { Application, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { AdminAnswerFor, AdminRequest, AdminResult } from './service-client.js';
 

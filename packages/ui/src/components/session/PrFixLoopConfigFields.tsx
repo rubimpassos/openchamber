@@ -34,7 +34,7 @@ export function PrFixLoopConfigFields({ config, onChange, disabled = false, sett
   const anchor = (field: keyof FixLoopConfig) => settings ? `integrations.pr-fix-loop.${field}` : undefined;
   return (
     <div className={SETTINGS_FIELDS_STACK_CLASS}>
-      <SettingsCheckboxRow checked={config.watch === true} disabled={disabled} onChange={(watch) => onChange({ watch })}
+      <SettingsCheckboxRow control={settings ? 'switch' : 'checkbox'} checked={config.watch === true} disabled={disabled} onChange={(watch) => onChange({ watch })}
         label={t('prFixLoop.config.watch')} info={t('prFixLoop.config.watch.info')} settingsItem={anchor('watch')} />
       <SettingsFieldRow label={t('prFixLoop.config.maxIterations')} info={t('prFixLoop.config.maxIterations.info')} settingsItem={anchor('maxIterations')}>
         <NumberInput value={config.maxIterations} min={1} max={50} step={1} disabled={disabled}
@@ -55,9 +55,9 @@ export function PrFixLoopConfigFields({ config, onChange, disabled = false, sett
             { value: 'review', label: t('prFixLoop.config.triggers.review'), disabled },
           ]} />
       </SettingsStackedField>
-      <SettingsCheckboxRow checked={config.ignoreSelf} disabled={disabled} onChange={(ignoreSelf) => onChange({ ignoreSelf })}
+      <SettingsCheckboxRow control={settings ? 'switch' : 'checkbox'} checked={config.ignoreSelf} disabled={disabled} onChange={(ignoreSelf) => onChange({ ignoreSelf })}
         label={t('prFixLoop.config.ignoreSelf')} info={t('prFixLoop.config.ignoreSelf.info')} settingsItem={anchor('ignoreSelf')} />
-      <SettingsCheckboxRow checked={config.ignoreBots} disabled={disabled} onChange={(ignoreBots) => onChange({ ignoreBots })}
+      <SettingsCheckboxRow control={settings ? 'switch' : 'checkbox'} checked={config.ignoreBots} disabled={disabled} onChange={(ignoreBots) => onChange({ ignoreBots })}
         label={t('prFixLoop.config.ignoreBots')} settingsItem={anchor('ignoreBots')} />
       <SettingsStackedField label={t('prFixLoop.config.allowAuthors')} info={t('prFixLoop.config.allowAuthors.info')} settingsItem={anchor('allowAuthors')}>
         <ConfigTextInput name="allowAuthors" value={config.allowAuthors.join(', ')} disabled={disabled} label={t('prFixLoop.config.allowAuthors')}
@@ -67,7 +67,7 @@ export function PrFixLoopConfigFields({ config, onChange, disabled = false, sett
         <ConfigTextInput name="blockAuthors" value={config.blockAuthors.join(', ')} disabled={disabled} label={t('prFixLoop.config.blockAuthors')}
           onCommit={(value) => onChange({ blockAuthors: parseFixLoopAuthors(value) })} />
       </SettingsStackedField>
-      <SettingsCheckboxRow checked={config.mentionOnly} disabled={disabled} onChange={(mentionOnly) => onChange({ mentionOnly })}
+      <SettingsCheckboxRow control={settings ? 'switch' : 'checkbox'} checked={config.mentionOnly} disabled={disabled} onChange={(mentionOnly) => onChange({ mentionOnly })}
         label={t('prFixLoop.config.mentionOnly')} settingsItem={anchor('mentionOnly')} />
       <SettingsStackedField label={t('prFixLoop.config.mentionText')} settingsItem={anchor('mentionText')}>
         <ConfigTextInput name="mentionText" value={config.mentionText} disabled={disabled} required={config.mentionOnly} label={t('prFixLoop.config.mentionText')}

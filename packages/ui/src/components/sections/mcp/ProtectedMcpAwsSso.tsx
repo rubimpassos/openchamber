@@ -23,7 +23,7 @@ export function ProtectedMcpAwsSso({ value, onChange, failure, disabled }: Props
     roleName: t('settings.mcp.protectedPage.aws.roleName'),
   };
   return <SettingsSection title="AWS IAM Identity Center" contentClassName="space-y-4">
-    <SettingsCheckboxRow checked={value !== null} disabled={disabled} label={t('settings.mcp.protectedPage.aws.enable')}
+    <SettingsCheckboxRow control="checkbox" checked={value !== null} disabled={disabled} label={t('settings.mcp.protectedPage.aws.enable')}
       onChange={(enabled) => onChange(enabled ? { startUrl: '', region: '', defaultProfile: 'default',
         profiles: [{ name: 'default', accountId: '', roleName: '' }] } : null)} />
     {value ? <>

@@ -9,7 +9,6 @@ export interface PwaSettings {
 }
 
 export interface PwaManifestDependencies {
-  process: Pick<NodeJS.Process, 'platform'>;
   resolveProjectDirectory: (request: ProjectDirectoryRequest) => Promise<ProjectDirectoryResolution>;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
@@ -60,7 +59,6 @@ const mapPwaOrientationToManifest = (value: string) => {
 
 export const registerPwaManifestRoute = (app: Application, dependencies: PwaManifestDependencies) => {
   const {
-    process,
     resolveProjectDirectory,
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
@@ -144,10 +142,7 @@ export const registerPwaManifestRoute = (app: Application, dependencies: PwaMani
         if (directory === null || directory.length === 0) {
           return '';
         }
-        const preparedDirectory = process.platform === 'win32'
-          ? directory.replace(/\//g, '\\\\')
-          : directory;
-        return `?directory=${encodeURIComponent(preparedDirectory)}`;
+        return `?directory=${encodeURIComponent(directory)}`;
       })();
 
       const response = await fetchImpl(buildOpenCodeUrl(`/api/session${query}`, ''), {

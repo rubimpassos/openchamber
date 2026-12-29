@@ -44,7 +44,7 @@ const controlProperties = {
   'openchamber:tracker-providers-changed': z.object({}),
   'openchamber:guests-changed': z.object({}),
   'openchamber:limit-failover': z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('account'), sessionId, providerId: id, fromAccount: text.nullable(), toAccount: id }),
+    z.object({ kind: z.literal('account'), sessionId, providerId: id, fromAccount: text.nullable(), toAccount: id, borrowed: z.boolean().optional() }),
     z.object({ kind: z.literal('model'), sessionId, providerId: id, modelId: id, toProviderId: id, toModelId: id }),
   ]),
   'openchamber:routing.updated': z.object({ available: z.boolean(), autoReady: z.boolean(), jevAvailable: z.boolean().optional(), tokenPresent: z.boolean(), jevSource: z.enum(['typesafe', 'zen-free']) }),

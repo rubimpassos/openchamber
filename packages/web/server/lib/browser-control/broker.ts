@@ -40,6 +40,7 @@ export interface BrowserControlRequest {
   action: string;
   parameters: BrowserControlParameters;
   context: BrowserProviderContext;
+  timeoutMs: number;
 }
 
 export interface BrowserControlResult {
@@ -109,6 +110,7 @@ export const createBrowserControlBroker = ({
           directory: context?.directory ?? null,
           sessionId: context?.sessionId ?? null,
         },
+        timeoutMs: boundedTimeout,
       });
       if (!listenerCount) {
         const message = connectedClientCount?.() === 0

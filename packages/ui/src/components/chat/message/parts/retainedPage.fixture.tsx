@@ -176,9 +176,9 @@ export async function loadRetainedPageApp() {
   const unused = () => { throw new Error('The theme is fixed in this stand'); };
   const themeSystem: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
-    isSystemPreference: false, themeMode: 'light', lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id,
+    themeMode: 'light', lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id,
     setTheme: unused, reloadCustomThemes: unused, importTheme: unused, deleteImportedTheme: unused,
-    setSystemPreference: unused, setThemeMode: unused, setLightThemePreference: unused, setDarkThemePreference: unused,
+    setThemeMode: unused, setLightThemePreference: unused, setDarkThemePreference: unused,
   };
   const mount = (node: React.ReactNode) => {
     const host = document.body.appendChild(document.createElement('div'));

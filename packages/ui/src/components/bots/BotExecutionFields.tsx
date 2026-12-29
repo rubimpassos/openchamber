@@ -25,8 +25,8 @@ export function BotExecutionFields({ bot, directory, onChange }: { readonly bot:
       <BotSelectField<BotDefinition['notify']> label={t('sessions.scheduledTasks.editor.notify.label')} value={bot.notify} onChange={(notify) => onChange({ notify })} options={[
         { value: 'attention', label: t('sessions.scheduledTasks.editor.notify.attention') }, { value: 'finish', label: t('sessions.scheduledTasks.editor.notify.finish') },
       ]} />
-      <SettingsCheckboxRow label={t('suggestedTasks.lens.editor.web')} checked={bot.web} onChange={(web) => onChange({ web })} />
-      <SettingsCheckboxRow label={t('bots.isolated')} checked={bot.isolated} onChange={(isolated) => onChange({ isolated })} />
+      <SettingsCheckboxRow control="checkbox" label={t('suggestedTasks.lens.editor.web')} checked={bot.web} onChange={(web) => onChange({ web })} />
+      <SettingsCheckboxRow control="checkbox" label={t('bots.isolated')} checked={bot.isolated} onChange={(isolated) => onChange({ isolated })} />
       <p className="typography-meta text-[var(--status-warning-text)]">{t('bots.ambientWarning')}</p>
     </SettingsSection>
     {bot.isolated ? <BotSpaceFields bot={bot} directory={directory} onChange={onChange} /> : null}
@@ -38,7 +38,7 @@ export function BotExecutionFields({ bot, directory, onChange }: { readonly bot:
       </SettingsTwoColumn>
     </SettingsSection>
     <SettingsSection title={t('bots.proof')} contentClassName="space-y-4">
-      <SettingsCheckboxRow label={t('bots.proof')} checked={bot.proof !== undefined} onChange={(enabled) => onChange({ proof: enabled ? { command: '', args: [] } : undefined })} />
+      <SettingsCheckboxRow control="checkbox" label={t('bots.proof')} checked={bot.proof !== undefined} onChange={(enabled) => onChange({ proof: enabled ? { command: '', args: [] } : undefined })} />
       {bot.proof ? <>
         <SettingsStackedField label={t('bots.proofCommand')}><Input dir="ltr" required aria-label={t('bots.proofCommand')} value={bot.proof.command} onChange={(event) => onChange({ proof: { command: event.target.value, args: bot.proof?.args ?? [] } })} /></SettingsStackedField>
         <SettingsStackedField label={t('bots.proofArgs')} description={t('bots.proofArgsHint', { files: '{files}' })} controlClassName="max-w-none w-full">

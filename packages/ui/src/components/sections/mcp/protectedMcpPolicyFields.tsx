@@ -16,9 +16,10 @@ type Props = {
   readonly failure: FieldFailure | null;
   readonly onCommit: () => void;
   readonly disabled: boolean;
+  readonly control: 'switch' | 'checkbox';
 };
 
-export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, disabled }: Props) {
+export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, disabled, control }: Props) {
   const { t } = useI18n();
   const updateRule = (index: number, rule: Rule) => setForm((current) => ({
     ...current, policy: { ...current.policy, argumentPolicy: current.policy.argumentPolicy.map((entry, i) => i === index ? rule : entry) },
@@ -45,7 +46,7 @@ export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, dis
             value={rule.tool} failure={failure} onChange={(tool) => updateRule(index, { ...rule, tool })} />
           <TextField path={`policy.argumentPolicy.${index}.argument`} label="settings.mcp.protectedPage.ruleArgument"
             value={rule.argument} failure={failure} onChange={(argument) => updateRule(index, { ...rule, argument })} />
-          <SettingsCheckboxRow checked={rule.allow !== undefined} disabled={disabled || rule.deny === undefined}
+          <SettingsCheckboxRow control={control} checked={rule.allow !== undefined} disabled={disabled || rule.deny === undefined}
             label={t('settings.mcp.protectedPage.restrictAllowedValues')} onChange={(checked) => {
               // An empty allow list refuses every call to the tool, so it waits for its first value before saving.
               if (checked) { updateRule(index, { ...rule, allow: [] }); return; }
@@ -55,7 +56,7 @@ export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, dis
           {rule.allow !== undefined ? <StringRows path={`policy.argumentPolicy.${index}.allow`} label="settings.mcp.protectedPage.allowedValues"
             values={rule.allow} maxItems={512} maxLength={512} failure={failure} description={t('settings.mcp.protectedPage.emptyAllow')}
             onChange={(allow) => updateRule(index, { ...rule, allow })} onCommit={onCommit} /> : null}
-          <SettingsCheckboxRow checked={rule.deny !== undefined} disabled={disabled || rule.allow === undefined}
+          <SettingsCheckboxRow control={control} checked={rule.deny !== undefined} disabled={disabled || rule.allow === undefined}
             label={t('settings.mcp.protectedPage.blockDeniedValues')} onChange={(checked) => {
               if (checked) updateRule(index, { ...rule, deny: [] });
               else if (rule.allow !== undefined) { const { deny: _deny, ...rest } = rule; updateRule(index, { ...rest, allow: rule.allow }); }

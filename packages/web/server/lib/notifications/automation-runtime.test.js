@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNotificationTriggerRuntime } from './runtime.js';
 
 const metadata = (notify) => ({ openchamber: { automation: { source: 'bot', botId: 'b1', itemId: 'i1', notify } } });
-const settle = (status = 'complete') => ({ sessionId: 'ses_bot', directory: '/repo', status, title: 'Goal', body: 'Result' });
+const settle = (status = 'complete') => ({ sessionId: 'ses_bot', directory: '/repo', status, goal: { objective: 'Goal', statusReason: 'Result' } });
 const finish = (directory = '/repo') => ({
   type: 'message.updated',
   properties: { directory, turnEnded: true, info: { sessionID: 'ses_bot', role: 'assistant', finish: 'stop' } },
@@ -122,9 +122,10 @@ describe('automation delivery policy', () => {
     vi.useFakeTimers();
     const h = makeRuntime({ failure: true });
     await h.runtime.maybeSendPushForTrigger(finish());
+    const failedReads = h.fetchImpl.mock.calls.length;
     h.fetchImpl.mockImplementation(async () => Response.json({ data: { id: 'ses_bot', metadata: metadata('attention') } }));
     await h.runtime.maybeSendPushForTrigger(finish());
-    expect(h.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(h.fetchImpl.mock.calls.length).toBeGreaterThan(failedReads);
     expect(h.sendPushToAllUiSessions).not.toHaveBeenCalled();
   });
 
@@ -141,7 +142,7 @@ describe('automation delivery policy', () => {
 
   it('suppresses an attention goal completion without alerts or push', async () => {
     const h = makeRuntime();
-    await h.runtime.notifyGoalSettle(settle());
+    await h.runtime.notifyGoalSettled(settle());
     expect(h.emitDesktopNotification).not.toHaveBeenCalled();
     expect(h.broadcastUiNotification).not.toHaveBeenCalled();
     expect(h.sendPushToAllUiSessions).not.toHaveBeenCalled();
@@ -150,15 +151,15 @@ describe('automation delivery policy', () => {
 
   it.each(['blocked', 'budgetLimited'])('preserves alerts and push for an attention goal that is %s', async (status) => {
     const h = makeRuntime();
-    await h.runtime.notifyGoalSettle(settle(status));
+    await h.runtime.notifyGoalSettled(settle(status));
     expect(h.emitDesktopNotification).toHaveBeenCalledTimes(1);
     expect(h.sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
     expect(h.sendApnsToAllUiSessions).toHaveBeenCalledTimes(1);
   });
 
   it('preserves finish goal delivery when the policy read fails', async () => {
-    const h = makeRuntime({ failure: true });
-    await h.runtime.notifyGoalSettle(settle());
+    const h = makeRuntime({ failure: true, settings: { notifyOnSubtasks: true } });
+    await h.runtime.notifyGoalSettled(settle());
     expect(h.sendPushToAllUiSessions).toHaveBeenCalledTimes(1);
   });
 

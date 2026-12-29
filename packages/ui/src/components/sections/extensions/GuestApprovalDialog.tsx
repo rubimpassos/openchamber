@@ -2,6 +2,7 @@ import React from 'react';
 import { serviceProvides, type GuestCapability } from '@openchamber/sdk';
 
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import {
   Dialog,
   DialogContent,
@@ -315,26 +316,25 @@ export const GuestApprovalDialog: React.FC<GuestApprovalDialogProps> = ({ guest,
           })}
         </ul>
         <DialogFooter>
-          <Button
-            size="sm"
+          <BusyButton
             variant="ghost"
-            disabled={busy}
+            busy={busy}
             onClick={() => guest && onDecline(guest)}
           >
             {t('settings.extensions.dialog.decline')}
-          </Button>
+          </BusyButton>
           {onLater ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={onLater}>
+            <Button variant="outline" disabled={busy} onClick={onLater}>
               {t('settings.extensions.dialog.later')}
             </Button>
           ) : null}
-          <Button
-            size="sm"
+          <BusyButton
+            busy={busy}
             disabled={busy || loopback?.status === 'config-invalid'}
             onClick={() => guest && onApprove(guest)}
           >
             {t('settings.extensions.dialog.approve')}
-          </Button>
+          </BusyButton>
         </DialogFooter>
       </DialogContent>
     </Dialog>

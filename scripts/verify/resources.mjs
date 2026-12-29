@@ -29,7 +29,7 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
   let stopping = null
   let releaseSlot = null
   let snapshot = null
-  let cleanWarmup = true
+  let home = null
 
   const stopBrowser = async () => {
     const running = browser ?? await browserStarting?.catch(() => null)
@@ -73,6 +73,7 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
         onStop: (stop) => { stopStand = stop },
       })
     assertOpen()
+    home = stand.home
     if (!options.attach) {
       writeFileSync(join(outDir, "stand.json"), JSON.stringify({ ...stand.describe(), ...(dedicated ? { isolation: "stand" } : {}) }, null, 2))
     }
@@ -82,8 +83,7 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
     assertOpen()
     const reset = await stand.reset()
     if (reset?.failure) throw new Error(reset.failure)
-    const warmed = await factories.warmUp({ stand, browser })
-    if (warmed === false) cleanWarmup = false
+    await factories.warmUp({ stand, browser })
     assertOpen()
     active = { stand, browser }
     log(`warmed up after ${Math.round((Date.now() - startedAt) / 1000)}s`)
@@ -115,7 +115,6 @@ export const createRunResources = ({ options, outDir, log }, factories) => {
     stopBrowser,
     close,
     useSnapshot(next) { snapshot = next },
-    get cleanWarmup() { return cleanWarmup },
-    stageSnapshot() { if (active?.stand.home) snapshot?.stage(active.stand.home) },
+    stageSnapshot() { if (home) snapshot?.stage(home) },
   }
 }

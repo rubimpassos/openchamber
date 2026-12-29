@@ -80,10 +80,11 @@ const elements = (): BrowserSnapshotElement[] => [
 ];
 
 const navigate = (url: string): void => {
+  const { host } = new URL(url);
   if (page.url !== 'about:blank') page.history.push(page.url);
   page.forward = [];
   page.url = url;
-  page.title = `Stub page for ${new URL(url).host}`;
+  page.title = `Stub page for ${host}`;
   page.scrollY = 0;
 };
 
@@ -224,7 +225,6 @@ type Surface = {
   pressed: boolean;
   hue: number;
   controller: SurfaceController;
-  lastKey: string;
   clipboard: string;
   agentActiveUntil: number;
   waiters: Array<() => void>;
@@ -238,7 +238,6 @@ const surface: Surface = {
   pressed: false,
   hue: 210,
   controller: 'none',
-  lastKey: '',
   clipboard: '',
   agentActiveUntil: 0,
   waiters: [],
@@ -378,7 +377,6 @@ const applyInput = (events: SurfaceInputEvent[]): void => {
       if (event.action === 'down') surface.pressed = true;
       if (event.action === 'up') surface.pressed = false;
     } else if (event.type === 'key' && event.action === 'down') {
-      surface.lastKey = event.key;
       surface.hue = (surface.hue + 23) % 360;
       if ((event.modifiers.meta || event.modifiers.ctrl) && event.key.toLowerCase() === 'c') {
         surface.clipboard = `Copied from the stub at ${new Date().toISOString()}`;
@@ -518,8 +516,8 @@ http.createServer((req, res) => {
       } catch {
         // not JSON; refused below
       }
-      if (!target) {
-        json(res, 400, { ok: false, error: 'url is required' });
+      if (!URL.canParse(target)) {
+        json(res, 400, { ok: false, error: 'a full url is required, such as https://example.com' });
         return;
       }
       navigate(target);

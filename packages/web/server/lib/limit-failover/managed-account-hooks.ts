@@ -1,3 +1,18 @@
+import { USAGE_URL } from './account-schemas.js';
+
+export const MANAGED_ACCOUNT_HELPERS = `const USAGE_URL = ${JSON.stringify(USAGE_URL)}
+
+// What Anthropic's anthropic-ratelimit-unified-* headers say about a 429: the
+// account's rejected status, the reset epoch and the window that rejected.
+const captureHeaders = (response) => {
+  const status = response.headers.get("anthropic-ratelimit-unified-status")
+  if (!status) return undefined
+  const reset = Number(response.headers.get("anthropic-ratelimit-unified-reset"))
+  const resetAt = Number.isFinite(reset) && reset > 0 ? (reset < 1e10 ? reset * 1000 : reset) : undefined
+  const claim = response.headers.get("anthropic-ratelimit-unified-representative-claim")
+  return { status, ...(resetAt !== undefined ? { resetAt } : {}), ...(claim ? { claim } : {}) }
+}`;
+
 export const createManagedAccountSetupCode = (callbackExpr: string) => `
     // The 429 headers a session hit last, consumed by the retry report that
     // follows it; a report without them decides as before.

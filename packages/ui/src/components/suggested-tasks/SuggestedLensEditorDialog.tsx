@@ -120,6 +120,7 @@ export const SuggestedLensEditorDialog: React.FC<{
               />
             </SettingsStackedField>
             <SettingsCheckboxRow
+              control="checkbox"
               checked={draft.enabled}
               onChange={(enabled) => update({ enabled })}
               label={t('suggestedTasks.lens.editor.enabled')}
@@ -129,6 +130,7 @@ export const SuggestedLensEditorDialog: React.FC<{
           <div className="flex min-w-0 flex-col gap-5">
             <div className="space-y-3">
               <SettingsCheckboxRow
+                control="checkbox"
                 checked={draft.model.useDefaults}
                 onChange={(useDefaults) => updateModel({ useDefaults })}
                 label={t('suggestedTasks.lens.editor.useDefaults')}
@@ -172,6 +174,7 @@ export const SuggestedLensEditorDialog: React.FC<{
               ) : null}
             </div>
             <SettingsCheckboxRow
+              control="checkbox"
               checked={draft.web}
               onChange={(web) => update({ web })}
               label={t('suggestedTasks.lens.editor.web')}

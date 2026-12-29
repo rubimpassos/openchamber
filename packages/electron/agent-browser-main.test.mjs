@@ -15,6 +15,7 @@ import { createBrowserPanelWindowOpen } from './browser-panel-window-open.mjs';
 import { spaceIdOfPreviewPartition } from './space-preview.mjs';
 import { createFileDownloadSink } from './file-download-sink.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
+import { raceWithTimeout } from './quit-lifecycle.mjs';
 
 // Package precedent: evaluate main's real boundaries without starting Electron.
 // These tests cover wiring; Chromium interception still needs native QA.
@@ -244,7 +245,7 @@ test('quit flushes human and agent persistent storage without copying app cookie
     ...shared, BrowserWindow: { getAllWindows: () => [] },
     session: { fromPartition: (partition) => panels.get(partition), defaultSession: { flushStorageData: () => { flushed.push('app'); } } },
     keepSessionCookies: async (cookies) => { kept.push(cookies.partition); },
-    setTimeout() {}, RENDERER_STORAGE_FLUSH_TIMEOUT_MS: 500, log: { warn() {} },
+    raceWithTimeout, RENDERER_STORAGE_FLUSH_TIMEOUT_MS: 500, log: { warn() {} },
   });
   await flush();
   assert.deepEqual(kept, [BROWSER_PANEL_PARTITION, AGENT_BROWSER_PARTITION]);

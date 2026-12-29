@@ -83,10 +83,12 @@ const AddressBar: React.FC<{ onSubmit: (value: string) => void; suggestions?: st
       onAddressChange={setAddress}
       onSubmit={onSubmit}
       suggestions={suggestions.map((url) => ({ url, title: '', lastVisitedAt: 1 }))}
+      onForgetSuggestion={NO_ACTION}
       onBack={NO_ACTION}
       onForward={NO_ACTION}
       onReload={NO_ACTION}
       onOpenExternal={NO_ACTION}
+      canOpenExternal
       canGoBack={false}
       canGoForward={false}
       isLoading={false}

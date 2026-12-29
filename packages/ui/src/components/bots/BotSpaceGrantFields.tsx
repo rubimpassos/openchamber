@@ -74,7 +74,7 @@ export function BotSpaceGrantFields({ value, onChange, logins, custom, machine }
         key: modelAccess ? { upstream: modelAccess.upstream, envName: modelAccess.secret.name } : provider.key,
       };
       return <div key={provider.id} className="space-y-2">
-        <SettingsCheckboxRow label={<span dir="auto" className="break-all">{provider.name}</span>} ariaLabel={provider.name}
+        <SettingsCheckboxRow control="checkbox" label={<span dir="auto" className="break-all">{provider.name}</span>} ariaLabel={provider.name}
           checked={grant !== undefined} disabled={!grant && (!initial || value.length >= 16)}
           onChange={(selected) => replace(provider.id, selected ? initial : undefined)} />
         {grant ? <div className="max-w-[24rem] space-y-3 ps-6">

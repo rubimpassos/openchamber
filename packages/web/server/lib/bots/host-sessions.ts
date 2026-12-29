@@ -166,7 +166,7 @@ export function createBotHostSessions({ dataDir, isolated, clientFor, hostQueue,
       const recorded = queues.get(sessionId);
       if (!recorded || recorded.spaceId !== (spaceId ?? null)) return;
       for (const listener of recorded.listeners) listener({ payload, directory: entry.directory, eventId: '',
-        spaceId: spaceId ?? null, nodeId: null, origin: spaceId ? 'space' : null, serialize: () => JSON.stringify(payload), translated: () => [payload] });
+        spaceId: spaceId ?? null, nodeId: null, origin: spaceId ? 'space' : null, visibility: 'now', serialize: () => JSON.stringify(payload), translated: () => [payload] });
     },
     async isWorking(sessionId: string) {
       const entry = sessions.get(sessionId);

@@ -7,7 +7,6 @@ import { createSessionAccountStore } from './session-accounts.js';
 import { familyWindowPercent } from './account-usage-selection.js';
 import {
   USAGE_PROVIDER_ID,
-  USAGE_URL,
   providerAccountPutSchema,
   querySchema,
   requestAccountBodySchema,
@@ -15,7 +14,7 @@ import {
   sessionAccountPutSchema,
   usageReportSchema,
 } from './account-schemas.js';
-import { createManagedAccountSetupCode } from './managed-account-hooks.js';
+import { MANAGED_ACCOUNT_HELPERS, createManagedAccountSetupCode } from './managed-account-hooks.js';
 import type { FailoverModel, LimitFailure, LimitReport, LimitScope } from './policy.js';
 import type { Application, ExpressFactory, Request } from '../shared/http-contracts.js';
 
@@ -37,7 +36,7 @@ export type LimitFailoverAnnouncement = {
 
 export type LimitFailoverDecision =
   | { action: 'none'; exhausted?: true }
-  | { action: 'retry' }
+  | { action: 'retry'; resigned?: true }
   | { action: 'fail' }
   | { action: 'wait'; delay: number }
   | { action: 'use-credential'; credentialID: string; resetAt: number; ticket: string }
@@ -100,7 +99,7 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 // the agent tool runtime puts into the managed child's environment.
 export const LIMIT_FAILOVER_PLUGIN_HELPERS = `const LIMIT_ERROR_TYPES = new Set(${JSON.stringify([...LIMIT_ERROR_TYPES])})
 const LIMIT_FAILOVER_ROUTE = ${JSON.stringify(ROUTE)}
-const USAGE_URL = ${JSON.stringify(USAGE_URL)}
+${MANAGED_ACCOUNT_HELPERS}
 const ACCOUNT_LEASE_MS = ${ACCOUNT_LEASE_MS}
 // Accounts of the OpenCode Console: its providers reach one gateway over HTTP with the account's secret in a header.
 const CONSOLE_INTEGRATION_ID = "opencode"
@@ -127,17 +126,6 @@ const failoverAccounts = async (ctx, providerID) => {
     credentials: connections.map((connection) => ({ id: connection.id, label: connection.label })),
     activeCredentialID: active?.type === "credential" ? active.id : undefined,
   }
-}
-
-// What Anthropic's anthropic-ratelimit-unified-* headers say about a 429: the
-// account's rejected status, the reset epoch and the window that rejected.
-const captureHeaders = (response) => {
-  const status = response.headers.get("anthropic-ratelimit-unified-status")
-  if (!status) return undefined
-  const reset = Number(response.headers.get("anthropic-ratelimit-unified-reset"))
-  const resetAt = Number.isFinite(reset) && reset > 0 ? (reset < 1e10 ? reset * 1000 : reset) : undefined
-  const claim = response.headers.get("anthropic-ratelimit-unified-representative-claim")
-  return { status, ...(resetAt !== undefined ? { resetAt } : {}), ...(claim ? { claim } : {}) }
 }
 
 // A borrowed account lasts until the active account's limit resets, or until the user makes another one active.
@@ -196,12 +184,28 @@ export const createLimitFailoverSetupCode = ({ callbackExpr, managed = false }: 
     // out its limit. Kept with the hooks of this plugin instance, so a reloaded plugin starts without either.
     const borrowedAccounts = new Map()
     const borrowingProviders = new Set()
+    // Session id -> the last attempt of a summary whose account no longer is the active one. OpenCode builds a
+    // summary once and sends it again as it is, so its later refusals say nothing about the account active by then.
+    const outdatedSummaries = new Map()
+    const keepOutdatedSummary = (event) => {
+      if (event.decision?.retry) outdatedSummaries.set(event.sessionID, event.attempt)
+    }
     await ctx.session.hook("retry", async (event) => {
       if (event.agent === "openchamber-private-review") return
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
+${managed ? '      const capturedInfo = takeCaptured(event.sessionID)' : ''}
+      const summary = event.kind === "compaction"
+      if (summary) {
+        const lastAttempt = outdatedSummaries.get(event.sessionID)
+        outdatedSummaries.delete(event.sessionID)
+        // Attempts count up within one summary. A new one starts over.
+        if (lastAttempt !== undefined && event.attempt > lastAttempt) {
+          keepOutdatedSummary(event)
+          return
+        }
+      }
       const target = (${callbackExpr})
       if (!target) return
-${managed ? '      const capturedInfo = takeCaptured(event.sessionID)' : ''}
       try {
         const sentAt = Date.now()
         const providerID = event.model.providerID
@@ -240,7 +244,10 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
           return
         }
         if (answer.action === "retry") {
-          event.decision = { retry: true, delay: 0 }
+          // Without a borrow, a Console summary goes out with the active account, so its next refusal still counts.
+          // A pinned session's requests are signed again on every attempt, so its summary moves accounts too.
+          if (summary && !answer.resigned && accounts.integrationID !== CONSOLE_INTEGRATION_ID) keepOutdatedSummary(event)
+          else event.decision = { retry: true, delay: 0 }
           return
         }
         if (answer.action !== "use-credential" && answer.action !== "switch-model") {
@@ -263,14 +270,13 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
         }).catch(() => undefined)
         // A Console account is borrowed; any other is made active, under the server's hold on account writes.
         const borrows = answer.action === "use-credential" && accounts.integrationID === CONSOLE_INTEGRATION_ID
-        // OpenCode builds a summary once and sends it again as it is, so a model move never reaches it.
-        const summary = event.kind === "compaction"
         try {
           // An account another writer made active after the report is fresh: retry on it instead.
           const current = await failoverAccounts(ctx, providerID)
           if (current.activeCredentialID !== accounts.activeCredentialID) {
             await settle(false)
-            event.decision = { retry: true, delay: 0 }
+            if (summary) keepOutdatedSummary(event)
+            else event.decision = { retry: true, delay: 0 }
             return
           }
           if (borrows) {
@@ -316,7 +322,9 @@ ${managed ? `            ...(capturedInfo ? { captured: capturedInfo } : {}),
           await settle(false)
           return
         }
-        if (!summary || answer.action !== "switch-model") event.decision = { retry: true, delay: 0 }
+        // Of all moves, only a borrowed account reaches a summary: the request hook puts it into every attempt.
+        if (!summary || borrows) event.decision = { retry: true, delay: 0 }
+        else if (answer.action === "use-credential") keepOutdatedSummary(event)
         await settle(true, borrows)
 ${managed ? '        void sweepUsage()' : ''}
       } catch {
@@ -353,17 +361,6 @@ ${createLimitFailoverSetupCode({ callbackExpr: 'callback()', managed: true })}
  * Claude account's plan usage; this runtime decides what happens next from
  * the user's settings, the per-session account pins and the accounts it has
  * seen run out, and tells every client what it switched.
- *
- * @param {object} dependencies
- * @param {typeof import('node:fs/promises')} dependencies.fsPromises
- * @param {typeof import('node:path')} dependencies.path
- * @param {string} dependencies.instanceDir this server's own directory (`../opencode/instance-dir.js`)
- * @param {string|null} [dependencies.dataDir] the persistent data directory; the
- *   per-session account pins live there, and stay in memory when it is null
- * @param {() => Promise<object|null>} dependencies.readSettings
- * @param {(req: import('express').Request) => boolean} dependencies.authorizeRequest the agent tool's callback check
- * @param {(event: { type: string, properties: object }) => void} [dependencies.broadcastUiEvent]
- * @param {() => number} [dependencies.now]
  */
 export const createLimitFailoverRuntime = ({
   fsPromises,
@@ -612,20 +609,22 @@ export const createLimitFailoverRuntime = ({
   const decideForPin = (report: LimitReport, pin: SessionPin, failure: LimitFailure, families: readonly string[], settings: StoredFailoverSettings | null, at: number): LimitFailoverDecision => {
     const used = report.usedCredentialID ?? report.activeCredentialID;
     if (used) markExhausted(used, failure.scope, failure.resetAt);
-    // The request ran elsewhere while the pin is free (its mark lifted, or the
-    // plugin could not sign with it): the next attempt goes out on the pin.
-    // Once a minute, so a pin that cannot sign does not retry forever.
-    const backToPin = `${report.sessionID}:pin`;
-    if (used !== pin.credentialID && !isExhaustedFor(pin.credentialID, families, at)) {
-      if (!settledAt.has(backToPin)) {
-        settledAt.set(backToPin, at);
-        sessionMoves.delete(report.sessionID);
-        return { action: 'retry' };
+    // The request ran elsewhere while the session's account is free (the pin's
+    // mark lifted, or the plugin could not sign with it): the next attempt goes
+    // out on that account. Once a minute, so one that cannot sign does not retry forever.
+    const pinned = !isExhaustedFor(pin.credentialID, families, at);
+    const assigned = pinned ? pin.credentialID : sessionMoves.get(report.sessionID);
+    if (assigned !== undefined && used !== assigned && !isExhaustedFor(assigned, families, at)) {
+      const backToAssigned = `${report.sessionID}:${assigned}:assigned`;
+      if (!settledAt.has(backToAssigned)) {
+        settledAt.set(backToAssigned, at);
+        if (pinned) sessionMoves.delete(report.sessionID);
+        return { action: 'retry', resigned: true };
       }
-      // The retry on the pin went out elsewhere again: the pin cannot take
-      // this session's requests (no token to sign with), so it counts as out
-      // and the session moves instead of retrying on a spent account.
-      markExhausted(pin.credentialID, { kind: 'account' }, at + DEFAULT_EXHAUSTION_MS);
+      // The retry went out elsewhere again: that account cannot take this
+      // session's requests (no token to sign with), so it counts as out and
+      // the session moves instead of retrying on a spent account.
+      markExhausted(assigned, { kind: 'account' }, at + DEFAULT_EXHAUSTION_MS);
     }
     if (pin.mode === 'fixed') return waitForReset(failure, at) ?? { action: 'fail' };
 
@@ -643,7 +642,7 @@ export const createLimitFailoverRuntime = ({
           borrowed: true,
         },
       });
-      return { action: 'retry' };
+      return { action: 'retry', resigned: true };
     }
     return fallbackOrWait(report, failure, settings, at);
   };

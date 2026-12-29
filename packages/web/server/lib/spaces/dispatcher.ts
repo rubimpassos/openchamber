@@ -5,9 +5,16 @@ import { pipeline } from 'node:stream';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import type { Duplex } from 'node:stream';
 
+import type { JsonValue } from '../event-stream/contracts.js';
+import { isJsonObject } from '../event-stream/guards.js';
+import { carriesSecretValue, INSECURE_SECRET_ANSWER_ERROR } from '../openchamber-control/secret-request.js';
 import { writeSseChunkWithBackpressure } from '../opencode/proxy.js';
+import { isForwardingHeader, isSecureOrLocalConnection } from '../security/client-address.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
+import { readRequestBody } from '../upstreams/forwarder.js';
 import { SpaceError, spaceErrorProperty } from './errors.js';
+import { parseJson } from './json.js';
 import { isSpaceId } from './labels.js';
 import { SPACE_SERVER_HOST, SPACE_SERVER_PORT, spaceWorkPath } from './layout.js';
 import type { createAgentUpstream } from '../agent-server/agent-upstream.js';
@@ -71,6 +78,7 @@ interface ForwardRequest {
   search: string;
   cookie: string;
   onUnauthorized: 'report';
+  body: Buffer | null;
 }
 
 type ForwardOutcome = 'done' | 'unauthorized';
@@ -126,6 +134,8 @@ const REFUSED_ACROSS_BOUNDARY_ROUTES = Object.freeze([
   '/api/preview/proxy',
 ]);
 const SESSION_MOVE_ROUTE = /^\/api\/session\/[^/]+\/move(?:\/|$)/;
+const SECRET_ANSWER_ROUTE = /^\/api\/openchamber\/secret\/answer\/?$/i;
+const SECRET_ANSWER_MAX_BYTES = 512 * 1024;
 
 const DROPPED_REQUEST_HEADERS = new Set([
   'cookie',
@@ -144,7 +154,7 @@ const DROPPED_REQUEST_HEADERS = new Set([
   'accept-encoding',
   'proxy-connection',
 ]);
-const DROPPED_REQUEST_HEADER_PREFIXES = ['x-forwarded-', 'forwarded', 'sec-websocket-'];
+const DROPPED_REQUEST_HEADER_PREFIXES = ['forwarded', 'sec-websocket-'];
 
 const FORWARDED_RESPONSE_HEADERS = new Set([
   'content-type',
@@ -219,16 +229,6 @@ export function classifySpacePath(pathname: string) {
   return null;
 }
 
-const safeDecode = (value: string) => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-};
-
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
-
 const directoryHeaderValues = (req: DirectoryRequest) => {
   const raw = req.rawHeaders ?? [];
   const values: string[] = [];
@@ -252,9 +252,7 @@ export function requestedDirectories(req: DirectoryRequest, url: URL) {
     for (const value of url.searchParams.getAll(key)) directories.push(value);
   }
   for (const header of directoryHeaderValues(req)) {
-    if (header.length === 0) continue;
-    const encoded = req.headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header);
-    directories.push(encoded ? safeDecode(header) : header);
+    if (header.length > 0) directories.push(decodeDirectoryHeader(header, req.headers['x-opencode-directory-encoding']));
   }
   return directories;
 }
@@ -335,7 +333,7 @@ export const forwardRequestHeaders = (requestHeaders: IncomingHttpHeaders, cooki
   const headers: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(requestHeaders)) {
     const lower = name.toLowerCase();
-    if (DROPPED_REQUEST_HEADERS.has(lower) || DROPPED_REQUEST_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))) continue;
+    if (DROPPED_REQUEST_HEADERS.has(lower) || DROPPED_REQUEST_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix)) || isForwardingHeader(lower)) continue;
     if (value !== undefined) headers[lower] = value;
   }
   headers.host = host;
@@ -546,17 +544,22 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
     upstream.on('error', () => { queue.then(() => { if (!res.writableEnded) res.end(); }); });
   };
 
-  const forwardOnce = (req: Request, res: Response, { spaceId, innerPath, search, cookie, onUnauthorized }: ForwardRequest) => new Promise<ForwardOutcome>((resolve, reject) => {
-    if (hasBody(req) && req.readableEnded) {
+  const forwardOnce = (req: Request, res: Response, { spaceId, innerPath, search, cookie, onUnauthorized, body }: ForwardRequest) => new Promise<ForwardOutcome>((resolve, reject) => {
+    if (body === null && hasBody(req) && req.readableEnded) {
       reject(new SpaceError('space_request_body_consumed', 'The body of this request was read on the host before the dispatcher saw it'));
       return;
+    }
+    const headers = forwardRequestHeaders(req.headers, cookie, agentUpstream?.host);
+    if (body !== null) {
+      headers['content-length'] = String(body.length);
+      delete headers['transfer-encoding'];
     }
     const upstreamRequest = http.request({
       agent: agentFor(spaceId),
       ...(agentUpstream?.requestOptions ?? {}),
       method: req.method,
       path: `${innerPath}${search}`,
-      headers: forwardRequestHeaders(req.headers, cookie, agentUpstream?.host),
+      headers,
     });
     let settled = false;
     const settle = <Value,>(fn: (value: Value) => void) => (value: Value) => {
@@ -603,7 +606,9 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
       }
       fail(error);
     });
-    if (hasBody(req)) {
+    if (body !== null) {
+      upstreamRequest.end(body);
+    } else if (hasBody(req)) {
       req.pipe(upstreamRequest);
       req.on('error', () => upstreamRequest.destroy());
     } else {
@@ -611,7 +616,7 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
     }
   });
 
-  const forward = async (req: Request, res: Response, spaceId: string, innerPath: string, search: string) => {
+  const forward = async (req: Request, res: Response, spaceId: string, innerPath: string, search: string, { body = null }: { body?: Buffer | null } = {}) => {
     if (!await isKnownSpace(spaceId)) {
       answer(res, 404, 'space_not_found', 'There is no such space.');
       return;
@@ -628,10 +633,10 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
     try {
       let outcome;
       try {
-        outcome = await forwardOnce(req, res, { spaceId, innerPath, search, cookie, onUnauthorized: 'report' });
+        outcome = await forwardOnce(req, res, { spaceId, innerPath, search, cookie, onUnauthorized: 'report', body });
       } catch (error) {
         if (!(spaceErrorProperty(error, 'code') === 'command_stream_failed' || agentUpstream && spaceErrorProperty(error, 'code') === 'ECONNRESET') || hasBody(req) || res.headersSent) throw error;
-        outcome = await forwardOnce(req, res, { spaceId, innerPath, search, cookie, onUnauthorized: 'report' });
+        outcome = await forwardOnce(req, res, { spaceId, innerPath, search, cookie, onUnauthorized: 'report', body });
       }
       if (outcome !== 'unauthorized') return;
       forgetSession(spaceId);
@@ -640,7 +645,7 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
         answer(res, 503, agentUpstream ? 'agent_session_expired' : 'space_session_expired', 'The upstream session expired and was renewed. Send the request again.');
         return;
       }
-      const again = await forwardOnce(req, res, { spaceId, innerPath, search, cookie: renewed, onUnauthorized: 'report' });
+      const again = await forwardOnce(req, res, { spaceId, innerPath, search, cookie: renewed, onUnauthorized: 'report', body });
       if (again === 'unauthorized') {
         throw new SpaceError(agentUpstream ? 'agent_login_failed' : 'space_login_failed', 'The upstream refused a session it had just issued');
       }
@@ -651,6 +656,32 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
       logger.warn?.(`[spaces] request to space ${spaceId} failed: ${failure.code}`);
       answer(res, failure.status, failure.code, failure.message);
     }
+  };
+
+  const forwardSecretAnswerWithoutValue = async (req: Request, res: Response, spaceId: string, innerPath: string, search: string) => {
+    if (req.readableEnded) throw new SpaceError('space_request_body_consumed', 'The body of this request was read on the host before the dispatcher saw it');
+    const raw = await readRequestBody(req, SECRET_ANSWER_MAX_BYTES);
+    if (raw === null) {
+      answer(res, 413, 'body_too_large', 'This secret answer is larger than the host reads.');
+      return;
+    }
+    let secret: JsonValue;
+    try {
+      secret = parseJson(raw.toString('utf8'));
+    } catch {
+      secret = null;
+    }
+    if (!isJsonObject(secret)) {
+      answer(res, 400, 'invalid_body', 'This secret answer is not a JSON object.');
+      return;
+    }
+    if (carriesSecretValue(secret)) {
+      answer(res, 403, 'insecure_connection', INSECURE_SECRET_ANSWER_ERROR);
+      return;
+    }
+    req.headers['content-type'] = 'application/json';
+    delete req.headers['content-encoding'];
+    await forward(req, res, spaceId, innerPath, search, { body: Buffer.from(JSON.stringify(secret), 'utf8') });
   };
 
   const validateDirectoryHeaders: RequestHandler = (req, res, next) => {
@@ -683,7 +714,10 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
       return;
     }
     stripCredentialQuery(url);
-    forward(req, res, route.spaceId, route.path, url.search).catch((error) => {
+    const forwarding = req.method === 'POST' && SECRET_ANSWER_ROUTE.test(route.path) && !isSecureOrLocalConnection(req)
+      ? forwardSecretAnswerWithoutValue(req, res, route.spaceId, route.path, url.search)
+      : forward(req, res, route.spaceId, route.path, url.search);
+    forwarding.catch((error) => {
       const failure = describeFailure(error);
       answer(res, failure.status, failure.code, failure.message);
     });

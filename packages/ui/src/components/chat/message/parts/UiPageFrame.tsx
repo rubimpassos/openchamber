@@ -39,6 +39,8 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
     );
     const waiting = !readOnly && ask.kind === 'waiting' && sentSummary === null && decline !== 'declined';
     const blocking = waiting && pageBlocksTurn(ask);
+    const [offered, setOffered] = React.useState(waiting);
+    if (waiting && !offered) setOffered(true);
     const catalogReady = useGuestsStore((state) => state.status === 'ready');
     const acknowledgesDraw = ask.kind === 'drawing' && !isVSCodeRuntime();
     const mayReportNotDrawn = (waiting && (blocking || catalogReady)) || acknowledgesDraw;
@@ -67,8 +69,11 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
         };
     }, [ask, waiting, decline, submit]);
 
+    const [failed, setFailed] = React.useState(false);
+    const statusInControls = offered && !waiting && !failed && UiBlock !== null;
     const reported = React.useRef(false);
     const reportNotDrawn = React.useCallback((errors: string[]) => {
+        setFailed(true);
         if (!mayReportNotDrawn || reported.current) return;
         reported.current = true;
         void answerRenderedPage({ sessionId: sessionID, callId: callID, notDrawn: errors }).catch(() => {});
@@ -86,6 +91,14 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
         if (blocking) dispatchPageWaiting(blockRef.current);
     }, [blocking]);
 
+    const status = (inControls: boolean) => (
+        <PageAskStatus
+            ask={decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
+            answeredSummary={ask.kind === 'answered' ? ask.summary : sentSummary ?? undefined}
+            inControls={inControls}
+        />
+    );
+
     return (
         <div ref={blockRef} className="my-2" data-ui-render-part={origin.partId} data-ui-render-message={origin.messageId} data-waiting-page={blocking ? origin.partId : undefined}>
             {UiBlock
@@ -98,16 +111,13 @@ export function UiPageFrame({ origin, source, ask, readOnly = false }: {
                         onDrawn={acknowledgesDraw ? reportDrawn : undefined}
                         outlineNoteAnswer
                         actions={waiting
-                            ? (hasNote) => <DeclinePageButton onDecline={() => { void sendDecline(hasNote); }} disabled={submitting || decline === 'sending'} />
-                            : undefined}
+                            ? (hasNote) => <DeclinePageButton onDecline={() => { void sendDecline(hasNote); }} disabled={submitting} sending={decline === 'sending'} />
+                            : statusInControls ? () => status(true) : undefined}
                     />
                 )
                 : <pre dir="ltr" data-chat-quote-pending="true"><code>{source}</code></pre>}
             {declineConfirmDialog}
-            <PageAskStatus
-                ask={decline === 'declined' && ask.kind === 'waiting' ? { kind: 'declined' } : ask}
-                answeredSummary={ask.kind === 'answered' ? ask.summary : sentSummary ?? undefined}
-            />
+            {statusInControls ? null : status(false)}
         </div>
     );
 }

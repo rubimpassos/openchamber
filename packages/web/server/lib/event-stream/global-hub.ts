@@ -6,6 +6,7 @@ import { translateWireEvent } from './translate-v2.js';
 import { createDeltaCoalescer, DELTA_COALESCE_WINDOW_MS } from './delta-coalescer.js';
 import { isAgentPayloadAllowed } from '../agent-server/session-boundary.js';
 import { isJsonObject, isString } from './guards.js';
+import { createDeltaVisibility, type DeltaVisibility } from './delta-visibility.js';
 import { createTurnBoundaryOrder } from './turn-boundary-order.js';
 import { createReplayRing, type RingEntry } from './replay-ring.js';
 import type { JsonValue, StreamEvent, UpstreamConnection } from './contracts.js';
@@ -36,6 +37,7 @@ export interface GlobalStreamEvent extends StreamEvent {
   spaceId: string | null;
   origin: 'agent' | 'space' | null;
   nodeId: string | null;
+  visibility: DeltaVisibility;
   serialize: () => string;
   translated: () => TranslatedEvent[];
 }
@@ -87,6 +89,7 @@ export function createGlobalMessageStreamHub({
     }
   });
   const isStaleTurnBoundary = createTurnBoundaryOrder();
+  const visibilityOf = createDeltaVisibility();
   let latestEventId: string | undefined;
   let upstreamConnectedBefore = false;
   const replayIdPrefix = `oc-${randomUUID().slice(0, 8)}-`;
@@ -138,6 +141,7 @@ export function createGlobalMessageStreamHub({
       spaceId,
       origin,
       nodeId,
+      visibility: visibilityOf(payload),
       serialize() {
         serializedFrame ??= serializeMessageStreamWsEvent(payload, { directory, eventId, origin, spaceId });
         return serializedFrame;

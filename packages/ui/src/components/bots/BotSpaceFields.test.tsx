@@ -165,7 +165,8 @@ describe('isolated bot fields', () => {
     await render({ ...configuredBot(), isolated: true, space: structuredClone(space) });
 
     // When isolation is turned off and the definition is saved.
-    const isolation = [...document.querySelectorAll('[role="button"]')].find((element) => element.textContent === 'Run in an isolated space');
+    const isolation = [...document.querySelectorAll('[role="checkbox"]')]
+      .find((element) => document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === 'Run in an isolated space');
     if (!(isolation instanceof HTMLElement)) throw new TypeError('Isolation toggle is unavailable');
     await clickSuggestedTasksControl(isolation);
     await save();

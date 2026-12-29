@@ -144,7 +144,9 @@ test('web dialog lists the commands that hold the update and installs over them 
       resolve();
     }).observe(dom.document.body, { childList: true, subtree: true, characterData: true });
   });
-  const press = (label: string) => [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === label)?.click();
+  // A button that changes its label keeps the other labels hidden to hold its width.
+  const labelOf = (item: Element) => (item.querySelector('span:not([aria-hidden])')?.querySelector('span:not([aria-hidden])') ?? item).textContent?.trim();
+  const press = (label: string) => [...document.querySelectorAll('button')].find((item) => labelOf(item) === label)?.click();
   try {
     const { I18nProvider } = await import('@/lib/i18n');
     const { UpdateDialog } = await import('./UpdateDialog');

@@ -40,8 +40,8 @@ limits describes the consequences.
   `selections-reader.js` parses the selection files and builds the relay
   entries for them. Because `../opencode/mcp-local-plugin.js` serializes it into
   the managed OpenCode plugin, the reader takes every dependency as an argument.
-- `../shared/oauth-callback.js` derives the request origin and renders the page
-  the OAuth callback shows.
+- `../shared/oauth-callback.js` derives the request origin and
+  `../shared/oauth-callback-page.js` renders the page the OAuth callback shows.
 - `../opencode/core-routes.js` holds the callback's exemption from the session
   check, next to the guest OAuth callback's, and the common middleware's
   body-parser skip for `/api/protected-mcp/*`.

@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LINTABLE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
-const git = (args, root) => execFileSync('git', args, {
+// Git quotes a name with non-ASCII letters by default, and a quoted name ends in no known extension.
+const git = (args, root) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
   cwd: root, env: { ...process.env, GIT_MASTER: '1' }, encoding: 'utf8',
   maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
 });

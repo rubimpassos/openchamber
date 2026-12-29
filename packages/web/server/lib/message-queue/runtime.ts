@@ -17,7 +17,7 @@ import { attachmentHint } from '../routing/runtime.js';
 import { buildGoalIntroText, createSessionGoal } from '../session-goal/create.js';
 import { botNoticeIds, botNoticeSchema, requireBotNotice } from './bot-notice.js';
 import type { createAutomationAdmission } from '../session-automation/runtime.js';
-import { parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
+import { attachmentWireName, parseAttachment, toPublicAttachment, type PublicQueuedAttachment, type QueuedAttachment } from './attachments.js';
 import { createQueuedSkills, parseQueuedSkills, parseSkillInstructions, type SkillInstruction } from './skills.js';
 import { parseScheduledProvenance, scheduledPromptMetadata } from './scheduled-provenance.js';
 import { resolveQueuedSlashCommand } from './slash-command.js';
@@ -601,10 +601,9 @@ export function createMessageQueueRuntime({
   const resolveSlashCommand = (text: string, directory: string | undefined) =>
     resolveQueuedSlashCommand(text, directory, openCodeFetch);
 
-  const toPromptFile = (attachment: QueuedAttachment) => {
-    const file: PromptFile = { uri: attachment.dataUrl };
-    if (attachment.agentPath || attachment.filename) file.name = attachment.agentPath || attachment.filename;
-    return file;
+  const toPromptFile = (attachment: QueuedAttachment): PromptFile => {
+    const name = attachmentWireName(attachment);
+    return name ? { uri: attachment.dataUrl, name } : { uri: attachment.dataUrl };
   };
 
   const toContextMessages = (part: QueuedContextPart) => {

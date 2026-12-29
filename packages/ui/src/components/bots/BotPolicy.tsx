@@ -17,7 +17,7 @@ export function BotPolicy({ projectId }: { readonly projectId: string }) {
   });
   const reviewControls = (file: string, fingerprint: string, approved: boolean) => <div className="space-y-3">
     <p className="break-all font-mono typography-meta" dir="ltr">{fingerprint}</p>
-    <SettingsCheckboxRow label={t('bots.reviewContent')} checked={reviewed.has(fingerprint)} disabled={approved || action.busy} onChange={(checked) => setReviewed((current) => {
+    <SettingsCheckboxRow control="checkbox" label={t('bots.reviewContent')} checked={reviewed.has(fingerprint)} disabled={approved || action.busy} onChange={(checked) => setReviewed((current) => {
       const next = new Set(current); if (checked) next.add(fingerprint); else next.delete(fingerprint); return next;
     })} />
     <Button size="sm" disabled={approved || action.busy || !reviewed.has(fingerprint)} onClick={() => void approve(file, fingerprint)}>{approved ? t('bots.approved') : t('bots.approve')}</Button>

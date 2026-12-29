@@ -57,10 +57,12 @@ const firstHeader = (value: string | string[] | undefined) => (Array.isArray(val
 
 const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
 
-const isForwarded = (headers: IncomingHttpHeaders | undefined) => Object.keys(headers ?? {}).some((name) => {
+export const isForwardingHeader = (name: string) => {
   const header = name.toLowerCase();
   return FORWARDING_HEADERS.has(header) || header.startsWith('x-forwarded-');
-});
+};
+
+const isForwarded = (headers: IncomingHttpHeaders | undefined) => Object.keys(headers ?? {}).some(isForwardingHeader);
 
 const hostnameOf = (value: string) => {
   try {
@@ -119,6 +121,11 @@ const forwardedProtocols = (headers: IncomingHttpHeaders | undefined) => {
 };
 
 const CLIENT_CONNECTION_HEADER = 'x-openchamber-client-connection';
+export const isSameMachineRequest = (req: AddressRequest) => (
+  isLoopbackAddress(normalizeAddress(req.socket?.remoteAddress))
+  && !isForwarded(req.headers)
+  && isLoopbackHostHeader(req.headers?.host)
+);
 
 export const isSecureOrLocalConnection = (req: AddressRequest & { socket?: { encrypted?: boolean } | undefined }) => {
   if (req.socket?.encrypted === true) return true;

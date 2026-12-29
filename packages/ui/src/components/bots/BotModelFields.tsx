@@ -14,7 +14,7 @@ export function BotModelFields({ bot, directory, onChange }: {
     const model = bot.models[stage];
     const update = (patch: Partial<BotModel>) => onChange({ ...bot.models, [stage]: { ...model, ...patch } });
     return <SettingsSection key={stage} title={t(`bots.${stage}`)} divider={index > 0} contentClassName="space-y-4">
-      <SettingsCheckboxRow label={t('suggestedTasks.lens.editor.useDefaults')} checked={model.useDefaults} onChange={(useDefaults) => update({ useDefaults })} />
+      <SettingsCheckboxRow control="checkbox" label={t('suggestedTasks.lens.editor.useDefaults')} checked={model.useDefaults} onChange={(useDefaults) => update({ useDefaults })} />
       {!model.useDefaults ? <div className="space-y-4 ps-6">
         <SettingsStackedField label={t('suggestedTasks.lens.editor.model')}>
           <ModelSelector directory={directory} providerId={model.providerID ?? ''} modelId={model.modelID ?? ''} onChange={(providerID, modelID) => update({ providerID, modelID, variant: undefined })} />

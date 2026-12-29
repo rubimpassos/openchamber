@@ -7,7 +7,6 @@ import {
 import { captureDefaultSendSelection } from '@/lib/defaultSendSelection';
 import { opencodeClient } from '@/lib/opencode/client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { guestMay } from '../capabilities';
 import { useGuestsStore } from '../store';
@@ -155,9 +154,7 @@ const defaultGuestPlanActionDeps: GuestPlanActionDeps = {
       model: { providerID: selection.providerID, id: selection.modelID, variant: selection.variant || undefined },
       agent: agent ?? selection.agentName ?? undefined,
     });
-    if (!session?.id) return null;
-    useSessionUIStore.getState().initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
-    return session.id;
+    return session?.id ?? null;
   },
   send: async (sessionId, directory, invocation, selection, runtimeKey) => {
     const agent = invocation.agent ?? selection.agentName ?? undefined;

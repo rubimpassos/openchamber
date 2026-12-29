@@ -65,10 +65,13 @@ const AddressRow: React.FC<PanelProps> = ({ tabID, pageUrl }) => {
       onAddressChange={address.edit}
       onAddressFocusChange={address.setFocused}
       onSubmit={navigation.load}
+      suggestions={[]}
+      onForgetSuggestion={NO_ACTION}
       onBack={NO_ACTION}
       onForward={NO_ACTION}
       onReload={NO_ACTION}
       onOpenExternal={NO_ACTION}
+      canOpenExternal
       canGoBack={false}
       canGoForward={false}
       isLoading={false}

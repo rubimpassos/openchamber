@@ -202,35 +202,6 @@ function createLocalCodeIn({ git, place, temporaryDirectory = os.tmpdir(), remov
     .split('\0')
     .filter(Boolean);
 
-  const listTravellingFiles = (repository: string) => withHostGit('code_in_failed', async (g) => {
-    const top = await requireWorkTree(g, repository);
-    const files: { path: string; kind: string; size: number | null }[] = [];
-    const notTravelling = [];
-    for (const entry of await listUntracked(g, top)) {
-      if (entry.endsWith('/')) {
-        notTravelling.push({ path: entry.slice(0, -1), kind: 'repository' });
-        continue;
-      }
-      try {
-        const stats = await fs.lstat(path.join(top, entry));
-        files.push({ path: entry, kind: stats.isSymbolicLink() ? 'symlink' : 'file', size: stats.size });
-      } catch {
-        files.push({ path: entry, kind: 'file', size: null });
-      }
-    }
-    return { files, notTravelling, totalBytes: files.reduce((sum, file) => sum + (file.size ?? 0), 0) };
-  });
-
-  const readTransferLimits = (repository: string) => withHostGit('code_in_failed', async (g) => {
-    const top = await requireWorkTree(g, repository);
-    const staged = (await g.output(top, ['ls-files', '--stage', '-z'], { maxOutputBytes: LIST_MAX_OUTPUT_BYTES })).split('\0').filter(Boolean);
-    const submodules = staged.filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
-    const lfsFiles = (await g.output(top, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(attr:filter=lfs)'], { maxOutputBytes: LIST_MAX_OUTPUT_BYTES }))
-      .split('\0')
-      .filter(Boolean);
-    return { submodules, usesLfs: lfsFiles.length > 0 };
-  });
-
   const commitTree = async (g: HostGit, top: string, tree: string, parent: string, message: string) => line(await g.output(
     top,
     ['commit-tree', '--no-gpg-sign', tree, '-p', parent, '-m', message],
@@ -452,7 +423,7 @@ function createLocalCodeIn({ git, place, temporaryDirectory = os.tmpdir(), remov
     return { status: 'sent' };
   };
 
-  return { takeSnapshot, listTravellingFiles, readTransferLimits, removeSpaceRefs, bringCodeIn, sendHistory };
+  return { takeSnapshot, removeSpaceRefs, bringCodeIn, sendHistory };
 }
 
 export function createCodeIn(options: CodeInOptions & { upstream?: false | undefined }): ReturnType<typeof createLocalCodeIn>;

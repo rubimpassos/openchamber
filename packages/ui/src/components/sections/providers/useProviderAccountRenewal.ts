@@ -91,12 +91,12 @@ export function useProviderAccountRenewal(options: {
     const targetProviderId = providerId;
     setRenewing({ providerId: targetProviderId, accountId: account.id });
     try {
-      const result = await renewProviderAccount(account.id);
+      const result = await renewProviderAccount(account.id, directory);
       if (result.status === 'renewed') {
         updateProviderStates(targetProviderId, (prev) => {
           const next = { ...prev };
           delete next[account.id];
-          next[result.credentialID] = { status: 'renewed', expires: result.expires };
+          next[result.credentialID] = { status: 'renewed' };
           return next;
         });
         refreshIntegrations();
@@ -132,7 +132,7 @@ export function useProviderAccountRenewal(options: {
     } finally {
       setRenewing((current) => (current?.accountId === account.id ? null : current));
     }
-  }, [providerId, refreshIntegrations, updateProviderStates]);
+  }, [directory, providerId, refreshIntegrations, updateProviderStates]);
 
   const handleReplacedAccount = React.useCallback(async (oldAccount: CredentialConnection, previousActiveId: string | null) => {
     const targetProviderId = providerId;
@@ -144,7 +144,7 @@ export function useProviderAccountRenewal(options: {
       console.error('Failed to remove replaced provider account:', error);
       toast.error(t('settings.providers.accounts.toast.removeFailed'));
     }
-    if (!wasActive && previousActiveId && previousActiveId !== oldAccount.id) {
+    if (!wasActive && previousActiveId) {
       try {
         await sdk.credential.activate({ credentialID: previousActiveId });
       } catch (error) {

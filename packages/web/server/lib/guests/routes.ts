@@ -1,7 +1,7 @@
 // allow: SIZE_OK — existing route registry; loopback resolution belongs to loopback-target.js, not a new proxy here.
 import express from 'express';
-import { requestOrigin, renderOauthCallbackPage } from '../shared/oauth-callback.js';
-export { requestOrigin, renderOauthCallbackPage } from '../shared/oauth-callback.js';
+import { requestOrigin } from '../shared/oauth-callback.js';
+export { requestOrigin } from '../shared/oauth-callback.js';
 import { guestStorageRequestSchema } from '@openchamber/sdk/schemas';
 import { runGuestStorage } from './storage.js';
 import { registerExtensionSettingsRoute } from './settings-routes.js';
@@ -80,7 +80,6 @@ import {
 import {
   GuestOAuthError,
   consumeGuestAuthorization,
-  disconnectGuestAuth,
   saveGuestOAuthClient,
   guestRedirectUri,
   saveGuestAccessToken,
@@ -100,6 +99,7 @@ import {
   setServiceSocketOverride,
   stopGuestService,
 } from './service.js';
+import { renderOauthCallbackPage } from '../shared/oauth-callback-page.js';
 
 const json16 = express.json({ limit: '16kb' });
 const json80 = express.json({ limit: '80kb' });
@@ -661,7 +661,7 @@ export const registerGuestRoutes = (app: Application, {
         return res.status(404).json({ error: 'not-found' });
       }
       await disconnectHostGuest(guest.integration, trackers);
-      await disconnectGuestAuth(guest.id, authPath);
+      await dropGuestTokens(guest.id, authPath);
       const stored = await getGuestAuth(guest.id, authPath);
       res.json(await toGuestAuthResponse(guest.integration, stored, trackers, guest.settings));
     } catch (error) {

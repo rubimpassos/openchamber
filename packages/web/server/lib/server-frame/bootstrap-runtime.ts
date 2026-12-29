@@ -155,7 +155,6 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
       fetchFreeZenModels,
-      getCachedZenModels,
       isLocalOnlyPushRequest,
       agentToolRuntime,
       limitFailoverRuntime,
@@ -176,6 +175,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       readSettingsFromDiskMigrated,
       clientAuthController: remoteClientAuthRuntime,
       accountLogin,
+      getServerId,
     };
     if (clientRevoker) uiAuthOptions.clientRevoker = clientRevoker;
     if (uiPasswordHash != null) uiAuthOptions.passwordHash = uiPasswordHash;
@@ -321,9 +321,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
-      readSettingsFromDiskMigrated,
       fetchFreeZenModels,
-      getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
       gracefulShutdown,

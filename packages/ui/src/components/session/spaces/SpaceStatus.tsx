@@ -204,7 +204,7 @@ export const SpaceStatusLines: React.FC<{
   );
 };
 
-export const SpaceStatusMark: React.FC<{ spaceId: string; className?: string }> = ({ spaceId, className }) => {
+export const SpaceStatusMark: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const { t } = useI18n();
   const kind = useSpacesStore((state) => state.journey?.get(spaceId)?.kind);
   const badge = <RootSpaceBadge kind={kind} />;
@@ -212,10 +212,10 @@ export const SpaceStatusMark: React.FC<{ spaceId: string; className?: string }> 
   if (lines.length === 0) return badge;
   const tone = lines.reduce<StatusTone>((top, line) => (TONE_RANK[line.tone] > TONE_RANK[top] ? line.tone : top), 'note');
   if (tone === 'stopped') {
-    return <>{badge}<span className={cn('flex-shrink-0 typography-micro text-muted-foreground', className)}>{t('spaces.row.state.stopped')}</span></>;
+    return <>{badge}<span className="flex-shrink-0 typography-micro text-muted-foreground">{t('spaces.row.state.stopped')}</span></>;
   }
   return (
-    <>{badge}<span role="img" aria-label={lines[0]?.text} className={cn('inline-flex flex-shrink-0 items-center', TONE_CLASS[tone], className)}>
+    <>{badge}<span role="img" aria-label={lines[0]?.text} className={cn('inline-flex flex-shrink-0 items-center', TONE_CLASS[tone])}>
       <LineIcon tone={tone} className="size-3" />
     </span></>
   );

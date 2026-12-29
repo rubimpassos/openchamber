@@ -30,6 +30,7 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'toggleSidebar'
   | 'setSidebarOpen'
   | 'setSidebarFoldedForExpandedZone'
+  | 'setSidebarFoldedForSide'
   | 'setSidebarWidth'
   | 'setContextRailOrder'
   | 'toggleContextEditorTree'
@@ -75,6 +76,10 @@ export const createWorkspaceActions: UIStoreSlice<
 
   setSidebarFoldedForExpandedZone: (folded) => {
     set((state) => state.sidebarFoldedForExpandedZone === folded ? state : { sidebarFoldedForExpandedZone: folded });
+  },
+
+  setSidebarFoldedForSide: (side) => {
+    set((state) => state.sidebarFoldedForSide === side ? state : { sidebarFoldedForSide: side });
   },
 
   setSidebarWidth: (width) => {
@@ -369,7 +374,8 @@ export const createWorkspaceActions: UIStoreSlice<
   },
 
   setWorkStatusScrollTop: (scrollTop) => {
-    set({ workStatusScrollTop: Math.max(0, scrollTop) });
+    const workStatusScrollTop = Math.max(0, scrollTop);
+    set((state) => (state.workStatusScrollTop === workStatusScrollTop ? state : { workStatusScrollTop }));
   },
 
   setWorkStatusPanelEnabled: (enabled) => {

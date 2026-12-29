@@ -48,7 +48,7 @@ function HtmlArtifact({ origin, html, title, ask, readOnly, preparing, onReady }
 }) {
   const [height, setHeight] = React.useState<number | null>(null);
   const resized = React.useCallback((value: number) => setHeight(clampHtmlRenderHeight(value)), []);
-  const { answerState, submit, sendDecline, setDeclineInPage, declineButton, status } = useHtmlPageAnswer({
+  const { answerState, submit, sendDecline, setDeclineInPage, declineButton, declineConfirmDialog, status } = useHtmlPageAnswer({
     sessionId: origin.sessionId, callId: origin.callId, ask, readOnly,
   });
   useCommittedLayoutReady(height !== null, onReady);
@@ -58,7 +58,8 @@ function HtmlArtifact({ origin, html, title, ask, readOnly, preparing, onReady }
       onContentHeight={resized} onSubmit={preparing ? undefined : submit} onDecline={preparing ? undefined : sendDecline}
       onDeclinePlaced={setDeclineInPage} />
     {declineButton}
-    {status}
+    {declineConfirmDialog}
+    {status(false)}
   </>;
 }
 

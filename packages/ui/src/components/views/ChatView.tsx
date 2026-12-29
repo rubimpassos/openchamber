@@ -9,6 +9,7 @@ type ChatViewProps = {
     pinnedSession?: { sessionId: string; directory: string | null };
     leadDigest?: boolean;
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    savePlaceRef?: React.Ref<() => void>;
 };
 
 export const ChatView: React.FC<ChatViewProps> = ({
@@ -17,6 +18,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     pinnedSession,
     leadDigest,
     registerParentSessionBack,
+    savePlaceRef,
 }) => {
     const currentSessionId = useSessionUIStore((state) => (pinnedSession ? null : state.currentSessionId));
 
@@ -28,6 +30,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 pinnedSession={pinnedSession}
                 leadDigest={leadDigest}
                 registerParentSessionBack={registerParentSessionBack}
+                savePlaceRef={savePlaceRef}
             />
         </ChatErrorBoundary>
     );

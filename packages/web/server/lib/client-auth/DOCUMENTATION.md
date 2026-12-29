@@ -79,8 +79,7 @@ label is always the display placeholder or a supplied name. A newly minted clien
 has no `lastTransport` until normalization or authentication supplies it.
 
 The injected filesystem requires everything `writeJsonAtomic` uses, `rename`,
-`chmod` and link resolution included, on top of reading. The mutation queue initializes its release callback before constructing the
-promise; the synchronous executor always replaces it before the first await.
+`chmod` and link resolution included, on top of reading.
 
 ### Why the pending-device placeholder is display-only
 

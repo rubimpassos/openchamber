@@ -1,5 +1,6 @@
 import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -85,12 +86,6 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   }, [refreshCurrentInstanceLabel]);
 
   const checkRemoteInstanceUpdate = React.useCallback(async () => {
-    if (currentInstanceIsLocal) {
-      setRemoteUpdateInfo(null);
-      setRemoteUpdateError(null);
-      return;
-    }
-
     setRemoteUpdateChecking(true);
     setRemoteUpdateError(null);
     try {
@@ -102,7 +97,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
     } finally {
       setRemoteUpdateChecking(false);
     }
-  }, [currentInstanceIsLocal, t]);
+  }, [t]);
 
   React.useEffect(() => {
     setRemoteUpdateInfo(null);
@@ -144,14 +139,6 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
     };
   }, [checkRemoteInstanceUpdate, currentInstanceIsLocal, currentInstanceLabel]);
 
-  const openRemoteInstanceUpdate = React.useCallback(() => {
-    if (remoteUpdateInfo?.available) {
-      setRemoteUpdateDialogOpen(true);
-      return;
-    }
-    void checkRemoteInstanceUpdate();
-  }, [checkRemoteInstanceUpdate, remoteUpdateInfo?.available]);
-
   const handleOpenChange = React.useCallback((next: boolean) => {
     setOpen(next);
     if (next) {
@@ -174,6 +161,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   });
 
   const toggleShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_services_menu', shortcutOverrides));
+  const shownLabel = currentInstanceIsLocal ? t('desktopHostSwitcher.instance.local') : currentInstanceLabel;
 
   return (
     <>
@@ -183,11 +171,11 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label={t('header.services.openWithCurrent', { current: currentInstanceLabel })}
+                aria-label={t('header.services.openWithCurrent', { current: shownLabel })}
                 className={className}
               >
                 <MachineIcon nodeId={null} className="h-4 w-4 shrink-0" />
-                <span className="truncate typography-ui-label">{currentInstanceLabel}</span>
+                <span className="truncate typography-ui-label">{shownLabel}</span>
                 <ServerMachineChip state={machineStats} />
               </button>
             </DropdownMenuTrigger>
@@ -195,7 +183,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
           <TooltipContent side="top" sideOffset={4}>
             <p>
               {t('header.services.tooltip.currentInstance', {
-                current: currentInstanceLabel,
+                current: shownLabel,
                 toggle: toggleShortcut,
               })}
             </p>
@@ -221,13 +209,9 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
                   </div>
                 </div>
                 {remoteUpdateInfo?.available ? (
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md bg-[var(--primary-base)] px-3 py-1.5 typography-ui-label font-medium text-[var(--primary-foreground)] hover:opacity-90"
-                    onClick={openRemoteInstanceUpdate}
-                  >
+                  <Button type="button" size="sm" onClick={() => setRemoteUpdateDialogOpen(true)}>
                     {t('header.services.remoteUpdate.actions.open')}
-                  </button>
+                  </Button>
                 ) : null}
               </div>
             </div>

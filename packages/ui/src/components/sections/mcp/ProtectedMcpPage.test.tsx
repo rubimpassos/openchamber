@@ -279,13 +279,12 @@ test('Protect credentials stays disabled while the create request runs', async (
     return handleRequest(request);
   });
   await click(button(dict['settings.common.actions.create']));
-  const row = [...container.querySelectorAll<HTMLElement>('[role="button"]')]
-    .find((entry) => entry.textContent?.includes(dict['settings.mcp.page.server.protect']));
+  const row = container.querySelector<HTMLElement>('[data-settings-item="mcp.protect"]');
   if (!row) throw new Error('Missing Protect credentials');
   // When the person tries to uncheck it before the answer.
   await click(row);
   // Then the form stays, and the answer still selects the new connection.
-  expect(row.getAttribute('aria-disabled')).toBe('true');
+  expect(row.querySelector('[role="checkbox"]')?.getAttribute('aria-disabled')).toBe('true');
   expect(unprotected).toEqual([]);
   await act(async () => { answerCreate(); await new Promise((resolve) => setTimeout(resolve, 0)); });
   expect(useMcpConfigStore.getState().selectedProtectedId).toBe(id);
@@ -296,10 +295,9 @@ test('unchecking Protect credentials hands the typed name and transport back wit
   await mount(true);
   await edit(field(dict['settings.mcp.page.server.name']), 'renamed-server');
   await click(button(dict['settings.mcp.page.connection.kindLink']));
-  const row = [...container.querySelectorAll<HTMLElement>('[role="button"]')]
-    .find((entry) => entry.textContent?.includes(dict['settings.mcp.page.server.protect']));
+  const row = container.querySelector<HTMLElement>('[data-settings-item="mcp.protect"]');
   if (!row) throw new Error('Missing Protect credentials');
-  expect(row.getAttribute('aria-pressed')).toBe('true');
+  expect(row.querySelector('[role="checkbox"]')?.getAttribute('aria-checked')).toBe('true');
   // When the person unchecks protection.
   await click(row);
   // Then the ordinary form gets the current name and transport, and nothing reached the service.

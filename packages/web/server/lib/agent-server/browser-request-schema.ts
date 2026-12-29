@@ -30,13 +30,14 @@ export const browserRequestSchema = z.object({
   action: browserControlActionSchema,
   parameters: z.object({}).passthrough(),
   context: z.object({ directory: directory.nullable(), sessionId: sessionId.nullable() }),
+  timeoutMs: z.number().positive().optional(),
 }).transform((request, context) => {
   const parsed = parameters[request.action].safeParse(request.parameters);
   if (!parsed.success) {
     context.addIssue({ code: 'custom', message: 'Invalid browser parameters' });
     return z.NEVER;
   }
-  return { requestId: request.requestId, action: request.action, parameters: parsed.data, context: request.context };
+  return { requestId: request.requestId, action: request.action, parameters: parsed.data, context: request.context, timeoutMs: request.timeoutMs };
 });
 
 export type AgentBrowserRequest = z.infer<typeof browserRequestSchema>;

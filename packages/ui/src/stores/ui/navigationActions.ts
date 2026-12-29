@@ -84,6 +84,7 @@ export const createNavigationActions: UIStoreSlice<
   },
 
   setExpandedInput: (value) => {
+    if (get().isExpandedInput === value) return;
     set({ isExpandedInput: value });
   },
   setSessionSwitcherOpen: (open) => {

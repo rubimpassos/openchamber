@@ -1,16 +1,14 @@
 import crypto from 'crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { Request } from '../shared/http-contracts.js';
 import type {} from './webauthn.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 export interface PasskeyOptions {
   passwordBinding?: string;
   readSettingsFromDiskMigrated?: (() => Promise<{ publicOrigin?: unknown }>) | undefined;
   storeFile?: string;
-  rpName?: string;
-  challengeTtlMs?: number;
 }
 
 export interface StoredPasskey {
@@ -98,9 +96,7 @@ const DEFAULT_STORE_VERSION = 1;
 const DEFAULT_CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_RP_NAME = 'OpenChamber';
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = openChamberDataDir();
 
 const PASSKEY_STORE_FILE = path.join(OPENCHAMBER_DATA_DIR, 'ui-passkeys.json');
 
@@ -202,8 +198,6 @@ export const createUiPasskeys = ({
   passwordBinding,
   readSettingsFromDiskMigrated,
   storeFile = PASSKEY_STORE_FILE,
-  rpName = DEFAULT_RP_NAME,
-  challengeTtlMs = DEFAULT_CHALLENGE_TTL_MS,
 }: PasskeyOptions = {}) => {
   const registrationChallenges = new Map<string, RegistrationChallenge>();
   const authenticationChallenges = new Map<string, Challenge>();
@@ -485,7 +479,7 @@ export const createUiPasskeys = ({
     }
 
     const options = await (await loadWebAuthn()).generateRegistrationOptions({
-      rpName,
+      rpName: DEFAULT_RP_NAME,
       rpID,
       userID,
       userName: 'openchamber-ui',
@@ -509,7 +503,7 @@ export const createUiPasskeys = ({
       rpID,
       label: normalizeLabel(label, 'This device'),
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {
@@ -613,7 +607,7 @@ export const createUiPasskeys = ({
       expectedOrigins: await buildOriginCandidates(req),
       expectedRPIDs: [rpID],
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {

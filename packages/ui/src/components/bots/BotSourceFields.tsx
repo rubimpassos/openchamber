@@ -22,7 +22,7 @@ export function BotSourceFields({ bot, fixedArtifactIds, onChange }: Props) {
       <SettingsStackedField label={t('bots.mission')} controlClassName="max-w-none w-full">
         <Textarea required aria-label={t('bots.mission')} value={bot.mission} onChange={(event) => onChange({ mission: event.target.value })} />
       </SettingsStackedField>
-      <SettingsCheckboxRow label={t('sessions.scheduledTasks.editor.enabled.label')} checked={bot.enabled} onChange={(enabled) => onChange({ enabled })} />
+      <SettingsCheckboxRow control="checkbox" label={t('sessions.scheduledTasks.editor.enabled.label')} checked={bot.enabled} onChange={(enabled) => onChange({ enabled })} />
     </SettingsSection>
     <BotArtifactsFields value={bot.artifacts} fixedIds={fixedArtifactIds} onChange={(artifacts) => onChange({ artifacts })} />
     <SettingsSection title={t('bots.source')} contentClassName="space-y-4">

@@ -146,11 +146,39 @@ describe('owner push delivery for agent runtime announcements', () => {
     if (kind === 'goal') expect(native.title).toBe('Goal complete');
   });
 
-  it.each(['review', 'pull-request'])('honors hidden-only focus suppression for %s', async (kind) => {
+  it.each(['goal', 'review', 'pull-request'])('honors hidden-only focus suppression for %s', async (kind) => {
     const owner = setup({ settings: { notificationMode: 'hidden-only' }, focused: true });
     await owner.runtime.deliverAgentNotification(event(kind));
     expect(owner.sendPushToAllUiSessions).not.toHaveBeenCalled();
     expect(owner.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('shows an agent goal on screen only through the owner switches', async () => {
+    const shown = async (options) => {
+      const showGoal = vi.fn();
+      const owner = setup(options);
+      await owner.runtime.deliverAgentNotification(event('goal'), showGoal);
+      return showGoal.mock.calls;
+    };
+    await expect(shown({})).resolves.toEqual([[false]]);
+    await expect(shown({ settings: { notificationMode: 'hidden-only' } })).resolves.toEqual([[true]]);
+    await expect(shown({ settings: { notificationMode: 'hidden-only' }, focused: true })).resolves.toEqual([]);
+    await expect(shown({ settings: { nativeNotificationsEnabled: false } })).resolves.toEqual([]);
+    await expect(shown({ settings: { notifyOnCompletion: false } })).resolves.toEqual([]);
+  });
+
+  it('holds back the goal of a child session when the owner turned subtask notices off', async () => {
+    const showGoal = vi.fn();
+    const deliver = async (parentID) => {
+      const owner = setup({ settings: { notifyOnSubtasks: false } });
+      owner.fetchImpl.mockImplementation(async () => Response.json({ data: { id: 'ses_agent', title: 'Private session', parentID } }));
+      await owner.runtime.deliverAgentNotification(event('goal'), showGoal);
+      return owner.sendPushToAllUiSessions.mock.calls.length;
+    };
+    await expect(deliver('ses_parent')).resolves.toBe(0);
+    expect(showGoal).not.toHaveBeenCalled();
+    await expect(deliver(undefined)).resolves.toBe(1);
+    expect(showGoal).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the existing native-device visibility suppression', async () => {

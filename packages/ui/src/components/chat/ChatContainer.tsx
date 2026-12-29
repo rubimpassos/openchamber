@@ -26,7 +26,7 @@ import { ChatColumnProviders } from './column/ChatColumnProviders';
 import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
 import { ReturnToParentButton } from './column/ReturnToParentButton';
-import { LeadDigestRow } from './column/LeadDigestRow';
+import { ShownLeadStrip } from './column/LeadDigestRow';
 import { PinnedRow } from './column/PinnedRow';
 import { resolveSessionPlaceholder } from './column/sessionPlaceholder';
 import { useAutoOpenDraft, useChatColumnSelection } from './column/useChatColumnSelection';
@@ -60,6 +60,7 @@ type ChatContainerProps = {
     pinnedSession?: { sessionId: string; directory: string | null };
     leadDigest?: boolean;
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    savePlaceRef?: React.Ref<() => void>;
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
@@ -77,6 +78,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     pinnedSession,
     leadDigest = false,
     registerParentSessionBack,
+    savePlaceRef,
 }) => {
     const { t } = useI18n();
     const {
@@ -140,7 +142,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionMessages,
         sessionMessageLoadState,
         historyMeta,
-    } = useColumnMessages({ active: visible, currentSessionId, currentSessionKey, effectiveSessionDirectory });
+    } = useColumnMessages({ active: visible, pinned, currentSessionId, currentSessionKey, effectiveSessionDirectory });
     useSeekLeadConversation(visible && projection?.hasHuman === false ? currentSessionId : null, effectiveSessionDirectory,
         sessionMessageLoadState.status === 'ready' && !sessionMessageLoadState.error && !sessionMessageLoadState.complete
             ? sessionMessageLoadState.cursor : undefined, messageLoader);
@@ -248,6 +250,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionIsWorking,
         revealGate,
     });
+    React.useImperativeHandle(savePlaceRef, () => captureOutgoingPosition, [captureOutgoingPosition]);
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
     const leadView = useLeadView(currentSessionId, effectiveSessionDirectory);
     const revealPinnedRef = React.useRef<(messageId: string) => void>(() => {});
@@ -470,7 +473,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
-                    {(!pinned || leadDigest) && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
+                    {(!pinned || leadDigest) && !draftOpen ? <ShownLeadStrip visible={visible} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
                     {!pinned && workspace !== undefined ? (
                         <PinnedRow
                             draftOpen={draftOpen}
@@ -517,7 +520,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         currentSessionId={currentSessionId}
                         directory={effectiveSessionDirectory}
                         isMobile={isMobile}
-                        permissionCount={sessionPermissions.length}
                         spaceArchiveName={spaceArchive?.name ?? null}
                         hideReturnToParent={hideReturnToParent}
                         sessionStatusType={sessionStatusForCurrent.type}

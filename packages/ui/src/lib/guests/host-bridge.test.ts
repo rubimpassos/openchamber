@@ -291,7 +291,7 @@ describe('answerGuestMessage', () => {
       toast: (payload) => { seen.push(payload); },
     }));
     expect(seen).toEqual([request]);
-    expect(reply).toMatchObject({ type: 'result', ok: true });
+    expect(reply).toEqual({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'oc-1', ok: true });
   });
 
   test('starts and stops a file watch, and a refused watch answers an error', async () => {
@@ -308,23 +308,6 @@ describe('answerGuestMessage', () => {
     expect(stopped).toEqual(['w1']);
     const refused = effects({ filesWatch: async () => { throw new HostRequestError('HOST_REJECTED', 'no watch'); } });
     expect(await answerGuestMessage(watch, refused)).toMatchObject({ ok: false });
-  });
-
-  test('toasts and answers ok', async () => {
-    const seen: string[] = [];
-    const reply = await answerGuestMessage(toast, effects({
-      toast: (request) => {
-        seen.push(request.message);
-      },
-    }));
-    expect(seen).toEqual(['Hello']);
-    expect(reply).toEqual({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'result',
-      id: 'oc-1',
-      ok: true,
-    });
   });
 
   test('rejects a non-http url', async () => {

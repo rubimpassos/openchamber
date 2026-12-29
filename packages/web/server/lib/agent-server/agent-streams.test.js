@@ -33,7 +33,7 @@ const setup = (options = {}) => {
   return { stream, upstream, broadcastUiEvent, broadcastGlobalUiEvent, logger, send };
 };
 const context = { directory: '/work/repo', sessionId: 'ses_agent' };
-const request = { requestId: 'browser-1', action: 'browser.open', parameters: { url: 'https://example.com/' }, context };
+const request = { requestId: 'browser-1', action: 'browser.open', parameters: { url: 'https://example.com/' }, context, timeoutMs: 30_000 };
 
 describe('agent server streams', () => {
   it('reports validated upstream control ids and clears them on disconnect without broadcasting ready', async () => {
@@ -172,6 +172,16 @@ describe('agent server streams', () => {
         desktopNotificationDelivered: false, desktopStdoutActive: false, origin: 'agent', spaceId: null,
       },
     });
+  });
+
+  it('keeps every suggested reply, the quoted question and the last recap', async () => {
+    const { send, broadcastUiEvent } = setup();
+    const openchamber = {
+      assist: { recap: '', suggestion: 'Yes, merge it', replies: ['Yes, merge it', 'Wait for CI'], quote: 'Should I merge?', asked: true, forMessageID: 'msg_1', generatedAt: 2 },
+      lastRecap: { recap: 'Fixed the login', generatedAt: 1 },
+    };
+    await send('openchamber:session-metadata', { sessionID: 'ses_agent', metadata: { openchamber } });
+    expect(broadcastUiEvent.mock.calls[0][0].properties.metadata).toEqual({ openchamber });
   });
 
   it('reconstructs metadata and tracked-item states without carrying nested authority claims', async () => {

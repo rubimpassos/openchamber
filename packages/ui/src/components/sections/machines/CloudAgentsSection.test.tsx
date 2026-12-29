@@ -59,19 +59,19 @@ const show = async (answer: (path: string, method: string) => { body: object; st
     <I18nProvider><RuntimeAPIContext.Provider value={createWebAPIs()}><ThemeSystemContext.Provider value={theme}><CloudAgentsSection /></ThemeSystemContext.Provider></RuntimeAPIContext.Provider></I18nProvider>,
   ));
   await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
-  return { host, requests, checkbox: () => host.querySelector<HTMLElement>('[role="checkbox"]'), select: (label: string) => host.querySelector(`[aria-label="${label}"]`) };
+  return { host, requests, toggle: () => host.querySelector<HTMLElement>('[role="switch"]'), select: (label: string) => host.querySelector(`[aria-label="${label}"]`) };
 };
 
 test('turning it on brings the environments, the model and the projects', async () => {
-  const { host, requests, checkbox, select } = await show((path, method) => {
+  const { host, requests, toggle, select } = await show((path, method) => {
     if (path === '/api/cloud-agents/projects') return { body: { projects: [project] } };
     return { body: method === 'PUT' ? choices : off };
   });
-  expect(checkbox()?.getAttribute('aria-checked')).toBe('false');
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false');
   expect(select('Environment')).toBeNull();
-  await act(async () => checkbox()?.click());
+  await act(async () => toggle()?.click());
   expect(requests.filter(({ method }) => method === 'PUT')).toEqual([{ path: '/api/cloud-agents', method: 'PUT', body: { enabled: true } }]);
-  expect(checkbox()?.getAttribute('aria-checked')).toBe('true');
+  expect(toggle()?.getAttribute('aria-checked')).toBe('true');
   expect(select('Environment')?.textContent).toContain('Default');
   expect(select('Model')?.textContent).toContain("Claude's default");
   expect(select('Environment for example/app')).not.toBeNull();
@@ -79,22 +79,22 @@ test('turning it on brings the environments, the model and the projects', async 
 });
 
 test('without a claude.ai sign-in it cannot be turned on, and says what is missing', async () => {
-  const { host, checkbox } = await show(() => ({ body: { ...off, signIn: { state: 'signed-out' } } }));
-  expect(checkbox()?.hasAttribute('aria-disabled')).toBe(true);
+  const { host, toggle } = await show(() => ({ body: { ...off, signIn: { state: 'signed-out' } } }));
+  expect(toggle()?.hasAttribute('aria-disabled')).toBe(true);
   expect(host.textContent).toContain("Claude Code isn't signed in on this computer.");
 });
 
 test('it can be turned off while Claude Code gives no answer', async () => {
-  const { host, checkbox } = await show((_path, method) => ({ body: method === 'PUT' ? { ...choices, enabled: false } : { ...on, signIn: { state: 'unreachable', reason: 'no answer in time' } } }));
+  const { host, toggle } = await show((_path, method) => ({ body: method === 'PUT' ? { ...choices, enabled: false } : { ...on, signIn: { state: 'unreachable', reason: 'no answer in time' } } }));
   expect(host.textContent).toContain('no answer in time');
-  await act(async () => checkbox()?.click());
-  expect(checkbox()?.getAttribute('aria-checked')).toBe('false');
+  await act(async () => toggle()?.click());
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false');
 });
 
 test('a refusal keeps the switch off and shows the reason', async () => {
-  const { host, checkbox } = await show((_path, method) => (method === 'PUT' ? { status: 502, body: { error: 'no answer in time', code: 'claude_unreachable' } } : { body: off }));
-  await act(async () => checkbox()?.click());
-  expect(checkbox()?.getAttribute('aria-checked')).toBe('false');
+  const { host, toggle } = await show((_path, method) => (method === 'PUT' ? { status: 502, body: { error: 'no answer in time', code: 'claude_unreachable' } } : { body: off }));
+  await act(async () => toggle()?.click());
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('.text-destructive')?.textContent).toContain('no answer in time');
 });
 

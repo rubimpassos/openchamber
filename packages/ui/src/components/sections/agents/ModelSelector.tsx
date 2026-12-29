@@ -44,7 +44,6 @@ interface ModelSelectorProps {
     directory?: string | null;
     loadFailed?: boolean;
     spaceDirectory?: string | null;
-    compact?: boolean;
     offerAuto?: boolean;
     triggerTooltip?: string;
     disabled?: boolean;
@@ -62,7 +61,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     placeholder,
     tooltipsEnabled = true,
     dropdownPortalToBody = false,
-    compact = false,
     directory,
     loadFailed = false,
     spaceDirectory,
@@ -107,7 +105,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     const [isDropdownOpen, setIsDropdownOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [pendingVariants, setPendingVariants] = React.useState<Map<string, string | undefined>>(() => new Map());
-    const [renderVersion, setRenderVersion] = React.useState(0);
 
     const getModelVariantOptions = React.useCallback((pId: string, mId: string) => {
         const provider = providers.find((entry) => entry.id === pId);
@@ -155,7 +152,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         if (applyImmediatelyIfSelected && isCurrent) {
             onVariantChange(nextValue);
         }
-        setRenderVersion((version) => version + 1);
         return true;
     }, [getModelVariantOptions, modelId, normalizedVariant, onVariantChange, pendingVariants, providerId]);
 
@@ -191,7 +187,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     cycleEntryVariant(entry, 1, true);
                 }}
                 className={cn(
-                    'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
+                    'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 oc-control-focus outline-none transition-colors cursor-pointer',
                     isHighlighted
                         ? (hasPending ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
                         : (hasPending ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
@@ -260,7 +256,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onToggleFavorite={remote ? undefined : (entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
             onVariantKey={onVariantChange ? handleVariantKey : undefined}
             renderRowEnd={onVariantChange ? renderThinkingSlot : undefined}
-            renderVersion={renderVersion}
             {...(isActuallyMobile ? {
                 autoFocus: false,
                 maxHeightClassName: 'min-h-0 flex-1',
@@ -316,7 +311,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         );
     }
 
-    const showVariantMenu = !compact && displayReady && Boolean(onVariantChange) && currentVariants.length > 0 && !isAutoSelected;
+    const showVariantMenu = displayReady && Boolean(onVariantChange) && currentVariants.length > 0 && !isAutoSelected;
     const chevron = <Icon name="arrow-down-s" className="size-4 flex-shrink-0 text-muted-foreground" />;
 
     const trigger = (
@@ -329,18 +324,15 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     INLINE_DROPDOWN_TRIGGER_CLASS,
                     'gap-1.5 ps-1.5',
                     showVariantMenu ? 'pe-0.5' : '-ms-1.5 pe-1.5',
-                    canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
+                    canOpen ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                 )}
-                title={compact && displayReady && !triggerTooltip ? triggerLabel : undefined}
             >
                 {!displayReady ? (
                     <>
                         {isUnavailable ? <Icon name="error-warning" className="size-4 text-muted-foreground flex-shrink-0" /> : <Spinner className="size-4 text-muted-foreground flex-shrink-0" />}
-                        {!compact && (
-                            <span className="typography-meta font-medium whitespace-nowrap text-muted-foreground">
-                                {isUnavailable ? t('common.unavailable') : t('common.loading')}
-                            </span>
-                        )}
+                        <span className="typography-meta font-medium whitespace-nowrap text-muted-foreground">
+                            {isUnavailable ? t('common.unavailable') : t('common.loading')}
+                        </span>
                     </>
                 ) : (
                     <>
@@ -349,14 +341,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                             : providerId
                                 ? <ProviderLogo providerId={providerId} className="size-[17px] flex-shrink-0" />
                                 : <Icon name="pencil-ai" className="size-4 flex-shrink-0 text-muted-foreground" />}
-                        {!compact && (
-                            <span className={cn('typography-meta max-w-[min(48vw,16rem)] truncate text-start font-medium', providerId && modelId ? 'text-foreground' : 'text-muted-foreground')}>
-                                {triggerLabel}
-                            </span>
-                        )}
+                        <span className={cn('typography-meta max-w-[min(48vw,16rem)] truncate text-start font-medium', providerId && modelId ? 'text-foreground' : 'text-muted-foreground')}>
+                            {triggerLabel}
+                        </span>
                     </>
                 )}
-                {!compact && !showVariantMenu && chevron}
+                {!showVariantMenu && chevron}
             </button>
         </DropdownMenuTrigger>
     );
@@ -392,7 +382,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                         className={cn(
                             INLINE_DROPDOWN_TRIGGER_CLASS,
                             'flex-shrink-0 gap-1 ps-1 pe-1.5',
-                            canOpen ? 'cursor-pointer hover:bg-interactive-hover/50' : 'opacity-60 cursor-not-allowed',
+                            canOpen ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                         )}
                     >
                         <span aria-hidden="true" className="typography-meta text-muted-foreground/60">/</span>

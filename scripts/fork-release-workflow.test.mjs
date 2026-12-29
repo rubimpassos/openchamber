@@ -27,7 +27,7 @@ test('stable uploads preserve prerelease status and attach both server packages'
     assert.notEqual(step.with.prerelease, false, job);
   }
   const packages = stepOf('package-tarball', 'Upload npm tarball to release').with.files.trim().split('\n');
-  assert.deepEqual(packages, ['packages/web/*.tgz', 'packages/sdk/*.tgz']);
+  assert.deepEqual(packages, ['web', 'sdk'].map((name) => `packages/${name}/openchamber-${name}-\${{ needs.create-release.outputs.version }}.tgz`));
 });
 
 test('a dry run performs no release writes while tag builds retain publication', () => {

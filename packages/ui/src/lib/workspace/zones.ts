@@ -90,9 +90,7 @@ export const canZoneExpand = (
     ? resolveZoneActiveTab(panel, view.contextSurfaceZones, zone)
     : null;
   if (!panel || !tab) return false;
-  if (zone === 'bottom' || tab.mode !== 'file') return true;
-  return panel.tabs.some((entry) => entry.mode === 'file' && entry.targetPath)
-    && (view.contextEditorVisible || !view.contextEditorTreeVisible);
+  return zone === 'bottom' || !showsFileTreeOnly(panel, tab, view);
 };
 
 export type ContextPanelWidths = Partial<Record<ContextPanelMode, number>>;
@@ -107,7 +105,7 @@ type SideZoneSizing = {
 
 type SizedTab = ZonedTab & { targetPath?: string | null };
 
-export const showsFileTreeOnly = (panel: ZonedPanel<SizedTab>, tab: SizedTab, sizing: SideZoneSizing): boolean => {
+export const showsFileTreeOnly = (panel: ZonedPanel<SizedTab>, tab: SizedTab, sizing: Pick<SideZoneSizing, 'contextEditorVisible' | 'contextEditorTreeVisible'>): boolean => {
   if (tab.mode !== 'file') return false;
   const editorShown = panel.tabs.some((entry) => entry.mode === 'file' && entry.targetPath)
     && (sizing.contextEditorVisible || !sizing.contextEditorTreeVisible);

@@ -191,6 +191,27 @@ test('leaving Rotate without activating it commits the edited size', async () =>
   }
 });
 
+test('a custom width is typed digit by digit and applied on Enter, and leaving a field untouched changes nothing', async () => {
+  const page = await openDeviceBar(DESKTOP, FILL_VIEWPORT);
+  try {
+    const width = find<HTMLInputElement>(page.host, 'input[enterkeyhint="next"]');
+    const height = find<HTMLInputElement>(page.host, 'input[enterkeyhint="done"]');
+    for (const typed of ['1', '12', '128', '1280']) {
+      await writeSize(width, typed);
+      expect(width.value).toBe(typed);
+    }
+    expect(page.applied).toEqual([]);
+    await act(async () => { width.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+    expect(page.applied).toEqual([{ kind: 'custom', width: 1280, height: 900 }]);
+
+    await act(async () => width.focus());
+    await act(async () => height.focus());
+    expect(page.applied).toHaveLength(1);
+  } finally {
+    await page.close();
+  }
+});
+
 for (const focus of ['field', 'Rotate'] as const) {
   test(`Escape cancels a size draft from ${focus} without closing its workspace`, async () => {
     const page = await openDeviceBar(DESKTOP, { kind: 'custom', width: 600, height: 320 }, false);

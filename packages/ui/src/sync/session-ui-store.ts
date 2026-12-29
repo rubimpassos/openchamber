@@ -18,10 +18,9 @@ import { useProjectsStore } from "@/stores/useProjectsStore"
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore"
 import { syncSessionKnowledge } from "@/lib/sessionKnowledgeApi"
 import { fetchResponseStyleInstruction } from "@/lib/responseStyle"
-import { attachmentWireName } from "@/lib/attachmentIdentity"
-import { filesForModel } from "./model-attachment-paths"
+import { attachmentFilePart, filesForModel } from "./model-attachment-paths"
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from "@/stores/useGlobalSessionsStore"
-import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
+import { isDirectoryOfAnotherRuntime, isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore"
 import { fileDraftSessionInFolder } from "./draft-folder-target"
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore"
 import {
@@ -53,8 +52,8 @@ import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
 import { resolveDraftProjectForDirectory, resolveLastUsedMachine } from "./draft-project"
 import { isCheckoutRoot } from "@/lib/worktrees/integrateCheckouts"
 import type { ReadOnlySessionAssociation } from "@/lib/worktrees/readOnlySessionAssociation"
-import { admitSession, confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
-import { admitUnlistedSession } from "./unlisted-session"
+import { confirmNestedSessionTrust, isMachineWorktreeOfProject, isSessionAdmitted, nestedLineageProject, resolveAdmittedSessionProject, resolveProjectRefForWorktreeDirectory, withAdmittedLineage } from "./session-admission"
+import { openSessionOnceAdmitted } from "./session-opening"
 import { isSessionDirectoryAdmitted } from "./session-admission-rule"
 import { revertAndReportFiles } from "./revert-outcome"
 import {
@@ -353,7 +352,6 @@ export type SessionUIState = {
   clearError: () => void
   markSessionAsOpenChamberCreated: (sessionId: string) => void
   isOpenChamberCreatedSession: (sessionId: string) => boolean
-  initializeNewOpenChamberSession: (sessionId: string, agents: unknown[]) => void
   setWorktreeMetadata: (sessionId: string, metadata: WorktreeMetadata | null, cwd?: string) => void
   overrideNewSessionDraftTarget: (options: Record<string, unknown>) => void
   resolvePendingDraftWorktreeTarget: (requestId: string, directory: string | null, options?: Record<string, unknown>) => void
@@ -978,7 +976,6 @@ const saveDraftSessionSelection = (sessionId: string, selection: DraftSessionSel
     useSelectionStore.getState().saveAgentModelVariantForSession(sessionId, effectiveDraftAgent, selection.providerID, selection.modelID, variantOverride)
   }
 
-  useSessionUIStore.getState().initializeNewOpenChamberSession(sessionId, configState.agents ?? [])
   return effectiveDraftAgent
 }
 
@@ -1146,12 +1143,10 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       } else if (!directory || !isSessionAdmitted(directory)) {
         const isCurrentRuntime = captureRuntimeInstance()
         const stillSelected = () => navigationRevision === admissionNavigationRevision && isCurrentRuntime()
-        void (async () => {
-          const admitted = directory
-            ? await admitSession(id, directory, true, stillSelected)
-            : await admitUnlistedSession(id, { activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory() }, stillSelected)
-          if (admitted && stillSelected()) get().setCurrentSession(id, admitted, options)
-        })().catch((error) => console.warn('[session-admission] Could not open the session:', error))
+        openSessionOnceAdmitted({
+          sessionId: id, directory, activeDirectory: get().currentSessionDirectory ?? opencodeClient.getDirectory(), stillSelected,
+          select: (admitted) => get().setCurrentSession(id, admitted, options),
+        })
         return
       }
       directoryHint = directory
@@ -1291,7 +1286,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const admitted = restoredSessionId && isSessionDirectoryAdmitted(restoredDirectory, useProjectsStore.getState().projects, availableWorktreesByProject)
     if (restoredDirectory && (!restoredSessionId || admitted)) {
       useDirectoryStore.getState().setDirectory(restoredDirectory, { showOverlay: false })
-    } else if (previousRuntimeKey && previousRuntimeKey !== key && !isTransientRuntimeKey(previousRuntimeKey)) {
+    } else if (previousRuntimeKey && isDirectoryOfAnotherRuntime(previousRuntimeKey, key)) {
       useDirectoryStore.getState().resetForRuntimeSwitch()
     }
     set({
@@ -1623,10 +1618,6 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
   isOpenChamberCreatedSession: (sessionId) => get().webUICreatedSessions.has(sessionId),
 
-  initializeNewOpenChamberSession: () => {
-    // Stub — was a no-op in old store
-  },
-
   setWorktreeMetadata: (sessionId, metadata, cwd) => {
     if (metadata) {
       useSessionWorktreeStore.getState().setAttachment(sessionId, {
@@ -1843,12 +1834,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
         markPendingUserSendAnimation(sessionId)
 
-        const files = attachments?.map((a) => ({
-          type: "file" as const,
-          mime: a.mimeType,
-          url: a.dataUrl,
-          filename: attachmentWireName(a),
-        }))
+        const files = attachments?.map(attachmentFilePart)
 
         try {
           const draftRoute = await routeMessage({
@@ -1872,12 +1858,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             markBusy: false,
             additionalParts: draftParts?.map(({ attachments, ...part }) => ({
               ...part,
-              files: attachments?.map((a: AttachedFile) => ({
-                type: "file" as const,
-                mime: a.mimeType,
-                url: a.dataUrl,
-                filename: attachmentWireName(a),
-              })),
+              files: attachments?.map(attachmentFilePart),
             })),
           })
           if (draftRoute !== "shell" && options?.recordEffort && isCurrentRuntimeInstance()) {
@@ -1955,12 +1936,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         markPendingUserSendAnimation(targetSessionId)
       }
 
-      const files = attachments?.map((a) => ({
-        type: "file" as const,
-        mime: a.mimeType,
-        url: a.dataUrl,
-        filename: attachmentWireName(a),
-      }))
+      const files = attachments?.map(attachmentFilePart)
 
       const knowledgeSync = inputMode !== "shell"
         ? fetchResponseStyleInstruction(currentSessionDirectory).catch(() => undefined).then((style) => syncSessionKnowledge(currentSessionDirectory, targetSessionId, style, capturedRuntimeKey))

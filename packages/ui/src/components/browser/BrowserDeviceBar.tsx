@@ -10,6 +10,7 @@ import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import {
   FILL_VIEWPORT,
@@ -60,6 +61,7 @@ export const BrowserDeviceBar: React.FC<{
   const draftViewport = (): BrowserViewport | null => {
     if (!draft) return null;
     const { side } = draft;
+    if (size && draft.digits === String(size[side])) return null;
     const parsed = Number.parseInt(draft.digits, 10);
     if (!Number.isFinite(parsed)) return null;
     const current = size ?? shownPanelSize;
@@ -95,13 +97,12 @@ export const BrowserDeviceBar: React.FC<{
         cancelDraft(event);
         return;
       }
-      if (event.key !== 'Enter') return;
+      if (event.key !== 'Enter' || isIMECompositionEvent(event)) return;
       event.preventDefault();
       if (side === 'width') heightInputRef.current?.focus();
       else event.currentTarget.blur();
     },
   } satisfies React.ComponentProps<'input'>);
-
   const sizeInputClass = cn(
     'w-11 min-w-0 bg-transparent text-center typography-meta tabular-nums text-foreground outline-none',
     'placeholder:text-muted-foreground',
@@ -202,7 +203,7 @@ export const BrowserDeviceBar: React.FC<{
       <div
         role="group"
         aria-label={t('contextPanel.browser.device.scheme')}
-        className="oc-recessed ms-auto inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-lg bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
+        className="oc-recessed ms-auto inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-[var(--oc-radius-tile)] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] p-0.5"
       >
         {SCHEMES.map(({ value, icon }) => {
           const selected = colorScheme === value;
@@ -229,10 +230,10 @@ export const BrowserDeviceBar: React.FC<{
                 aria-label={schemeLabel}
                 onClick={() => onColorSchemeChange(value)}
                 className={cn(
-                  'h-6 gap-1.5 rounded-md px-2 typography-meta !font-normal',
+                  'gap-1.5 rounded-md px-2 typography-meta font-normal',
                   selected
-                    ? 'oc-raised bg-[var(--surface-background)] text-foreground hover:bg-[var(--surface-background)] dark:bg-[var(--surface-elevated)] dark:hover:bg-[var(--surface-elevated)]'
-                    : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
+                    ? 'oc-raised bg-[var(--surface-background)] text-foreground dark:bg-[var(--surface-elevated)]'
+                    : 'text-muted-foreground',
                 )}
               >
                 <Icon name={icon} className="size-3.5" aria-hidden="true" />

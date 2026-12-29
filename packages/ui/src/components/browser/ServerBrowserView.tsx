@@ -5,7 +5,6 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { useZoneInteractive } from '@/components/layout/zoneInteractiveContext';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useServerBrowserBackHandler, type RegisterBrowserBackHandler } from '@/hooks/useServerBrowserBackHandler';
 import { useDeviceInfo } from '@/lib/device';
@@ -246,7 +245,6 @@ const ServerBrowserLiveView: React.FC<LiveViewProps> = ({ guestId, directory, ta
   const { t } = useI18n();
   const { hasTouchInput } = useDeviceInfo();
   const visible = useZoneInteractive();
-  const { currentTheme } = useThemeSystem();
   const canvasHandleRef = React.useRef<ServerBrowserCanvasHandle | null>(null);
 
   const [viewerId, setViewerId] = React.useState<string | undefined>(undefined);
@@ -497,7 +495,7 @@ const ServerBrowserLiveView: React.FC<LiveViewProps> = ({ guestId, directory, ta
       toast.error(t('contextPanel.browser.annotate.noPage'));
       return;
     }
-    const theme = resolveAnnotationOverlayTheme(currentTheme.metadata.variant === 'light' ? 'light' : 'dark');
+    const theme = resolveAnnotationOverlayTheme();
     setIsAnnotating(true);
     void runAnnotationSession({ host: annotationHost, theme, labels: overlayLabels })
       .then(async (result) => {
@@ -509,7 +507,7 @@ const ServerBrowserLiveView: React.FC<LiveViewProps> = ({ guestId, directory, ta
         setIsAnnotating(false);
         toast.error(t('contextPanel.browser.annotate.failed'));
       });
-  }, [annotationHost, attachAnnotation, currentTheme, isAnnotating, overlayLabels, scope?.url, t]);
+  }, [annotationHost, attachAnnotation, isAnnotating, overlayLabels, scope?.url, t]);
 
   // An annotation belongs to the page it started on; another tab ends it.
   const annotatingRef = React.useRef(isAnnotating);
@@ -677,6 +675,7 @@ const ServerBrowserLiveView: React.FC<LiveViewProps> = ({ guestId, directory, ta
         onForward={() => void runNavigation(serverBrowser.forward)}
         onReload={() => void (scope?.isLoading ? serverBrowser.stop() : runNavigation(serverBrowser.reload))}
         onOpenExternal={() => void openExternalUrl(scope?.url || address)}
+        canOpenExternal
         canGoBack={scope?.canGoBack ?? false}
         canGoForward={scope?.canGoForward ?? false}
         isLoading={scope?.isLoading ?? false}

@@ -1003,8 +1003,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       });
     }
 
-    const baseUrl = openCodeBaseUrl();
-    const authHeaders = getOpenCodeAuthHeaders();
     let createInput: Parameters<typeof createSession>[0] = {
       client,
       directory: sessionDirectory,
@@ -1031,8 +1029,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       dispatch = await dispatchInitialPrompt(selection, beforePrompt && (() => beforePrompt(sessionID)),
         prompt ? () => dispatchPrompt({
           client,
-          baseUrl,
-          authHeaders,
           sessionID,
           directory: sessionDirectory,
           projectId: resolvedDirectory.chats ? CHATS_SCOPE_PUBLIC_ID : resolvedDirectory.projectId,
@@ -1142,8 +1138,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
       if (waitForOpenCodeReady) await waitForOpenCodeReady(10_000, 250);
       await validateRequestedSelection({ directory, requestedModel, requestedAgent: asNonEmptyString(payload.agent), requestedVariant: asNonEmptyString(payload.variant) });
 
-      const baseUrl = openCodeBaseUrl();
-      const authHeaders = getOpenCodeAuthHeaders();
       const client = clientFor(directory);
       if (action === 'fork') {
         targetSession = await forkSession({
@@ -1172,8 +1166,6 @@ export const createOpenChamberSessionService = (dependencies: SessionServiceDepe
 
       const dispatch = await dispatchPrompt({
         client,
-        baseUrl,
-        authHeaders,
         sessionID: targetSessionID,
         directory,
         projectId: resolvedDirectory.chats ? CHATS_SCOPE_PUBLIC_ID : resolvedDirectory.projectId,

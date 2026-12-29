@@ -407,14 +407,14 @@ describe('limit failover decisions', () => {
     await request(app).put('/api/openchamber/limit-failover/session-account')
       .send({ sessionID: 'ses_1', providerID: 'anthropic', mode: 'fixed', credentialID: ACCOUNT_B.id })
       .expect(200);
-    await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1' }))).resolves.toEqual({ action: 'retry' });
+    await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1' }))).resolves.toEqual({ action: 'retry', resigned: true });
     // The plugin still could not sign with B: B counts as out, and the fixed turn ends.
     await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1' }))).resolves.toEqual({ action: 'fail' });
     now += 61_000;
     await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1' }))).resolves.toEqual({ action: 'fail' });
     now += DEFAULT_EXHAUSTION_MS;
     await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1', usedCredentialID: ACCOUNT_A.id })))
-      .resolves.toEqual({ action: 'retry' });
+      .resolves.toEqual({ action: 'retry', resigned: true });
   });
 
   it('moves a preferred session alone to another account, and back to its pin once the mark lifts', async () => {
@@ -437,7 +437,7 @@ describe('limit failover decisions', () => {
 
     const credentials = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C];
     await expect(created.runtime.decide(quotaReport({ sessionID: 'ses_1', credentials, usedCredentialID: ACCOUNT_B.id })))
-      .resolves.toEqual({ action: 'retry' });
+      .resolves.toEqual({ action: 'retry', resigned: true });
     expect(created.broadcastUiEvent).toHaveBeenCalledWith({
       type: 'openchamber:limit-failover',
       properties: { kind: 'account', sessionId: 'ses_1', providerId: 'anthropic', fromAccount: ACCOUNT_B.label, toAccount: ACCOUNT_C.label, borrowed: true },
@@ -736,14 +736,29 @@ describe('limit failover route', () => {
       .expect(200);
     const credentials = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C];
     // The plugin could not sign with B, so the request ran on the active A.
-    await expect(runtime.decide(quotaReport({ sessionID: 'ses_1', credentials }))).resolves.toEqual({ action: 'retry' });
+    await expect(runtime.decide(quotaReport({ sessionID: 'ses_1', credentials }))).resolves.toEqual({ action: 'retry', resigned: true });
     // The retry went out on A again: B is out of the rotation, the session moves to C.
-    await expect(runtime.decide(quotaReport({ sessionID: 'ses_1', credentials }))).resolves.toEqual({ action: 'retry' });
+    await expect(runtime.decide(quotaReport({ sessionID: 'ses_1', credentials }))).resolves.toEqual({ action: 'retry', resigned: true });
     const answer = await request(app).post('/api/openchamber/limit-failover/request-account')
       .set('authorization', 'Bearer token')
       .send({ sessionID: 'ses_1', providerID: 'anthropic', modelID: 'claude-opus', activeCredentialID: ACCOUNT_A.id })
       .expect(200);
     expect(answer.body).toEqual({ credentialID: ACCOUNT_C.id, strict: false });
+  });
+
+  it('stops when the account a preferred session moved to cannot take its requests either', async () => {
+    const { runtime, broadcastUiEvent } = createRuntime();
+    const app = express();
+    runtime.registerUiRoutes(app, express);
+    await request(app).put('/api/openchamber/limit-failover/session-account')
+      .send({ sessionID: 'ses_1', providerID: 'anthropic', mode: 'preferred', credentialID: ACCOUNT_B.id })
+      .expect(200);
+    const report = (usedCredentialID) => quotaReport({ sessionID: 'ses_1', credentials: [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C], usedCredentialID });
+    // B is spent, so the session moves to C. C cannot sign, so every request goes out on the active A, also spent.
+    await expect(runtime.decide(report(ACCOUNT_B.id))).resolves.toEqual({ action: 'retry', resigned: true });
+    await expect(runtime.decide(report(ACCOUNT_A.id))).resolves.toEqual({ action: 'retry', resigned: true });
+    await expect(runtime.decide(report(ACCOUNT_A.id))).resolves.toEqual({ action: 'none', exhausted: true });
+    expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
   });
 
   it('names the account a fixed request must use, and fails it closed', async () => {
@@ -1441,6 +1456,81 @@ describe('limit failover plugin', () => {
     expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
   });
 
+  // A real runtime behind the plugin, with three accounts of one provider and the active one tracked.
+  const withThreeAccounts = async (run) => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    const accounts = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C];
+    let active = ACCOUNT_A.id;
+    ctx.integration.get.mockResolvedValue({ data: { id: 'anthropic', connections: accounts.map((account) => ({ type: 'credential', ...account })) } });
+    ctx.integration.connection.active.mockImplementation(async () => ({ type: 'credential', id: active }));
+    ctx.credential.activate.mockImplementation(async ({ credentialID }) => { active = credentialID; });
+    await plugin.setup(ctx);
+    const { runtime } = createRuntime();
+    const blamed = [];
+    await withCallbackEnv(async () => {
+      vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+        const body = JSON.parse(init.body);
+        if (url.endsWith('/settle')) return new Response(JSON.stringify(runtime.settle(body.ticket, body.applied, body.borrowed)));
+        if (url.endsWith('/usage')) return new Response(JSON.stringify({ stored: true }));
+        blamed.push(body.activeCredentialID);
+        return new Response(JSON.stringify(await runtime.decide(body)));
+      }));
+      const refuse = async (overrides) => {
+        const event = { ...retryEvent('provider.rate-limit'), attempt: 2, decision: { retry: true, delay: 90_000 }, ...overrides };
+        await hooks.retry(event);
+        return event.decision;
+      };
+      await run({ refuse, blamed, runtime, active: () => active });
+    });
+  };
+
+  it('blames only the account a summary was built with, however often OpenCode sends it again', async () => {
+    await withThreeAccounts(async ({ refuse, blamed, active }) => {
+      for (let attempt = 2; attempt <= 11; attempt += 1) {
+        expect(await refuse({ kind: 'compaction', attempt })).toEqual({ retry: true, delay: 90_000 });
+      }
+      expect(blamed).toEqual([ACCOUNT_A.id]);
+      expect(active()).toBe(ACCOUNT_B.id);
+
+      // The next turn runs on account two. When that one is refused, account three is still there.
+      expect(await refuse({ kind: 'primary', sessionID: 'ses_2' })).toEqual({ retry: true, delay: 0 });
+      expect(await refuse({ kind: 'primary', sessionID: 'ses_2', attempt: 3 })).toEqual({ retry: true, delay: 0 });
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('counts the refusal of a new summary against the account it was built with', async () => {
+    await withThreeAccounts(async ({ refuse, blamed, active }) => {
+      await refuse({ kind: 'compaction', attempt: 2 });
+      await refuse({ kind: 'compaction', attempt: 3 });
+      await refuse({ kind: 'compaction', attempt: 2 });
+      expect(blamed).toEqual([ACCOUNT_A.id, ACCOUNT_B.id]);
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('does not resend a summary that OpenCode gives up on, and judges the next one anew', async () => {
+    await withThreeAccounts(async ({ refuse, active }) => {
+      const limit = { kind: 'compaction', error: { type: 'provider.quota', message: 'usage limit' }, decision: { retry: false } };
+      expect(await refuse(limit)).toEqual({ retry: false });
+      expect(active()).toBe(ACCOUNT_B.id);
+      expect(await refuse({ ...limit, attempt: 3 })).toEqual({ retry: false });
+      expect(active()).toBe(ACCOUNT_C.id);
+    });
+  });
+
+  it('leaves the account another session moved to alone when an older summary is refused', async () => {
+    await withThreeAccounts(async ({ refuse, active }) => {
+      await refuse({ kind: 'primary', sessionID: 'ses_2' });
+      expect(active()).toBe(ACCOUNT_B.id);
+      for (let attempt = 2; attempt <= 4; attempt += 1) {
+        expect(await refuse({ kind: 'compaction', attempt })).toEqual({ retry: true, delay: 90_000 });
+      }
+      expect(active()).toBe(ACCOUNT_B.id);
+    });
+  });
+
   it("keeps OpenCode's decision for other errors, a 'none' answer, or a failed call", async () => {
     const plugin = await loadPlugin();
     const { ctx, hooks } = createContext();
@@ -1515,6 +1605,22 @@ describe('limit failover plugin', () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ activate: null }))));
       await hooks.prompt({ sessionID: 'ses_1', messageID: 'msg_2', prompt: { text: 'hi' }, delivery: 'queue' });
       expect(ctx.credential.activate).not.toHaveBeenCalled();
+    });
+  });
+
+  it('sends a pinned session summary again at once, and still reports its next refusal', async () => {
+    const plugin = await loadPlugin();
+    const { ctx, hooks } = createContext();
+    await plugin.setup(ctx);
+    await withCallbackEnv(async () => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ action: 'retry', resigned: true })));
+      vi.stubGlobal('fetch', fetchMock);
+      for (const attempt of [2, 3]) {
+        const event = { ...retryEvent('provider.rate-limit'), kind: 'compaction', attempt, decision: { retry: false } };
+        await hooks.retry(event);
+        expect(event.decision).toEqual({ retry: true, delay: 0 });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
   });
 

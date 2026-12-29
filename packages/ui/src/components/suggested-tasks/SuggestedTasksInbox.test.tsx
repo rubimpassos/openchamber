@@ -48,8 +48,9 @@ const button = (label: string) => {
   return found;
 };
 // The form's on/off switch, read through its pressed state.
-const scanSwitch = (scope: ParentNode) => [...scope.querySelectorAll('[role="button"]')]
-  .find((entry) => entry.textContent?.trim() === 'Scan this project for suggested tasks');
+const controlLabel = (control: Element) => document.getElementById(control.getAttribute('aria-labelledby') ?? '')?.textContent?.trim();
+const scanSwitch = (scope: ParentNode) => [...scope.querySelectorAll('[role="switch"]')]
+  .find((entry) => controlLabel(entry) === 'Scan this project for suggested tasks');
 const renderInbox = async () => {
   await Promise.all([useSuggestedTasksStore.getState().loadInbox(project.id), useSuggestedTasksSettingsStore.getState().load(project.id)]);
   await act(async () => root.render(<ThemeSystemProvider><I18nProvider><SuggestedTasksInbox project={project} onLeave={() => undefined} /></I18nProvider></ThemeSystemProvider>));
@@ -100,7 +101,7 @@ describe('Suggested tasks Git availability', () => {
     // Then the project's settings open over the inbox, titled with the project.
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.querySelector('h2')?.textContent).toBe('notes');
-    expect(dialog ? scanSwitch(dialog)?.getAttribute('aria-pressed') : null).toBe('false');
+    expect(dialog ? scanSwitch(dialog)?.getAttribute('aria-checked') : null).toBe('false');
   });
 
   test('prevents selecting Git-only automatic actions in a non-Git lens editor', async () => {
@@ -113,15 +114,15 @@ describe('Suggested tasks Git availability', () => {
       onOpenChange={() => undefined} onSave={async () => true} onDelete={async () => true} /></I18nProvider>));
 
     // Then both Git-only options are disabled, while a session action remains selectable.
-    const options = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="button"]')];
+    const options = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
     const option = (label: string) => {
-      const found = options.find((entry) => entry.textContent?.startsWith(label));
+      const found = options.find((entry) => controlLabel(entry) === label);
       if (!found) throw new Error(`Missing action: ${label}`);
       return found;
     };
-    expect(option('Start a session in a new worktree').getAttribute('aria-disabled')).toBe('true');
-    expect(option('Work until a draft pull request').getAttribute('aria-disabled')).toBe('true');
-    expect(option('Start a session').getAttribute('aria-disabled')).not.toBe('true');
+    expect(option('Start a session in a new worktree').hasAttribute('disabled')).toBe(true);
+    expect(option('Work until a draft pull request').hasAttribute('disabled')).toBe(true);
+    expect(option('Start a session').hasAttribute('disabled')).toBe(false);
   });
 
   test('keeps the selected project settings when an earlier project read returns', async () => {
@@ -153,6 +154,6 @@ describe('Suggested tasks Git availability', () => {
     release();
 
     // Then the selected project's disabled setting stays on screen.
-    expect(scanSwitch(document)?.getAttribute('aria-pressed')).toBe('false');
+    expect(scanSwitch(document)?.getAttribute('aria-checked')).toBe('false');
   });
 });
