@@ -223,7 +223,7 @@ export const SettingsCardToolbar: React.FC<{
 }> = ({ search, actions }) => (
   <div className="mb-4 flex flex-wrap items-center gap-2">
     {search ? <SettingsCardSearch {...search} compact className="mb-0 min-w-0 flex-1 basis-56" /> : null}
-    <div className="ms-auto flex shrink-0 items-center gap-2">{actions}</div>
+    <div className="ms-auto flex max-w-full shrink-0 items-center gap-2">{actions}</div>
   </div>
 );
 

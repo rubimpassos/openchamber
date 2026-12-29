@@ -27,7 +27,7 @@ type SignInOptions = {
   readonly onFinished: (outcome: string, generation: number) => Promise<void>;
   readonly recordFailure: (error: Error) => string;
   readonly describeError: (error: Error) => string;
-  readonly autoStart: boolean;
+  readonly autoStart?: boolean;
   readonly onActiveChange?: (active: boolean) => void;
 };
 

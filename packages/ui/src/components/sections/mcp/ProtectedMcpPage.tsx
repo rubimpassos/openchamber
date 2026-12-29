@@ -13,7 +13,7 @@ import { useMcpStore } from '@/stores/useMcpStore';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { normalizeMcpServerName } from './mcpDraft';
 import { McpAdvancedSection } from './McpAdvancedSection';
-import { McpActionsMenu, McpStatusLabel } from './McpServerRow';
+import { McpActionsMenu, McpStatusLabel } from './McpServerControls';
 import { McpScopeSelect } from './McpScopeSelect';
 import { describeMcpServer, MCP_STATE_LABELS, mcpServerHost, protectedServerState, readMcpStatusError } from './mcpServerState';
 import { protectedScopeAvailability, type ProtectedConnectionView } from './protectedMcp';
@@ -111,7 +111,7 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
           <p dir="auto" className="min-w-0 flex-1 basis-60 typography-meta text-foreground wrap-anywhere">{runtimeError}</p>
           <Button variant="outline" size="sm" onClick={() => void reconnect()} disabled={reconnecting || controlsDisabled} aria-busy={reconnecting}><ButtonFeedback state={reconnecting ? 'pending' : null}>{t('settings.providers.page.actions.tryAgain')}</ButtonFeedback></Button>
         </div> : null}
-        <ProtectedMcpCredentials state={state} actions={actions} reloadProtected={protectedMcp.reload} autoStart={mode.kind === 'edit' && mode.signIn === true} />
+        <ProtectedMcpCredentials state={state} actions={actions} reloadProtected={protectedMcp.reload} />
         <fieldset disabled={controlsDisabled} className="min-w-0">
           {mode.kind === 'create' ? <>
             <SettingsSection title={t('settings.mcp.page.server.title')} divider={false} contentClassName="space-y-4" titleAccessory={<span aria-hidden className="h-6" />}>

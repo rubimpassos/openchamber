@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import { McpAdvanced } from '@/components/sections/mcp/McpAdvancedSection';
 import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
-import { McpStatusLabel } from '@/components/sections/mcp/McpServerRow';
+import { McpStatusLabel } from '@/components/sections/mcp/McpServerControls';
 import { MCP_STATE_LABELS, type McpServerState } from '@/components/sections/mcp/mcpServerState';
 import { getProtectedConnection } from '@/components/sections/mcp/protectedMcp';
 import { reconnectProtectedNames, startProtectedSignIn, useDescribeProtectedError } from '@/components/sections/mcp/protectedMcpSignIn';

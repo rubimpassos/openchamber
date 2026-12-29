@@ -28,7 +28,7 @@ import { useMcpStore } from '@/stores/useMcpStore';
 import { McpOAuthSignIn } from './McpOAuthSignIn';
 import { useMcpOAuthIntegration } from './useMcpOAuthIntegration';
 import { useMcpSavedOAuthReconnect } from '@/hooks/useMcpSavedOAuthReconnect';
-import { McpActionsMenu, McpStatusLabel } from './McpServerRow';
+import { McpActionsMenu, McpStatusLabel } from './McpServerControls';
 import { McpAdvancedSection } from './McpAdvancedSection';
 import { configuredServerState, describeMcpServer, MCP_STATE_LABELS, mcpServerHost, readMcpStatusError } from './mcpServerState';
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName, readCarriedOAuth, type McpOAuthCarried } from './mcpDraft';
@@ -301,7 +301,6 @@ export const McpPage: React.FC = () => {
     mcpDraft,
     setMcpDraft,
     setSelectedMcp,
-    setSelectedProtected,
     getMcpByName,
     createMcp,
     updateMcp,
@@ -312,7 +311,6 @@ export const McpPage: React.FC = () => {
     mcpDraft: s.mcpDraft,
     setMcpDraft: s.setMcpDraft,
     setSelectedMcp: s.setSelectedMcp,
-    setSelectedProtected: s.setSelectedProtected,
     getMcpByName: s.getMcpByName,
     createMcp: s.createMcp,
     updateMcp: s.updateMcp,
@@ -793,10 +791,6 @@ export const McpPage: React.FC = () => {
   React.useEffect(() => {
     setSignInAgain((current) => current?.server === selectedMcpName ? current : null);
   }, [selectedMcpName]);
-  const [protectedSignIn, setProtectedSignIn] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    setProtectedSignIn((current) => current === selectedProtectedId ? current : null);
-  }, [selectedProtectedId]);
   const [oauthSignInActive, setOAuthSignInActive] = React.useState(false);
 
   const { reconnecting, skipReconnect } = useMcpSavedOAuthReconnect(
@@ -889,7 +883,7 @@ export const McpPage: React.FC = () => {
   }, [currentDirectory, reconnecting, selectedMcpName, skipReconnect, t, testConnectionMcp]);
 
   if (selectedProtectedId) {
-    return <ProtectedMcpPage key={`${selectedProtectedId}:${currentDirectory}`} mode={{ kind: 'edit', id: selectedProtectedId, signIn: protectedSignIn === selectedProtectedId }} directory={currentDirectory} protectedMcp={protectedMcp} />;
+    return <ProtectedMcpPage key={`${selectedProtectedId}:${currentDirectory}`} mode={{ kind: 'edit', id: selectedProtectedId }} directory={currentDirectory} protectedMcp={protectedMcp} />;
   }
   if (isNewServer && draftProtected) {
     return <ProtectedMcpPage key={`protected-create:${currentDirectory}`} directory={currentDirectory} protectedMcp={protectedMcp} mode={{
@@ -909,16 +903,7 @@ export const McpPage: React.FC = () => {
     }} />;
   }
   if (!selectedMcpName || selectionMissing) {
-    return <McpGrid protectedMcp={protectedMcp} onSignIn={(target) => {
-      setMcpDraft(null);
-      if ('connection' in target) {
-        setProtectedSignIn(target.connection);
-        setSelectedProtected(target.connection);
-        return;
-      }
-      setSignInAgain({ server: target.server, run: 1 });
-      setSelectedMcp(target.server);
-    }} />;
+    return <McpGrid protectedMcp={protectedMcp} />;
   }
 
   const runtimeDiagnostic = mcpDiagnostics[selectedMcpName];

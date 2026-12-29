@@ -233,9 +233,9 @@ Ordinary MCP creation offers Global (`user`), Shared project (`project`), and Lo
 (`local`). Scope is fixed after creation. Global applies to every project;
 Shared project writes repository config that may be committed. Local project
 stays on the server host outside the repository and applies to the project and
-its worktrees. Rows and detail pages name a scope other than Global, and local
-deletion confirms removal from private project settings without naming a
-repository config file.
+its worktrees. Cards name the effective scope, detail pages name one other than
+Global, and local deletion confirms removal from private project settings
+without naming a repository config file.
 
 `mcp/mcpScope.ts` reads `/api/config/mcp-capabilities` through `runtimeFetch`
 once per Settings page visit. Only a parsed `{ projectLocal: true }` and a
@@ -246,7 +246,7 @@ remount Settings. Existing local entries remain editable regardless of whether
 creation capability has loaded. PATCH and DELETE carry the displayed scope as
 an expected-owner precondition. If that owner changed, the server refuses the
 mutation instead of writing a lower-precedence entry. Scope never requests a
-migration. Deletion from the list retains the row's scope through its confirmation.
+migration. Grid deletion retains the card's scope through its confirmation.
 
 Web, Electron, hosted mobile, and Capacitor use the connected server's
 capability. VS Code requires its own explicit capability response; until then
@@ -255,61 +255,62 @@ primitives, and existing-server edits keep the normal autosave flow.
 
 ### MCP servers
 
-`mcp/mcpServerState.ts` reduces a server to one state, for ordinary and
-protected servers alike. The list, both detail pages and the integrations
-catalog show that state and derive the one next step from it: Sign in, Turn on,
-Try again or nothing. Everything else a server offers is in its menu. Turn on
-and Turn off write `disabled` to the configuration, because
-`useMcpStore.setEnabled` only connects and disconnects.
+`mcp/McpGrid.tsx` uses the card grid of the other Settings pages: name, command
+or link, a status pill, and where the server comes from. The Add card starts a
+blank draft. A toolbar button opens the integrations catalog where it exists
+(`integrations/useOpenIntegrationsCatalog.ts`).
 
-`mcp/McpGrid.tsx` ends with Add, which opens the integrations catalog, and
-Other server, which starts a blank draft. Where the catalog does not exist
-(`integrations/useOpenIntegrationsCatalog.ts`), Add starts the draft. A detail
-page keeps the command or link, environment and every other option under
+`mcp/mcpServerState.ts` reduces a server to one state, for ordinary and
+protected servers alike. The grid, both detail pages and the integrations
+catalog show that state. The pages and the catalog also derive the one next step
+from it, such as Sign in or Try again, and keep everything else in a menu. A
+detail page holds the command or link, environment and every other option under
 Advanced, which opens by itself when one of its fields needs an answer.
 
 The selected server is persisted, so it can outlive the server. `McpPage` shows
-the list for a selection that matches nothing and clears it once the
+the grid for a selection that matches nothing and clears it once the
 configuration has been read.
 
 ### Protected MCP connections
 
 `mcp/McpGrid.tsx` lists protected connections after ordinary servers in the same
-list. Rows open `ProtectedMcpPage` by connection id. The service,
+card grid. Cards open `ProtectedMcpPage` by connection id. The service,
 selections and their contracts belong to
 `packages/web/server/lib/protected-mcp/DOCUMENTATION.md`. Web, Electron, hosted
 mobile and Capacitor use the connected Linux host. VS Code, external OpenCode
 and unsupported hosts hide protected controls.
 
 `McpPage` owns one `useProtectedMcp` instance for the Settings directory and
-passes it to both the list and the protected editor. Selection actions, deletes
-and Refresh reload that shared status, so opening a row uses the selections
-the list just changed.
+passes it to both the grid and the protected editor. Selection actions, deletes
+and Refresh reload that shared status, so opening a card uses the selections
+the grid just changed.
 
 A selection may give a connection another name, as migrated selections do:
 `github` for the connection `example-github`. `mcp/protectedMcpCards.ts`
-builds one row per connection and selection name. The title is the name the
+builds one card per connection and selection name. The title is the name the
 agent sees, the subtitle adds the connection's own name when the two differ,
 and every selection action changes only entries of that name that point at that
-connection. Unselected connections appear under their own names as Off, and
-Turn on, like the page's Enabled switch, selects them for every project. State
-priority is Off, Off in this project, Missing credential, Needs sign-in, then
-the live OpenCode status when this name is effective for this connection;
-otherwise it is Ready.
+connection. Unselected connections appear under their own names. The footer
+shows a lock and Global, Local project, Off in this project or Not in use. The
+footer already says where a connection is off, so the pill of both reads Off.
+Off, blocked and busy cards are muted. State priority is Off, Off in this
+project, Missing credential, Needs sign-in, then the live OpenCode status when
+this name is effective for this connection; otherwise it is Ready. The page's
+Enabled switch selects an unused connection for every project.
 
 A name whose global or project entry, turned off or not, points at
-a connection the service no longer has shows as an unavailable row. Its
+a connection the service no longer has shows as an unavailable card. Its
 actions remove only those stale entries; an entry of the same name for a live
-connection stays on that connection's row. These orphan rows are display-only
+connection stays on that connection's card. These orphan cards are display-only
 and keep their cleanup menus when the service is unavailable or uninstalled.
 Search covers ordinary servers, protected names, targets and orphan names.
 
-A helper-text notice above the list reports failed reads, service problems and
+A helper-text notice above the grid reports failed reads, service problems and
 unreadable selections. An uninstalled service stays quiet when no selection
-remains. Unverified and unprotected checks show their lead sentence, which opens
-every finding, with its subject in monospace; unknown codes get a localized
-fallback. Shared administration alone leaves a passing protection check
-unchanged. A connection's own page names its protection under Advanced.
+remains. Unverified and unprotected checks show their lead sentence and every
+finding, with its subject in monospace; unknown codes get a localized fallback.
+Shared administration alone leaves a passing protection check unchanged. A
+connection's own page names its protection under Advanced.
 
 Creation offers Protect credentials under the name and scope when the host
 supports it; installed services that cannot be reached show it disabled with

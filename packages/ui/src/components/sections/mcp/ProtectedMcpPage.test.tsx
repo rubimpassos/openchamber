@@ -191,14 +191,14 @@ afterAll(() => {
   clipboardSpy.mockRestore(); errorSpy.mockRestore(); successSpy.mockRestore(); browser.close();
 });
 
-function Harness({ create = false, signIn = false }: { readonly create?: boolean; readonly signIn?: boolean }) {
+function Harness({ create = false }: { readonly create?: boolean }) {
   const protectedMcp = useProtectedMcp('/project');
   return <ProtectedMcpPage protectedMcp={protectedMcp} directory="/project" mode={create
     ? { kind: 'create', name: 'qa-new', transport: 'stdio', scope: createScope, projectLocal: true, onScopeChange: () => {},
       onUnprotect: (name, transport) => { unprotected.push({ name, transport }); }, onCancel: () => { cancelCount += 1; }, onCreated: () => {} }
-    : { kind: 'edit', id, signIn }} />;
+    : { kind: 'edit', id }} />;
 }
-const render = async (create = false, signIn = false) => { await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><Harness create={create} signIn={signIn} /></I18nProvider></ThemeSystemProvider>); }); };
+const render = async (create = false) => { await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><Harness create={create} /></I18nProvider></ThemeSystemProvider>); }); };
 /** Renders the page with every field in view, including those behind "Advanced". */
 const mount = async (create = false) => { await render(create); await openAdvanced(container); };
 const button = (text: string, scope: ParentNode = container) => {
@@ -547,11 +547,12 @@ test('loading a removed connection clears the persisted protected selection', as
   expect(container.textContent).toContain(dict['settings.mcp.protectedPage.error.connection_not_found']);
 });
 
-test('opened to sign in, the page starts it once and keeps its settings closed', async () => {
+test('signing in starts one attempt and keeps the settings closed', async () => {
   // Given a connection waiting for its person.
   definition = oauth;
-  // When the page opens from a "Sign in" in the list.
-  await render(false, true);
+  await render();
+  // When
+  await click(button(dict['settings.mcp.protectedPage.actions.signIn']));
   // Then one attempt starts, and nothing but the sign-in asks for attention.
   expect(changedRequests().map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
   expect(openSpy).toHaveBeenCalledTimes(1);
@@ -566,8 +567,9 @@ for (const [redirect, returns] of [
     definition = oauth;
     authorizationUrl = `https://signin.test/authorize?state=fixture&redirect_uri=${encodeURIComponent(redirect)}`;
     const asksForAddress = () => container.querySelector(`[aria-label="${dict['settings.mcp.protectedPage.address']}"]`) !== null;
+    await render();
     // When
-    await render(false, true);
+    await click(button(dict['settings.mcp.protectedPage.actions.signIn']));
     // Then the address is asked for only where nothing receives it.
     expect(asksForAddress()).toBe(!returns);
     if (!returns) return;

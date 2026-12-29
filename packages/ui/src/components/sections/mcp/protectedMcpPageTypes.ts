@@ -4,8 +4,7 @@ import type { useProtectedMcp } from './protectedMcp';
 import type { ProtectedForm } from './protectedMcpForm';
 
 export type ProtectedPageMode =
-  | { readonly kind: 'edit'; readonly id: string;
-      readonly signIn?: boolean }
+  | { readonly kind: 'edit'; readonly id: string }
   | { readonly kind: 'create'; readonly name: string; readonly transport: ProtectedForm['transport'];
       readonly scope: McpScope; readonly onScopeChange: (scope: McpScope) => void; readonly projectLocal: boolean | null;
       readonly onUnprotect: (name: string, transport: ProtectedForm['transport']) => void;

@@ -377,7 +377,9 @@ for (const ending of ['cancel', 'create'] as const) {
     await act(async () => { action(dict[ending === 'create' ? 'settings.common.actions.create' : 'settings.common.actions.cancel']).click(); });
     if (ending === 'create') await act(async () => { action(dict['settings.mcp.page.back']).click(); });
     const readsBeforeNextDraft = capabilityReads;
-    await act(async () => { action(dict['settings.mcp.list.otherServer']).click(); });
+    const add = container.querySelector<HTMLButtonElement>('[data-settings-item="mcp.create"]');
+    if (!add) throw new Error('Missing Add server card');
+    await act(async () => { add.click(); });
     // Then an ordinary Global draft mounts with protection off, never the protected editor.
     expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');

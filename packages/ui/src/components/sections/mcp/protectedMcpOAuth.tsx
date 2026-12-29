@@ -13,12 +13,11 @@ type Props = {
   readonly state: ReturnType<typeof useProtectedPageState>;
   readonly actions: ReturnType<typeof useProtectedPageActions>;
   readonly reloadProtected: ReturnType<typeof useProtectedMcp>['reload'];
-  readonly autoStart: boolean;
 };
 
-export function ProtectedMcpCredentials({ state, actions, reloadProtected, autoStart }: Props) {
+export function ProtectedMcpCredentials({ state, actions, reloadProtected }: Props) {
   const { t, locale } = useI18n();
-  const { id, saved, savedRef, conflict, conflictRef, busy, failure, signInState, alive, flowGeneration, describeError, recordFailure, load, serialize } = state;
+  const { saved, savedRef, conflict, conflictRef, busy, failure, signInState, alive, flowGeneration, describeError, recordFailure, load, serialize } = state;
   const { configurationDirty, typedSecrets, reconnectInUse, refreshRuntime } = actions;
   const blocked = busy || conflict || configurationDirty || typedSecrets;
   const onFinished = React.useCallback(async (result: string, generation: number) => {
@@ -36,7 +35,6 @@ export function ProtectedMcpCredentials({ state, actions, reloadProtected, autoS
       return view && !conflictRef.current && !signal.aborted ? startProtectedSignIn(view, signal) : null;
     }),
     onFinished, describeError, recordFailure,
-    autoStart: autoStart && id !== null && signsIn && !blocked,
   });
 
   if (!saved) return null;
