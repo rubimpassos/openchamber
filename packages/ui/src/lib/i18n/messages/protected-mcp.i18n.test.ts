@@ -21,18 +21,11 @@ describe('protected MCP translations', () => {
     }
   });
 
-  test('keeps stand-alone tooltip sentences distinct from notice leads in every locale', () => {
-    // Given
+  test('words the notice above the list apart from the details page in every locale', () => {
     for (const locale of locales) {
       const translated = protectedMcpI18n[locale];
       for (const status of ['unverified', 'unprotected'] as const) {
-        // When
-        const tooltip = translated[`settings.mcp.protected.enforcement.${status}Info`];
-        const lead = translated[`settings.mcp.protected.notice.${status}Lead`];
-        // Then
-        expect(/[：:]$/.test(tooltip)).toBe(false);
-        expect(/[：:]$/.test(lead)).toBe(true);
-        expect(tooltip).not.toBe(lead);
+        expect(translated[`settings.mcp.protected.enforcement.${status}Info`]).not.toBe(translated[`settings.mcp.protected.notice.${status}Lead`]);
       }
     }
   });

@@ -21,14 +21,20 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { type IntegrationCatalogStatusTone } from '@/components/sections/integrations/IntegrationCatalogCard';
-import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
-import { emptyMcpDraft } from '@/components/sections/mcp/mcpDraft';
+import { configuredServerState, MCP_STATE_LABELS, protectedServerState, readMcpStatusError, type McpServerState } from '@/components/sections/mcp/mcpServerState';
+import { createProtectedConnection, deleteProtectedConnection, protectedScopeAvailability, useProtectedMcp } from '@/components/sections/mcp/protectedMcp';
+import { protectedCards } from '@/components/sections/mcp/protectedMcpCards';
+import { useDescribeProtectedError } from '@/components/sections/mcp/protectedMcpSignIn';
+import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { cn } from '@/lib/utils';
 import { CatalogRowAction, CatalogStatus, type CatalogCardStatus, type CatalogOperation } from './integrationsCatalog/CatalogRowAction';
+import { CatalogConnection } from './integrationsCatalog/CatalogConnection';
+import { CatalogSetup } from './integrationsCatalog/CatalogSetup';
+import { installedMcpServers } from './integrationsCatalog/installedMcp';
+import { buildCatalogMcpDraft, buildCatalogProtectedDefinition } from './integrationsCatalog/catalogMcp';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
+import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useMcpStore } from '@/stores/useMcpStore';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { usePluginsStore, type PluginEntry, type RegistryResult } from '@/stores/usePluginsStore';
@@ -47,10 +53,8 @@ import {
   CATALOG_FEATURED_IDS,
   getCatalogEntry,
   catalogComponentName,
-  catalogEntryHasAllInputs,
   catalogMcpComponent,
   catalogPluginPackageName,
-  interpolateCatalogTokens,
   type CatalogCategory,
   type CatalogComponent,
   type CatalogEntry,
@@ -58,6 +62,7 @@ import {
   type CatalogPluginComponent,
   type CatalogSkillComponent,
 } from '@/lib/integrations-catalog/registry';
+import { catalogEntryHasAllInputs, catalogEntryOfServer, interpolateCatalogTokens } from '@/lib/integrations-catalog/inputs';
 
 const catalogComponentKey = (component: CatalogComponent): string => {
   if (component.kind === 'skill') return `skill:${component.subpath}`;
@@ -73,9 +78,6 @@ const catalogComponentHref = (component: CatalogComponent): string | null => {
   return null;
 };
 
-const readMcpStatusName = (status: { status: { status: string } } | undefined): string | undefined =>
-  status?.status?.status;
-
 type ConfirmRequest =
   | { kind: 'plugin-install'; entry: CatalogEntry; component?: CatalogComponent }
   | { kind: 'uninstall'; entry: CatalogEntry };
@@ -90,12 +92,6 @@ const EMPTY_SKILLS: DiscoveredSkill[] = [];
 
 const skillReportedName = (component: CatalogSkillComponent): string => component.skillName ?? component.skillDir;
 
-const requiresNoteKey = {
-  node: 'integrationsCatalog.requires.node',
-  python: 'integrationsCatalog.requires.python',
-  docker: 'integrationsCatalog.requires.docker',
-} satisfies Record<'node' | 'python' | 'docker', I18nKey>;
-
 const CATEGORY_LABEL_KEY = {
   product: 'integrationsCatalog.category.product',
   openchamber: 'integrationsCatalog.category.openchamber',
@@ -107,29 +103,6 @@ const CATEGORY_LABEL_KEY = {
   ai: 'integrationsCatalog.category.ai',
   other: 'integrationsCatalog.category.other',
 } satisfies Record<CatalogCategory, I18nKey>;
-
-const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpComponent, values: Record<string, string>, token: string): McpDraft => {
-  const base = emptyMcpDraft(entry.id);
-  if (component.remote) {
-    const header = component.remote.tokenHeader;
-    const tokenValue = token.trim();
-    return {
-      ...base,
-      type: 'remote',
-      url: interpolateCatalogTokens(component.remote.url, values),
-      headers: header && (tokenValue !== '' || !component.remote.tokenOptional)
-        ? [{ key: header.name, value: `${header.valuePrefix ?? ''}${tokenValue}` }]
-        : [],
-    };
-  }
-  const local = component.local;
-  return {
-    ...base,
-    type: 'local',
-    command: local ? local.command.map((part) => interpolateCatalogTokens(part, values)) : [],
-    timeoutStartup: local?.timeoutMs ? String(local.timeoutMs) : '',
-  };
-};
 
 const TILE_SIZE = {
   sm: { tile: 'size-5 rounded-[calc(5px*var(--oc-corners,1))]', glyph: 'size-3' },
@@ -188,6 +161,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
   const createMcp = useMcpConfigStore((state) => state.createMcp);
   const deleteMcp = useMcpConfigStore((state) => state.deleteMcp);
   const setSelectedMcp = useMcpConfigStore((state) => state.setSelectedMcp);
+  const setSelectedProtected = useMcpConfigStore((state) => state.setSelectedProtected);
   const refreshMcpStatus = useMcpStore((state) => state.refresh);
   const mcpStatuses = useMcpStore((state) => open ? state.getStatusForDirectory(currentDirectory) : EMPTY_MCP_STATUSES);
   const pluginEntries = usePluginsStore((state) => open ? state.entries : EMPTY_PLUGIN_ENTRIES);
@@ -199,11 +173,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
   const skills = useSkillsStore((state) => open ? state.skills : EMPTY_SKILLS);
   const loadSkills = useSkillsStore((state) => state.loadSkills);
   const installSkills = useSkillsCatalogStore((state) => state.installSkills);
+  const { state: protectedState, reload: reloadProtected } = useProtectedMcp(currentDirectory, open);
+  const describeProtectedError = useDescribeProtectedError();
+  const isBlocked = useIntegrationPolicyBlock(currentDirectory);
   const guests = useGuestsStore((state) => open ? state.guests : EMPTY_GUESTS);
 
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [pendingSignInId, setPendingSignInId] = React.useState<string | null>(null);
-  const [mcpSignInActive, setMcpSignInActive] = React.useState(false);
   const showEntry = React.useCallback((id: string | null) => {
     setSelectedId(id);
     setPendingSignInId(null);
@@ -259,10 +235,6 @@ export function IntegrationsCatalogView(): React.ReactNode {
   const readToken = React.useCallback((entry: CatalogEntry): string => tokenValues[entry.id] ?? '', [tokenValues]);
   const setTokenValue = (entryId: string, value: string) => setTokenValues((prev) => ({ ...prev, [entryId]: value }));
 
-  const installedMcp = React.useMemo(
-    () => new Set(mcpServers.map((server) => server.name)),
-    [mcpServers],
-  );
   const installedPluginNames = React.useMemo(
     () => new Set(pluginEntries.filter((entry) => entry.parsedKind === 'npm').map((entry) => catalogPluginPackageName(entry.spec))),
     [pluginEntries],
@@ -278,8 +250,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
     [guests],
   );
 
-  const isMcpInstalled = React.useCallback((entry: CatalogEntry): boolean =>
-    installedMcp.has(entry.id), [installedMcp]);
+  const protectedStatus = open && protectedState.kind === 'ready' ? protectedState.status : null;
+  const installedMcp = React.useMemo(() => installedMcpServers(
+    protectedStatus?.service.state === 'available' ? protectedCards(protectedStatus, protectedStatus.service.status.connections) : [], mcpServers,
+  ), [mcpServers, protectedStatus]);
+  const protection = protectedScopeAvailability(protectedState);
+
+  const isMcpInstalled = React.useCallback((entry: CatalogEntry): boolean => installedMcp.has(entry.id), [installedMcp]);
   const isPluginInstalled = React.useCallback((component: CatalogPluginComponent): boolean =>
     installedPluginNames.has(catalogPluginPackageName(component.spec)), [installedPluginNames]);
   const isSkillInstalled = React.useCallback((component: CatalogSkillComponent): boolean =>
@@ -322,29 +299,51 @@ export function IntegrationsCatalogView(): React.ReactNode {
     return 'integrationsCatalog.status.oauth';
   };
 
+  const mcpStateOf = React.useCallback((entry: CatalogEntry): McpServerState | null => {
+    const blocked = isBlocked(`mcp:${entry.id}`);
+    const status = mcpStatuses[entry.id]?.status.status;
+    const installed = installedMcp.get(entry.id);
+    if (!installed) return null;
+    if (installed.kind === 'configured') return configuredServerState({ enabled: installed.server.disabled !== true, blocked, status });
+    const { card } = installed;
+    return protectedServerState(card, { effective: card.use === 'global' || card.use === 'project', blocked, status });
+  }, [installedMcp, isBlocked, mcpStatuses]);
+
+  const installedUrlOf = (entry: CatalogEntry): string | undefined => {
+    const installed = installedMcp.get(entry.id);
+    if (installed?.kind === 'configured') return installed.server.type === 'remote' ? installed.server.url : undefined;
+    return installed?.card.connection.target.kind === 'url' ? installed.card.connection.target.label : undefined;
+  };
+
   const statusOf = React.useCallback((entry: CatalogEntry): CatalogCardStatus => {
-    const runtime = readMcpStatusName(mcpStatuses[entry.id]);
-    if (runtime === 'needs_auth') return { label: t('integrationsCatalog.status.needsAuth'), tone: 'warning' };
-    if (runtime === 'failed') return { label: t('integrationsCatalog.status.failed'), tone: 'warning' };
+    const state = mcpStateOf(entry);
+    if (state && state !== 'unknown') {
+      const { key, tone } = MCP_STATE_LABELS[state];
+      return { label: t(key), tone: tone === 'error' ? 'warning' : tone };
+    }
     if (isEntryInstalled(entry)) {
       const plugin = entry.components.find((component): component is CatalogPluginComponent => component.kind === 'plugin');
       if (plugin) {
         const spec = pluginRegistryInfo[plugin.spec];
         if (spec?.kind === 'npm-ok' && spec.hasUpdate) return { label: t('integrationsCatalog.status.updateAvailable'), tone: 'warning' };
       }
-      const server = mcpServers.find((candidate) => candidate.name === entry.id);
-      if (server?.disabled) return { label: t('integrationsCatalog.status.disabled'), tone: 'neutral' };
       return { label: t('integrationsCatalog.status.installed'), tone: 'success' };
     }
     return { label: t(componentKindLabelKey(entry.components[0])), tone: 'neutral' };
-  }, [isEntryInstalled, mcpServers, mcpStatuses, pluginRegistryInfo, t]);
+  }, [isEntryInstalled, mcpStateOf, pluginRegistryInfo, t]);
+
+  const selectMcpInSettings = React.useCallback((entry: CatalogEntry) => {
+    setSettingsPage('mcp');
+    const installed = installedMcp.get(entry.id);
+    if (installed?.kind === 'protected') setSelectedProtected(installed.card.connection.id);
+    else setSelectedMcp(entry.id);
+  }, [installedMcp, setSelectedMcp, setSelectedProtected, setSettingsPage]);
 
   const openInSettings = React.useCallback((entry: CatalogEntry) => {
     const mcp = catalogMcpComponent(entry);
     const plugin = entry.components.find((component): component is CatalogPluginComponent => component.kind === 'plugin');
     if (mcp) {
-      setSettingsPage('mcp');
-      setSelectedMcp(entry.id);
+      selectMcpInSettings(entry);
     } else if (plugin) {
       setSettingsPage('plugins');
       const installed = pluginEntries.find((candidate) => catalogPluginPackageName(candidate.spec) === catalogPluginPackageName(plugin.spec));
@@ -353,13 +352,12 @@ export function IntegrationsCatalogView(): React.ReactNode {
       setSettingsPage('skills.catalog');
     }
     setSettingsDialogOpen(true);
-  }, [pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
+  }, [pluginEntries, selectMcpInSettings, setSettingsDialogOpen, setSelectedPlugin, setSettingsPage]);
 
   const configureComponent = React.useCallback((entry: CatalogEntry, component: CatalogComponent) => {
     if (component.kind === 'skill') return openSkillSettings(skillReportedName(component), currentDirectory);
     if (component.kind === 'mcp') {
-      setSettingsPage('mcp');
-      setSelectedMcp(entry.id);
+      selectMcpInSettings(entry);
     } else if (component.kind === 'plugin') {
       setSettingsPage('plugins');
       const installed = pluginEntries.find((candidate) => catalogPluginPackageName(candidate.spec) === catalogPluginPackageName(component.spec));
@@ -368,12 +366,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
       setSettingsPage('extensions');
     }
     setSettingsDialogOpen(true);
-  }, [currentDirectory, pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
+  }, [currentDirectory, pluginEntries, selectMcpInSettings, setSettingsDialogOpen, setSelectedPlugin, setSettingsPage]);
 
   const installEntry = React.useCallback(async (entry: CatalogEntry, only?: CatalogComponent) => {
     setBusy({ id: entry.id, kind: 'install', componentKey: only ? catalogComponentKey(only) : null });
     try {
       let failed = false;
+      let signsIn = false;
       let errorDetail: string | null = null;
       const pendingSkills = new Map<string, CatalogSkillComponent[]>();
       for (const component of only ? [only] : entry.components) {
@@ -382,17 +381,33 @@ export function IntegrationsCatalogView(): React.ReactNode {
           const token = component.auth === 'token' ? readToken(entry) : '';
           const values: Record<string, string> = {};
           for (const input of entry.inputs ?? []) values[input.id] = readInput(entry, input.id);
-          const result = await createMcp(buildCatalogMcpDraft(entry, component, values, token));
-          if (!result.ok) {
-            failed = true;
-            continue;
-          }
-          if (result.reloadFailed) {
-            toast.warning(result.message || t('integrationsCatalog.install.success', { name: entry.name }), {
-              description: result.warning || undefined,
-            });
+          const { remote } = component;
+          if (remote && protection.visible) {
+            try {
+              await createProtectedConnection(
+                { ...buildCatalogProtectedDefinition(entry, { ...component, remote }, values, token), use: { scope: 'global' } }, currentDirectory,
+              );
+            } catch (error) {
+              if (!(error instanceof Error)) throw error;
+              failed = true;
+              errorDetail = describeProtectedError(error);
+              continue;
+            }
+            await reloadProtected();
+          } else {
+            const result = await createMcp(buildCatalogMcpDraft(entry, component, values, token));
+            if (!result.ok) {
+              failed = true;
+              continue;
+            }
+            if (result.reloadFailed) {
+              toast.warning(result.message || t('integrationsCatalog.install.success', { name: entry.name }), {
+                description: result.warning || undefined,
+              });
+            }
           }
           if (component.auth === 'oauth') {
+            signsIn = true;
             setSelectedId(entry.id);
             setPendingSignInId(entry.id);
           }
@@ -433,13 +448,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
         toast.error(t('integrationsCatalog.install.failed', { name: entry.name }), {
           description: errorDetail ?? undefined,
         });
-      } else {
+      } else if (!signsIn) {
         toast.success(t('integrationsCatalog.install.success', { name: entry.name }));
       }
     } finally {
       setBusy(null);
     }
-  }, [createMcp, createPluginEntry, currentDirectory, installSkills, isExtensionInstalled, isMcpInstalled, isPluginInstalled, isSkillInstalled, readInput, readToken, t]);
+  }, [createMcp, createPluginEntry, currentDirectory, describeProtectedError, installSkills, isExtensionInstalled, isMcpInstalled, isPluginInstalled, isSkillInstalled, protection.visible, readInput, readToken, reloadProtected, t]);
 
   const uninstallEntry = React.useCallback(async (entry: CatalogEntry) => {
     setBusy({ id: entry.id, kind: 'uninstall' });
@@ -447,10 +462,21 @@ export function IntegrationsCatalogView(): React.ReactNode {
     try {
       let failed = false;
       let errorDetail: string | null = null;
-      const mcp = catalogMcpComponent(entry);
-      const configuredMcp = mcpServers.find((server) => server.name === entry.id);
-      if (mcp && configuredMcp) {
-        const result = await deleteMcp(entry.id, undefined, configuredMcp.scope ?? 'user');
+      let selectionsNotUpdated = false;
+      const installedServer = catalogMcpComponent(entry) ? installedMcp.get(entry.id) : undefined;
+      if (installedServer?.kind === 'protected') {
+        const { id, revision } = installedServer.card.connection;
+        try {
+          selectionsNotUpdated = (await deleteProtectedConnection(id, { expectedRevision: revision })).length > 0;
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          failed = true;
+          errorDetail = describeProtectedError(error);
+        }
+        await reloadProtected();
+        void refreshMcpStatus({ directory: currentDirectory, silent: true });
+      } else if (installedServer) {
+        const result = await deleteMcp(entry.id, undefined, installedServer.server.scope ?? 'user');
         if (!result.ok) {
           failed = true;
           errorDetail = t('integrationsCatalog.uninstall.mcpDetail', { name: entry.id });
@@ -486,17 +512,20 @@ export function IntegrationsCatalogView(): React.ReactNode {
         toast.error(t('integrationsCatalog.uninstall.failed', { name: entry.name }), {
           description: errorDetail ?? undefined,
         });
+      } else if (selectionsNotUpdated) {
+        toast.warning(t('settings.mcp.protected.delete.selectionsNotUpdated'));
       } else {
         toast.success(t('integrationsCatalog.uninstall.success', { name: entry.name }));
       }
     } finally {
       setBusy(null);
     }
-  }, [currentDirectory, deleteMcp, deletePluginEntry, isExtensionInstalled, isPluginInstalled, isSkillInstalled, mcpServers, pluginEntries, t]);
+  }, [currentDirectory, deleteMcp, deletePluginEntry, describeProtectedError, installedMcp, isExtensionInstalled, isPluginInstalled, isSkillInstalled, pluginEntries, refreshMcpStatus, reloadProtected, t]);
 
   const canInstallEntry = (entry: CatalogEntry): boolean => {
     const mcp = catalogMcpComponent(entry);
     if (!mcp) return true;
+    if (mcp.remote && (protectedState.kind === 'loading' || protection.disabledReason)) return false;
     if (mcp.auth === 'token') {
       const token = readToken(entry);
       return token.trim() !== '' || mcp.remote?.tokenOptional === true;
@@ -504,8 +533,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
     return catalogEntryHasAllInputs(entry, Object.fromEntries((entry.inputs ?? []).map((input) => [input.id, readInput(entry, input.id)])));
   };
 
-  const requestInstall = (entry: CatalogEntry) => {
-    if (!canInstallEntry(entry)) {
+  const requestInstall = (entry: CatalogEntry, source: 'row' | 'detail') => {
+    if (!canInstallEntry(entry) || (source === 'row' && entry.inputs)) {
       showEntry(entry.id);
       return;
     }
@@ -544,9 +573,10 @@ export function IntegrationsCatalogView(): React.ReactNode {
       <CatalogRowAction
         name={entry.name}
         status={statusOf(entry)}
+        connects={Boolean(catalogMcpComponent(entry)?.remote)}
         installed={isEntryInstalled(entry)}
         operation={busy?.id === entry.id ? busy.kind : null}
-        onInstall={() => requestInstall(entry)}
+        onInstall={() => requestInstall(entry, 'row')}
       />
     </div>
   );
@@ -705,103 +735,43 @@ export function IntegrationsCatalogView(): React.ReactNode {
     </aside>
   );
 
-  const renderSetup = (entry: CatalogEntry, mcp: CatalogMcpComponent): React.ReactNode => {
-    const needsToken = mcp.auth === 'token' && Boolean(mcp.remote);
-    const notes = [
-      ...(mcp.local ? [...(mcp.local.requires ?? []).map((requirement) => t(requiresNoteKey[requirement])), t('integrationsCatalog.local.note'), t('integrationsCatalog.requires.prefix')] : []),
-      ...(mcp.auth === 'oauth' && mcp.remote ? [t('integrationsCatalog.oauth.note')] : []),
-    ];
-    if (!needsToken && !entry.inputs && notes.length === 0) return null;
+  const renderInstallButton = (entry: CatalogEntry): React.ReactNode => {
+    const isBusy = busyId === entry.id;
+    const isInstalling = isBusy && busy?.kind === 'install';
+    const connects = Boolean(catalogMcpComponent(entry)?.remote);
     return (
-      <section className="flex flex-col gap-3">
-        <SectionHeading title={t('integrationsCatalog.detail.setup')} />
-        {entry.inputs?.map((input) => (
-          <div key={input.id} className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <label htmlFor={`catalog-input-${entry.id}-${input.id}`} className="w-36 shrink-0 text-sm text-muted-foreground">
-              {t(input.labelKey)}
-            </label>
-            <Input
-              id={`catalog-input-${entry.id}-${input.id}`}
-              value={readInput(entry, input.id)}
-              onChange={(event) => setInputValue(entry.id, input.id, event.target.value)}
-              placeholder={input.placeholder}
-              className="max-w-xs"
-            />
-          </div>
-        ))}
-        {needsToken ? (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <label htmlFor={`catalog-token-${entry.id}`} className="w-36 shrink-0 text-sm text-muted-foreground">
-              {t('integrationsCatalog.token.label')}
-            </label>
-            <Input
-              id={`catalog-token-${entry.id}`}
-              type="password"
-              autoComplete="off"
-              value={readToken(entry)}
-              onChange={(event) => setTokenValue(entry.id, event.target.value)}
-              placeholder={t('integrationsCatalog.token.placeholder')}
-              className="max-w-xs"
-            />
-            {mcp.tokenHelpUrl ? (
-              <a href={mcp.tokenHelpUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
-                {t('integrationsCatalog.token.getToken')}
-                <Icon name="external-link" className="size-3.5" />
-              </a>
-            ) : null}
-          </div>
-        ) : null}
-        {needsToken && mcp.remote?.tokenOptional ? (
-          <p className="text-sm text-muted-foreground">{t('integrationsCatalog.token.optional')}</p>
-        ) : null}
-        {notes.length > 0 ? <p className="text-sm text-muted-foreground">{notes.join(' ')}</p> : null}
-      </section>
+      <Button size="lg" className="self-start" disabled={isBusy || !canInstallEntry(entry)} aria-busy={isInstalling} onClick={() => requestInstall(entry, 'detail')}>
+        <ButtonFeedback state={isInstalling ? 'pending' : null}>
+          {connects ? null : <Icon name="add" className="size-4" />}
+          {t(connects ? 'settings.mcp.page.actions.connect' : 'integrationsCatalog.action.install')}
+        </ButtonFeedback>
+      </Button>
     );
   };
 
   const renderConnection = (entry: CatalogEntry, mcp: CatalogMcpComponent): React.ReactNode => {
-    const runtime = readMcpStatusName(mcpStatuses[entry.id]);
-    const disabled = mcpServers.find((candidate) => candidate.name === entry.id)?.disabled === true;
-    const offersSignIn = !disabled
-      && (mcpSignInActive
-        || runtime === 'needs_auth'
-        || (mcp.auth === 'oauth' && (runtime === 'failed' || runtime === 'connected')));
-    const state: { label: string; tone: IntegrationCatalogStatusTone } = disabled
-      ? { label: t('integrationsCatalog.status.disabled'), tone: 'neutral' }
-      : runtime === 'connected'
-        ? { label: t('integrationsCatalog.connection.connected'), tone: 'success' }
-        : runtime === 'needs_auth'
-          ? { label: t('integrationsCatalog.status.needsAuth'), tone: 'warning' }
-          : runtime === 'failed'
-            ? { label: t('integrationsCatalog.status.failed'), tone: 'warning' }
-            : { label: t('integrationsCatalog.connection.idle'), tone: 'neutral' };
+    const installed = installedMcp.get(entry.id);
+    const connectionId = installed?.kind === 'protected' ? installed.card.connection.id : null;
+    const url = installedUrlOf(entry);
+    const inputs = catalogEntryOfServer(entry.id, url)?.inputs ?? null;
+    const signsIn = connectionId !== null || (inputs && mcp.remote && interpolateCatalogTokens(mcp.remote.url, inputs) === url);
     return (
-      <section className="flex flex-col gap-3">
-        <SectionHeading title={t('integrationsCatalog.detail.connection')} />
-        <div className="oc-tile rounded-xl p-4">
-          <div className="flex items-center gap-3">
-            <BrandTile entry={entry} size="sm" />
-            <span className="min-w-0 flex-1 truncate text-sm text-foreground">{entry.name}</span>
-            <span className="shrink-0 text-sm"><CatalogStatus label={state.label} tone={state.tone} /></span>
-          </div>
-          {offersSignIn ? (
-            <div className="mt-4 border-t border-[var(--interactive-border)] pt-4">
-              {runtime === 'needs_auth' ? <p className="mb-3 text-sm text-muted-foreground">{t('integrationsCatalog.oauth.waiting')}</p> : null}
-              <McpOAuthSignIn
-                serverName={entry.id}
-                directory={currentDirectory}
-                autoStart={runtime === 'needs_auth' && pendingSignInId === entry.id}
-                connectLabel={runtime === 'failed'
-                  ? t('settings.mcp.page.actions.signInAgain')
-                  : runtime === 'connected'
-                    ? t('settings.mcp.page.actions.authorize')
-                    : undefined}
-                onConnected={() => { void useMcpStore.getState().connect(entry.id, currentDirectory); }}
-                onActiveChange={setMcpSignInActive}
-              />
-            </div>
-          ) : null}
-        </div>
+      <section className="oc-tile flex flex-col gap-3 rounded-xl p-4">
+        <CatalogConnection
+          key={connectionId ?? entry.id}
+          entry={entry}
+          mcp={mcp}
+          directory={currentDirectory}
+          state={mcpStateOf(entry) ?? 'unknown'}
+          error={readMcpStatusError(mcpStatuses[entry.id])}
+          inputs={signsIn ? inputs : null}
+          connectionId={connectionId}
+          autoStart={pendingSignInId === entry.id}
+          onProtectedChange={reloadProtected}
+          onManage={() => openInSettings(entry)}
+        >
+          {renderComponentRow(entry, mcp)}
+        </CatalogConnection>
       </section>
     );
   };
@@ -813,7 +783,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
     const href = catalogComponentHref(component);
     const detail = component.kind === 'mcp'
       ? component.remote
-        ? interpolateCatalogTokens(component.remote.url, Object.fromEntries((entry.inputs ?? []).map((input) => [input.id, readInput(entry, input.id)])))
+        ? installedUrlOf(entry) ?? interpolateCatalogTokens(component.remote.url, Object.fromEntries((entry.inputs ?? []).map((input) => [input.id, readInput(entry, input.id)])))
         : component.local?.command.join(' ') ?? null
       : component.kind === 'skill'
         ? `${component.source} · ${component.subpath}`
@@ -881,12 +851,12 @@ export function IntegrationsCatalogView(): React.ReactNode {
     );
   };
 
-  const renderComponentGroup = (entry: CatalogEntry, kind: CatalogComponent['kind'], titleKey: I18nKey): React.ReactNode => {
+  const renderComponentGroup = (entry: CatalogEntry, kind: Exclude<CatalogComponent['kind'], 'mcp'>, titleKey: I18nKey): React.ReactNode => {
     const components = entry.components.filter((component) => component.kind === kind);
     if (components.length === 0) return null;
     return (
       <section key={kind}>
-        <SectionHeading title={t(titleKey)} count={kind === 'mcp' ? undefined : components.length} />
+        <SectionHeading title={t(titleKey)} count={components.length} />
         <div className="divide-y divide-[var(--interactive-border)]">
           {components.map((component) => renderComponentRow(entry, component))}
         </div>
@@ -898,16 +868,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
     const isBusy = busyId === entry.id;
     const isUninstalling = isBusy && busy?.kind === 'uninstall';
     const isInstallingEntry = busy?.id === entry.id && busy.kind === 'install' && busy.componentKey === null;
-    if (isInstallingEntry || (!isEntryInstalled(entry) && !isUninstalling)) {
-      return (
-        <Button size="lg" disabled={isBusy || !canInstallEntry(entry)} aria-busy={isBusy} onClick={() => requestInstall(entry)}>
-          <ButtonFeedback state={isBusy ? 'pending' : null}>
-            <Icon name="add" className="size-4" />
-            {t('integrationsCatalog.action.install')}
-          </ButtonFeedback>
-        </Button>
-      );
-    }
+    const mcp = catalogMcpComponent(entry);
+    if (isInstallingEntry || (!isEntryInstalled(entry) && !isUninstalling)) return mcp ? null : renderInstallButton(entry);
     return (
       <div className="flex items-center gap-1.5">
         <DropdownMenu>
@@ -917,16 +879,24 @@ export function IntegrationsCatalogView(): React.ReactNode {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {mcp ? (
+              <DropdownMenuItem onSelect={() => openInSettings(entry)}>
+                <Icon name="settings-3" className="size-4" />
+                <span>{t('integrationsCatalog.action.manage')}</span>
+              </DropdownMenuItem>
+            ) : null}
             <DropdownMenuItem variant="destructive" onSelect={() => setConfirm({ kind: 'uninstall', entry })}>
               <Icon name="delete-bin" className="size-4" />
               <span>{t('integrationsCatalog.action.uninstall')}</span>
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button variant="outline" size="lg" onClick={() => openInSettings(entry)}>
-          <Icon name="settings-3" className="size-4" />
-          {t('integrationsCatalog.action.manage')}
-        </Button>
+        {mcp ? null : (
+          <Button variant="outline" size="lg" onClick={() => openInSettings(entry)}>
+            <Icon name="settings-3" className="size-4" />
+            {t('integrationsCatalog.action.manage')}
+          </Button>
+        )}
       </div>
     );
   };
@@ -959,9 +929,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
                   {entry.publisher}
                   <Icon name="verified-badge" className="size-4 text-[var(--status-info)]" aria-label={t('integrationsCatalog.detail.official')} />
                 </span>
-                {installed || entry.status === 'beta' ? (
-                  <CatalogStatus label={installed ? status.label : t('integrationsCatalog.status.beta')} tone={installed ? status.tone : 'neutral'} />
-                ) : null}
+                {installed && !mcp ? <CatalogStatus label={status.label} tone={status.tone} />
+                  : entry.status === 'beta' ? <CatalogStatus label={t('integrationsCatalog.status.beta')} tone="neutral" /> : null}
               </div>
             </div>
             <div className="flex shrink-0 items-center">{renderHeaderActions(entry)}</div>
@@ -969,7 +938,22 @@ export function IntegrationsCatalogView(): React.ReactNode {
         </header>
 
         <div className="mt-10 flex flex-col gap-10">
-          {mcp && !mcpInstalled ? renderSetup(entry, mcp) : null}
+          {mcp && !mcpInstalled ? (
+            <CatalogSetup
+              key={entry.id}
+              entry={entry}
+              mcp={mcp}
+              inputOf={(id) => readInput(entry, id)}
+              onInput={(id, value) => setInputValue(entry.id, id, value)}
+              token={readToken(entry)}
+              onToken={(value) => setTokenValue(entry.id, value)}
+              unavailable={mcp.remote ? protection.disabledReason : null}
+              onRetry={() => void reloadProtected()}
+              installButton={renderInstallButton(entry)}
+            >
+              {renderComponentRow(entry, mcp)}
+            </CatalogSetup>
+          ) : null}
           {mcp && mcpInstalled ? renderConnection(entry, mcp) : null}
 
           <section className="flex flex-col gap-3">
@@ -977,7 +961,6 @@ export function IntegrationsCatalogView(): React.ReactNode {
             <p className="text-sm leading-relaxed text-foreground">{t(entry.detailsKey)}</p>
           </section>
 
-          {renderComponentGroup(entry, 'mcp', 'integrationsCatalog.group.mcp')}
           {renderComponentGroup(entry, 'skill', 'integrationsCatalog.group.skills')}
           {renderComponentGroup(entry, 'plugin', 'integrationsCatalog.group.plugin')}
           {renderComponentGroup(entry, 'extension', 'integrationsCatalog.group.extension')}
@@ -1075,7 +1058,9 @@ export function IntegrationsCatalogView(): React.ReactNode {
                 <DialogHeader>
                   <DialogTitle>{t('integrationsCatalog.uninstall.title', { name: confirm.entry.name })}</DialogTitle>
                   <DialogDescription>
-                    {t('integrationsCatalog.uninstall.description', { name: confirm.entry.name })}
+                    {installedMcp.get(confirm.entry.id)?.kind === 'protected'
+                      ? t('settings.mcp.protected.delete.description')
+                      : t('integrationsCatalog.uninstall.description', { name: confirm.entry.name })}
                   </DialogDescription>
                 </DialogHeader>
                 <DialogFooter>

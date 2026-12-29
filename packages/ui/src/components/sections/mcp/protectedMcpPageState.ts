@@ -4,7 +4,9 @@ import { useI18n } from '@/lib/i18n';
 import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { ProtectedMcpRequestError, getProtectedConnection, type ProtectedConnectionView } from './protectedMcp';
 import { emptyProtectedForm, fieldForSecretSlot, formFromConnection } from './protectedMcpForm';
-import { ERROR_KEYS, matchesField, type FieldFailure, type ProtectedSignInFlow, type ProtectedPageMode } from './protectedMcpPageTypes';
+import { matchesField, type FieldFailure, type ProtectedPageMode } from './protectedMcpPageTypes';
+import { useProtectedMcpSignInState } from '@/hooks/useProtectedMcpSignIn';
+import { useDescribeProtectedError } from './protectedMcpSignIn';
 
 const SECRET_ERRORS = new Set(['secret_missing', 'unknown_secret', 'invalid_secret', 'credential_rebind_required']);
 
@@ -20,27 +22,13 @@ export function useProtectedPageState(mode: ProtectedPageMode) {
   const conflictRef = React.useRef(false);
   const [busy, setBusy] = React.useState(false);
   const [confirm, setConfirm] = React.useState<'delete' | 'revoke' | null>(null);
-  const [flow, setFlow] = React.useState<ProtectedSignInFlow>({ kind: 'idle' });
-  const [address, setAddress] = React.useState('');
-  const [outcome, setOutcome] = React.useState<string | null>(null);
-  const alive = React.useRef(true);
-  const flowGeneration = React.useRef(0);
+  const signInState = useProtectedMcpSignInState();
+  const { alive, flowGeneration } = signInState;
   const rootRef = React.useRef<HTMLDivElement>(null);
   // Explicit Save joins any pending blur autosave in this queue.
   const writes = React.useRef<Promise<void>>(Promise.resolve());
 
-  React.useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; flowGeneration.current += 1; };
-  }, []);
-
-  const describeError = React.useCallback((error: Error) => {
-    if (error instanceof ProtectedMcpRequestError) {
-      const key = ERROR_KEYS.get(error.code) ?? (error.status === 501 ? ERROR_KEYS.get('unsupported_host') : undefined);
-      if (key) return t(key);
-    }
-    return error.message;
-  }, [t]);
+  const describeError = useDescribeProtectedError();
 
   const recordFailure = (error: Error, focus = false) => {
     const message = describeError(error);
@@ -91,7 +79,7 @@ export function useProtectedPageState(mode: ProtectedPageMode) {
       }
       return null;
     }
-  }, [describeError, id, t]);
+  }, [alive, describeError, flowGeneration, id, t]);
   const loadRef = React.useRef(load);
   loadRef.current = load;
   React.useEffect(() => { void loadRef.current(); }, [id]);
@@ -107,7 +95,7 @@ export function useProtectedPageState(mode: ProtectedPageMode) {
   };
   return {
     id, saved, savedRef, form, setForm, failure, setFailure, conflict, conflictRef, busy, setBusy, confirm, setConfirm,
-    flow, setFlow, address, setAddress, outcome, setOutcome, alive, flowGeneration, rootRef,
+    signInState, alive, flowGeneration, rootRef,
     describeError, recordFailure, load, serialize, accept,
   };
 }

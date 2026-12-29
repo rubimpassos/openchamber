@@ -40,6 +40,7 @@ const container = document.createElement('div');
 document.body.appendChild(container);
 let root: ReturnType<typeof createRoot>;
 let status: ProtectedMcpStatus;
+const signIns: unknown[] = [];
 const requests: Array<{ url: string; method: string; body: RequestInit['body'] }> = [];
 const connection = (name: string, changes: Partial<ProtectedConnection> = {}): ProtectedConnection => ({
   id: `id-${name}`, name, revision: 7, enabled: true, transport: 'stdio',
@@ -52,13 +53,13 @@ const statusWith = (connections: ProtectedConnection[]): ProtectedMcpStatus => (
 });
 function GridHarness() {
   const protectedMcp = useProtectedMcp('/project');
-  return <McpGrid protectedMcp={protectedMcp} />;
+  return <McpGrid protectedMcp={protectedMcp} onSignIn={(target) => signIns.push(target)} />;
 }
 const renderGrid = async () => {
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><GridHarness /></I18nProvider></ThemeSystemProvider>); });
 };
 const cardFor = (name: string) => {
-  const card = container.querySelector(`[title="${name}"]`)?.closest('.oc-tile');
+  const card = container.querySelector(`[title="${name}"]`)?.closest('li');
   if (!card) throw new Error(`Missing card ${name}`);
   return card;
 };
@@ -111,7 +112,7 @@ afterEach(async () => {
 });
 afterAll(() => { fetchSpy.mockRestore(); warningSpy.mockRestore(); errorSpy.mockRestore(); container.remove(); browser.close(); });
 
-test('aliases, unused, off-here and orphan selections share the ordinary MCP grid', async () => {
+test('aliases, unused, off-here and orphan selections share the ordinary MCP list', async () => {
   // Given
   status = statusWith([connection('original'), connection('unused', { transport: 'http', target: { kind: 'url', label: 'https://fixture.test/mcp' } }), connection('off')]);
   status.selections = {
@@ -124,17 +125,16 @@ test('aliases, unused, off-here and orphan selections share the ordinary MCP gri
   await renderGrid();
   // Then
   const alias = cardFor('alias');
-  expect(alias.textContent).toContain('original · /usr/bin/fixture');
+  expect(alias.textContent).toContain(`original · ${dict['settings.mcp.list.localCommand']}`);
   expect(alias.textContent).toContain('Connected');
   expect(alias.textContent).toContain('Local project');
-  expect(alias.closest('.grid')).toBe(cardFor('ordinary').closest('.grid'));
-  expect(cardFor('unused').textContent).toContain('https://fixture.test/mcp');
-  expect(cardFor('unused').textContent).toContain('Ready');
-  expect(cardFor('unused').textContent).toContain('Not in use');
+  expect(alias.closest('ul')).toBe(cardFor('ordinary').closest('ul'));
+  expect(cardFor('unused').textContent).toContain('fixture.test');
+  expect(cardFor('unused').textContent).toContain(dict['settings.mcp.list.turnOn']);
   expect(cardFor('off').textContent).toContain('Off in this project');
-  expect(cardFor('off').textContent).toContain('Ready');
+  expect(cardFor('off').textContent).toContain(dict['settings.mcp.list.turnOn']);
   expect(cardFor('orphan').textContent).toContain('Unavailable');
-  expect(cardFor('orphan').tagName).toBe('DIV');
+  expect(container.querySelector('[title="orphan"]')?.closest('button')).toBeNull();
   expect(container.textContent).not.toContain(dict['settings.mcp.grid.empty']);
 });
 
@@ -143,14 +143,14 @@ test('opening a protected card selects the connection id and clears the ordinary
   useMcpConfigStore.setState({ selectedMcpName: 'ordinary' });
   await renderGrid();
   // When
-  await act(async () => { cardFor('fixture').dispatchEvent(new Event('click', { bubbles: true })); });
+  await act(async () => { container.querySelector('[title="fixture"]')?.closest('button')?.click(); });
   // Then
   expect(useMcpConfigStore.getState().selectedProtectedId).toBe('id-fixture');
   expect(useMcpConfigStore.getState().selectedMcpName).toBeNull();
 });
 
 for (const { enabled, credential, expected } of [
-  { enabled: false, credential: 'missing', expected: 'Disabled' },
+  { enabled: false, credential: 'missing', expected: dict['settings.mcp.list.off'] },
   { enabled: true, credential: 'missing', expected: 'Missing credential' },
   { enabled: true, credential: 'authorization_required', expected: 'Needs sign-in' },
   { enabled: true, credential: 'authorized', expected: 'Connected' },
@@ -178,14 +178,18 @@ test('an unverified notice explains known and unknown findings with the subject 
   await renderGrid();
   // Then
   const notice = container.querySelector('[role="status"]');
-  expect(notice?.querySelector('p')?.textContent).toBe(dict['settings.mcp.protected.notice.unverifiedLead']);
+  const lead = notice?.querySelector('button');
+  expect(lead?.textContent).toBe(dict['settings.mcp.protected.notice.unverifiedLead']);
+  // Its details stay out of the way until asked for.
+  expect(notice?.querySelector('li')).toBeNull();
+  await act(async () => { lead?.click(); });
   expect(notice?.textContent).not.toContain(dict['settings.mcp.protected.enforcement.unverifiedInfo']);
   expect(notice?.textContent).toContain('ACLs could not be checked for /opt/protected <fixture>: getfacl is not installed.');
   expect(notice?.textContent).toContain('The service reported future_check.');
   expect(notice?.querySelector('code')?.textContent).toBe('/opt/protected <fixture>');
   expect(notice?.querySelector('code')?.getAttribute('dir')).toBe('ltr');
   expect(notice?.querySelector('fixture')).toBeNull();
-  expect(notice?.compareDocumentPosition(container.querySelector('.grid') ?? container)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(notice?.compareDocumentPosition(container.querySelector('ul:has([data-settings-item])') ?? container)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 test('an unprotected notice uses its lead separately from the pill tooltip', async () => {
@@ -197,7 +201,8 @@ test('an unprotected notice uses its lead separately from the pill tooltip', asy
   await renderGrid();
   // Then
   const notice = container.querySelector('[role="status"]');
-  expect(notice?.querySelector('p')?.textContent).toBe(dict['settings.mcp.protected.notice.unprotectedLead']);
+  const lead = notice?.querySelector('button');
+  expect(lead?.textContent).toBe(dict['settings.mcp.protected.notice.unprotectedLead']);
   expect(notice?.textContent).not.toContain(dict['settings.mcp.protected.enforcement.unprotectedInfo']);
 });
 
@@ -354,6 +359,26 @@ test('partial selection cleanup warns and leaves a removable orphan after deleti
   await confirmDelete();
   // Then
   expect(cardFor('fixture').textContent).toContain('Unavailable');
-  expect(cardFor('fixture').tagName).toBe('DIV');
+  expect(container.querySelector('[title="fixture"]')?.closest('button')).toBeNull();
   expect(warnings).toEqual([dict['settings.mcp.protected.delete.selectionsNotUpdated']]);
+});
+
+test('one press signs in to a protected server or puts it back to work', async () => {
+  // Given one connection without its sign-in and one no project uses.
+  status = statusWith([connection('service', { credential: 'authorization_required' }), connection('fixture')]);
+  status.selections = { global: { service: { connection: 'id-service' } }, project: {}, effective: { service: { connection: 'id-service' } } };
+  signIns.length = 0;
+  await renderGrid();
+  const press = async (name: string, label: string) => {
+    const button = [...cardFor(name).querySelectorAll('button')].find((candidate) => candidate.textContent === label);
+    await act(async () => { button?.click(); });
+  };
+  // When
+  await press('service', dict['settings.mcp.page.actions.signIn']);
+  await press('fixture', dict['settings.mcp.list.turnOn']);
+  // Then
+  expect(signIns).toEqual([{ connection: 'id-service' }]);
+  expect(requests.filter((request) => request.method === 'PUT')).toEqual([{
+    url: '/api/protected-mcp/selections/fixture?directory=%2Fproject', method: 'PUT', body: JSON.stringify({ scope: 'global', connection: 'id-fixture' }),
+  }]);
 });

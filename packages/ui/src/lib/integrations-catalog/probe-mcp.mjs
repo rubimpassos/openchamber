@@ -60,10 +60,12 @@ const probe = async (mcpUrl, register) => {
     `${origin}/.well-known/oauth-protected-resource`,
   ].filter(Boolean);
   let issuer = origin;
+  let resourceUri = mcpUrl;
   for (const url of resourceMetadataUrls) {
     const resource = await readJson(url);
     if (resource?.authorization_servers?.length) {
       issuer = resource.authorization_servers[0];
+      resourceUri = resource.resource ?? mcpUrl;
       break;
     }
   }
@@ -115,7 +117,7 @@ const probe = async (mcpUrl, register) => {
   authorize.searchParams.set('code_challenge_method', 'S256');
   // external: https://www.rfc-editor.org/rfc/rfc8707#section-2.1 Match OpenCode's random state and resource parameter; some servers reject a short state or missing resource.
   authorize.searchParams.set('state', crypto.randomUUID());
-  authorize.searchParams.set('resource', mcpUrl);
+  authorize.searchParams.set('resource', resourceUri);
   const page = await fetch(authorize, { redirect: 'manual' });
   const location = page.headers.get('location') ?? '';
   const body = page.status >= 400 ? (await page.text()).slice(0, 300) : '';

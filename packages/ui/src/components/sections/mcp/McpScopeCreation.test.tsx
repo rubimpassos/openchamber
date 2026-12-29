@@ -104,7 +104,7 @@ for (const pointerType of ['mouse', 'touch'] as const) {
       return Response.json(projectSettings);
     });
     useMcpConfigStore.setState({ selectedMcpName: draft.name, mcpDraft: draft });
-    await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+    await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
     // Body parsing can outlast popup opening; commit capability before choosing a scope.
     await act(async () => { await capabilityConsumed; });
     const trigger = container.querySelector<HTMLButtonElement>('[data-slot="select-trigger"]');
@@ -175,7 +175,7 @@ for (const service of ['unsupported', 'not_installed', 'unreachable', 'available
       }
       return Response.json(projectSettings);
     });
-    await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+    await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
     // When the person looks for protection under the name and scope.
     const row = protectRow();
     // Then unsupported or missing services hide it, and an unreachable one says why it is off.
@@ -196,12 +196,12 @@ for (const service of ['unsupported', 'not_installed', 'unreachable', 'available
     await act(async () => { info.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
     // Then the key belongs to the info button and protection stays off.
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');
-    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     const readsBeforeProtect = capabilityReads;
     // When the person checks it.
     await act(async () => { row.click(); });
     // Then the protected form keeps the name, transport and scope, warns about shared administration and asks nothing else about projects.
-    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(protectToggle() ?? null);
     expect(capabilityReads).toBe(readsBeforeProtect);
@@ -226,7 +226,7 @@ for (const service of ['unsupported', 'not_installed', 'unreachable', 'available
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('true');
     await act(async () => { checked.click(); });
     // Then the ordinary form keeps the name, transport and chosen scope, and the checkbox keeps focus.
-    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     const name = [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === protectedDraft.name);
     expect(name?.getAttribute('dir')).toBe('ltr');
     expect(container.textContent).toContain(dict['settings.mcp.page.connection.kindLink']);
@@ -253,15 +253,15 @@ test('a new draft opens the ordinary form even while the previous one was protec
     return Response.json(projectSettings);
   });
   useMcpConfigStore.setState({ selectedMcpName: protectedDraft.name, selectedProtectedId: null, mcpDraft: { ...protectedDraft, scope: 'local' } });
-  await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+  await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
   const row = protectRow();
   if (!row) throw new Error('Missing Protect credentials');
   await act(async () => { row.click(); });
-  expect(container.textContent).toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+  expect(container.textContent).toContain(dict['settings.mcp.protectedPage.addHeader']);
   // When Settings search or Add server replaces the draft.
   await act(async () => { useMcpConfigStore.setState({ selectedMcpName: 'next-server', mcpDraft: { ...protectedDraft, name: 'next-server' } }); });
   // Then the new draft starts unprotected on its own name and scope.
-  expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+  expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
   expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');
   expect([...container.querySelectorAll<HTMLInputElement>('input')].some((entry) => entry.value === 'next-server')).toBe(true);
   expect(scopeTrigger().textContent).toContain(dict['settings.mcp.grid.scope.user']);
@@ -280,17 +280,17 @@ test('another Settings project ends protection, and coming back does not restore
   useProjectsStore.setState({ projects: [{ id: 'project', path: '/project' }, { id: 'other', path: '/other' }], activeProjectId: 'project' });
   useMcpConfigStore.setState({ selectedMcpName: protectedDraft.name, selectedProtectedId: null, mcpDraft: protectedDraft });
   try {
-    await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+    await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
     const row = protectRow();
     if (!row) throw new Error('Missing Protect credentials');
     await act(async () => { row.click(); });
-    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.addHeader']);
     // When Settings switches to the other project and back.
     await act(async () => { useUIStore.setState({ settingsProjectPath: '/other' }); });
     // Then the other project shows the ordinary form, and so does the first one again.
-    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     await act(async () => { useUIStore.setState({ settingsProjectPath: '/project' }); });
-    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');
   } finally {
     useUIStore.setState({ settingsProjectPath: null });
@@ -324,7 +324,7 @@ for (const projectLocal of [true, false] as const) {
       return Response.json(projectSettings);
     });
     useMcpConfigStore.setState({ selectedMcpName: protectedDraft.name, selectedProtectedId: null, mcpDraft: { ...protectedDraft, scope: 'project' } });
-    await act(async () => { root.render(<I18nProvider><McpPage /></I18nProvider>); });
+    await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
     await act(async () => { await capabilityConsumed; });
     expect(scopeTrigger().textContent).toContain(dict['settings.mcp.grid.scope.project']);
     const row = protectRow();
@@ -332,7 +332,7 @@ for (const projectLocal of [true, false] as const) {
     // When the person checks Protect credentials.
     await act(async () => { row.click(); });
     // Then the protected form starts on the nearest scope a protected server can use.
-    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(scopeTrigger().textContent).toContain(dict[projectLocal ? 'settings.mcp.grid.scope.local' : 'settings.mcp.grid.scope.user']);
   });
 }
@@ -377,11 +377,9 @@ for (const ending of ['cancel', 'create'] as const) {
     await act(async () => { action(dict[ending === 'create' ? 'settings.common.actions.create' : 'settings.common.actions.cancel']).click(); });
     if (ending === 'create') await act(async () => { action(dict['settings.mcp.page.back']).click(); });
     const readsBeforeNextDraft = capabilityReads;
-    const add = container.querySelector<HTMLButtonElement>('[data-settings-item="mcp.create"]');
-    if (!add) throw new Error('Missing Add server card');
-    await act(async () => { add.click(); });
+    await act(async () => { action(dict['settings.mcp.list.otherServer']).click(); });
     // Then an ordinary Global draft mounts with protection off, never the protected editor.
-    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.hiddenTools']);
+    expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');
     expect(scopeTrigger().textContent).toContain(dict['settings.mcp.grid.scope.user']);
     expect(capabilityReads).toBe(readsBeforeNextDraft);

@@ -3,12 +3,11 @@ import { describe, expect, test } from 'bun:test';
 import {
   CATALOG_CATEGORY_ORDER,
   CATALOG_ENTRIES,
-  catalogEntryHasAllInputs,
   catalogMcpComponent,
   catalogPluginPackageName,
   getCatalogEntry,
-  interpolateCatalogTokens,
 } from './registry';
+import { catalogEntryHasAllInputs, catalogEntryOfServer, interpolateCatalogTokens } from './inputs';
 
 describe('integrations catalog registry', () => {
   test('ids are unique and kebab-case', () => {
@@ -94,6 +93,24 @@ describe('integrations catalog registry', () => {
     expect(interpolateCatalogTokens('https://aws-mcp.{region}.api.aws/mcp', { region: ' eu-central-1 ' })).toBe('https://aws-mcp.eu-central-1.api.aws/mcp');
     expect(interpolateCatalogTokens('https://aws-mcp.{region}.api.aws/mcp', {})).toBe('https://aws-mcp.{region}.api.aws/mcp');
     expect(interpolateCatalogTokens('npx -y @azure-devops/mcp {org}', { org: 'contoso' })).toBe('npx -y @azure-devops/mcp contoso');
+  });
+
+  test('a default that is not one of the listed options never reaches the list', () => {
+    for (const entry of CATALOG_ENTRIES) {
+      for (const input of entry.inputs ?? []) {
+        if (input.options) expect(input.options).toContain(input.defaultValue ?? '');
+      }
+    }
+  });
+
+  test('a configured server gives back the inputs its address was built from', () => {
+    expect(catalogEntryOfServer('aws', 'https://aws-mcp.eu-west-1.api.aws/mcp?oauth=initialize')?.inputs).toEqual({ region: 'eu-west-1' });
+    // Added by a version whose address asked for no sign-in.
+    expect(catalogEntryOfServer('aws', 'https://aws-mcp.eu-west-1.api.aws/mcp')?.inputs).toEqual({ region: 'eu-west-1' });
+    expect(catalogEntryOfServer('linear', 'https://mcp.linear.app/mcp')?.entry.name).toBe('Linear');
+    expect(catalogEntryOfServer('aws', 'https://mcp.example.com/mcp')).toBeNull();
+    expect(catalogEntryOfServer('aws', 'https://aws-mcp.eu-west-1.api.aws.example.com/mcp')).toBeNull();
+    expect(catalogEntryOfServer('mine', 'https://mcp.linear.app/mcp')).toBeNull();
   });
 
   test('required inputs block install until filled; defaults satisfy optional ones', () => {

@@ -9,7 +9,9 @@ import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import { openExternalUrl } from '@/lib/url';
+import { isLoopbackHttpUrl, openExternalUrl } from '@/lib/url';
+import { getRuntimeApiBaseUrl, isSshForwardedRuntime } from '@/lib/runtime-switch';
+import { receiveOAuthRedirect } from '@/lib/oauth-redirect';
 import { normalizeOpencodeError } from '@/lib/opencode/client';
 import { getIntegrationClient } from '@/lib/opencode/integration-catalog';
 import { nodeIdOfLocation, remoteDirectoryHeaders } from '@/lib/locations/location';
@@ -42,6 +44,8 @@ interface ProviderOAuthMethodsProps {
   autoStart?: boolean;
   showMethodLabels?: boolean;
   connectLabel?: string;
+  primary?: boolean;
+  compact?: boolean;
   showStartButton?: boolean;
   onActiveChange?: (active: boolean) => void;
   onCancel?: () => void;
@@ -51,11 +55,17 @@ type Flow =
   | { phase: 'idle' }
   | { phase: 'prompting'; methodID: string; fields: FormField[]; error: string | null }
   | { phase: 'connecting'; methodID: string }
-  | { phase: 'waiting'; methodID: string; attempt: OAuthAttempt }
+  | { phase: 'waiting'; methodID: string; attempt: OAuthAttempt; asksAddress: boolean }
   | { phase: 'awaitingCode'; methodID: string; attempt: OAuthAttempt; submitting: boolean }
   | { phase: 'failed'; methodID: string; message: string };
 
 const IDLE: Flow = { phase: 'idle' };
+
+const returnsByItself = (authorizationUrl: string, directory: string | null | undefined): boolean => {
+  if (!URL.parse(authorizationUrl)?.searchParams.has('redirect_uri')) return false;
+  return loopbackCallbackMode(authorizationUrl) === null
+    || (!nodeIdOfLocation(directory) && !isSshForwardedRuntime() && isLoopbackHttpUrl(getRuntimeApiBaseUrl() || window.location.origin));
+};
 
 const STATUS_POLL_INTERVAL_MS = 1500;
 const MAX_STATUS_POLL_RETRY_INTERVAL_MS = 12000;
@@ -70,6 +80,8 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   autoStart = false,
   showMethodLabels = true,
   connectLabel,
+  primary = false,
+  compact = false,
   showStartButton = true,
   onActiveChange,
   onCancel,
@@ -88,13 +100,19 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     error: null,
   });
   const activeAttemptRef = React.useRef<string | null>(null);
+  const redirectWaitRef = React.useRef<AbortController | null>(null);
+  const endAttempt = React.useCallback(() => {
+    activeAttemptRef.current = null;
+    redirectWaitRef.current?.abort();
+    redirectWaitRef.current = null;
+  }, []);
 
   const cancelAttempt = React.useCallback((attemptID: string) => {
-    activeAttemptRef.current = null;
+    endAttempt();
     void client
       .integration.oauth.cancel({ integrationID: integrationId, attemptID })
       .catch(() => undefined);
-  }, [integrationId, client]);
+  }, [endAttempt, integrationId, client]);
 
   const unmountedRef = React.useRef(false);
   React.useEffect(() => {
@@ -132,14 +150,14 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   };
 
   const succeed = async (successKey: I18nKey = 'settings.providers.page.toast.oauthCompleted') => {
-    activeAttemptRef.current = null;
+    endAttempt();
     setFlow(IDLE);
     toast.success(t(successKey));
     await onConnected();
   };
 
   const fail = (methodID: string, error: unknown, fallbackKey: I18nKey) => {
-    activeAttemptRef.current = null;
+    endAttempt();
     console.error('OAuth flow failed:', error);
     setFlow({ phase: 'failed', methodID, message: describeOAuthError(error, t, fallbackKey) });
   };
@@ -159,7 +177,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
         }
         if (status.status === 'failed') {
           setFlow({ phase: 'failed', methodID, message: status.message });
-          activeAttemptRef.current = null;
+          endAttempt();
           return;
         }
       } catch (error) {
@@ -224,6 +242,18 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     }
     activeAttemptRef.current = attempt.attemptID;
 
+    let returns = returnsByItself(attempt.url, directory);
+    if (attempt.paste && attempt.mode === 'auto' && loopbackCallbackMode(attempt.url) === 'query') {
+      const wait = new AbortController();
+      redirectWaitRef.current = wait;
+      const received = await receiveOAuthRedirect(attempt.url, wait.signal);
+      returns ||= received !== null;
+      if (activeAttemptRef.current !== attempt.attemptID) return;
+      void received?.address.then((address) => {
+        if (address && activeAttemptRef.current === attempt.attemptID) void completeFromAddress(attempt, address);
+      });
+    }
+
     if (!attempt.machineOnly && shouldOpenAuthorizationUrl(integrationId, attempt.url)) {
       void openExternalUrl(attempt.url);
     }
@@ -236,7 +266,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
     setRedirectInput('');
     setRedirectSubmit({ submitting: false, error: null });
-    setFlow({ phase: 'waiting', methodID: method.id, attempt });
+    setFlow({ phase: 'waiting', methodID: method.id, attempt, asksAddress: attempt.paste && !(compact && returns) });
     await pollAttempt(method.id, attempt);
   };
 
@@ -292,24 +322,15 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
       });
       await succeed();
     } catch {
-      activeAttemptRef.current = null;
+      endAttempt();
       setFlow({ phase: 'failed', methodID, message: t('settings.providers.page.toast.oauthCompleteFailed') });
     }
   };
 
-  const submitRedirect = async () => {
-    if (flow.phase !== 'waiting') return;
-    const address = redirectInput.trim();
-    if (!address) return;
-    const { attemptID } = flow.attempt;
-    setRedirectInput('');
-    if (nodeIdOfLocation(directory) && URL.parse(address)?.hash) {
-      setFlow({ ...flow, attempt: { ...flow.attempt, machineOnly: true } });
-      return;
-    }
+  const completeFromAddress = async ({ attemptID, machineCallback }: OAuthAttempt, address: string) => {
     setRedirectSubmit({ submitting: true, error: null });
     try {
-      if (directory && flow.attempt.machineCallback) {
+      if (directory && machineCallback) {
         const response = await runtimeFetch(`/api/integration/${encodeURIComponent(integrationId)}/connect/oauth/${encodeURIComponent(attemptID)}/callback`, {
           method: 'POST', headers: { ...remoteDirectoryHeaders(directory), 'Content-Type': 'application/json' }, body: JSON.stringify({ code: address }),
         });
@@ -323,7 +344,20 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
         submitting: false,
         error: t('settings.providers.page.toast.oauthCompleteFailed'),
       });
+      setFlow((current) => current.phase === 'waiting' ? { ...current, asksAddress: true } : current);
     }
+  };
+
+  const submitRedirect = async () => {
+    if (flow.phase !== 'waiting') return;
+    const address = redirectInput.trim();
+    if (!address) return;
+    setRedirectInput('');
+    if (nodeIdOfLocation(directory) && URL.parse(address)?.hash) {
+      setFlow({ ...flow, attempt: { ...flow.attempt, machineOnly: true } });
+      return;
+    }
+    await completeFromAddress(flow.attempt, address);
   };
 
   const cancel = () => {
@@ -340,7 +374,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     const userCode = extractUserCode(attempt.instructions);
     return (
       <>
-        {attempt.instructions && (
+        {attempt.instructions && !compact && (
           <Banner tone="info">{attempt.instructions}</Banner>
         )}
 
@@ -414,7 +448,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
               <div className="flex items-center justify-between gap-2">
                 {showMethodLabels ? <div className="typography-ui-label text-foreground">{method.label}</div> : null}
                 <Button
-                  variant="outline"
+                  variant={primary ? 'default' : 'outline'}
                   size="sm"
                   className="shrink-0"
                   onClick={() => beginConnect(method)}
@@ -458,19 +492,28 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
             {isActive && flow.phase === 'waiting' && (
               <div className="space-y-3">
                 {renderAttemptDetails(flow.attempt)}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="typography-meta text-muted-foreground flex items-center gap-2">
                     <Spinner className="h-3.5 w-3.5" />
                     {t('settings.providers.page.auth.oauth.waiting')}
                   </p>
-                  <Button variant="ghost" size="sm" className="shrink-0" onClick={cancel}>
-                    {t('settings.providers.page.actions.cancel')}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {flow.attempt.paste && !flow.attempt.machineOnly && !flow.asksAddress ? (
+                      <Button variant="ghost" size="sm" onClick={() => setFlow({ ...flow, asksAddress: true })}>
+                        {t('settings.mcp.protectedPage.notReturned')}
+                      </Button>
+                    ) : null}
+                    <Button variant="ghost" size="sm" onClick={cancel}>
+                      {t('settings.providers.page.actions.cancel')}
+                    </Button>
+                  </div>
                 </div>
-                <p className="typography-meta text-muted-foreground">
-                  {t(flow.attempt.machineOnly ? 'settings.providers.page.auth.oauth.onMachine' : 'settings.providers.page.auth.oauth.waitingHint')}
-                </p>
-                {flow.attempt.paste && !flow.attempt.machineOnly && (
+                {compact && !flow.attempt.machineOnly ? null : (
+                  <p className="typography-meta text-muted-foreground">
+                    {t(flow.attempt.machineOnly ? 'settings.providers.page.auth.oauth.onMachine' : 'settings.providers.page.auth.oauth.waitingHint')}
+                  </p>
+                )}
+                {flow.asksAddress && !flow.attempt.machineOnly && (
                   <div className="space-y-2">
                     <p className="typography-meta text-muted-foreground">
                       {t('settings.providers.page.auth.oauth.pasteRedirectHint')}

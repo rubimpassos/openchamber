@@ -1394,6 +1394,8 @@ name from OpenCode's integration and then takes one of these paths:
 | Relay client, nothing configured | Started on OpenCode's own redirect, unbound, for the user to paste. |
 | Either of the two above, OpenCode without `paste` | The attempt is cancelled and the start answers 400 naming the problem, before consent. |
 | Browser on loopback, nothing generated | Forwarded untouched, so CIMD and the ephemeral listener stay. This includes an SSH-forwarded address. |
+| Browser on another machine, a server that registers only loopback addresses (AWS, `acceptsOnlyLoopbackRedirect`) | Started on OpenCode's own redirect, unbound and with the config unchanged. The desktop app catches the redirect on the person's machine; elsewhere the user pastes the address. OpenCode without `paste` gets a 400 naming the problem. |
+| Such a server with a redirect generated earlier, any browser | The generated `redirect_uri`, `callback_port` and assignment are removed first, since the server refuses that address. The start is repeated until OpenCode stops sending it, then follows the rows above. |
 | Browser on another machine over plain http, nothing generated | Started on OpenCode's own redirect, unbound and with the config unchanged, for the user to paste. OpenCode without `paste` gets the generated redirect of the next row instead, which works with a provider that accepts http. |
 | Browser on another machine over https | `oauth.redirect_uri` becomes `<origin>/api/mcp/oauth/<name>/callback` and `oauth.callback_port` a free loopback port. The attempt is then bound. |
 | Generated redirect already in place, any browser | The attempt is bound, so a loopback or relay browser follows the address generated last. |

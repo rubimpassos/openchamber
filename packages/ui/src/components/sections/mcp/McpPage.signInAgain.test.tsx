@@ -32,11 +32,13 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
 const { useMcpStore } = await import('@/stores/useMcpStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { McpPage } = await import('./McpPage');
+const { openServerActions } = await import('./mcpPage.fixture');
 const initialProjectSelection = {
   projects: useProjectsStore.getState().projects,
   activeProjectId: useProjectsStore.getState().activeProjectId,
@@ -114,31 +116,34 @@ const renderServer = async (
       serversByDirectory: { __default__: [{ name: 'docs', type: 'remote', url: 'https://docs.test/mcp', disabled }] },
       getMcpByName: () => useMcpConfigStore.getState().serversByDirectory.__default__?.[0] ?? null,
     });
-    page.render(<I18nProvider><McpPage /></I18nProvider>);
+    page.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>);
   });
   await settle();
   return [...container.querySelectorAll('button')].map((button) => button.textContent?.trim() ?? '');
 };
 
-test('a failed server with a browser sign-in offers Sign in again in place of Connect', async () => {
+const actions = async () => (await openServerActions(document, 'docs')).map((item) => item.textContent);
+
+test('a failed server with a browser sign-in offers Sign in again in place of Try again', async () => {
   const buttons = await renderServer(oauthIntegration);
   expect(buttons).toContain('Sign in again');
-  expect(buttons).not.toContain('Connect');
-  expect(buttons).toContain('Test connection');
+  expect(buttons).not.toContain('Try again');
+  expect(await actions()).toContain('Test connection');
   expect(connect).not.toHaveBeenCalled();
 });
 
-test('a failed server without a browser sign-in keeps Connect', async () => {
+test('a failed server without a browser sign-in offers to try again', async () => {
   const buttons = await renderServer(null);
-  expect(buttons).toContain('Connect');
+  expect(buttons).toContain('Try again');
   expect(buttons).not.toContain('Sign in again');
-  expect(buttons).toContain('Test connection');
+  expect(await actions()).toContain('Test connection');
 });
 
-test('a server waiting for sign-in tells its retry Connect apart from its Sign in', async () => {
+test('a server waiting for sign-in offers only Sign in, with the retry in its menu', async () => {
   const buttons = await renderServer(oauthIntegration, { status: 'needs_auth', error: 'Authorization required' });
-  expect(buttons.filter((label) => label === 'Connect')).toHaveLength(1);
+  expect(buttons).not.toContain('Connect');
   expect(buttons).toContain('Sign in');
+  expect(await actions()).toContain('Test connection');
   expect(connect).not.toHaveBeenCalled();
 });
 

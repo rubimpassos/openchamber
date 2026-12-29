@@ -92,7 +92,7 @@ const startFakeOpenCode = async ({ config, servers }) => {
     opencode.starts += 1;
     const attemptID = `attempt-${opencode.starts}`;
     const state = `state-${opencode.starts}`;
-    const oauth = opencode.staleStarts > 0 ? {} : config.entry.oauth ?? {};
+    const oauth = opencode.staleStarts > 0 ? opencode.staleOauth ?? {} : config.entry.oauth ?? {};
     if (opencode.staleStarts > 0) opencode.staleStarts -= 1;
     await openListener(oauth, state);
     const redirect = oauth.redirect_uri ?? `http://127.0.0.1:${opencode.listener.address().port}/callback`;
@@ -584,6 +584,53 @@ describe('MCP OAuth sign-in', () => {
       expect(config.updates).toHaveLength(1);
       expect(new URL(response.body.data.url).searchParams.get('redirect_uri'))
         .toBe('http://192.168.1.20:3000/api/mcp/oauth/docs/callback');
+    });
+
+    it('starts a sign-in to paste for a server that only returns to the person\'s own machine', async () => {
+      const entry = { ...remoteEntry(), url: 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize' };
+      const { app, config, opencode } = await build({ entry });
+      opencode.paste = true;
+
+      const response = await startFromRemote(app).expect(200);
+
+      expect(response.body.data.paste).toBe(true);
+      expect(new URL(response.body.data.url).searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:/);
+      expect(config.updates).toEqual([]);
+      // A browser on this machine receives the redirect itself.
+      await request(app).post(START).set('Host', 'localhost:3000').send({}).expect(299);
+    });
+
+    it.each([
+      ['a remote browser', (app) => startFromRemote(app), true],
+      ['a browser on this machine', (app) => request(app).post(START).set('Host', 'localhost:3000').send({}), undefined],
+    ])('drops a redirect generated earlier for such a server, for %s', async (_label, send, paste) => {
+      const port = await freePort();
+      const generated = { redirect_uri: OWN_REDIRECT, callback_port: port };
+      const entry = { ...remoteEntry({ scope: 'read', ...generated }), url: 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize' };
+      const { app, config, opencode } = await build({ entry });
+      writeAssignments({ [port]: { name: 'docs', redirectUri: OWN_REDIRECT }, 41999: { name: 'other', redirectUri: 'https://x.test/cb' } });
+      Object.assign(opencode, { paste, staleStarts: 1, staleOauth: generated });
+
+      const response = await send(app).expect(200);
+
+      expect(new URL(response.body.data.url).searchParams.get('redirect_uri')).toMatch(/^http:\/\/127\.0\.0\.1:/);
+      expect(opencode.cancelled).toEqual(['attempt-1']);
+      expect(config.entry.oauth).toEqual({ scope: 'read' });
+      expect(Object.keys(JSON.parse(fs.readFileSync(storePath, 'utf8')).assignments)).toEqual(['41999']);
+    });
+
+    it('says the new address is not in use yet when OpenCode keeps the old one', async () => {
+      const port = await freePort();
+      const generated = { redirect_uri: OWN_REDIRECT, callback_port: port };
+      const entry = { ...remoteEntry(generated), url: 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize' };
+      const { app, opencode } = await build({ entry, signInOptions: { configPickupTimeoutMs: 0 } });
+      writeAssignments({ [port]: { name: 'docs', redirectUri: OWN_REDIRECT } });
+      Object.assign(opencode, { paste: true, staleStarts: 1, staleOauth: generated });
+
+      const response = await startFromRemote(app).expect(503);
+
+      expect(response.body.message).toMatch(/has not picked up/);
+      expect(opencode.cancelled).toEqual(['attempt-1']);
     });
 
     it.each([

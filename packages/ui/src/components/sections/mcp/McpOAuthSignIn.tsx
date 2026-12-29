@@ -9,6 +9,7 @@ interface McpOAuthSignInProps {
   onConnected: () => void | Promise<void>;
   autoStart?: boolean;
   connectLabel?: string;
+  primary?: boolean;
   showStartButton?: boolean;
   onActiveChange?: (active: boolean) => void;
   onUnavailable?: () => void;
@@ -20,6 +21,7 @@ export const McpOAuthSignIn: React.FC<McpOAuthSignInProps> = ({
   onConnected,
   autoStart,
   connectLabel,
+  primary,
   showStartButton,
   onActiveChange,
   onUnavailable,
@@ -37,6 +39,9 @@ export const McpOAuthSignIn: React.FC<McpOAuthSignInProps> = ({
       onConnected={onConnected}
       autoStart={autoStart}
       connectLabel={connectLabel}
+      primary={primary}
+      compact
+      showMethodLabels={methods.length > 1}
       showStartButton={(showStartButton ?? true) || methods.length > 1}
       onActiveChange={onActiveChange}
     />

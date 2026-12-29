@@ -55,7 +55,7 @@ import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
 import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
 import { attachMacTrafficLightRefreshers, setMacTrafficLightHeaderHeight } from './window-traffic-lights.mjs';
-import { parseExternalUrl } from './external-url-policy.mjs';
+import { createExternalUrlCommands } from './external-url-commands.mjs';
 import { createBrowserPanelDriver } from './browser-panel-driver.mjs';
 import {
   APP_USER_MODEL_ID,
@@ -172,7 +172,7 @@ import {
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
 import { AGENT_BROWSER_PARTITION, BROWSER_PANEL_PARTITION, buildAgentBrowserPolicy, isStandaloneBrowserPanelPartition, shouldCancelAgentBrowserRequest } from './agent-browser-policy.mjs';
-import { attachWindowNavigationGuards, findSavedHostForUrl, onlyHostAt, opensHostWindow, savedServerId } from './window-navigation-guards.mjs';
+import { attachWindowNavigationGuards, findSavedHostForUrl, onlyHostAt, savedServerId } from './window-navigation-guards.mjs';
 import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
 import { connectDeepLinkPrompt, parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
@@ -3372,12 +3372,15 @@ const fileDownloadSink = createFileDownloadSink({
   replaceFile: replaceFileWithRetry,
 });
 
+const externalUrls = createExternalUrlCommands({ findHost: findConfiguredHostForUrl, openHostWindow, sessionRouteFromUrl });
+
 const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   if (fileDownloadSink.handles(command)) return fileDownloadSink.invoke(browserWindow, command, args, senderWebContents);
   if (remoteHosts.intercepts(browserWindow, command, args)) return remoteHosts.answer(command, args);
+  if (externalUrls.handles(command)) return externalUrls.invoke(command, args);
   switch (command) {
     case 'desktop_collect_local_diagnostics':
       {
@@ -3835,22 +3838,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       if (errorMessage) {
         throw new Error(`Failed to open path: ${errorMessage}`);
       }
-      return null;
-    }
-
-    case 'desktop_open_external_url': {
-      const target = typeof args.url === 'string' ? args.url.trim() : '';
-      if (!target) throw new Error('URL is required');
-
-      const parsed = parseExternalUrl(target);
-
-      const host = findConfiguredHostForUrl(parsed.toString());
-      if (host && opensHostWindow(parsed.toString(), host, { sessionRouteFromUrl })) {
-        await openHostWindow(host, sessionRouteFromUrl(parsed.toString()), { reuseOpenWindow: true });
-        return null;
-      }
-
-      await shell.openExternal(parsed.toString());
       return null;
     }
 

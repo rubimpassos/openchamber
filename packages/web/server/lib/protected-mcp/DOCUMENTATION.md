@@ -541,7 +541,14 @@ origin, `<origin>/api/protected-mcp/oauth/callback`, using
 `x-forwarded-proto` and `x-forwarded-host` when present and the `Host` header
 otherwise; a request without a host answers 400 `origin_unknown`. The service
 discovers the authorization server, registers a client when the connection has
-none configured, and returns the authorization URL. Settings opens that URL
+none configured, and returns the authorization URL. The tokens are for the
+`resource` the server declares in its metadata (RFC 8707) when that covers the
+connection's URL: same origin, and the same path or a parent of it. Otherwise,
+and for a server that declares none, they are for the connection's URL. AWS
+needs this: its address carries `?oauth=initialize`, and it refuses a request
+whose `resource` includes the query. The value is stored with the tokens and
+sent again on refresh. A connection without `scopes` asks for the
+`scopes_supported` of the same metadata. Settings opens the returned URL
 with `openExternalUrl`, which uses the system browser on desktop, and polls the
 attempt. A sign-in lasts 10 minutes. While Settings waits, it shows the authorization address in a
 read-only field with "Open" and "Copy". "Open" runs from its own click so a
@@ -605,6 +612,16 @@ lands on it, so the sign-in ends with the paste fallback. The service accepts
 only an `http` or `https` address of at most 2048 characters without
 credentials or a fragment, and otherwise answers
 `invalid_redirect_uri` at the corresponding field for a definition error.
+
+**Servers that only return to the person's own machine.** AWS registers a
+client it has not approved only with a `localhost` or `127.0.0.1` address, so
+`acceptsOnlyLoopbackRedirect` in `service/oauth-redirect.ts` names those hosts
+and the service uses `LOOPBACK_REDIRECT_URI` for them unless the connection
+fixes its own address. Nothing in the service listens there. The desktop app
+receives the browser on that port and finishes the sign-in with the address
+(`packages/electron/oauth-loopback-redirect.mjs`); elsewhere the person pastes
+it. The rule lives in `service/` because the installer copies only that
+directory and two guards; the ordinary sign-in imports it from there.
 
 ### Stdio OAuth delivery
 

@@ -26,6 +26,7 @@ const { useMcpStore } = await import('@/stores/useMcpStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { ProtectedMcpPage } = await import('./ProtectedMcpPage');
+const { openAdvanced } = await import('./mcpPage.fixture');
 const { useProtectedMcp } = await import('./protectedMcp');
 const initialRuntime = useMcpStore.getState();
 const disconnectSpy = spyOn(opencodeClient, 'disconnectMcpServer');
@@ -131,6 +132,7 @@ const start = async () => { await mount(); jest.useFakeTimers(); await click(but
 
 test('AWS fields save all profile mappings and preserve account IDs as strings', async () => {
   await mount();
+  await openAdvanced(container);
   await edit(dict['settings.mcp.protectedPage.aws.startUrl'], 'https://other.awsapps.com/start');
   await edit(dict['settings.mcp.protectedPage.aws.region'], 'eu-west-1');
   await edit(`${dict['settings.mcp.protectedPage.aws.profileName']} 1`, 'reader');

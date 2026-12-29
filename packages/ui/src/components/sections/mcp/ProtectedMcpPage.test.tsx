@@ -25,12 +25,14 @@ const openSpy = spyOn(browser, 'open').mockImplementation(() => null);
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
 const { useMcpStore } = await import('@/stores/useMcpStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { toast } = await import('@/components/ui');
 const { ProtectedMcpPage } = await import('./ProtectedMcpPage');
+const { chooseServerAction, openAdvanced } = await import('./mcpPage.fixture');
 const { useProtectedMcp } = await import('./protectedMcp');
 const { getProtectedConnection } = await import('./protectedMcp');
 const { definitionFromForm, formFromConnection } = await import('./protectedMcpForm');
@@ -93,6 +95,7 @@ let createScope: McpScope;
 const unprotected: Array<{ name: string; transport: string }> = [];
 let selections: ProtectedMcpStatus['selections'];
 let pollFailures: number;
+let authorizationUrl: string;
 let completeOutcome: string;
 const runtimeActions: Array<{ action: 'disconnect' | 'connect'; name: string; directory: string | null | undefined }> = [];
 const refreshes: Array<string | null | undefined> = [];
@@ -131,7 +134,7 @@ const handleRequest = async (request: Request) => {
   if (path.startsWith('/api/protected-mcp/')) {
     requests.push(request);
     if (request.method !== 'GET' && writeError) return Response.json({ code: writeError.code, error: writeError.error }, { status: writeError.status });
-    if (path.endsWith('/oauth') && request.method === 'POST') return Response.json({ attempt: 'attempt-fixture', authorizationUrl: 'https://signin.test/authorize?state=fixture' });
+    if (path.endsWith('/oauth') && request.method === 'POST') return Response.json({ attempt: 'attempt-fixture', authorizationUrl });
     if (path.includes('/oauth/attempts/')) {
       if (pollFailures > 0) { pollFailures -= 1; return Response.json({ code: 'service_unavailable' }, { status: 503 }); }
       if (pollResult.outcome === 'authorized') authorized = true;
@@ -165,6 +168,7 @@ beforeEach(() => {
   unprotected.length = 0;
   selections = { global: {}, project: {}, effective: {} };
   pollFailures = 0;
+  authorizationUrl = 'https://signin.test/authorize?state=fixture';
   completeOutcome = 'authorized';
   runtimeActions.length = 0;
   refreshes.length = 0;
@@ -187,14 +191,16 @@ afterAll(() => {
   clipboardSpy.mockRestore(); errorSpy.mockRestore(); successSpy.mockRestore(); browser.close();
 });
 
-function Harness({ create = false }: { readonly create?: boolean }) {
+function Harness({ create = false, signIn = false }: { readonly create?: boolean; readonly signIn?: boolean }) {
   const protectedMcp = useProtectedMcp('/project');
   return <ProtectedMcpPage protectedMcp={protectedMcp} directory="/project" mode={create
     ? { kind: 'create', name: 'qa-new', transport: 'stdio', scope: createScope, projectLocal: true, onScopeChange: () => {},
       onUnprotect: (name, transport) => { unprotected.push({ name, transport }); }, onCancel: () => { cancelCount += 1; }, onCreated: () => {} }
-    : { kind: 'edit', id }} />;
+    : { kind: 'edit', id, signIn }} />;
 }
-const mount = async (create = false) => { await act(async () => { root.render(<I18nProvider><Harness create={create} /></I18nProvider>); }); };
+const render = async (create = false, signIn = false) => { await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><Harness create={create} signIn={signIn} /></I18nProvider></ThemeSystemProvider>); }); };
+/** Renders the page with every field in view, including those behind "Advanced". */
+const mount = async (create = false) => { await render(create); await openAdvanced(container); };
 const button = (text: string, scope: ParentNode = container) => {
   const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text);
   if (!found) throw new Error(`Missing button ${text}`);
@@ -411,7 +417,8 @@ test('policy autosave uses the saved destination while destination edits and typ
 });
 
 test('enabled writes its dedicated endpoint and the next policy save uses its returned revision', async () => {
-  // Given an existing enabled connection.
+  // Given a connection in use.
+  selections = { global: { [migrated.name]: { connection: id } }, project: {}, effective: { [migrated.name]: { connection: id } } };
   await mount();
   updatedDefinition = { ...migrated, enabled: false };
   const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
@@ -426,6 +433,20 @@ test('enabled writes its dedicated endpoint and the next policy save uses its re
   expect(new URL(enabled.url).pathname).toBe(`/api/protected-mcp/connections/${id}/enabled`);
   expect(await enabled.json()).toEqual({ expectedRevision: 3, enabled: false });
   expect(await policy.json()).toEqual({ expectedRevision: 4, definition: updatedDefinition, secrets: {} });
+});
+
+test('an enabled connection no project uses reads as off, and its switch puts it in use', async () => {
+  // Given
+  await mount();
+  const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
+  if (!toggle) throw new Error('Missing Enabled switch');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  // When
+  await click(toggle);
+  // Then
+  const requests = changedRequests();
+  expect(requests.map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/selections/${migrated.name}`]);
+  expect(await requests[0]?.json()).toMatchObject({ scope: 'global', connection: id });
 });
 
 test('Discard restores the saved destination and clears a typed secret', async () => {
@@ -520,17 +541,46 @@ test('loading a removed connection clears the persisted protected selection', as
   loadStatus = 404;
   useMcpConfigStore.setState({ selectedProtectedId: id });
   // When the edit page reads it.
-  await mount();
-  // Then the next visit can return to the grid.
+  await render();
+  // Then the next visit can return to the list.
   expect(useMcpConfigStore.getState().selectedProtectedId).toBeNull();
   expect(container.textContent).toContain(dict['settings.mcp.protectedPage.error.connection_not_found']);
 });
+
+test('opened to sign in, the page starts it once and keeps its settings closed', async () => {
+  // Given a connection waiting for its person.
+  definition = oauth;
+  // When the page opens from a "Sign in" in the list.
+  await render(false, true);
+  // Then one attempt starts, and nothing but the sign-in asks for attention.
+  expect(changedRequests().map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[data-settings-item="mcp.advanced"] button')?.getAttribute('aria-expanded')).toBe('false');
+});
+
+for (const [redirect, returns] of [
+  ['https://chamber.test/api/protected-mcp/oauth/callback', true], ['http://127.0.0.1:19877/callback', false],
+] as const) {
+  test(`a sign-in that returns to ${new URL(redirect).hostname} ${returns ? 'waits for it' : 'asks for the address'}`, async () => {
+    // Given
+    definition = oauth;
+    authorizationUrl = `https://signin.test/authorize?state=fixture&redirect_uri=${encodeURIComponent(redirect)}`;
+    const asksForAddress = () => container.querySelector(`[aria-label="${dict['settings.mcp.protectedPage.address']}"]`) !== null;
+    // When
+    await render(false, true);
+    // Then the address is asked for only where nothing receives it.
+    expect(asksForAddress()).toBe(!returns);
+    if (!returns) return;
+    await click(button(dict['settings.mcp.protectedPage.notReturned']));
+    expect(asksForAddress()).toBe(true);
+  });
+}
 
 test('delete uses the shared confirmation and latest revision before clearing selection', async () => {
   // Given an existing connection selected for editing.
   useMcpConfigStore.setState({ selectedProtectedId: id });
   await mount();
-  await click(button(dict['settings.mcp.protectedPage.actions.delete']));
+  await chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.delete']);
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) throw new Error('Missing deletion confirmation');
   expect(dialog.textContent).toContain(dict['settings.mcp.protected.delete.description']);
@@ -575,7 +625,7 @@ test('switching locale preserves unsaved destination and secret input state', as
 test('forgetting credentials requires confirmation and renders the returned missing state', async () => {
   // Given a connection with stored credentials.
   await mount();
-  await click(button(dict['settings.mcp.protectedPage.actions.forget']));
+  await chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.forget']);
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) throw new Error('Missing credential confirmation');
   expect(changedRequests()).toHaveLength(0);
@@ -641,7 +691,7 @@ test('V7-1: tools autosave after Forget preserves the configured OAuth client-se
   definition = oauthWithClientSecret;
   httpSlots = ['oauth_client_secret'];
   await mount();
-  await click(button(dict['settings.mcp.protectedPage.actions.forget']));
+  await chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.forget']);
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) throw new Error('Missing credential confirmation');
   await click(button(dict['settings.mcp.protectedPage.actions.forget'], dialog));
@@ -754,6 +804,7 @@ test('an error naming an unrendered field remains visible in the page alert', as
 
 test('Discard waits for an enabled write and retains current enabled and policy choices', async () => {
   // Given an enabled autosave in flight beside unsaved destination and tool edits.
+  selections = { global: { [migrated.name]: { connection: id } }, project: {}, effective: { [migrated.name]: { connection: id } } };
   await mount();
   let finishWrite = () => {};
   const writing = new Promise<void>((resolve) => { finishWrite = resolve; });
@@ -821,8 +872,10 @@ for (const action of ['delete', 'forget'] as const) {
   test(`a ${action} revision conflict closes confirmation so Reload can recover`, async () => {
     // Given a stale confirmation and a newer broker revision.
     await mount();
-    const label = dict[action === 'delete' ? 'settings.mcp.protectedPage.actions.delete' : 'settings.mcp.protectedPage.actions.forget'];
-    await click(button(label));
+    const ask = () => action === 'delete'
+      ? chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.delete'])
+      : chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.forget']);
+    await ask();
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) throw new Error('Missing confirmation');
     writeError = { code: 'revision_conflict', error: 'revision_conflict', status: 409 };
@@ -837,7 +890,7 @@ for (const action of ['delete', 'forget'] as const) {
     revision = 8;
     writeError = null;
     await click(button(dict['settings.mcp.protectedPage.actions.reload']));
-    await click(button(label));
+    await ask();
     const retry = document.querySelector('[role="dialog"]');
     if (!retry) throw new Error('Missing retry confirmation');
     await click(button(dict[action === 'delete' ? 'settings.common.actions.delete' : 'settings.mcp.protectedPage.actions.forget'], retry));
@@ -958,7 +1011,7 @@ for (const change of ['destination', 'secret', 'enable', 'forget', 'oauth'] as c
       if (!toggle) throw new Error('Missing Enabled switch');
       await click(toggle);
     } else if (change === 'forget') {
-      await click(button(dict['settings.mcp.protectedPage.actions.forget']));
+      await chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.forget']);
       const dialog = document.querySelector('[role="dialog"]');
       if (!dialog) throw new Error('Missing Forget confirmation');
       await click(button(dict['settings.mcp.protectedPage.actions.forget'], dialog));
@@ -1008,10 +1061,10 @@ test('a reconnect failure leaves Save successful and reconnects the other effect
   await edit(field('TOKEN_FILE'), 'synthetic-reconnect-failure');
   // When Save applies but reconnection fails for one name.
   await click(button(dict['settings.mcp.protectedPage.actions.save']));
-  // Then failures appear only in status, leaving the saved credential and other alias valid.
+  // Then the page says why it is not connected, leaving the saved credential and other alias valid.
   expectAliasReconnect();
   expect(container.querySelector('[data-protected-save]')).toBeNull();
-  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect([...container.querySelectorAll('[role="alert"]')].map((alert) => alert.querySelector('p')?.textContent)).toEqual(['Synthetic OpenCode connection failure']);
   expect(container.textContent).toContain(dict['settings.mcp.page.status.label.failed']);
   expect(errors).toEqual([]);
 });
@@ -1021,7 +1074,7 @@ test('V7-1: a destination change after Forget requires the configured OAuth clie
   definition = oauthWithClientSecret;
   httpSlots = ['oauth_client_secret'];
   await mount();
-  await click(button(dict['settings.mcp.protectedPage.actions.forget']));
+  await chooseServerAction(container, definition.name, dict['settings.mcp.protectedPage.actions.forget']);
   const dialog = document.querySelector('[role="dialog"]');
   if (!dialog) throw new Error('Missing credential confirmation');
   await click(button(dict['settings.mcp.protectedPage.actions.forget'], dialog));

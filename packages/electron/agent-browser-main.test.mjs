@@ -172,7 +172,7 @@ test('clear-data, capture and favicon use the agent session without accessing ap
     ...shared, session: h.context.session, resolveBrowserPanelContents: resolve,
     contextWindows: { handles: () => false }, browserPanelChallenges: { handles: () => false },
     fileDownloadSink: createFileDownloadSink({ showSaveDialog: () => { throw new Error('Unexpected file save'); } }),
-    remoteHosts: { intercepts: () => false },
+    remoteHosts: { intercepts: () => false }, externalUrls: { handles: () => false },
     browserPanelDriver: createBrowserPanelDriver(),
     isBrowsingSession: (candidate) => [BROWSER_PANEL_PARTITION, AGENT_BROWSER_PARTITION].some((partition) => candidate === h.fromPartition(partition)),
     FAVICON_MIME_TYPES: new Set(['image/png']), MAX_FAVICON_BYTES: 512 * 1024, Buffer, URL,

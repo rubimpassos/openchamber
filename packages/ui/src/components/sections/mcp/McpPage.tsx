@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui';
 import {
+  hasLoadedMcpConfigsForDirectory,
   selectMcpServersForDirectory,
   useMcpConfigStore,
   envRecordToArray,
@@ -27,7 +28,9 @@ import { useMcpStore } from '@/stores/useMcpStore';
 import { McpOAuthSignIn } from './McpOAuthSignIn';
 import { useMcpOAuthIntegration } from './useMcpOAuthIntegration';
 import { useMcpSavedOAuthReconnect } from '@/hooks/useMcpSavedOAuthReconnect';
-import { StatusBadge } from './McpRuntimeStatusBadge';
+import { McpActionsMenu, McpStatusLabel } from './McpServerRow';
+import { McpAdvancedSection } from './McpAdvancedSection';
+import { configuredServerState, describeMcpServer, MCP_STATE_LABELS, mcpServerHost, readMcpStatusError } from './mcpServerState';
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName, readCarriedOAuth, type McpOAuthCarried } from './mcpDraft';
 import { useIntegrationPolicyState } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
@@ -57,7 +60,6 @@ import {
   SETTINGS_FIELD_LABEL_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   Dialog,
   DialogContent,
@@ -74,8 +76,7 @@ import {
 } from '@/components/ui/select';
 import { Icon } from "@/components/icon/Icon";
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
-import { useI18n, type I18nKey } from '@/lib/i18n';
-import type { McpServerStatus } from '@/lib/opencode/model';
+import { useI18n } from '@/lib/i18n';
 import { CommandTextarea } from './McpCommandTextarea';
 
 const msField = (value: number | undefined): string =>
@@ -103,9 +104,6 @@ const isAbsoluteHttpUrl = (value: string): boolean => {
     return false;
   }
 };
-
-const readMcpStatusError = (server: McpServerStatus | undefined): string | undefined =>
-  server?.status.status === 'failed' || server?.status.status === 'needs_auth' ? server.status.error : undefined;
 
 interface EnvEntry { key: string; value: string; }
 
@@ -288,42 +286,6 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
   );
 };
 
-const statusCardClass = (status: string | undefined): string => {
-  switch (status) {
-    case 'failed':
-      return 'bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)]';
-    case 'needs_auth':
-    case 'blocked':
-      return 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]';
-    default:
-      return 'oc-tile';
-  }
-};
-
-const shouldShowFullStatusCard = (status: string | undefined): boolean =>
-  status === 'failed' || status === 'needs_auth' || status === 'blocked';
-
-const getStatusDescription = (
-  status: string | undefined,
-  t: (key: I18nKey) => string,
-  error?: string
-): string => {
-  switch (status) {
-    case 'connected':
-      return t('settings.mcp.page.status.description.connected');
-    case 'failed':
-      return error?.trim() || t('settings.mcp.page.status.description.failedDefault');
-    case 'needs_auth':
-      return error?.trim() || t('settings.mcp.page.status.description.needsAuth');
-    case 'disabled':
-      return t('settings.mcp.page.status.description.disabled');
-    case 'blocked':
-      return t('settings.mcp.page.status.description.blockedByPolicy');
-    default:
-      return t('settings.mcp.page.status.description.default');
-  }
-};
-
 const buildMcpRuntimeActionKey = (name: string | null, directory?: string | null): string => {
   const normalizedDirectory = typeof directory === 'string' && directory.trim()
     ? directory.trim()
@@ -339,6 +301,7 @@ export const McpPage: React.FC = () => {
     mcpDraft,
     setMcpDraft,
     setSelectedMcp,
+    setSelectedProtected,
     getMcpByName,
     createMcp,
     updateMcp,
@@ -349,6 +312,7 @@ export const McpPage: React.FC = () => {
     mcpDraft: s.mcpDraft,
     setMcpDraft: s.setMcpDraft,
     setSelectedMcp: s.setSelectedMcp,
+    setSelectedProtected: s.setSelectedProtected,
     getMcpByName: s.getMcpByName,
     createMcp: s.createMcp,
     updateMcp: s.updateMcp,
@@ -377,6 +341,7 @@ export const McpPage: React.FC = () => {
   const testConnectionMcp = useMcpStore((state) => state.testConnection);
 
   const mcpServers = useMcpConfigStore((state) => selectMcpServersForDirectory(state, currentDirectory));
+  const configsLoaded = useMcpConfigStore((state) => hasLoadedMcpConfigsForDirectory(state, currentDirectory));
   const selectedServer = selectedMcpName ? getMcpByName(selectedMcpName, currentDirectory) : null;
   const isNewServer = Boolean(mcpDraft && mcpDraft.name === selectedMcpName && !selectedServer);
 
@@ -416,6 +381,10 @@ export const McpPage: React.FC = () => {
   const [isCreating, setIsCreating] = React.useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
   const [isDeleting, setIsDeleting] = React.useState(false);
+  const selectionMissing = selectedMcpName !== null && !selectedServer && !isNewServer && !isCreating;
+  React.useEffect(() => {
+    if (selectionMissing && configsLoaded) setSelectedMcp(null);
+  }, [configsLoaded, selectionMissing, setSelectedMcp]);
   const [isConnecting, setIsConnecting] = React.useState(false);
 
   const [isTestingConnection, setIsTestingConnection] = React.useState(false);
@@ -822,8 +791,12 @@ export const McpPage: React.FC = () => {
   );
   const [signInAgain, setSignInAgain] = React.useState<{ server: string; run: number } | null>(null);
   React.useEffect(() => {
-    setSignInAgain(null);
+    setSignInAgain((current) => current?.server === selectedMcpName ? current : null);
   }, [selectedMcpName]);
+  const [protectedSignIn, setProtectedSignIn] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setProtectedSignIn((current) => current === selectedProtectedId ? current : null);
+  }, [selectedProtectedId]);
   const [oauthSignInActive, setOAuthSignInActive] = React.useState(false);
 
   const { reconnecting, skipReconnect } = useMcpSavedOAuthReconnect(
@@ -916,7 +889,7 @@ export const McpPage: React.FC = () => {
   }, [currentDirectory, reconnecting, selectedMcpName, skipReconnect, t, testConnectionMcp]);
 
   if (selectedProtectedId) {
-    return <ProtectedMcpPage key={`${selectedProtectedId}:${currentDirectory}`} mode={{ kind: 'edit', id: selectedProtectedId }} directory={currentDirectory} protectedMcp={protectedMcp} />;
+    return <ProtectedMcpPage key={`${selectedProtectedId}:${currentDirectory}`} mode={{ kind: 'edit', id: selectedProtectedId, signIn: protectedSignIn === selectedProtectedId }} directory={currentDirectory} protectedMcp={protectedMcp} />;
   }
   if (isNewServer && draftProtected) {
     return <ProtectedMcpPage key={`protected-create:${currentDirectory}`} directory={currentDirectory} protectedMcp={protectedMcp} mode={{
@@ -935,44 +908,139 @@ export const McpPage: React.FC = () => {
       },
     }} />;
   }
-  if (!selectedMcpName) {
-    return <McpGrid protectedMcp={protectedMcp} />;
+  if (!selectedMcpName || selectionMissing) {
+    return <McpGrid protectedMcp={protectedMcp} onSignIn={(target) => {
+      setMcpDraft(null);
+      if ('connection' in target) {
+        setProtectedSignIn(target.connection);
+        setSelectedProtected(target.connection);
+        return;
+      }
+      setSignInAgain({ server: target.server, run: 1 });
+      setSelectedMcp(target.server);
+    }} />;
   }
 
   const runtimeDiagnostic = mcpDiagnostics[selectedMcpName];
-  const effectiveStatusName = blocked
-    ? 'blocked'
-    : runtimeStatus ? runtimeStatusName : runtimeDiagnostic?.status;
+  const serverState = configuredServerState({ enabled, blocked, status: runtimeStatus ? runtimeStatusName : runtimeDiagnostic?.status });
   const effectiveStatusError = runtimeStatus ? readMcpStatusError(runtimeStatus) : runtimeDiagnostic?.error;
   const isConnected = runtimeStatusName === 'connected';
-  const offersSignInAgain = effectiveStatusName === 'failed' && oauthIntegration !== null;
+  const offersSignInAgain = serverState === 'failed' && oauthIntegration !== null;
   // external: #5934 Connected OAuth servers still offer authorization.
   const offersAuthorize = Boolean(oauthIntegration)
     && !offersSignInAgain
-    && effectiveStatusName !== 'needs_auth'
-    && effectiveStatusName !== 'blocked';
+    && serverState !== 'needs_sign_in';
   const signInAgainRun = signInAgain?.server === selectedMcpName ? signInAgain.run : 0;
 
-  const runtimeDescription = getStatusDescription(effectiveStatusName, t, effectiveStatusError);
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'connected':
-        return t('settings.mcp.page.status.label.connected');
-      case 'failed':
-        return t('settings.mcp.page.status.label.failed');
-      case 'needs_auth':
-        return t('settings.mcp.page.status.label.needsAuth');
-      case 'blocked':
-        return t('settings.mcp.grid.status.blockedByPolicy');
-      default:
-        return status;
-    }
+  const attentionText = serverState === 'failed' ? effectiveStatusError?.trim() || t('settings.mcp.page.status.description.failedDefault')
+    : serverState === 'needs_sign_in' ? effectiveStatusError?.trim() || t('settings.mcp.page.status.description.needsAuth')
+      : serverState === 'blocked' ? t('settings.mcp.page.status.description.blockedByPolicy') : null;
+
+  const signingIn = signInAgainRun > 0 || oauthSignInActive;
+  const startSignIn = () => setSignInAgain({ server: selectedMcpName, run: signInAgainRun + 1 });
+  const nextStep = (): { label: string; onSelect: () => void } | null => {
+    if (!enabled || serverState === 'blocked') return null;
+    if (serverState === 'needs_sign_in' && oauthConfigured) return { label: t('settings.mcp.page.actions.signIn'), onSelect: startSignIn };
+    if (offersSignInAgain) return { label: t('settings.mcp.page.actions.signInAgain'), onSelect: startSignIn };
+    if (serverState === 'connected' || serverState === 'connecting') return null;
+    return {
+      label: serverState === 'failed' ? t('settings.providers.page.actions.tryAgain') : t('settings.mcp.page.actions.connect'),
+      onSelect: () => void handleToggleConnect(),
+    };
   };
+  const step = nextStep();
+  const canReach = enabled && serverState !== 'blocked' && !reconnecting;
+  const { title: serverTitle, account } = describeMcpServer(selectedMcpName, selectedServer?.type === 'remote' ? selectedServer.url : undefined);
+  const serverSummary = account ? t(account.key, account.inputs)
+    : mcpType === 'local' ? t('settings.mcp.list.localCommand') : mcpServerHost(url);
+
+  const connectionSection = (
+    <SettingsSection
+      title={t('settings.mcp.page.connection.title')}
+      settingsItem="mcp.command"
+      contentClassName="space-y-3"
+    >
+      <div className="flex">
+        <SortableTabsStrip
+          items={connectionKindTabs}
+          activeId={mcpType}
+          onSelect={(id) => {
+            setMcpType(id as 'local' | 'remote');
+            requestSave();
+          }}
+          layoutMode="scrollable"
+          intrinsicWidth
+          variant="active-pill"
+          pillSize="form"
+          activePillButtonClassName="px-3"
+          className="h-8 flex-none"
+        />
+      </div>
+
+      {mcpType === 'local' ? (
+        <CommandTextarea
+          value={command}
+          onChange={setCommand}
+          preview={(count) => t('settings.mcp.page.connection.previewArgs', { count })}
+          onDetectUrl={handleDetectedUrl}
+        />
+      ) : (
+        <Input
+          value={url}
+          ref={urlFieldRef}
+          onChange={(e) => handleUrlChange(e.target.value)}
+          placeholder={t('settings.mcp.page.connection.serverUrlPlaceholder')}
+          className="font-mono typography-meta"
+        />
+      )}
+
+      <p className="typography-micro text-muted-foreground">
+        {mcpType === 'local'
+          ? t('settings.mcp.page.connection.hintCommand')
+          : t('settings.mcp.page.connection.hintLink')}
+      </p>
+    </SettingsSection>
+  );
+  const environmentSection = mcpType === 'local' ? (
+    <SettingsSection
+      title={t('settings.mcp.page.env.title')}
+      description={t('settings.mcp.page.env.description')}
+      titleAccessory={
+        envEntries.length > 0 ? (
+          <span className="typography-micro text-muted-foreground font-normal">
+            ({envEntries.length})
+          </span>
+        ) : null
+      }
+      settingsItem="mcp.environment"
+    >
+        {envEntries.length === 0 ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setEnvEntries([{ key: '', value: '' }])}
+          >
+            <Icon name="add" className="h-3.5 w-3.5" />
+            {t('settings.mcp.page.env.addEnvironmentVariable')}
+          </Button>
+        ) : (
+          <EnvEditor
+            value={envEntries}
+            onChange={setEnvEntries}
+            onCommit={requestSave}
+            keyPlaceholder={t('settings.mcp.page.env.keyPlaceholder')}
+            pasteLabel={t('settings.mcp.page.env.pasteEnv')}
+            pasteTitle={t('settings.mcp.page.env.pasteEnvTitle')}
+            plainTextWarning={plainTextWarning}
+          />
+        )}
+    </SettingsSection>
+  ) : null;
 
   return (
     <>
       <SettingsPageLayout
-        title={isNewServer ? t('settings.mcp.page.header.newServer') : selectedMcpName}
+        title={isNewServer ? t('settings.mcp.page.header.newServer') : serverTitle}
         titleLeading={(
           <SettingsBackButton
             label={t('settings.mcp.page.back')}
@@ -982,114 +1050,58 @@ export const McpPage: React.FC = () => {
             }}
           />
         )}
-        titleAccessory={!isNewServer ? (
-          <StatusBadge
-            status={effectiveStatusName}
-            enabled={enabled}
-            getStatusLabel={getStatusLabel}
-            variant="pill"
-          />
+        titleAccessory={!isNewServer && serverState !== 'unknown' ? (
+          <McpStatusLabel tone={MCP_STATE_LABELS[serverState].tone}>{t(MCP_STATE_LABELS[serverState].key)}</McpStatusLabel>
         ) : undefined}
-        description={isNewServer
-          ? t('settings.mcp.page.header.configureNewServer')
-          : `${t(MCP_SCOPE_LABEL_KEYS[effectiveScope])} · ${t('settings.mcp.page.header.transport', { type: mcpType === 'local' ? t('settings.mcp.page.transport.local') : t('settings.mcp.page.transport.remote') })}`}
+        description={isNewServer ? undefined
+          : effectiveScope === 'user' ? serverSummary : `${serverSummary} · ${t(MCP_SCOPE_LABEL_KEYS[effectiveScope])}`}
         headerEnd={!isNewServer ? (
           <div className="flex flex-wrap items-center gap-2">
-          {offersSignInAgain ? (
-            <Button
-              size="sm"
-              onClick={() => setSignInAgain({ server: selectedMcpName, run: signInAgainRun + 1 })}
-              disabled={!enabled || reconnecting}
-            >
-              {t('settings.mcp.page.actions.signInAgain')}
-            </Button>
-          ) : (
-            <Button
-              variant={isConnected ? 'outline' : 'default'}
-              size="sm"
-              onClick={handleToggleConnect}
-              disabled={isConnecting || reconnecting || !enabled || blocked}
-              aria-busy={isConnecting}
-            >
-              <ButtonFeedback state={isConnecting ? 'pending' : null}>{isConnected ? t('settings.mcp.page.actions.disconnect') : t('settings.mcp.page.actions.connect')}</ButtonFeedback>
-            </Button>
-          )}
-          {offersAuthorize && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setSignInAgain({ server: selectedMcpName, run: signInAgainRun + 1 })}
-              disabled={!enabled || reconnecting}
-            >
-              {t('settings.mcp.page.actions.authorize')}
-            </Button>
-          )}
-          {isConnected && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleTestConnection()}
-              disabled={isTestingConnection || reconnecting || !enabled}
-              aria-busy={isTestingConnection}
-            >
-              <ButtonFeedback state={isTestingConnection ? 'pending' : null}>{t('settings.mcp.page.actions.test')}</ButtonFeedback>
-            </Button>
-          )}
-        </div>
-      ) : undefined}
+            {step ? (
+              <Button size="sm" onClick={step.onSelect} disabled={isConnecting || reconnecting || oauthSignInActive} aria-busy={isConnecting}>
+                <ButtonFeedback state={isConnecting ? 'pending' : null}>{step.label}</ButtonFeedback>
+              </Button>
+            ) : null}
+            <McpActionsMenu
+              label={t('settings.mcp.grid.actionsAria', { name: selectedMcpName })}
+              actions={[
+                ...(canReach ? [{ label: t('settings.mcp.page.actions.testConnection'), icon: 'pulse' as const, onSelect: () => void handleTestConnection() }] : []),
+                ...(canReach && offersAuthorize ? [{ label: t('settings.mcp.page.actions.authorize'), icon: 'key' as const, onSelect: startSignIn }] : []),
+                ...(canReach && isConnected ? [{ label: t('settings.mcp.page.actions.disconnect'), icon: 'close-circle' as const, onSelect: () => void handleToggleConnect() }] : []),
+                { label: t('settings.common.actions.delete'), icon: 'delete-bin' as const, destructive: true, onSelect: () => setShowDeleteConfirm(true) },
+              ]}
+            />
+          </div>
+        ) : undefined}
       onBlurCapture={autosave.onBlurCapture}
     >
-
-
-
         {!isNewServer && selectedServer && effectiveScope !== 'local' && (
           <SettingsLegacyFormatNote legacy={selectedServer.legacy === true} path={selectedServer.path} />
         )}
 
-        {!isNewServer && (shouldShowFullStatusCard(effectiveStatusName) || signInAgainRun > 0 || oauthSignInActive) && (
+        {!isNewServer && (signingIn || attentionText) ? (
           <SettingsSection>
-            <div className={cn('rounded-lg p-3', statusCardClass(effectiveStatusName))}>
-              <div className="space-y-4">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.status.runtimeStatus')}</span>
-                    <StatusBadge status={effectiveStatusName} enabled={enabled} getStatusLabel={getStatusLabel} />
-                    {!isConnected && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="ms-auto"
-                        onClick={() => void handleTestConnection()}
-                        disabled={isTestingConnection || reconnecting || !enabled || blocked}
-                        aria-busy={isTestingConnection}
-                      >
-                        <ButtonFeedback state={isTestingConnection ? 'pending' : null}>{t('settings.mcp.page.actions.testConnection')}</ButtonFeedback>
-                      </Button>
-                    )}
-                  </div>
-                  <p className="typography-meta text-muted-foreground">{runtimeDescription}</p>
-                  <p className="typography-micro text-muted-foreground">
-                    {t(MCP_SCOPE_INFO_KEYS[effectiveScope])}
-                  </p>
-                </div>
-
-                {!reconnecting && (effectiveStatusName === 'needs_auth' || signInAgainRun > 0 || oauthSignInActive) && (
-                  <McpOAuthSignIn
-                    key={signInAgainRun}
-                    serverName={selectedMcpName}
-                    directory={currentDirectory}
-                    onConnected={handleOAuthConnected}
-                    onActiveChange={setOAuthSignInActive}
-                    autoStart={signInAgainRun > 0}
-                    showStartButton={signInAgainRun === 0}
-                    connectLabel={signInAgainRun === 0 ? t('settings.mcp.page.actions.signIn') : undefined}
-                  />
-                )}
-
-              </div>
+            <div className={cn('space-y-4 rounded-lg p-3', serverState === 'failed' ? 'bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)]'
+              : attentionText ? 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]' : 'oc-tile')}>
+              {attentionText ? <p dir="auto" className="typography-meta text-foreground wrap-anywhere">{attentionText}</p> : null}
+              {!reconnecting && signingIn ? (
+                <McpOAuthSignIn
+                  key={signInAgainRun}
+                  serverName={selectedMcpName}
+                  directory={currentDirectory}
+                  onConnected={handleOAuthConnected}
+                  onActiveChange={setOAuthSignInActive}
+                  autoStart
+                  showStartButton={false}
+                  onUnavailable={() => {
+                    setSignInAgain(null);
+                    toast.error(t('settings.mcp.page.toast.connectionNeedsAuthorization'));
+                  }}
+                />
+              ) : null}
             </div>
           </SettingsSection>
-        )}
+        ) : null}
 
         <SettingsSection
           title={t('settings.mcp.page.server.title')}
@@ -1141,12 +1153,6 @@ export const McpPage: React.FC = () => {
               />
             )}
 
-            {!isNewServer && (
-              <SettingsFieldRow label={t('settings.mcp.page.scope.label')} info={t(MCP_SCOPE_INFO_KEYS[effectiveScope])}>
-                <span className="typography-meta text-muted-foreground">{t(MCP_SCOPE_LABEL_KEYS[effectiveScope])}</span>
-              </SettingsFieldRow>
-            )}
-
             <SettingsCheckboxRow
               control={isNewServer ? 'checkbox' : 'switch'}
               checked={enabled}
@@ -1160,298 +1166,196 @@ export const McpPage: React.FC = () => {
 
         </SettingsSection>
 
-        <SettingsSection
-          title={t('settings.mcp.page.connection.title')}
-          description={t('settings.mcp.page.connection.description')}
-          settingsItem="mcp.command"
-          contentClassName="space-y-3"
-        >
-            <div className="flex">
-              <SortableTabsStrip
-                items={connectionKindTabs}
-                activeId={mcpType}
-                onSelect={(id) => {
-                  setMcpType(id as 'local' | 'remote');
+        {isNewServer ? connectionSection : null}
+
+        {isNewServer ? environmentSection : null}
+
+        <McpAdvancedSection open={isAdvancedRemoteOptionsOpen} onOpenChange={setIsAdvancedRemoteOptionsOpen} summary={advancedSummary}>
+          {isNewServer ? null : connectionSection}
+          {isNewServer ? null : environmentSection}
+          <div className="space-y-4">
+            {isNewServer ? null : (
+              <SettingsFieldRow label={t('settings.mcp.page.scope.label')} info={t(MCP_SCOPE_INFO_KEYS[effectiveScope])}>
+                <span className="typography-meta text-muted-foreground">{t(MCP_SCOPE_LABEL_KEYS[effectiveScope])}</span>
+              </SettingsFieldRow>
+            )}
+            <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+              <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+                <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.protocol')}</span>
+                <SettingsInfoHint>{t('settings.mcp.page.advanced.protocolHint')}</SettingsInfoHint>
+              </div>
+              <Select
+                value={protocol}
+                onValueChange={(value) => {
+                  const next = MCP_PROTOCOLS.find((option) => option === value);
+                  if (!next) return;
+                  setProtocol(next);
                   requestSave();
                 }}
-                layoutMode="scrollable"
-                intrinsicWidth
-                variant="active-pill"
-                pillSize="form"
-                activePillButtonClassName="px-3"
-                className="h-8 flex-none"
-              />
+              >
+                <SelectTrigger
+                  className="w-fit max-w-[16rem]"
+                  aria-label={t('settings.mcp.page.advanced.protocol')}
+                >
+                  <span className="truncate">{t(MCP_PROTOCOL_LABEL_KEYS[protocol])}</span>
+                </SelectTrigger>
+                <SelectContent>
+                  {MCP_PROTOCOLS.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {t(MCP_PROTOCOL_LABEL_KEYS[option])}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            {mcpType === 'local' ? (
-              <CommandTextarea
-                value={command}
-                onChange={setCommand}
-                preview={(count) => t('settings.mcp.page.connection.previewArgs', { count })}
-                onDetectUrl={handleDetectedUrl}
-              />
-            ) : (
-              <Input
-                value={url}
-                ref={urlFieldRef}
-                onChange={(e) => handleUrlChange(e.target.value)}
-                placeholder={t('settings.mcp.page.connection.serverUrlPlaceholder')}
-                className="font-mono typography-meta"
-              />
-            )}
-
-            <p className="typography-micro text-muted-foreground">
-              {mcpType === 'local'
-                ? t('settings.mcp.page.connection.hintCommand')
-                : t('settings.mcp.page.connection.hintLink')}
-            </p>
-        </SettingsSection>
-
-        <SettingsSection
-            title={t('settings.mcp.page.advanced.title')}
-            settingsItem="mcp.advanced"
-          >
-              <Collapsible
-                open={isAdvancedRemoteOptionsOpen}
-                onOpenChange={setIsAdvancedRemoteOptionsOpen}
-              >
-                <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 hover:bg-transparent flex w-full items-center justify-between py-0.5 group">
-                  <div className="flex items-center gap-1.5 text-start">
-                    <span className="typography-ui-label font-normal text-foreground">{t('settings.mcp.page.advanced.configure')}</span>
-                    {advancedSummary && (
-                      <span className="typography-micro text-muted-foreground">
-                        ({advancedSummary})
-                      </span>
-                    )}
+            <div className="space-y-2">
+              {mcpType === 'local' && (
+                <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+                  <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+                    <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutStartupMs')}</span>
+                    <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutStartupHint')}</SettingsInfoHint>
                   </div>
-                  <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-[color,transform] duration-150 group-hover:text-foreground motion-reduce:transition-none', !isAdvancedRemoteOptionsOpen && '-rotate-90 rtl:rotate-90')} />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pt-2">
-                  <div className="space-y-4">
-                    <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                      <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                        <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.protocol')}</span>
-                        <SettingsInfoHint>{t('settings.mcp.page.advanced.protocolHint')}</SettingsInfoHint>
-                      </div>
-                      <Select
-                        value={protocol}
-                        onValueChange={(value) => {
-                          const next = MCP_PROTOCOLS.find((option) => option === value);
-                          if (!next) return;
-                          setProtocol(next);
-                          requestSave();
-                        }}
-                      >
-                        <SelectTrigger
-                          className="w-fit max-w-[16rem]"
-                          aria-label={t('settings.mcp.page.advanced.protocol')}
-                        >
-                          <span className="truncate">{t(MCP_PROTOCOL_LABEL_KEYS[protocol])}</span>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {MCP_PROTOCOLS.map((option) => (
-                            <SelectItem key={option} value={option}>
-                              {t(MCP_PROTOCOL_LABEL_KEYS[option])}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                  <Input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={timeoutStartup}
+                    onChange={(e) => setTimeoutStartup(e.target.value)}
+                    placeholder="5000"
+                    className="w-32 font-mono px-2"
+                    inputSize="compact"
+                    data-bwignore="true"
+                    data-1p-ignore="true"
+                  />
+                </div>
+              )}
 
-                    <div className="space-y-2">
-                      {mcpType === 'local' && (
-                        <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                          <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                            <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutStartupMs')}</span>
-                            <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutStartupHint')}</SettingsInfoHint>
-                          </div>
-                          <Input
-                            type="number"
-                            min="1"
-                            step="1"
-                            value={timeoutStartup}
-                            onChange={(e) => setTimeoutStartup(e.target.value)}
-                            placeholder="5000"
-                            className="w-32 font-mono px-2"
-                            inputSize="compact"
-                            data-bwignore="true"
-                            data-1p-ignore="true"
-                          />
-                        </div>
-                      )}
+              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutCatalogMs')}</span>
+                  <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutCatalogHint')}</SettingsInfoHint>
+                </div>
+                <Input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={timeoutCatalog}
+                  onChange={(e) => setTimeoutCatalog(e.target.value)}
+                  placeholder="30000"
+                  className="w-32 font-mono px-2"
+                  inputSize="compact"
+                  data-bwignore="true"
+                  data-1p-ignore="true"
+                />
+              </div>
 
-                      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                        <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                          <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutCatalogMs')}</span>
-                          <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutCatalogHint')}</SettingsInfoHint>
-                        </div>
-                        <Input
-                          type="number"
-                          min="1"
-                          step="1"
-                          value={timeoutCatalog}
-                          onChange={(e) => setTimeoutCatalog(e.target.value)}
-                          placeholder="30000"
-                          className="w-32 font-mono px-2"
-                          inputSize="compact"
-                          data-bwignore="true"
-                          data-1p-ignore="true"
-                        />
-                      </div>
+              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutExecutionMs')}</span>
+                  <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutExecutionHint')}</SettingsInfoHint>
+                </div>
+                <Input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={timeoutExecution}
+                  onChange={(e) => setTimeoutExecution(e.target.value)}
+                  placeholder="30000"
+                  className="w-32 font-mono px-2"
+                  inputSize="compact"
+                  data-bwignore="true"
+                  data-1p-ignore="true"
+                />
+              </div>
+            </div>
 
-                      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                        <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                          <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutExecutionMs')}</span>
-                          <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutExecutionHint')}</SettingsInfoHint>
-                        </div>
-                        <Input
-                          type="number"
-                          min="1"
-                          step="1"
-                          value={timeoutExecution}
-                          onChange={(e) => setTimeoutExecution(e.target.value)}
-                          placeholder="30000"
-                          className="w-32 font-mono px-2"
-                          inputSize="compact"
-                          data-bwignore="true"
-                          data-1p-ignore="true"
-                        />
-                      </div>
-                    </div>
+            <McpAdvancedSharingFields
+              mcpType={mcpType}
+              codemode={codemode}
+              onCodemodeChange={setCodemode}
+              pool={pool}
+              onPoolChange={setPool}
+              cwd={cwd}
+              onCwdChange={setCwd}
+              onCommit={requestSave}
+            />
 
-                    <McpAdvancedSharingFields
-                      mcpType={mcpType}
-                      codemode={codemode}
-                      onCodemodeChange={setCodemode}
-                      pool={pool}
-                      onPoolChange={setPool}
-                      cwd={cwd}
-                      onCwdChange={setCwd}
-                      onCommit={requestSave}
-                    />
-
-                    {mcpType === 'remote' && (
-                    <div>
-                      <SettingsGroupTitle as="div" className="mb-2">
-                        {t('settings.mcp.page.advanced.requestHeaders')}
-                        {headerEntries.length > 0 && (
-                          <span className="ms-1.5 typography-micro text-muted-foreground font-normal">({headerEntries.length})</span>
-                        )}
-                      </SettingsGroupTitle>
-                      <EnvEditor
-                        value={headerEntries}
-                        onChange={setHeaderEntries}
-                        onCommit={requestSave}
-                        keyTransform={(value) => value.trimStart()}
-                        keyPlaceholder={t('settings.mcp.page.advanced.headerNamePlaceholder')}
-                        keyInputClassName="font-mono typography-meta"
-                        pasteLabel={t('settings.mcp.page.advanced.pasteHeaders')}
-                        pasteTitle={t('settings.mcp.page.advanced.pasteHeadersTitle')}
-                        plainTextWarning={plainTextWarning}
-                      />
-                    </div>
-                    )}
-
-                    {mcpType === 'remote' && (
-                    <div>
-                      <SettingsGroupTitle as="div" className="mb-2">
-                        {t('settings.mcp.page.advanced.oauth')}
-                      </SettingsGroupTitle>
-                      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                        <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                          <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.oauthMetadataUrl')}</span>
-                          <SettingsInfoHint>{t('settings.mcp.page.advanced.oauthMetadataUrlHint')}</SettingsInfoHint>
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <Input
-                            type="url"
-                            value={oauthAuthServerMetadataUrl}
-                            onChange={(e) => setOauthAuthServerMetadataUrl(e.target.value)}
-                            placeholder={t('settings.mcp.page.advanced.oauthMetadataUrlPlaceholder')}
-                            aria-label={t('settings.mcp.page.advanced.oauthMetadataUrl')}
-                            aria-invalid={authServerMetadataUrlError ? true : undefined}
-                            className="w-full max-w-[24rem] font-mono typography-meta px-2"
-                            inputSize="compact"
-                            data-bwignore="true"
-                            data-1p-ignore="true"
-                          />
-                          {authServerMetadataUrlError && (
-                            <p className="typography-micro text-[var(--status-error)]">{authServerMetadataUrlError}</p>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    )}
-
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-        </SettingsSection>
-
-        {mcpType === 'local' && (
-        <SettingsSection
-          title={t('settings.mcp.page.env.title')}
-          description={t('settings.mcp.page.env.description')}
-          titleAccessory={
-            envEntries.length > 0 ? (
-              <span className="typography-micro text-muted-foreground font-normal">
-                ({envEntries.length})
-              </span>
-            ) : null
-          }
-          settingsItem="mcp.environment"
-        >
-            {envEntries.length === 0 ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setEnvEntries([{ key: '', value: '' }])}
-              >
-                <Icon name="add" className="h-3.5 w-3.5" />
-                {t('settings.mcp.page.env.addEnvironmentVariable')}
-              </Button>
-            ) : (
+            {mcpType === 'remote' && (
+            <div>
+              <SettingsGroupTitle as="div" className="mb-2">
+                {t('settings.mcp.page.advanced.requestHeaders')}
+                {headerEntries.length > 0 && (
+                  <span className="ms-1.5 typography-micro text-muted-foreground font-normal">({headerEntries.length})</span>
+                )}
+              </SettingsGroupTitle>
               <EnvEditor
-                value={envEntries}
-                onChange={setEnvEntries}
+                value={headerEntries}
+                onChange={setHeaderEntries}
                 onCommit={requestSave}
-                keyPlaceholder={t('settings.mcp.page.env.keyPlaceholder')}
-                pasteLabel={t('settings.mcp.page.env.pasteEnv')}
-                pasteTitle={t('settings.mcp.page.env.pasteEnvTitle')}
+                keyTransform={(value) => value.trimStart()}
+                keyPlaceholder={t('settings.mcp.page.advanced.headerNamePlaceholder')}
+                keyInputClassName="font-mono typography-meta"
+                pasteLabel={t('settings.mcp.page.advanced.pasteHeaders')}
+                pasteTitle={t('settings.mcp.page.advanced.pasteHeadersTitle')}
                 plainTextWarning={plainTextWarning}
               />
+            </div>
             )}
-        </SettingsSection>
-        )}
 
-        <div className="flex items-center gap-2 border-t border-border/40 pt-5 pb-8">
-          {isNewServer && (
-            <>
-              <Button
-                onClick={() => void handleCreate()}
-                disabled={isCreating || !draftName.trim() || (draftScope === 'local' && localScopeUnavailable !== null)}
-                aria-busy={isCreating}
-              >
-                <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.common.actions.create')}</ButtonFeedback>
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={handleCancelCreate}
-                disabled={isCreating}
-              >
-                {t('settings.common.actions.cancel')}
-              </Button>
-            </>
-          )}
-          {!isNewServer && (
+            {mcpType === 'remote' && (
+            <div>
+              <SettingsGroupTitle as="div" className="mb-2">
+                {t('settings.mcp.page.advanced.oauth')}
+              </SettingsGroupTitle>
+              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.oauthMetadataUrl')}</span>
+                  <SettingsInfoHint>{t('settings.mcp.page.advanced.oauthMetadataUrlHint')}</SettingsInfoHint>
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <Input
+                    type="url"
+                    value={oauthAuthServerMetadataUrl}
+                    onChange={(e) => setOauthAuthServerMetadataUrl(e.target.value)}
+                    placeholder={t('settings.mcp.page.advanced.oauthMetadataUrlPlaceholder')}
+                    aria-label={t('settings.mcp.page.advanced.oauthMetadataUrl')}
+                    aria-invalid={authServerMetadataUrlError ? true : undefined}
+                    className="w-full max-w-[24rem] font-mono typography-meta px-2"
+                    inputSize="compact"
+                    data-bwignore="true"
+                    data-1p-ignore="true"
+                  />
+                  {authServerMetadataUrlError && (
+                    <p className="typography-micro text-[var(--status-error)]">{authServerMetadataUrlError}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+            )}
+
+          </div>
+        </McpAdvancedSection>
+
+        {isNewServer ? (
+          <div className="flex items-center gap-2 pt-10 pb-8">
             <Button
-              variant="destructive"
-              onClick={() => setShowDeleteConfirm(true)}
+              onClick={() => void handleCreate()}
+              disabled={isCreating || !draftName.trim() || (draftScope === 'local' && localScopeUnavailable !== null)}
+              aria-busy={isCreating}
             >
-              {t('settings.common.actions.delete')}
+              <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.common.actions.create')}</ButtonFeedback>
             </Button>
-          )}
-        </div>      </SettingsPageLayout>
+            <Button
+              variant="ghost"
+              onClick={handleCancelCreate}
+              disabled={isCreating}
+            >
+              {t('settings.common.actions.cancel')}
+            </Button>
+          </div>
+        ) : null}
+      </SettingsPageLayout>
 
 
       <Dialog

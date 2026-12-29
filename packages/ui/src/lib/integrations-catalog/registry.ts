@@ -13,6 +13,7 @@ export type CatalogInput = {
   placeholder: string;
   defaultValue?: string;
   required?: boolean;
+  options?: readonly string[];
 };
 
 export type CatalogMcpComponent = {
@@ -66,9 +67,16 @@ export type CatalogEntry = {
   status: CatalogEntryStatus;
   components: [CatalogComponent, ...CatalogComponent[]];
   inputs?: CatalogInput[];
+  connectedKey?: I18nKey;
+  accountKey?: I18nKey;
 };
 
 const LOCAL_TIMEOUT_MS = 30000;
+
+const AWS_MCP_REGIONS = [
+  'us-east-1', 'us-west-2', 'eu-central-1', 'eu-west-1', 'eu-west-2',
+  'ap-northeast-1', 'ap-southeast-1', 'ap-southeast-2',
+] as const;
 
 export const CATALOG_ENTRIES: readonly CatalogEntry[] = [
   {
@@ -370,7 +378,7 @@ export const CATALOG_ENTRIES: readonly CatalogEntry[] = [
     icon: 'robot-2',
     homepage: 'https://huggingface.co',
     status: 'stable',
-    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://huggingface.co/mcp' } }],
+    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://huggingface.co/mcp?login' } }],
   },
   {
     id: 'zapier',
@@ -382,7 +390,7 @@ export const CATALOG_ENTRIES: readonly CatalogEntry[] = [
     icon: 'flashlight',
     homepage: 'https://zapier.com',
     status: 'stable',
-    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://mcp.zapier.com/mcp' } }],
+    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://mcp.zapier.com/api/v1/connect' } }],
   },
   {
     id: 'aws',
@@ -394,8 +402,10 @@ export const CATALOG_ENTRIES: readonly CatalogEntry[] = [
     icon: 'cloud',
     homepage: 'https://aws.amazon.com',
     status: 'stable',
-    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://aws-mcp.{region}.api.aws/mcp' } }],
-    inputs: [{ id: 'region', labelKey: 'integrationsCatalog.input.region', placeholder: 'us-east-1', defaultValue: 'us-east-1' }],
+    components: [{ kind: 'mcp', auth: 'oauth', remote: { url: 'https://aws-mcp.{region}.api.aws/mcp?oauth=initialize' } }],
+    inputs: [{ id: 'region', labelKey: 'integrationsCatalog.input.region', placeholder: 'us-east-1', defaultValue: 'us-east-1', options: AWS_MCP_REGIONS }],
+    connectedKey: 'integrationsCatalog.entry.aws.connected',
+    accountKey: 'integrationsCatalog.entry.aws.account',
   },
   {
     id: 'datadog',
@@ -2271,18 +2281,6 @@ export const getCatalogEntry = (id: string): CatalogEntry | undefined =>
 
 export const catalogMcpComponent = (entry: CatalogEntry): CatalogMcpComponent | undefined =>
   entry.components.find((component): component is CatalogMcpComponent => component.kind === 'mcp');
-
-export const interpolateCatalogTokens = (template: string, values: Record<string, string>): string =>
-  template.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (match, id: string) => {
-    const value = values[id];
-    return value !== undefined && value.trim() !== '' ? value.trim() : match;
-  });
-
-export const catalogEntryHasAllInputs = (entry: CatalogEntry, values: Record<string, string>): boolean =>
-  (entry.inputs ?? []).every((input) => {
-    const value = values[input.id];
-    return !input.required || (value !== undefined && value.trim() !== '');
-  });
 
 export const catalogPluginPackageName = (spec: string): string => {
   const at = spec.indexOf('@', 1);

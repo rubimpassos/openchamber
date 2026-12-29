@@ -229,7 +229,7 @@ export type ProtectedSelectionRequest = {
   body: { scope: 'global' | 'project'; connection?: string; disabled?: boolean };
 };
 
-export const useProtectedMcp = (directory: string | null) => {
+export const useProtectedMcp = (directory: string | null, active = true) => {
   const [state, setState] = React.useState<LoadState>({ kind: 'loading' });
   const load = React.useCallback(async (signal?: AbortSignal) => {
     try {
@@ -241,11 +241,12 @@ export const useProtectedMcp = (directory: string | null) => {
   }, [directory]);
 
   React.useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     setState({ kind: 'loading' });
     void load(controller.signal);
     return () => controller.abort();
-  }, [load]);
+  }, [active, load]);
 
   const change = React.useCallback(async (name: string, request: ProtectedSelectionRequest) => {
     const response = await runtimeFetch(`/api/protected-mcp/selections/${encodeURIComponent(name)}${query(directory)}`, {

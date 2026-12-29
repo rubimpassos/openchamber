@@ -4,7 +4,8 @@ import type { useProtectedMcp } from './protectedMcp';
 import type { ProtectedForm } from './protectedMcpForm';
 
 export type ProtectedPageMode =
-  | { readonly kind: 'edit'; readonly id: string }
+  | { readonly kind: 'edit'; readonly id: string;
+      readonly signIn?: boolean }
   | { readonly kind: 'create'; readonly name: string; readonly transport: ProtectedForm['transport'];
       readonly scope: McpScope; readonly onScopeChange: (scope: McpScope) => void; readonly projectLocal: boolean | null;
       readonly onUnprotect: (name: string, transport: ProtectedForm['transport']) => void;
@@ -17,7 +18,8 @@ export type ProtectedPageProps = {
 export type FieldFailure = { readonly field: string | null; readonly message: string; readonly focus?: boolean };
 export type ProtectedSignInFlow = { readonly kind: 'idle' } | { readonly kind: 'starting' }
   | { readonly kind: 'waiting' | 'finishing'; readonly attempt: string; readonly expires: number; readonly authorizationUrl: string;
-      readonly provider: 'oauth' | 'aws'; readonly userCode: string | null };
+      readonly provider: 'oauth' | 'aws'; readonly userCode: string | null;
+      readonly needsAddress: boolean };
 
 export const ERROR_KEYS = new Map<string, I18nKey>([
   ...(['invalid_definition', 'invalid_name', 'invalid_transport', 'invalid_command', 'invalid_package', 'invalid_url',

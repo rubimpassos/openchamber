@@ -11,6 +11,7 @@ import {
 import { changeKind, definitionFromForm, emptyProtectedForm, formFromConnection, secretsToType } from './protectedMcpForm';
 import { destinationChanged } from './protectedMcpDestination';
 import { policyEditsSchema } from './protectedMcpSchemas';
+import { reconnectProtectedNames } from './protectedMcpSignIn';
 import type { useProtectedPageState } from './protectedMcpPageState';
 import type { ProtectedPageProps } from './protectedMcpPageTypes';
 
@@ -20,7 +21,7 @@ const USE_BY_SCOPE = { user: 'global', local: 'project', project: null } as cons
 export function useProtectedPageActions(props: ProtectedPageProps, state: ReturnType<typeof useProtectedPageState>) {
   const { mode, directory, protectedMcp } = props;
   const { id, saved, savedRef, form, setForm, setFailure, conflict, conflictRef, busy, setBusy, confirm, setConfirm,
-    flow, setAddress, flowGeneration, alive, serialize, accept, recordFailure } = state;
+    signInState, flowGeneration, alive, serialize, accept, recordFailure } = state;
   const { t } = useI18n();
   const refreshStatus = useMcpStore((store) => store.refresh);
   const status = protectedMcp.state.kind === 'ready' ? protectedMcp.state.status : null;
@@ -29,16 +30,10 @@ export function useProtectedPageActions(props: ProtectedPageProps, state: Return
   }, [directory, refreshStatus]);
   const reconnectInUse = React.useCallback(async (view: ProtectedConnectionView) => {
     if (!alive.current) return;
-    if (view.enabled) {
-      const names = Object.entries(status?.selections?.effective ?? {})
-        .filter(([, selection]) => selection.connection === view.id && !selection.disabled);
-      await Promise.allSettled(names.map(async ([name]) => {
-        await useMcpStore.getState().disconnect(name, directory);
-        if (alive.current) await useMcpStore.getState().connect(name, directory);
-      }));
-    }
-    if (alive.current) await refreshStatus({ directory, silent: true });
-  }, [alive, directory, refreshStatus, status]);
+    const names = view.enabled ? Object.entries(status?.selections?.effective ?? {})
+      .filter(([, selection]) => selection.connection === view.id && !selection.disabled).map(([name]) => name) : [];
+    await reconnectProtectedNames(names, directory, () => alive.current);
+  }, [alive, directory, status]);
   const validation = policyEditsSchema.safeParse(form);
   const validationFailure = validation.success ? null : {
     field: validation.error.issues[0]?.path.join('.') ?? 'policy.argumentPolicy',
@@ -95,7 +90,7 @@ export function useProtectedPageActions(props: ProtectedPageProps, state: Return
   }) : [];
   const required = form.name.trim() && (form.transport === 'http' ? form.url.trim() && form.headers.every((row) => row.name.trim())
     : (form.command.kind === 'path' ? form.command.path.trim() : form.command.package.trim() && form.command.version.trim() && form.command.bin.trim()) && form.env.every((row) => row.key.trim()));
-  const controlsDisabled = busy || flow.kind !== 'idle';
+  const controlsDisabled = busy || signInState.flow.kind !== 'idle';
   const createUse = mode.kind === 'create' ? USE_BY_SCOPE[mode.scope] : null;
   const canSave = Boolean(required) && missing.length === 0 && !controlsDisabled && !conflict && (mode.kind === 'edit' || createUse !== null);
   const configurationDirty = saved !== null && changeKind(saved, form) !== 'none';
@@ -106,7 +101,7 @@ export function useProtectedPageActions(props: ProtectedPageProps, state: Return
 
   const leave = () => {
     setForm(emptyProtectedForm('', 'stdio'));
-    setAddress('');
+    signInState.setAddress('');
     flowGeneration.current += 1;
     if (mode.kind === 'create') mode.onCancel();
     else useMcpConfigStore.getState().setSelectedProtected(null);

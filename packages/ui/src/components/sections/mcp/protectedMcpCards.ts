@@ -19,7 +19,7 @@ export const PROTECTED_USE_LABEL_KEYS = {
  * a connection a name of its own, as migrated ones do (`github` for the
  * connection `example-github`), so usage is keyed by name and connection id.
  */
-type ProtectedCard = {
+export type ProtectedCard = {
   connection: ProtectedConnection;
   name: string;
   use: ProtectedUse;
@@ -114,6 +114,11 @@ type ProtectedSelectionAction = {
   request: ProtectedSelectionRequest;
 };
 
+const selectEverywhere = (name: string, connection: string): ProtectedSelectionAction => ({
+  id: 'use-everywhere', labelKey: 'settings.mcp.protected.action.useEverywhere', icon: 'global', name,
+  request: { method: 'PUT', body: { scope: 'global', connection } },
+});
+
 const resetHere = (name: string): ProtectedSelectionAction => ({
   id: 'reset-here', labelKey: 'settings.mcp.protected.action.resetHere', icon: 'arrow-go-back', name,
   request: { method: 'DELETE', body: { scope: 'project' } },
@@ -133,10 +138,7 @@ export const selectionActions = ({ connection, name, use, global, project }: Pro
   const { id } = connection;
   const actions: ProtectedSelectionAction[] = [];
   if (use !== 'global' && use !== 'project') {
-    actions.push({
-      id: 'use-everywhere', labelKey: 'settings.mcp.protected.action.useEverywhere', icon: 'global', name,
-      request: { method: 'PUT', body: { scope: 'global', connection: id } },
-    });
+    actions.push(selectEverywhere(name, id));
     if (directory) {
       actions.push({
         id: 'use-here', labelKey: 'settings.mcp.protected.action.useHere', icon: 'folder', name,
@@ -153,6 +155,11 @@ export const selectionActions = ({ connection, name, use, global, project }: Pro
   if (project) actions.push(resetHere(name));
   if (global) actions.push(stopEverywhere(name));
   return actions;
+};
+
+export const turnOnAction = ({ connection, name, use }: ProtectedCard, status: ProtectedMcpStatus | null): ProtectedSelectionAction | null => {
+  if (use === 'off-here') return status?.selections?.project?.[name]?.disabled ? resetHere(name) : null;
+  return use === 'unused' ? selectEverywhere(name, connection.id) : null;
 };
 
 /** Only the stale entries of an orphaned name go; one of the same name for a live connection stays on its own card. */

@@ -233,7 +233,7 @@ Ordinary MCP creation offers Global (`user`), Shared project (`project`), and Lo
 (`local`). Scope is fixed after creation. Global applies to every project;
 Shared project writes repository config that may be committed. Local project
 stays on the server host outside the repository and applies to the project and
-its worktrees. Cards and detail pages name the effective scope, and local
+its worktrees. Rows and detail pages name a scope other than Global, and local
 deletion confirms removal from private project settings without naming a
 repository config file.
 
@@ -246,50 +246,70 @@ remount Settings. Existing local entries remain editable regardless of whether
 creation capability has loaded. PATCH and DELETE carry the displayed scope as
 an expected-owner precondition. If that owner changed, the server refuses the
 mutation instead of writing a lower-precedence entry. Scope never requests a
-migration. Grid deletion retains the card's scope through its confirmation.
+migration. Deletion from the list retains the row's scope through its confirmation.
 
 Web, Electron, hosted mobile, and Capacitor use the connected server's
 capability. VS Code requires its own explicit capability response; until then
 local creation remains unavailable. These controls reuse the existing Settings
 primitives, and existing-server edits keep the normal autosave flow.
 
+### MCP servers
+
+`mcp/mcpServerState.ts` reduces a server to one state, for ordinary and
+protected servers alike. The list, both detail pages and the integrations
+catalog show that state and derive the one next step from it: Sign in, Turn on,
+Try again or nothing. Everything else a server offers is in its menu. Turn on
+and Turn off write `disabled` to the configuration, because
+`useMcpStore.setEnabled` only connects and disconnects.
+
+`mcp/McpGrid.tsx` ends with Add, which opens the integrations catalog, and
+Other server, which starts a blank draft. Where the catalog does not exist
+(`integrations/useOpenIntegrationsCatalog.ts`), Add starts the draft. A detail
+page keeps the command or link, environment and every other option under
+Advanced, which opens by itself when one of its fields needs an answer.
+
+The selected server is persisted, so it can outlive the server. `McpPage` shows
+the list for a selection that matches nothing and clears it once the
+configuration has been read.
+
 ### Protected MCP connections
 
 `mcp/McpGrid.tsx` lists protected connections after ordinary servers in the same
-card grid. Cards open `ProtectedMcpPage` by connection id. The service,
+list. Rows open `ProtectedMcpPage` by connection id. The service,
 selections and their contracts belong to
 `packages/web/server/lib/protected-mcp/DOCUMENTATION.md`. Web, Electron, hosted
 mobile and Capacitor use the connected Linux host. VS Code, external OpenCode
 and unsupported hosts hide protected controls.
 
 `McpPage` owns one `useProtectedMcp` instance for the Settings directory and
-passes it to both the grid and the protected editor. Selection actions, deletes
-and Refresh reload that shared status, so opening a card uses the selections
-the grid just changed.
+passes it to both the list and the protected editor. Selection actions, deletes
+and Refresh reload that shared status, so opening a row uses the selections
+the list just changed.
 
 A selection may give a connection another name, as migrated selections do:
 `github` for the connection `example-github`. `mcp/protectedMcpCards.ts`
-builds one card per connection and selection name. The title is the name the
+builds one row per connection and selection name. The title is the name the
 agent sees, the subtitle adds the connection's own name when the two differ,
 and every selection action changes only entries of that name that point at that
-connection. Unselected connections appear under their own names. The footer
-shows a lock and Global, Local project, Off in this project or Not in use.
-Unused, off-here and busy cards are muted. Badge priority is Disabled, Missing
-credential, Needs sign-in, then the live OpenCode status when this name is
-effective for this connection; otherwise it is Ready.
+connection. Unselected connections appear under their own names as Off, and
+Turn on, like the page's Enabled switch, selects them for every project. State
+priority is Off, Off in this project, Missing credential, Needs sign-in, then
+the live OpenCode status when this name is effective for this connection;
+otherwise it is Ready.
 
 A name whose global or project entry, turned off or not, points at
-a connection the service no longer has shows as an unavailable card. Its
+a connection the service no longer has shows as an unavailable row. Its
 actions remove only those stale entries; an entry of the same name for a live
-connection stays on that connection's card. These orphan cards are display-only
+connection stays on that connection's row. These orphan rows are display-only
 and keep their cleanup menus when the service is unavailable or uninstalled.
 Search covers ordinary servers, protected names, targets and orphan names.
 
-A helper-text notice above the grid reports failed reads, service problems and
+A helper-text notice above the list reports failed reads, service problems and
 unreadable selections. An uninstalled service stays quiet when no selection
-remains. Unverified and unprotected checks show their lead sentence and every
-finding, with its subject in monospace; unknown codes get a localized fallback.
-Shared administration alone leaves a passing protection check unchanged.
+remains. Unverified and unprotected checks show their lead sentence, which opens
+every finding, with its subject in monospace; unknown codes get a localized
+fallback. Shared administration alone leaves a passing protection check
+unchanged. A connection's own page names its protection under Advanced.
 
 Creation offers Protect credentials under the name and scope when the host
 supports it; installed services that cannot be reached show it disabled with
@@ -328,6 +348,13 @@ read-only field with Open and Copy while waiting. Open runs from its own click
 so a blocked automatic tab does not end the flow. Polling continues after a
 failed read until the attempt expires. The paste-the-final-address fallback
 also reads the attempt when the callback has already consumed that address.
+The field to paste into appears by itself only when nothing receives the return
+address: neither OpenChamber's callback nor the desktop app
+(`packages/ui/src/lib/oauth-redirect.ts`). Otherwise "The tab did not return?"
+opens it. `hooks/useProtectedMcpSignIn.ts` runs this flow and
+`mcp/ProtectedSignInProgress.tsx` shows it, for Settings and the integrations
+catalog. An automatic start waits one microtask, so the mount React repeats in
+development does not abort the attempt it began.
 Every final outcome reloads the redacted connection, including a failed sign-in.
 Clients with a fixed redirect address use the same fallback.
 Stdio connections can use OAuth delivery to pass a token file or account name

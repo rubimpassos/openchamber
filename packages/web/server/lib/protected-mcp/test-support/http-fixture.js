@@ -18,7 +18,7 @@ const json = (res, status, value, headers = {}) => {
  * tests can check which credential reached it, by hash only.
  */
 export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
-  const seen = { authorizations: [], authorizeRequests: [], deletes: 0, posts: 0, registrations: 0, revocations: [], refreshes: 0 };
+  const seen = { authorizations: [], authorizeRequests: [], deletes: 0, posts: 0, registrations: 0, revocations: [], refreshes: 0, tokenResources: [] };
   const state = {
     accessTokens: new Set(bearer ? [bearer] : []),
     refreshTokens: new Map(),
@@ -28,6 +28,7 @@ export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
     // With an address, every token answer carries an OpenID Connect ID token naming it.
     idTokenEmail: null,
     redirectTo: null,
+    resourceMetadata: {},
     // `{ grant, arrived, release }`: holds the next token answer of that grant
     // type after the request was accepted, so a test can act in between.
     tokenGate: null,
@@ -102,7 +103,7 @@ export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
     }
     if (!oauth) return json(res, 404, {});
     if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
-      return json(res, 200, { resource: `${origin}/mcp`, authorization_servers: [`${origin}/as`] });
+      return json(res, 200, { resource: `${origin}/mcp`, authorization_servers: [`${origin}/as`], ...state.resourceMetadata });
     }
     if (url.pathname === '/.well-known/oauth-authorization-server/as') {
       return json(res, 200, {
@@ -132,6 +133,7 @@ export async function startHttpFixture({ bearer = null, oauth = false } = {}) {
     }
     if (url.pathname === '/as/token') {
       const form = new URLSearchParams(await readBody(req));
+      seen.tokenResources.push(form.get('resource'));
       if (form.get('grant_type') === 'authorization_code') {
         const entry = state.codes.get(form.get('code'));
         state.codes.delete(form.get('code'));

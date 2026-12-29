@@ -27,9 +27,10 @@ export function CatalogStatus({ label, tone }: CatalogCardStatus): ReactNode {
   );
 }
 
-export function CatalogRowAction({ name, status, installed, operation, onInstall }: {
+export function CatalogRowAction({ name, status, connects, installed, operation, onInstall }: {
   name: string;
   status: CatalogCardStatus;
+  connects: boolean;
   installed: boolean;
   operation: CatalogOperation['kind'] | null;
   onInstall: () => void;
@@ -52,8 +53,10 @@ export function CatalogRowAction({ name, status, installed, operation, onInstall
         className="shrink-0"
         disabled={isBusy}
         aria-busy={isBusy}
-        aria-label={isBusy ? t('integrationsCatalog.action.installing') : t('integrationsCatalog.action.installNamed', { name })}
-        title={t('integrationsCatalog.action.install')}
+        aria-label={isBusy
+          ? t(connects ? 'settings.mcp.grid.status.pending' : 'integrationsCatalog.action.installing')
+          : t(connects ? 'integrationsCatalog.action.connectNamed' : 'integrationsCatalog.action.installNamed', { name })}
+        title={t(connects ? 'settings.mcp.page.actions.connect' : 'integrationsCatalog.action.install')}
         onClick={(event) => {
           event.stopPropagation();
           onInstall();

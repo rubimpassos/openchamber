@@ -44,6 +44,13 @@ const safeUrl = (value: JsonValue | undefined) => {
   return null;
 };
 
+function coversResource(declared: JsonValue | undefined, connection: URL): declared is string {
+  if (!isString(declared) || !URL.canParse(declared)) return false;
+  const resource = new URL(declared);
+  const withSlash = (path: string) => path.endsWith('/') ? path : `${path}/`;
+  return resource.origin === connection.origin && withSlash(connection.pathname).startsWith(withSlash(resource.pathname));
+}
+
 export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = () => {} }: {
   readonly store: OAuthStore; readonly fetchImpl?: typeof fetch; readonly now?: () => number; readonly log?: OAuthLog;
 }) {
@@ -72,8 +79,10 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
     return null;
   };
 
-  const discover = async ({ oauth, resource: resourceUrl }: OAuthSettings): Promise<OAuthServer> => {
+  const discover = async ({ oauth, resource: resourceUrl }: OAuthSettings) => {
     let issuer: JsonValue | undefined = oauth.issuer ?? null;
+    let resourceIndicator = resourceUrl;
+    let scopes = oauth.scopes;
     if (!issuer && resourceUrl) {
       const resource = new URL(resourceUrl);
       const resourcePath = resource.pathname === '/' ? '' : resource.pathname;
@@ -82,6 +91,8 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
         `${resource.origin}/.well-known/oauth-protected-resource`,
       ]);
       issuer = Array.isArray(metadata?.authorization_servers) ? metadata.authorization_servers[0] : null;
+      if (coversResource(metadata?.resource, resource)) resourceIndicator = metadata.resource;
+      if (scopes.length === 0 && Array.isArray(metadata?.scopes_supported)) scopes = metadata.scopes_supported.filter(isString);
     }
     const issuerUrl = safeUrl(issuer);
     if (!issuerUrl) throw new ProtectedMcpError('oauth_discovery_failed', { status: 502 });
@@ -93,13 +104,15 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
     const authorizationEndpoint = safeUrl(metadata?.authorization_endpoint);
     const tokenEndpoint = safeUrl(metadata?.token_endpoint);
     if (!metadata || !authorizationEndpoint || !tokenEndpoint) throw new ProtectedMcpError('oauth_discovery_failed', { status: 502 });
-    return {
+    const server: OAuthServer = {
+      resource: resourceIndicator,
       issuer: issuerUrl.href,
       authorizationEndpoint: authorizationEndpoint.href,
       tokenEndpoint: tokenEndpoint.href,
       revocationEndpoint: safeUrl(metadata.revocation_endpoint)?.href ?? null,
       registrationEndpoint: safeUrl(metadata.registration_endpoint)?.href ?? null,
     };
+    return { server, scopes };
   };
 
   const clientFor = async ({ oauth }: OAuthSettings, server: OAuthServer, redirectUri: string): Promise<OAuthClient> => {
@@ -167,7 +180,7 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
       return currentTokens(definition);
     }
     const form = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: grant.refreshToken });
-    const resource = oauthSettings(definition)?.resource;
+    const resource = isString(record.resource) ? record.resource : oauthSettings(definition)?.resource;
     if (resource) form.set('resource', resource);
     let answer;
     try {

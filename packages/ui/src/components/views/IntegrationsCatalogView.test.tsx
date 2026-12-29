@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Element as HappyElement, HTMLElement, Window } from 'happy-dom';
@@ -40,18 +40,29 @@ const { useSkillsStore } = await import('@/stores/useSkillsStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { toast } = await import('@/components/ui');
+const { definitionFromForm, emptyProtectedForm } = await import('@/components/sections/mcp/protectedMcpForm');
 const { IntegrationsCatalogView } = await import('./IntegrationsCatalogView');
 const initialUI = useUIStore.getState();
 const initialMcpConfig = useMcpConfigStore.getState();
 const initialMcp = useMcpStore.getState();
 const initialPlugins = usePluginsStore.getState();
 const initialSkills = useSkillsStore.getState();
+/** Answers the protected MCP routes. Without one, the host has no protected service. */
+let protectedRoute: ((request: Request) => Response | Promise<Response>) | null;
+const fetchSpy = spyOn(globalThis, 'fetch');
 
 beforeEach(() => {
   const host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   useUIStore.setState({ isIntegrationsCatalogOpen: true });
+  protectedRoute = null;
+  fetchSpy.mockReset();
+  fetchSpy.mockImplementation(async (input, init) => {
+    const request = new Request(input instanceof Request ? input : new URL(String(input), 'http://localhost'), init);
+    if (!new URL(request.url).pathname.startsWith('/api/protected-mcp/')) return Response.json({});
+    return protectedRoute ? protectedRoute(request) : new Response(null, { status: 501 });
+  });
   // The page's mount effect refreshes each store; keep the test offline.
   useMcpConfigStore.setState({
     loadMcpConfigs: async () => true,
@@ -84,12 +95,21 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  fetchSpy.mockRestore();
   await browser.happyDOM.close();
   for (const [key, descriptor] of descriptors) {
     if (descriptor) Object.defineProperty(globalThis, key, { value: descriptor, configurable: true });
     else Reflect.deleteProperty(globalThis, key);
   }
 });
+const settleUntil = async (ready: () => boolean) => {
+  for (let turn = 0; turn < 100 && !ready(); turn += 1) await act(async () => {});
+};
+const openAdvanced = async () => {
+  const advanced = findClickable([...browser.document.body.querySelectorAll('main button')], 'Advanced');
+  if (!advanced) throw new Error('Advanced missing');
+  await act(async () => advanced.click());
+};
 test('the catalog lists entries, filters by category and opens a detail page on click', async () => {
   useMcpConfigStore.setState({
     mcpServers: [{
@@ -150,7 +170,7 @@ test('the rail lists installed integrations and opens one', async () => {
   if (!atlassian) throw new Error('Installed entry missing');
   await act(async () => atlassian.click());
   expect(body.querySelector('main h1')?.textContent).toBe('Atlassian');
-  expect(body.textContent?.includes('Connection')).toBe(true);
+  expect(body.querySelector('main')?.textContent?.includes('Advanced')).toBe(true);
 });
 
 test('the catalog flag follows the mutually exclusive full-page surface contract', () => {
@@ -189,15 +209,14 @@ test('a needs-auth server shows the sign-in state on its detail page', async () 
     }],
   });
   useMcpStore.setState({
-    byDirectory: { [useDirectoryStore.getState().currentDirectory ?? '__global__']: { linear: { name: 'linear', status: { status: 'needs_auth', error: 'Authorization required' } } } },
+    byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'needs_auth', error: 'Authorization required' } } } },
   });
   await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
-  const pillBefore = browser.document.body.textContent?.includes('Sign-in required');
-  expect(pillBefore).toBe(true);
+  expect(browser.document.body.querySelector('aside [aria-label="Needs sign-in"]')).not.toBeNull();
   const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
   if (!linearCard) throw new Error('Linear card missing');
   await act(async () => linearCard.click());
-  expect(browser.document.body.textContent?.includes('Waiting for sign-in')).toBe(true);
+  expect(browser.document.body.querySelector('main')?.textContent?.includes('Needs sign-in')).toBe(true);
 });
 
 test('a failed OAuth server offers a fresh sign-in on its detail page', async () => {
@@ -216,23 +235,22 @@ test('a failed OAuth server offers a fresh sign-in on its detail page', async ()
       mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
     });
     useMcpStore.setState({
-      byDirectory: { [useDirectoryStore.getState().currentDirectory ?? '__global__']: { linear: { name: 'linear', status: { status: 'failed', error: 'Token refresh was rejected (access_denied)' } } } },
+      byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'failed', error: 'Token refresh was rejected (access_denied)' } } } },
     });
     await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
     const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
     if (!linearCard) throw new Error('Linear card missing');
     await act(async () => linearCard.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(browser.document.body.textContent?.includes('Sign in to Linear')).toBe(true);
+    expect(browser.document.body.textContent?.includes('Token refresh was rejected (access_denied)')).toBe(true);
     expect(browser.document.body.textContent?.includes('Sign in again')).toBe(true);
-    // The line about a sign-in in progress belongs to `needs_auth` only.
-    expect(browser.document.body.textContent?.includes('Waiting for sign-in')).toBe(false);
+    expect(browser.document.body.textContent?.includes('Try again')).toBe(false);
   } finally {
     for (const list of lists) list.mockRestore();
   }
 });
 
-test('a connected OAuth server offers Authorize on its detail page', async () => {
+test('a connected OAuth server asks for nothing and keeps its sign-in under Advanced', async () => {
   // Connected does not prove user authorization: the tools may still wait on
   // the consent this sign-in collects.
   const linearSignIn: IntegrationInfo = {
@@ -249,15 +267,18 @@ test('a connected OAuth server offers Authorize on its detail page', async () =>
       mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
     });
     useMcpStore.setState({
-      byDirectory: { [useDirectoryStore.getState().currentDirectory ?? '__global__']: { linear: { name: 'linear', status: { status: 'connected' } } } },
+      byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'connected' } } } },
     });
     await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
     const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
     if (!linearCard) throw new Error('Linear card missing');
     await act(async () => linearCard.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(browser.document.body.textContent?.includes('Authorize')).toBe(true);
-    expect(browser.document.body.textContent?.includes('Waiting for sign-in')).toBe(false);
+    expect(browser.document.body.querySelector('main')?.textContent?.includes('Connected')).toBe(true);
+    expect(browser.document.body.textContent?.includes('Sign in again')).toBe(false);
+    await openAdvanced();
+    await settleUntil(() => Boolean(browser.document.body.textContent?.includes('Sign in again')));
+    expect(browser.document.body.textContent?.includes('Sign in again')).toBe(true);
   } finally {
     for (const list of lists) list.mockRestore();
   }
@@ -284,7 +305,7 @@ test('a started sign-in survives the server reconnecting as pending', async () =
   const statuses = clients.map((client) => spyOn(client.integration.oauth, 'status')
     .mockImplementation(async () => ({ location: { directory: '/repo' }, data: { status: 'pending', time } })));
   const cancels = clients.map((client) => spyOn(client.integration.oauth, 'cancel').mockImplementation(async () => {}));
-  const statusKey = useDirectoryStore.getState().currentDirectory ?? '__global__';
+  const statusKey = useDirectoryStore.getState().currentDirectory || '__global__';
   try {
     useMcpConfigStore.setState({
       mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
@@ -298,8 +319,8 @@ test('a started sign-in survives the server reconnecting as pending', async () =
     await act(async () => linearCard.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     const start = [...browser.document.body.querySelectorAll('button')]
-      .find((button) => button.textContent?.trim() === 'Connect');
-    if (!(start instanceof HTMLElement)) throw new Error('sign-in Connect button missing');
+      .find((button) => button.textContent?.trim() === 'Sign in');
+    if (!(start instanceof HTMLElement)) throw new Error('Sign in button missing');
     await act(async () => start.click());
     await act(async () => {
       useMcpStore.setState({ byDirectory: { [statusKey]: { linear: { name: 'linear', status: { status: 'pending' } } } } });
@@ -334,23 +355,21 @@ test('installing an MCP integration neither restarts OpenCode nor reports a fail
     },
   });
   const errors = spyOn(toast, 'error');
-  const requests = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
   try {
     await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
     const body = browser.document.body;
     const card = findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly');
     if (!card) throw new Error('Redocly card missing');
     await act(async () => card.click());
-    const install = [...body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Install');
-    if (!(install instanceof HTMLElement)) throw new Error('Install button missing');
+    const install = [...body.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Connect');
+    if (!(install instanceof HTMLElement)) throw new Error('Connect button missing');
     await act(async () => install.click());
 
     expect(created).toEqual(['redocly']);
-    const urls = requests.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+    const urls = fetchSpy.mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
     expect(urls.filter((url) => url.includes('/api/config/reload'))).toEqual([]);
     expect(errors).not.toHaveBeenCalled();
   } finally {
-    requests.mockRestore();
     errors.mockRestore();
   }
 });
@@ -420,9 +439,185 @@ test('uninstalling keeps its progress on the menu that started it after the serv
   await click(button('Remove'), 'Remove');
 
   expect(button('More actions')?.getAttribute('aria-busy')).toBe('true');
-  expect(button('Install')).toBeUndefined();
+  expect(button('Connect')?.getAttribute('aria-busy')).toBe('false');
+  expect(button('Connect')?.hasAttribute('disabled')).toBe(true);
 
   await act(async () => finish());
   expect(button('More actions')).toBeUndefined();
-  expect(button('Install')?.getAttribute('aria-busy')).toBe('false');
+  expect(button('Connect')?.hasAttribute('disabled')).toBe(false);
+});
+
+const openEntry = async (name: string) => {
+  await act(async () => root.render(<React.StrictMode><I18nProvider><IntegrationsCatalogView /></I18nProvider></React.StrictMode>));
+  const card = findClickable([...browser.document.body.querySelectorAll('main [role="button"]')], name);
+  if (!card) throw new Error(`${name} card missing`);
+  await act(async () => card.click());
+};
+const connectButton = () => {
+  const found = [...browser.document.body.querySelectorAll('main button')].find((button) => button.textContent?.trim() === 'Connect');
+  if (!(found instanceof HTMLElement)) throw new Error('Connect button missing');
+  return found;
+};
+
+test('where credentials are protected, Connect stores the server there and goes straight to its sign-in', async () => {
+  // Given a host with the protected service, and AWS not connected yet.
+  const id = 'pmcp_00000000000000a1';
+  let created: { definition: { http: { url: string } }; use: unknown } | null = null;
+  const ordinary: string[] = [];
+  useMcpConfigStore.setState({ createMcp: async (draft) => { ordinary.push(draft.name); return { ok: true }; } });
+  const opened = spyOn(browser, 'open').mockImplementation(() => null);
+  const started: string[] = [];
+  const connection = () => ({
+    id, name: 'aws', revision: 1, enabled: true, transport: 'http', credential: 'authorization_required',
+    target: { kind: 'url', label: 'https://aws-mcp.us-east-1.api.aws/mcp' },
+  });
+  protectedRoute = async (request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith('/status')) {
+      const selections = created ? { aws: { connection: id } } : {};
+      return Response.json({
+        host: { supported: true },
+        service: { state: 'available', status: { administration: 'separate', enforcement: { status: 'protected', findings: [] }, connections: created ? [connection()] : [] } },
+        selections: { global: selections, project: {}, effective: selections }, selectionsError: null,
+      });
+    }
+    const view = () => ({ connection: { ...connection(), secrets: {}, oauth: { authorized: false, expiresAt: null, scope: null }, editable: created?.definition } });
+    if (pathname.endsWith('/connections')) { created = await request.json(); return Response.json(view()); }
+    if (pathname.endsWith('/oauth')) {
+      started.push(pathname);
+      return Response.json({ attempt: 'attempt', authorizationUrl: 'https://signin.test/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A19877%2Fcallback' });
+    }
+    return Response.json(view());
+  };
+  try {
+    await openEntry('AWS');
+    // When
+    await act(async () => connectButton().click());
+    await settleUntil(() => Boolean(browser.document.body.textContent?.includes('Waiting for')));
+    // Then the service keeps it for every project, and the AWS page opens without another press.
+    expect(created).toMatchObject({
+      definition: { name: 'aws', transport: 'http', http: { url: 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize', oauth: {} } },
+      use: { scope: 'global' },
+    });
+    expect(ordinary).toEqual([]);
+    expect(started).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(browser.document.body.textContent?.includes('Waiting for')).toBe(true);
+  } finally {
+    opened.mockRestore();
+  }
+});
+
+const PROJECT_AWS = 'pmcp_00000000000000b2';
+/** AWS signed in under two connections: this project uses its own, every other project the first. */
+const twoAwsConnections = (answer: (request: Request) => Response | undefined) => (request: Request) => {
+  const connection = (id: string, name: string) => ({
+    id, name, revision: 3, enabled: true, transport: 'http', credential: 'authorized',
+    target: { kind: 'url', label: 'https://aws-mcp.eu-west-1.api.aws/mcp' },
+  });
+  const form = emptyProtectedForm('aws-project', 'http');
+  const everywhere = { aws: { connection: 'pmcp_00000000000000a1' } };
+  const here = { aws: { connection: PROJECT_AWS } };
+  const answered = answer(request);
+  if (answered) return answered;
+  if (!new URL(request.url).pathname.endsWith('/status')) {
+    return Response.json({ connection: {
+      ...connection(PROJECT_AWS, 'aws-project'), secrets: {}, oauth: { authorized: true, expiresAt: null, scope: null },
+      editable: definitionFromForm({ ...form, url: 'https://aws-mcp.eu-west-1.api.aws/mcp', oauth: { ...form.oauth, enabled: true } }).definition,
+    } });
+  }
+  return Response.json({
+    host: { supported: true },
+    service: { state: 'available', status: {
+      administration: 'separate', enforcement: { status: 'protected', findings: [] },
+      connections: [connection(PROJECT_AWS, 'aws-project'), connection('pmcp_00000000000000a1', 'aws')],
+    } },
+    selections: { global: everywhere, project: here, effective: here }, selectionsError: null,
+  });
+};
+const press = async (name: string) => {
+  const found = findClickable([...browser.document.body.querySelectorAll('button, [role="menuitem"]')], name)
+    ?? browser.document.body.querySelector<HTMLElement>(`button[aria-label="${name}"]`);
+  if (!found) throw new Error(`${name} missing`);
+  await act(async () => found.click());
+};
+
+test('uninstalling removes the connection this project uses, not another of the same name', async () => {
+  // Given
+  const removed: string[] = [];
+  const warned = spyOn(toast, 'warning').mockImplementation(() => '');
+  protectedRoute = twoAwsConnections((request) => {
+    if (request.method !== 'DELETE') return undefined;
+    removed.push(new URL(request.url).pathname);
+    return Response.json({ removed: true, selectionsRemoved: 0, selectionsNotUpdated: ['project-unreadable.json'] });
+  });
+  try {
+    await openEntry('AWS');
+    // When
+    await press('More actions');
+    await press('Uninstall');
+    expect(browser.document.body.textContent?.includes('every project stops using it')).toBe(true);
+    await press('Remove');
+    // Then the person learns that a project still points at it.
+    expect(removed).toEqual([`/api/protected-mcp/connections/${PROJECT_AWS}`]);
+    expect(warned).toHaveBeenCalledTimes(1);
+  } finally {
+    warned.mockRestore();
+  }
+});
+
+test('closing Advanced keeps a new sign-in going, and what became of it', async () => {
+  // Given
+  const opened = spyOn(browser, 'open').mockImplementation(() => null);
+  let signal: AbortSignal | undefined;
+  protectedRoute = twoAwsConnections((request) => {
+    const { pathname } = new URL(request.url);
+    if (pathname.includes('/oauth/attempts/')) return Response.json({ status: 'done', outcome: 'oauth_denied' });
+    if (!pathname.endsWith('/oauth')) return undefined;
+    signal = request.signal;
+    return Response.json({ attempt: 'attempt', authorizationUrl: 'https://signin.test/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A19877%2Fcallback' });
+  });
+  useMcpStore.setState({
+    byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { aws: { name: 'aws', status: { status: 'connected' } } } },
+  });
+  const waiting = () => Boolean(browser.document.body.textContent?.includes('Waiting for'));
+  try {
+    await openEntry('AWS');
+    await openAdvanced();
+    jest.useFakeTimers();
+    await press('Sign in again');
+    await settleUntil(waiting);
+    expect(waiting()).toBe(true);
+    // When
+    await openAdvanced();
+    // Then
+    expect(signal?.aborted).toBe(false);
+    expect(waiting()).toBe(true);
+    // When the person turns it down in the browser meanwhile.
+    await act(async () => { jest.advanceTimersByTime(1500); });
+    await settleUntil(() => !waiting());
+    await openAdvanced();
+    // Then
+    expect(browser.document.body.textContent?.includes('The sign-in was cancelled.')).toBe(true);
+  } finally {
+    jest.useRealTimers();
+    opened.mockRestore();
+  }
+});
+
+test('while the protected service does not answer, Connect waits instead of leaving the credential with the agent', async () => {
+  // Given
+  protectedRoute = () => new Response(null, { status: 503 });
+  // When
+  await openEntry('Redocly');
+  // Then
+  expect(connectButton().hasAttribute('disabled')).toBe(true);
+  expect(browser.document.body.querySelector('main [role="status"]')?.textContent).toBe("Couldn't read the protected connections.");
+  // When it answers again, that there is none here.
+  protectedRoute = null;
+  const retry = [...browser.document.body.querySelectorAll('main button')].find((button) => button.textContent === 'Try again');
+  if (!(retry instanceof HTMLElement)) throw new Error('Try again missing');
+  await act(async () => retry.click());
+  // Then
+  expect(connectButton().hasAttribute('disabled')).toBe(false);
 });

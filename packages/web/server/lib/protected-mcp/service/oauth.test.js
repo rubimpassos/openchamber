@@ -167,3 +167,90 @@ describe('OAuth writes that race administrative changes', () => {
     expect(store.credentialState(store.get(id))).toBe('authorization_required');
   });
 });
+
+describe('what the server declares about its sign-in', () => {
+  const signIn = async ({ metadata = () => ({}), scopes = [], url = (server) => server.url }) => {
+    const { store } = await setup();
+    const server = await startHttpFixture({ oauth: true });
+    cleanups.push(server.close);
+    server.state.resourceMetadata = metadata(server);
+    server.state.expiresIn = 1;
+    const { connection } = await store.apply({ kind: 'create', definition: parseDefinition({
+      name: 'declared', transport: 'http', http: { url: url(server), oauth: { scopes } },
+    }), secrets: {} });
+    const definition = store.get(connection.id);
+    const oauth = createOAuth({ store });
+    const flow = await oauth.start({ id: definition.id, expectedRevision: definition.revision, redirectUri: 'https://app.example/callback' });
+    const consent = await fetch(flow.url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    const answer = await oauth.complete(Object.fromEntries(new URL(consent.headers.get('location')).searchParams));
+    expect(answer.outcome).toBe('authorized');
+    await oauth.tokensFor(store.get(definition.id));
+    return { server, authorize: server.seen.authorizeRequests[0] };
+  };
+
+  it('asks for tokens of the declared resource, not of a URL that adds a query to it', async () => {
+    const { server, authorize } = await signIn({ url: ({ url }) => `${url}?oauth=initialize` });
+    expect(authorize.resource).toBe(server.url);
+    expect(server.seen.tokenResources).toEqual([server.url, server.url]);
+  });
+
+  it('accepts a declared resource that covers the connection from a parent path', async () => {
+    const { server, authorize } = await signIn({ metadata: ({ origin }) => ({ resource: origin }) });
+    expect(authorize.resource).toBe(server.origin);
+    expect(server.seen.tokenResources).toEqual([server.origin, server.origin]);
+  });
+
+  it.each([
+    ['another origin', () => 'https://elsewhere.example/mcp'],
+    ['a sibling path', ({ origin }) => `${origin}/mc`],
+    ['no address', () => 'mcp'],
+  ])('keeps the connection URL when the server declares %s', async (_case, resource) => {
+    const { server, authorize } = await signIn({ metadata: (fixture) => ({ resource: resource(fixture) }) });
+    expect(authorize.resource).toBe(server.url);
+    expect(server.seen.tokenResources).toEqual([server.url, server.url]);
+  });
+
+  it('asks for the declared scopes unless the connection names its own', async () => {
+    const metadata = () => ({ scopes_supported: ['read', 'write'] });
+    expect((await signIn({ metadata })).authorize.scope).toBe('read write');
+    expect((await signIn({ metadata, scopes: ['read'] })).authorize.scope).toBe('read');
+    expect((await signIn({})).authorize.scope).toBeUndefined();
+  });
+});
+
+describe('servers that accept only a loopback return address', () => {
+  const start = async (http) => {
+    const { store } = await setup();
+    const { connection } = await store.apply({ kind: 'create', definition: parseDefinition({ name: 'aws', transport: 'http', http }), secrets: {} });
+    const registered = [];
+    const answers = {
+      'https://aws-mcp.us-east-1.api.aws/.well-known/oauth-protected-resource/mcp': { resource: 'https://aws-mcp.us-east-1.api.aws/mcp', authorization_servers: ['https://us-east-1.oauth.signin.aws'] },
+      'https://us-east-1.oauth.signin.aws/.well-known/oauth-authorization-server': {
+        authorization_endpoint: 'https://us-east-1.oauth.signin.aws/v1/authorize',
+        token_endpoint: 'https://us-east-1.oauth.signin.aws/v1/token',
+        registration_endpoint: 'https://us-east-1.oauth.signin.aws/v1/register',
+      },
+    };
+    const oauth = createOAuth({ store, fetchImpl: async (url, init) => {
+      if (init?.method !== 'POST') return new Response(JSON.stringify(answers[url] ?? {}), { status: answers[url] ? 200 : 404 });
+      registered.push(...JSON.parse(init.body).redirect_uris);
+      return new Response(JSON.stringify({ client_id: 'client' }), { status: 201 });
+    } });
+    const flow = await oauth.start({ id: connection.id, expectedRevision: connection.revision, redirectUri: 'https://app.example/callback' });
+    return { registered, redirectUri: new URL(flow.url).searchParams.get('redirect_uri') };
+  };
+  const url = 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize';
+
+  it('returns to this machine for AWS instead of the address OpenChamber was opened at', async () => {
+    const { registered, redirectUri } = await start({ url, oauth: { scopes: [] } });
+    expect(new URL(redirectUri).hostname).toBe('127.0.0.1');
+    expect(registered).toEqual([redirectUri]);
+  });
+
+  it('keeps an address the connection fixes itself', async () => {
+    const own = 'http://localhost:9999/back';
+    const { registered, redirectUri } = await start({ url, oauth: { scopes: [], redirectUri: own } });
+    expect(redirectUri).toBe(own);
+    expect(registered).toEqual([own]);
+  });
+});

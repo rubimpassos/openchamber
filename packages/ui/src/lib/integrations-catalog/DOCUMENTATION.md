@@ -11,6 +11,7 @@ The catalog owns the bundled service definitions, vendor branding, and suitabili
 - Every entry has at least 1 installable component. Local MCP commands run on the machine running OpenCode.
 - Skill installed checks and uninstall lookups use the SKILL.md frontmatter name when it differs from the folder basename. Extension installed identities match their `panel.id`.
 - Missing picker values leave interpolation tokens unresolved, so validation can reject incomplete entries before installation.
+- Where the protected MCP service exists, every remote entry is created there, for all projects, so its token or sign-in stays away from the agent. Until the service's state is known, or while it does not answer, Connect stays disabled: an ordinary install then would leave the credential with the agent. Local commands and hosts without the service use the ordinary configuration.
 - Vendor logos are bundled 128px WebP assets; displaying a tile never fetches a vendor logo at runtime. A simple-icons glyph takes precedence over a vendor logo, then the tile falls back to its sprite icon.
 - Without `--register`, the suitability probe only reads the initialization response and OAuth metadata. Registration leaves an unused vendor-side client; the probe requests the authorization page without following redirects and does not complete sign-in.
 
@@ -37,16 +38,21 @@ Transparent vendor icons receive a white backing so dark marks remain visible on
 | File | Holds |
 |---|---|
 | `registry.ts` | Every entry, typed. The only list. |
+| `inputs.ts` | Puts an entry's inputs into its address, and reads them back from an installed one. |
 | `brand-icons.ts` | Generated brand glyphs and colors. Edit `generate-brand-icons.mjs`, then run it. |
 | `vendor-logos.ts`, `../../assets/integration-logos/` | Vendor app icons for entries simple-icons lacks, written by `generate-vendor-logos.mjs`. |
 | `probe-mcp.mjs` | The suitability probe for remote MCP servers (below). |
 | `../i18n/messages/integrations-catalog.i18n.ts` | Page strings and each entry's `description` and `details`, all locales. |
 | `../../components/views/IntegrationsCatalogView.tsx` | The page: browse, detail, install and uninstall. |
+| `../../components/views/integrationsCatalog/` | The card of an installed server with its sign-in, and the ordinary and protected forms of an entry's server. |
 
 ## Entry model
 
 - An entry bundles components: at most one MCP server, plus OpenCode plugins, skills, or an OpenChamber extension. The entry id is also the MCP server name in the user's config.
 - The main part is the MCP server when the entry has one, else its first component. An entry counts as installed once its main part is; a missing bundled skill gets its own Install on the detail page.
+- An input with `options` is a list to pick from, holding every value the service has; without it, a text field. AWS lists the regions that answer as an MCP server (checked 2026-12-29). That region is where the server runs; it reaches resources in all of them.
+- `connectedKey` is the line a connected server shows about what it reaches, and `accountKey` the subtitle it has in Settings. Both take the entry's inputs, read back from the installed address (`catalogEntryOfServer`), so a server the user renamed or pointed elsewhere shows its own name and host instead.
+- A name can belong to an ordinary server and to several protected connections. The entry shows, opens and removes the one that runs in this project: the selected connection, then the ordinary server, then a connection turned off here, then one no project uses (`installedMcp.ts`).
 - Uninstall removes only what the catalog put there. Skills are deleted from the user's OpenCode skills folder by `skillDir`, so a same-named skill the user keeps elsewhere survives.
 - Enterprise mode hides the whole page (`SidebarHeader`). Administrator-curated sources do not exist yet; see `enterprise-boundary` before changing that.
 
@@ -82,6 +88,7 @@ Candidates come from vendor docs and from integrations.sh, whose credential note
    | `no OAuth metadata` | usually a token header: `auth: 'token'`, `tokenHeader`, `tokenHelpUrl` from the vendor docs |
    | `needs a registered app` or `closed` | not suitable yet |
 
+   A server can answer `open` and still have an address that asks for the account: AWS with `?oauth=initialize`, Hugging Face with `?login`, Zapier with its own path. Without it the server connects, never asks for sign-in and refuses every account tool. Look for that address in the vendor docs and probe it too.
 4. Trust the probe over the vendor's docs, in both directions. Canva's docs demand a waitlist, yet the server registers OpenCode and the sign-in completes; Dropbox refuses a client under another name and accepts `opencode` as a trusted partner. The probe stops at the authorization page, so the token's return to the loopback port is proven only by a real sign-in: say in the handoff which new OAuth entries still need one.
 
 Done when every candidate has a verdict, and every entry you add matches its verdict's row.

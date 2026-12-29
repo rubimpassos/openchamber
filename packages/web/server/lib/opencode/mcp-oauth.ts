@@ -6,6 +6,7 @@ import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { collectForwardProxyHeaders } from '../../proxy-headers.js';
 import { requestOrigin } from '../guests/routes.js';
+import { acceptsOnlyLoopbackRedirect } from '../protected-mcp/service/oauth-redirect.js';
 import { isRecord, isString } from '../shared/guards.js';
 import { writeFileAtomic } from './atomic-write.js';
 import type { Request, Response as HttpResponse, NextFunction, Application } from '../shared/http-contracts.js';
@@ -79,7 +80,7 @@ export interface McpOAuthDependencies {
   resolveProjectDirectory: (request: DirectoryRequest) => Promise<{ directory?: string | null; error?: string | null }>;
   getMcpConfig: (name: string, directory: string | null) => McpConfigEntry | null;
   listMcpConfigs: (directory: string | null) => McpConfigEntry[];
-  updateMcpConfig: (name: string, updates: { oauth: Omit<McpOAuth, 'callback_port'> & { callback_port: number | undefined } }, directory: string | null) => void;
+  updateMcpConfig: (name: string, updates: { oauth: Omit<McpOAuth, 'callback_port'> & { callback_port?: number | undefined } }, directory: string | null) => void;
   allocatePort?: (ports: Set<number | undefined>) => Promise<number>;
   isPortFree?: (port: number | undefined) => Promise<boolean>;
   configPickupTimeoutMs?: number;
@@ -100,6 +101,7 @@ const MAX_PLANNING_ROUNDS = 3;
 
 const RELAY_REFUSAL = 'MCP sign-in cannot finish over the private relay with this OpenCode version, because the provider has to redirect the browser to an address that reaches OpenChamber directly. Update OpenCode to 2.2.6 or newer, or open OpenChamber at its LAN or tunnel address and sign in from there.';
 const OFF_MACHINE_REFUSAL = 'MCP sign-in cannot finish here with this OpenCode version, because OpenCode runs on another machine and only that machine can receive the provider\'s redirect. Update OpenCode to 2.2.6 or newer, sign in where OpenCode runs, or set this server\'s oauth.redirect_uri to an address that reaches that machine.';
+const LOOPBACK_ONLY_REFUSAL = 'This MCP server only accepts sign-ins that return to the machine you are on, which this OpenCode version cannot finish from here. Update OpenCode to 2.2.6 or newer, or sign in from the machine that runs OpenChamber.';
 const STALE_CONFIG_REFUSAL = 'OpenCode has not picked up the sign-in address for this MCP server yet, so the sign-in did not start. Try again in a moment.';
 const CHANGING_CONFIG_REFUSAL = 'This MCP server\'s config kept changing while the sign-in was being prepared, so the sign-in did not start. Try again in a moment.';
 const INVALID_CALLBACK_MESSAGE = 'OpenChamber cannot finish this sign-in from here. If OpenChamber is still waiting for it, copy this page\'s address and paste it there. Otherwise start the sign-in again from the server\'s page in OpenChamber.';
@@ -212,14 +214,15 @@ const ownsRouting = (assignments: AssignmentTable, name: WireFields['name'], oau
   return assignment?.name === name && requiredFields(assignment, 'redirectUri').redirectUri === oauth?.redirect_uri;
 };
 
-const planSignIn = ({ oauth, owned, relay, origin, sameMachine }: {
-  oauth: McpOAuth | undefined; owned: boolean; relay: boolean; origin: string | null; sameMachine: boolean;
+const planSignIn = ({ oauth, owned, relay, origin, sameMachine, loopbackOnly }: {
+  oauth: McpOAuth | undefined; owned: boolean; relay: boolean; origin: string | null; sameMachine: boolean; loopbackOnly: boolean;
 }) => {
   const configured = Boolean(oauth?.redirect_uri || oauth?.callback_port);
   if (configured && !owned) return 'proxy';
   if (!sameMachine) return { pasteOnly: OFF_MACHINE_REFUSAL };
   if (relay) return owned ? 'track' : { pasteOnly: RELAY_REFUSAL };
   if (!origin || isLoopbackHostname(hostnameOf(origin))) return owned ? 'track' : 'proxy';
+  if (loopbackOnly) return { pasteOnly: LOOPBACK_ONLY_REFUSAL };
   if (origin.startsWith('http:')) return owned ? 'track' : 'pasteOrPrepare';
   return 'prepare';
 };
@@ -334,8 +337,19 @@ export const createMcpOAuthSignIn = ({
     return { redirectUri, port, written: true };
   };
 
-  const prepareRouting = (input: RoutingInput) => {
-    const result = preparing.then(() => assignRouting(input));
+  const releaseRouting = async ({ name, directory, entry }: Omit<RoutingInput, 'origin'>): Promise<{ replan: true }> => {
+    const assignments = await assignmentStore.read();
+    const oauth = entry.oauth || undefined;
+    if (!isDeepStrictEqual(getMcpConfig(name, directory), entry) || !ownsRouting(assignments, name, oauth)) return { replan: true };
+    const { redirect_uri: _generatedRedirect, callback_port: port, ...kept } = requiredOAuth(oauth, 'callback_port');
+    updateMcpConfig(name, { oauth: kept }, directory);
+    const { [String(port)]: _released, ...remaining } = assignments;
+    assignmentStore.write(remaining);
+    return { replan: true };
+  };
+
+  const changeRouting = <Result extends Routing | { replan: true }>(change: () => Promise<Result>) => {
+    const result = preparing.then(change);
     preparing = result.catch(() => {});
     return result;
   };
@@ -394,16 +408,27 @@ export const createMcpOAuthSignIn = ({
     }
   };
 
-  const startPasteOnlyAttempt = async ({ req, res, integrationID, search, refusal }: StartInput & { refusal: string | null }) => {
+  const startOwnRedirectAttempt = async ({ req, res, integrationID, search, needsPaste, refusal, released }: StartInput & {
+    needsPaste: boolean; refusal: string | null; released: string | null;
+  }) => {
     const path = `/api/integration/${integrationID}/connect/oauth${search}`;
-    const upstream = await callOpenCode(req, 'POST', path, JSON.stringify(req.body ?? {}));
-    if (!upstream.ok) return sendUpstream(res, upstream);
-    const payload: unknown = await upstream.json();
-    const data = optionalFields(payload)?.data;
-    const attempt = optionalFields(isRecord(data) ? data : payload);
-    if (attempt?.paste === true) return res.status(upstream.status).json(payload);
-    if (attempt?.attemptID) await cancelUpstream(req, integrationID, attempt.attemptID, search);
-    return refusal ? refuse(res, 400, refusal) : null;
+    const deadline = Date.now() + configPickupTimeoutMs;
+    for (let retryDelay = configPickupRetryMs; ; retryDelay *= 2) {
+      const upstream = await callOpenCode(req, 'POST', path, JSON.stringify(req.body ?? {}));
+      const retriable = released !== null && Date.now() < deadline;
+      if (!upstream.ok && !retriable) return sendUpstream(res, upstream);
+      if (upstream.ok) {
+        const payload: unknown = await upstream.json();
+        const data = optionalFields(payload)?.data;
+        const attempt = optionalFields(isRecord(data) ? data : payload);
+        const stale = released !== null && URL.parse(String(attempt?.url))?.searchParams.get('redirect_uri') === released;
+        if (!stale && (attempt?.paste === true || !needsPaste)) return res.status(upstream.status).json(payload);
+        if (attempt?.attemptID) await cancelUpstream(req, integrationID, attempt.attemptID, search);
+        if (!stale) return refusal ? refuse(res, 400, refusal) : null;
+        if (!retriable) return refuse(res, 503, STALE_CONFIG_REFUSAL);
+      }
+      await sleep(retryDelay);
+    }
   };
 
   const readMcpServerName = async (req: Request, integrationID: string, search: string) => {
@@ -430,6 +455,8 @@ export const createMcpOAuthSignIn = ({
       const { directory = null, error } = await resolveProjectDirectory(directoryRequest(namedDirectory));
       if (namedDirectory && error) return refuse(res, 400, error);
       const serverKey = `${directory}\0${name}`;
+      const start = { req, res, integrationID, search };
+      let released: string | null = null;
 
       for (let round = 0; round < MAX_PLANNING_ROUNDS; round += 1) {
         const entry = getMcpConfig(name, directory);
@@ -437,19 +464,27 @@ export const createMcpOAuthSignIn = ({
 
         const assignments = await assignmentStore.read();
         const owned = ownsRouting(assignments, name, entry.oauth);
+        const loopbackOnly = acceptsOnlyLoopbackRedirect(entry.url ?? null);
+        if (loopbackOnly && owned) {
+          released = entry.oauth?.redirect_uri ?? null;
+          await supersedeAttempts(req, serverKey, search);
+          await changeRouting(() => releaseRouting({ name, directory, entry }));
+          continue;
+        }
         const plan = planSignIn({
           oauth: entry.oauth,
           owned,
           relay: Boolean(req.headers['x-openchamber-relay-connection']),
           origin: browserOriginOf(req),
           sameMachine: isSameMachineUrl(buildOpenCodeUrl('/', '')),
+          loopbackOnly,
         });
-        if (plan === 'proxy') return next();
+        if (plan === 'proxy') return released ? await startOwnRedirectAttempt({ ...start, needsPaste: false, refusal: null, released }) : next();
         if (plan !== 'track' && plan !== 'pasteOrPrepare' && plan !== 'prepare') {
-          return await startPasteOnlyAttempt({ req, res, integrationID, search, refusal: plan.pasteOnly });
+          return await startOwnRedirectAttempt({ ...start, needsPaste: true, refusal: plan.pasteOnly, released });
         }
         if (plan === 'pasteOrPrepare') {
-          const sent = await startPasteOnlyAttempt({ req, res, integrationID, search, refusal: null });
+          const sent = await startOwnRedirectAttempt({ ...start, needsPaste: true, refusal: null, released });
           if (sent) return sent;
         }
 
@@ -457,9 +492,9 @@ export const createMcpOAuthSignIn = ({
         await supersedeAttempts(req, serverKey, search);
         const routing = plan === 'track'
           ? { redirectUri: requiredOAuth(entry.oauth, 'redirect_uri').redirect_uri, port: requiredOAuth(entry.oauth, 'callback_port').callback_port, written: false }
-          : await prepareRouting({ name, directory, entry, origin: browserOriginOf(req) });
+          : await changeRouting(() => assignRouting({ name, directory, entry, origin: browserOriginOf(req) }));
         if (!routing.replan) {
-          return await startBoundAttempt({ req, res, integrationID, search, name, serverKey, routing });
+          return await startBoundAttempt({ ...start, name, serverKey, routing });
         }
       }
       return refuse(res, 503, CHANGING_CONFIG_REFUSAL);
