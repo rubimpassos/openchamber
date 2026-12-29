@@ -207,6 +207,23 @@ describe('collecting the results a machine holds for this hub', () => {
     expect(await machine.store.list(HUB)).toEqual([]);
   });
 
+  it('keeps a result while nobody can say whether its parent is archived', async () => {
+    const machine = await createMachine();
+    await machine.store.write(entry('msg_0000000000000000000001'));
+    const openCode = createHubOpenCode();
+    const archived = vi.fn(async () => false).mockRejectedValueOnce(new Error('agent_unreachable'));
+    const { reader, delegations } = await createReader({ machine, openCode, archived });
+    await delegations.add(started());
+
+    await reader.drain(NODE.id);
+    expect(openCode.posts).toEqual([]);
+    expect(await machine.store.list(HUB)).toHaveLength(1);
+
+    await reader.drain(NODE.id);
+    expect(openCode.stored.get('msg_0000000000000000000001')).toMatchObject({ resume: true });
+    expect(await machine.store.list(HUB)).toEqual([]);
+  });
+
   it('closes the delegation when the machine sends its last result', async () => {
     const machine = await createMachine();
     await machine.store.write(entry('msg_0000000000000000000001', { final: true, metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'cancelled' } }));

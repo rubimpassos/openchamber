@@ -45,8 +45,8 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
     const deferred = await watchReports?.accept(parentId, entry.id, message, entry.wake);
     onSessionReport(parentId);
     if (deferred) return 'delivered';
-    const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
-    const resume = entry.wake && archived !== true;
+    // Not known: the result stays in the machine's outbox for the next sweep, so an archived parent is never woken.
+    const resume = !(await isSessionArchived(parentId)) && entry.wake;
     try {
       await sendSyntheticWithConflictRecovery(entry.id, {
         send: async (id) => {

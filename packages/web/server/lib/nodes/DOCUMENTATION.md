@@ -58,6 +58,14 @@ The hub side of other machines: the registry of machines this server knows, the 
   local workflow, project, outbox or satellite routes. Startup skips satellite
   restoration and result-outbox recovery. Registry and account persistence stay
   on the owner; executor credentials are never substituted with a hub bearer.
+  Sessions started on a machine before the server was split keep their records
+  there, so the owner's one-minute outbox sweep delivers their results. The
+  agent has no machines of its own and starts none. The owner asks the agent
+  whether the parent is archived and sends the result through `agentUpstream`.
+  While the agent cannot say, the result stays in the machine's outbox. This
+  route applies the agent's folder trust, so a parent whose folder is no longer
+  trusted gets its results once the person trusts it again. The Watch policy of
+  a parent does not apply here: every result goes out on its own.
 - The hub's token is in no answer, log line or error text, and never in `nodes.json`.
 - One row per machine: a machine is identified by its `serverId`, and adding a machine whose `serverId` is registered updates that row's routes, client id and token. The token issued last replaced the earlier one on the machine (the machine's dedupe key for a hub is `hub:<hub serverId>`). A record can hold the window half, the hub half, or both. A window whose `serverId` is not known yet (a direct address saved by an older desktop) is its own row until linking learns the `serverId`; then it joins the row with that `serverId`, which keeps its id, so session keys `/nodes/<id>` stay valid. Joining keeps every window of both rows (a direct address and an SSH instance of the same server stay two ways in, each with its token, headers and SSH settings), so no host id a window or the start-up default names ever disappears.
 - `registry.list()` gives only records with a hub half (`clientId` and `serverId` set), so probing, sessions, events, the dispatcher and Auto never see a window-only record. `registry.machines()` gives every record, for the Settings list and the desktop shell.

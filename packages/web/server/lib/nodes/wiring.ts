@@ -81,6 +81,8 @@ import type { WorkflowAgentResults } from './result-delivery.js';
 import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 import { createSatelliteRuntime } from './satellites-wiring.js';
 import { createTurnMessages } from './turn-messages.js';
+import type { AgentUpstream } from '../agent-server/agent-upstream.js';
+import { createAgentSessionArchiveReader } from '../agent-server/session-archive-reader.js';
 import { attachMachineAgentPort, createMachineAgentPort } from './workflow-agents.js';
 import type { DesktopForward } from './transport.js';
 
@@ -248,7 +250,7 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend, cloudAgents }: {
+export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, agentUpstream = null, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend, cloudAgents }: {
   executionRole?: 'owner' | 'executor';
   saveMachineIcon: SaveMachineIcon;
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
@@ -263,6 +265,8 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   cloudAgents?: CloudAgents | null;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
+  /** Set on a front door: the way to the agent, which holds OpenCode and the session archive. */
+  agentUpstream?: Pick<AgentUpstream, 'fetch' | 'buildUrl'> | null;
   isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
   writeSlotSetting?: (total: number) => Promise<void>;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
@@ -401,7 +405,11 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({
+      delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults,
+      fetchImpl: agentUpstream?.fetch ?? fetch,
+      isSessionArchived: agentUpstream ? createAgentSessionArchiveReader(agentUpstream) : async (id) => Promise.resolve(isSessionArchived(id)).catch(() => false),
+    }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({

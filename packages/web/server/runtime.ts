@@ -3060,7 +3060,7 @@ async function main(options: WebUiServerOptions = {}) {
     updateSessionMetadata: (sessionID, decide) => updateSessionMetadataWith(sessionID, decide),
     globalEventHub: globalMessageStreamHub, broadcastUiEvent: broadcastOpenChamberUiEvent,
     seedPendingRequests: sessionRuntime.replaceRemotePendingRequests, isSpaceSessionId: (sessionID) => spacesHost?.index.claimedBy(sessionID) != null,
-    buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived: isLocalSessionArchived, cloudAgents,
+    buildOpenCodeUrl, getOpenCodeAuthHeaders, agentUpstream, isSessionArchived: isLocalSessionArchived, cloudAgents,
     writeSlotSetting: async (total) => { await persistSettings({ nodeAgentSlots: total }); },
     updateSettings: settingsRuntime.updateSettingsFromDisk, subscribeSettingsChanges: settingsRuntime.subscribeSettingsChanges,
     desktopForward: desktopSshForward, extend: machineWorkExtension({
