@@ -72,6 +72,7 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
   const inFlight = new Map<string, Promise<void>>();
   let running: Promise<void> | null = null;
   let lastReason = '';
+  let isCopyFailing = false;
 
   const call = async (method: 'GET' | 'POST', path: string, body: string | null = null, { contentType = 'application/json', timeoutMs = CALL_TIMEOUT_MS } = {}) => {
     const response = await upstream.request({
@@ -181,9 +182,12 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
   const copyRecords = async (records: readonly unknown[]) => {
     try {
       for (const nodeId of await delegations.mirror(records)) reread(nodeId);
+      isCopyFailing = false;
     } catch (error) {
-      logger.warn(`[nodes] the records of sessions on other machines could not be copied from the agent server: ${failureMessage(error)}`);
+      if (!isCopyFailing) logger.warn(`[nodes] the records of sessions on other machines could not be copied from the agent server: ${failureMessage(error)}`);
+      isCopyFailing = true;
     }
+    return !isCopyFailing;
   };
 
   const follow = async () => {
@@ -198,9 +202,10 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
         if (Date.now() - askedAt < FIRST_RETRY_MS) await wait(FIRST_RETRY_MS, stopping.signal);
         continue;
       }
-      if (page.delegations) await copyRecords(page.delegations);
-      known = page.revision;
-      if (!page.work) continue;
+      // Until the copy is saved, `known` stays behind and the agent server sends the records again.
+      if (!page.delegations || await copyRecords(page.delegations)) known = page.revision;
+      else if (!page.work) await wait(FIRST_RETRY_MS, stopping.signal);
+      if (!page.work || inFlight.has(page.work.id)) continue;
       const { id, request } = page.work;
       inFlight.set(id, serve(id, request)
         .catch((error) => { if (!stopping.signal.aborted) logger.warn(`[nodes] an answer of a machine did not reach the agent server: ${failureMessage(error)}`); })

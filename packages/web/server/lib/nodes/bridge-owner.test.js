@@ -27,6 +27,7 @@ const setup = async ({ pages = [], onPost = () => 204, perform = async () => ({ 
   const logger = { warn: vi.fn() };
   const delegations = createDelegations({ directory, logger });
   const posts = [];
+  const polls = [];
   const waits = [];
   const idle = Promise.withResolvers();
   const answer = (statusCode, body = '') => Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { statusCode, headers: {} });
@@ -39,6 +40,7 @@ const setup = async ({ pages = [], onPost = () => 204, perform = async () => ({ 
         if (outcome instanceof Error) throw outcome;
         return answer(outcome);
       }
+      polls.push(new URLSearchParams(name.split('?')[1]).get('known'));
       const page = await pages.shift();
       if (page === undefined) {
         idle.resolve();
@@ -48,17 +50,18 @@ const setup = async ({ pages = [], onPost = () => 204, perform = async () => ({ 
       return page === null ? answer(204) : answer(200, JSON.stringify(page));
     },
   };
+  const request = vi.fn(perform);
   const node = { id: NODE, name: 'island', serverId: 'machine-1', auto: true, agents: true, last: null, routes: [{ kind: 'direct', url: 'http://10.0.0.7:3000' }] };
   const bridge = createOwnerMachineBridge({
     upstream, logger, delegations,
-    host: { known: async () => [node], want: () => undefined, request: vi.fn(perform), liveOf: () => ({ reach: 'online', route: 'direct', status: null, projects: null, checkedAt: 1 }) },
+    host: { known: async () => [node], want: () => undefined, request, liveOf: () => ({ reach: 'online', route: 'direct', status: null, projects: null, checkedAt: 1 }) },
     hubId: async () => 'hub', askStatus: async () => null, holderOf: () => null, findHolder: async () => null, reread: () => undefined,
     wait: async (ms) => { waits.push(ms); },
   });
   closers.push(() => bridge.close());
   bridge.start();
   const named = (prefix) => posts.filter(({ name }) => name.startsWith(prefix));
-  return { posts, named, waits, logger, idle: idle.promise, directory };
+  return { named, polls, waits, request, logger, idle: idle.promise, directory };
 };
 
 describe('the front door at work for the agents behind it', () => {
@@ -81,18 +84,35 @@ describe('the front door at work for the agents behind it', () => {
   });
 
   it('goes on when its copy of the records cannot be saved', async () => {
-    const { named, idle, directory, logger } = await setup({
-      pages: [{ ...work(FIRST, create), delegations: [] }],
+    const mended = Promise.withResolvers();
+    const { named, polls, waits, idle, directory, logger } = await setup({
+      pages: [{ ...work(FIRST, create), delegations: [] }, { revision: 'a:1', work: null, delegations: [] }, mended.promise],
       onPost: async (name) => {
         // A directory in the file's place: every write of the copy fails from here on.
         if (name === '/connect') await fs.mkdir(path.join(directory, 'delegations.json'));
         return 204;
       },
     });
-    await idle;
+    await vi.waitFor(() => expect(polls).toHaveLength(3));
     await vi.waitFor(() => expect(named('/answer')).toHaveLength(1));
+    expect(logger.warn.mock.calls.filter(([message]) => message.includes('could not be copied'))).toHaveLength(1);
+
+    // The records come again until they are saved.
+    await fs.rmdir(path.join(directory, 'delegations.json'));
+    mended.resolve({ revision: 'a:1', work: null, delegations: [] });
+    await idle;
+    expect(polls).toEqual(['', '', '', 'a:1']);
+    expect(waits).toEqual([1000]);
     expect(named('/connect')).toHaveLength(1);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('could not be copied'));
+    expect(JSON.parse(await fs.readFile(path.join(directory, 'delegations.json'), 'utf8')).delegations).toEqual([]);
+  });
+
+  it('runs a request once however often the agent server repeats it', async () => {
+    const release = Promise.withResolvers();
+    const { idle, request } = await setup({ pages: [work(FIRST, create), work(FIRST, create), work(FIRST, create)], perform: () => release.promise });
+    await idle;
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('tells the agent server that a machine is away without its address', async () => {
