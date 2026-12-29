@@ -613,7 +613,7 @@ export const createLimitFailoverRuntime = ({
     // mark lifted, or the plugin could not sign with it): the next attempt goes
     // out on that account. Once a minute, so one that cannot sign does not retry forever.
     const pinned = !isExhaustedFor(pin.credentialID, families, at);
-    const assigned = pinned ? pin.credentialID : sessionMoves.get(report.sessionID);
+    const assigned = pinned || pin.mode === 'fixed' ? pin.credentialID : sessionMoves.get(report.sessionID);
     if (assigned !== undefined && used !== assigned && !isExhaustedFor(assigned, families, at)) {
       const backToAssigned = `${report.sessionID}:${assigned}:assigned`;
       if (!settledAt.has(backToAssigned)) {
@@ -621,14 +621,15 @@ export const createLimitFailoverRuntime = ({
         if (pinned) sessionMoves.delete(report.sessionID);
         return { action: 'retry', resigned: true };
       }
-      // The retry went out elsewhere again: that account cannot take this
-      // session's requests (no token to sign with), so it counts as out and
-      // the session moves instead of retrying on a spent account.
-      markExhausted(assigned, { kind: 'account' }, at + DEFAULT_EXHAUSTION_MS);
+      // The retry went out elsewhere again: that account cannot take this session's
+      // requests (no token to sign with). A pin counts as out, so the session moves.
+      if (pinned) markExhausted(assigned, { kind: 'account' }, at + DEFAULT_EXHAUSTION_MS);
     }
     if (pin.mode === 'fixed') return waitForReset(failure, at) ?? { action: 'fail' };
 
-    const next = nextCredential({ ...report, activeCredentialID: used }, at);
+    // An account that could not take them is skipped by this session only: others may still use it.
+    const credentials = report.credentials.filter(({ id }) => id === used || !settledAt.has(`${report.sessionID}:${id}:assigned`));
+    const next = nextCredential({ ...report, credentials, activeCredentialID: used }, at);
     if (next && next.id !== used) {
       sessionMoves.set(report.sessionID, next.id);
       broadcastUiEvent({

@@ -759,6 +759,40 @@ describe('limit failover route', () => {
     await expect(runtime.decide(report(ACCOUNT_A.id))).resolves.toEqual({ action: 'retry', resigned: true });
     await expect(runtime.decide(report(ACCOUNT_A.id))).resolves.toEqual({ action: 'none', exhausted: true });
     expect(broadcastUiEvent).toHaveBeenCalledTimes(1);
+    // Only that session gives up on C: another one still switches to it.
+    await expect(runtime.decide({ ...report(ACCOUNT_A.id), sessionID: 'ses_2' })).resolves.toMatchObject({ action: 'use-credential', credentialID: ACCOUNT_C.id });
+  });
+
+  it('tries every other account once before a preferred session gives up', async () => {
+    const { runtime, broadcastUiEvent } = createRuntime();
+    const app = express();
+    runtime.registerUiRoutes(app, express);
+    await request(app).put('/api/openchamber/limit-failover/session-account')
+      .send({ sessionID: 'ses_1', providerID: 'anthropic', mode: 'preferred', credentialID: ACCOUNT_B.id })
+      .expect(200);
+    const credentials = [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C, { ...ACCOUNT_C, id: 'cred_d', label: 'D' }];
+    const answers = [];
+    // Only the active A can sign, and it is spent.
+    for (let attempt = 0; attempt < 12 && answers.at(-1) !== 'none'; attempt += 1) {
+      answers.push((await runtime.decide(quotaReport({ sessionID: 'ses_1', credentials, usedCredentialID: ACCOUNT_A.id }))).action);
+    }
+    // Back to B, to C, again C, to D, again D, then nothing is left.
+    expect(answers).toEqual(['retry', 'retry', 'retry', 'retry', 'retry', 'none']);
+    expect(broadcastUiEvent.mock.calls.map(([{ properties }]) => properties.toAccount)).toEqual([ACCOUNT_C.label, 'D']);
+  });
+
+  it('forgets where a preferred session moved once its account is fixed', async () => {
+    const { runtime } = createRuntime();
+    const app = express();
+    runtime.registerUiRoutes(app, express);
+    const pin = (mode) => request(app).put('/api/openchamber/limit-failover/session-account')
+      .send({ sessionID: 'ses_1', providerID: 'anthropic', mode, credentialID: ACCOUNT_B.id }).expect(200);
+    const report = quotaReport({ sessionID: 'ses_1', credentials: [ACCOUNT_A, ACCOUNT_B, ACCOUNT_C], usedCredentialID: ACCOUNT_B.id });
+    await pin('preferred');
+    // B is spent, so the session moves to C.
+    await expect(runtime.decide(report)).resolves.toEqual({ action: 'retry', resigned: true });
+    await pin('fixed');
+    await expect(runtime.decide(report)).resolves.toEqual({ action: 'fail' });
   });
 
   it('names the account a fixed request must use, and fails it closed', async () => {
