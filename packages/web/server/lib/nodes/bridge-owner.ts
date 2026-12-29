@@ -12,9 +12,33 @@ import { readAnswerText } from './transport.js';
 
 const POLL_TIMEOUT_MS = BRIDGE_HOLD_MS + 10_000;
 const CALL_TIMEOUT_MS = 15_000;
-const MAX_IN_FLIGHT = 32;
+/** Far above what agents ask at once: past it the front door stops asking for more, and the agent server refuses the rest. */
+const MAX_IN_FLIGHT = 256;
 const FIRST_RETRY_MS = 1_000;
 const LAST_RETRY_MS = 30_000;
+const LAST_POST_RETRY_MS = 8_000;
+
+/** The agent server is not told why a route failed: the reason may name the machine's address. */
+const FAILURE_TEXT: Readonly<Record<string, string>> = {
+  node_unreachable: 'The machine could not be reached or did not answer in time',
+  node_refused: 'The machine no longer accepts this OpenChamber. The person can add it again in Settings > Machines.',
+  server_mismatch: 'Another OpenChamber answered in place of this machine',
+  https_required: 'This machine can be reached only over https',
+  relay_not_allowed: 'This machine is reached only through a relay the administrator does not allow',
+  node_answer_too_large: 'The machine sent a larger answer than this hub reads',
+};
+
+/** A refusal of the front door itself, whose text is written for the agent. */
+class BridgeRefusal extends NodeError {}
+
+class AgentStatusError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`the agent server answered ${status}`);
+    this.status = status;
+  }
+}
 
 const waitFor = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
   const done = () => {
@@ -44,8 +68,10 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
   logger?: Pick<Console, 'warn'>;
 }) {
   const stopping = new AbortController();
-  const inFlight = new Set<Promise<void>>();
+  const instance = randomUUID();
+  const inFlight = new Map<string, Promise<void>>();
   let running: Promise<void> | null = null;
+  let lastReason = '';
 
   const call = async (method: 'GET' | 'POST', path: string, body: string | null = null, { contentType = 'application/json', timeoutMs = CALL_TIMEOUT_MS } = {}) => {
     const response = await upstream.request({
@@ -53,7 +79,7 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
       ...(body !== null && { body, headers: { 'content-type': contentType, 'content-length': Buffer.byteLength(body) } }),
     });
     const text = await readBoundedBody(response, BRIDGE_ANSWER_BYTES);
-    if (response.statusCode !== 200 && response.statusCode !== 204) throw new Error(`the agent server answered ${response.statusCode}`);
+    if (response.statusCode !== 200 && response.statusCode !== 204) throw new AgentStatusError(response.statusCode);
     return text;
   };
 
@@ -64,8 +90,8 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
 
   const nodeOf = async (nodeId: string, needsAgents: boolean) => {
     const node = (await host.known()).find((entry) => entry.id === nodeId);
-    if (!node) throw new NodeError('node_unreachable', 'This machine is no longer in Settings > Machines');
-    if (needsAgents && !node.agents) throw new NodeError('node_refused', `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`);
+    if (!node) throw new BridgeRefusal('node_unreachable', 'This machine is no longer in Settings > Machines');
+    if (needsAgents && !node.agents) throw new BridgeRefusal('node_refused', `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`);
     return node;
   };
 
@@ -100,7 +126,7 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
       case 'holder': return json({ nodeId: request.search ? await findHolder(request.sessionId) : holderOf(request.sessionId) });
       case 'request': {
         const permission = bridgePermission(request);
-        if (permission === null) throw new NodeError('node_refused', 'Agents cannot send this request to another machine');
+        if (permission === null) throw new BridgeRefusal('node_refused', 'Agents cannot send this request to another machine');
         await nodeOf(request.nodeId, permission === 'agents');
         host.want(request.nodeId);
         const answer = await host.request(request.nodeId, {
@@ -114,38 +140,72 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
     }
   };
 
-  // A 401 on a body is refused before it is read, so the renewed login may send it once more.
-  const deliver = (path: string, body: string, contentType?: string) => {
-    const send = () => call('POST', path, body, contentType ? { contentType } : {});
-    return send().catch((error) => {
-      if (failureCode(error) === 'agent_session_expired') return send();
+  // Sending one twice is safe: the agent server ignores an answer to a request it no longer waits for.
+  const post = async (path: string, body: string, contentType?: string) => {
+    for (let retryMs = FIRST_RETRY_MS; ; retryMs *= 2) {
+      try {
+        return await call('POST', path, body, contentType ? { contentType } : {});
+      } catch (error) {
+        const isRefused = error instanceof AgentStatusError && error.status < 500;
+        if (isRefused || retryMs > LAST_POST_RETRY_MS || stopping.signal.aborted) throw error;
+      }
+      await wait(retryMs, stopping.signal);
+    }
+  };
+
+  const failureFor = <Failure,>(request: BridgeWork, error: Failure) => {
+    if (error instanceof BridgeRefusal) return { code: error.code, message: error.message };
+    const code = failureCode(error) ?? '';
+    const known = Object.hasOwn(FAILURE_TEXT, code) ? code : 'node_unreachable';
+    const reason = shortText(failureMessage(error));
+    if (reason !== lastReason && !stopping.signal.aborted) logger.warn(`[nodes] a request of an agent (${request.kind}) failed: ${reason}`);
+    lastReason = reason;
+    return { code: known, message: FAILURE_TEXT[known] ?? '' };
+  };
+
+  const serve = async (id: string, request: BridgeWork) => {
+    const outcome = await perform(request).catch((error) => failureFor(request, error));
+    if ('code' in outcome) await post(`/failure/${id}`, JSON.stringify(outcome));
+    else await post(`/answer/${id}?status=${outcome.status}`, outcome.text, 'application/octet-stream');
+  };
+
+  const connect = async () => {
+    const copy = await delegations.load().then(() => delegations.all(), (error: Error) => error);
+    const isUnreadable = copy instanceof Error;
+    await post('/connect', JSON.stringify({ instance, working: [...inFlight.keys()], delegations: isUnreadable ? null : copy })).catch((error) => {
+      if (isUnreadable && error instanceof AgentStatusError && error.status === 409) throw new Error(`the records of sessions on other machines cannot be read, and the agent server has none: ${copy.message}`);
       throw error;
     });
   };
 
-  const serve = async (id: string, request: BridgeWork) => {
-    const outcome = await perform(request).catch((error) => ({ code: failureCode(error) ?? 'node_unreachable', message: shortText(failureMessage(error)) }));
-    if ('code' in outcome) await deliver(`/failure/${id}`, JSON.stringify(outcome));
-    else await deliver(`/answer/${id}?status=${outcome.status}`, outcome.text, 'application/octet-stream');
+  const copyRecords = async (records: readonly unknown[]) => {
+    try {
+      for (const nodeId of await delegations.mirror(records)) reread(nodeId);
+    } catch (error) {
+      logger.warn(`[nodes] the records of sessions on other machines could not be copied from the agent server: ${failureMessage(error)}`);
+    }
   };
 
   const follow = async () => {
-    const instance = randomUUID();
-    await delegations.load();
-    await deliver('/connect', JSON.stringify({ instance, delegations: delegations.all() }));
+    await connect();
     let known = '';
     while (!stopping.signal.aborted) {
+      const askedAt = Date.now();
       const text = await call('GET', `/next?instance=${instance}&known=${encodeURIComponent(known)}`, null, { timeoutMs: POLL_TIMEOUT_MS });
-      if (text === '') continue;
-      const page = bridgePageSchema.parse(JSON.parse(text));
-      if (page.delegations) for (const nodeId of await delegations.mirror(page.delegations)) reread(nodeId);
+      const page = text === '' ? null : bridgePageSchema.parse(JSON.parse(text));
+      if (!page?.work && !page?.delegations) {
+        // The agent server holds a poll it has nothing for. One that does not must not turn this into a busy loop.
+        if (Date.now() - askedAt < FIRST_RETRY_MS) await wait(FIRST_RETRY_MS, stopping.signal);
+        continue;
+      }
+      if (page.delegations) await copyRecords(page.delegations);
       known = page.revision;
       if (!page.work) continue;
-      const served = serve(page.work.id, page.work.request)
+      const { id, request } = page.work;
+      inFlight.set(id, serve(id, request)
         .catch((error) => { if (!stopping.signal.aborted) logger.warn(`[nodes] an answer of a machine did not reach the agent server: ${failureMessage(error)}`); })
-        .finally(() => { inFlight.delete(served); });
-      inFlight.add(served);
-      if (inFlight.size >= MAX_IN_FLIGHT) await Promise.race(inFlight);
+        .finally(() => { inFlight.delete(id); }));
+      if (inFlight.size >= MAX_IN_FLIGHT) await Promise.race(inFlight.values());
     }
   };
 
@@ -156,7 +216,7 @@ export function createOwnerMachineBridge({ upstream, host, hubId, askStatus, hol
       await follow().catch((error) => {
         if (stopping.signal.aborted) return;
         if (Date.now() - startedAt > LAST_RETRY_MS) retryMs = FIRST_RETRY_MS;
-        if (retryMs === FIRST_RETRY_MS) logger.warn(`[nodes] agents cannot use other machines until the agent server answers: ${failureMessage(error)}`);
+        if (retryMs === FIRST_RETRY_MS) logger.warn(`[nodes] agents cannot use other machines for now: ${failureMessage(error)}`);
       });
       if (stopping.signal.aborted) return;
       await wait(retryMs, stopping.signal);

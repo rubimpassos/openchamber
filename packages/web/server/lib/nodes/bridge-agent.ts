@@ -23,6 +23,9 @@ const CONNECT_LIMIT = '4mb';
 const UNKNOWN_LIVE: BridgeLive = { reach: 'checking', route: null, status: null, projects: null, checkedAt: null };
 const AWAY_LIVE: BridgeLive = { ...UNKNOWN_LIVE, reach: 'unreachable' };
 const away = () => new NodeError('node_unreachable', 'The OpenChamber server that holds the machines is not connected right now');
+const lost = () => new NodeError('node_unreachable', 'The connection to the machine broke before its answer arrived, so this may already have been done there');
+/** The least time a machine gets to answer a request that waited here. */
+const LEAST_TIME_LEFT_MS = 1_000;
 
 interface Answer {
   status: number;
@@ -31,6 +34,7 @@ interface Answer {
 
 interface Pending {
   request: BridgeWork;
+  askedAt: number;
   isHandedOut: boolean;
   settle: (outcome: Answer | Error) => void;
 }
@@ -87,6 +91,11 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
     pollEnded(true);
   };
 
+  // The asker's deadline runs while a request waits here, so the machine gets only what is left of it.
+  const withTimeLeft = ({ request, askedAt }: Pending): BridgeWork => ('timeoutMs' in request
+    ? { ...request, timeoutMs: Math.max(LEAST_TIME_LEFT_MS, request.timeoutMs - (now() - askedAt)) }
+    : request);
+
   const handOut = () => {
     if (!poll) return;
     while (queue[0] !== undefined && !pending.has(queue[0])) queue.shift();
@@ -106,7 +115,7 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
         handOut();
       });
     }
-    res.json({ revision, ...(known !== revision && { delegations: delegations.all() }), work: id !== undefined && item ? { id, request: item.request } : null });
+    res.json({ revision, ...(known !== revision && { delegations: delegations.all() }), work: id !== undefined && item ? { id, request: withTimeLeft(item) } : null });
   };
 
   const ask = (request: BridgeWork, timeoutMs: number) => new Promise<Answer>((resolve, reject) => {
@@ -123,7 +132,7 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
     };
     const timer = setTimeout(() => settle(new NodeError('node_unreachable', 'The machine did not answer in time')), timeoutMs + ANSWER_MARGIN_MS);
     timer.unref?.();
-    pending.set(id, { request, isHandedOut: false, settle });
+    pending.set(id, { request, askedAt: now(), isHandedOut: false, settle });
     queue.push(id);
     handOut();
   });
@@ -167,20 +176,27 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
     return answered ? live.status : null;
   };
 
-  const holderOf = async (sessionId: string, search: boolean) => {
+  const askHolder = async (sessionId: string, search: boolean) => {
     if (!isConnected()) return null;
     return bridgeHolderSchema.parse(JSON.parse((await ask({ kind: 'holder', sessionId, search }, HOLDER_TIMEOUT_MS)).text)).nodeId;
   };
+  const findHolder = (sessionId: string) => askHolder(sessionId, true);
+  /** Asked about a session that already runs, so a front door that cannot say must not cost the session its record. */
+  const claimantOf = (sessionId: string) => askHolder(sessionId, false).catch((error: Error) => {
+    console.warn(`[nodes] the front door did not say which machine holds ${sessionId}: ${error.message}`);
+    return null;
+  });
 
-  const connect = async (next: string, records: readonly unknown[]) => {
-    await delegations.adopt(records);
+  const connect = async (next: string, working: readonly string[], records: readonly unknown[] | null) => {
+    if (!await delegations.adopt(records)) return false;
     endPoll();
     instance = next;
     heardAt = now();
     stateReadAt = -Infinity;
     wantedAt.clear();
     // What the former connection took may have reached a machine, so it is not sent again.
-    for (const item of [...pending.values()]) if (item.isHandedOut) item.settle(away());
+    for (const [id, item] of [...pending]) if (item.isHandedOut && !working.includes(id)) item.settle(lost());
+    return true;
   };
 
   const registerRoutes = (app: Application, { json, raw }: Pick<ExpressFactory, 'json' | 'raw'>, { onConnect, onOutbox }: { onConnect: () => void; onOutbox: (nodeId: string) => void }) => {
@@ -192,7 +208,7 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
     app.post(`${MACHINE_BRIDGE_ROUTE}/connect`, json({ limit: CONNECT_LIMIT }), async (req, res) => {
       const body = bridgeConnectSchema.safeParse(req.body);
       if (!body.success) return res.status(400).json({ code: 'invalid_request' });
-      await connect(body.data.instance, body.data.delegations);
+      if (!await connect(body.data.instance, body.data.working, body.data.delegations)) return res.status(409).json({ code: 'records_unreadable' });
       res.status(204).end();
       onConnect();
     });
@@ -244,7 +260,8 @@ export function createAgentMachineBridge({ delegations, isBlocked, now = Date.no
       return hub;
     },
     askStatus,
-    holderOf,
+    findHolder,
+    claimantOf,
     /** The records changed: the front door gets them with its next poll, which may be waiting already. */
     recordsChanged: handOut,
     registerRoutes,

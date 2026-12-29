@@ -77,9 +77,12 @@ export function createDelegations({ directory, onCommit = () => undefined, now =
     return loading;
   };
 
-  const change = <Result,>(work: (current: DelegationRecord[]) => { next: DelegationRecord[]; result: Result }) => {
+  const change = <Result,>(work: (current: DelegationRecord[]) => { next: DelegationRecord[]; result: Result }, { replacesUnreadable = false } = {}) => {
     const run = queue.then(async () => {
-      await load();
+      await load().catch((error: Error) => {
+        if (!replacesUnreadable) throw error;
+        logger.warn?.(`[nodes] the delegation registry could not be read and is replaced: ${error.message}`);
+      });
       const { next, result } = work(items);
       const kept = next.filter((entry) => entry.closedAt === null || now() - Date.parse(entry.closedAt) < CLOSED_KEEP_MS);
       await writePrivate(file, { version: 1, delegations: kept });
@@ -116,12 +119,17 @@ export function createDelegations({ directory, onCommit = () => undefined, now =
     result: undefined,
   }));
 
-  /** Takes over the records another server kept until now. Records of its own win: it takes none once it has any file. */
-  const adopt = async (raw: readonly unknown[]) => {
+  /**
+   * Takes over the records another server kept until now. Records of its own win: it takes none once it has any file.
+   * False when it has none and the other server's cannot be read (null).
+   */
+  const adopt = async (raw: readonly unknown[] | null) => {
     await load();
+    if (isStored) return true;
+    if (raw === null) return false;
     const records = parsedRecords(raw);
-    if (isStored || records.length === 0) return;
-    await change((current) => ({ next: isStored ? current : records, result: undefined }));
+    if (records.length > 0) await change((current) => ({ next: isStored ? current : records, result: undefined }));
+    return true;
   };
 
   /** Follows the server that owns the records and answers the machines whose sessions got another parent. */
@@ -131,7 +139,7 @@ export function createDelegations({ directory, onCommit = () => undefined, now =
     const before = parentsOf(current);
     const changed = [...parentsOf(next)].filter(([key, parent]) => (before.get(key) ?? null) !== parent).map(([key]) => key.split(':', 1)[0] ?? '');
     return { next, result: [...new Set(changed)] };
-  });
+  }, { replacesUnreadable: true });
 
   const find = (nodeId: string, sessionId: string) => open.get(`${nodeId}:${sessionId}`) ?? null;
 

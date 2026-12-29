@@ -64,5 +64,9 @@ export const bridgePageSchema = z.object({
   work: z.object({ id: z.string().uuid(), request: workSchema }).nullable(),
 });
 
-export const bridgeConnectSchema = z.object({ instance: z.string().uuid(), delegations: z.array(z.unknown()) });
+/**
+ * `instance` names the front door's process and `working` the requests it still has, so the agent server knows which
+ * ones a broken connection lost. `delegations` is null when the front door cannot read its copy of the records.
+ */
+export const bridgeConnectSchema = z.object({ instance: z.string().uuid(), working: z.array(z.string()), delegations: z.array(z.unknown()).nullable() });
 export const bridgeFailureSchema = z.object({ code: z.string(), message: z.string() });

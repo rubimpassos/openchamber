@@ -400,19 +400,23 @@ the delegation records, workflow agents, and collecting and delivering results. 
   and gives the delegation code the same few functions of `host.ts` it uses in one process. The agent server gets no
   way to call the front door, which it would need a credential for. `ownership.ts` refuses the route to browsers.
 - **What crosses to the agent server.** A `WorkNode` without route addresses, and the live state of machines whose
-  agents switch is on. Tokens, addresses and windows stay on the front door.
+  agents switch is on. Tokens, addresses and windows stay on the front door. A failed request crosses as its code and a
+  fixed sentence, because the reason may name the address; the front door logs the reason.
 - **What the agent server may ask.** `bridge-permissions.ts` is a closed list by method, exact path and action, checked
   on the front door, because the agent server is not trusted. The front door also checks the machine's agents switch
   there; collecting results and stopping a workflow agent stay allowed when it is off, as in one process.
-- **At most once.** A request that was handed out is never handed out again. A front door that connects again fails the
-  ones the former connection took, since the machine may have received them. One that nobody collects within
-  5 seconds of silence fails, so an agent learns at once that the machines are away.
+- **At most once.** A request that was handed out is never handed out again. After a broken poll the front door connects
+  again under the same `instance` and names the requests it still has; the agent server keeps waiting for those and
+  fails the others, saying that the work may have been done. The front door posts an answer up to five times, since a
+  lost one would leave work running that nobody recorded. A request nobody collects within 5 seconds of silence fails,
+  so an agent learns at once that the machines are away. Time spent in the queue counts against the asker's deadline.
 - **State is pulled.** `known()` reads the machines through the bridge at most once a second, and every caller of
   `liveOf` calls it first. Pushing each change was the alternative; slot changes are announced to nobody, so agents
   would have read old slots.
 - **Records.** The agent server's `delegations.json` is the authority. The front door writes a copy, sent with the next
   poll after a change, and nests machine sessions from it. An agent server without a file takes over the front door's
-  records on the first connection, which moves the ones from before a split.
+  records on the first connection, which moves the ones from before a split. A front door that cannot read its copy
+  connects only when the agent server has a file, which then replaces the copy; otherwise the copy may be the only one.
 - **Results.** The agent server collects and delivers them; the front door only passes on a machine's hint that its
   outbox has something. Version 2.12.10 of the fork delivered from the front door instead, which skipped the parent's
   Watch policy and workflow agents.

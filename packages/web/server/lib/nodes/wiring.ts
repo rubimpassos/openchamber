@@ -401,7 +401,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', is
   const delegation = createDelegation({
     host: workHost,
     delegations,
-    holderOf: bridge ? (sessionId) => bridge.holderOf(sessionId, false) : sessions.holderOf,
+    holderOf: bridge?.claimantOf ?? sessions.holderOf,
     isHubSession,
     drain: (nodeId) => { void outboxReader?.drain(nodeId); },
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
@@ -476,7 +476,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', is
     host: workHost,
     delegation,
     delegations,
-    holderOf: bridge ? async (sessionId) => (await isHubSession(sessionId) ? null : bridge.holderOf(sessionId, true)) : findHolder,
+    holderOf: bridge ? async (sessionId) => (await isHubSession(sessionId) ? null : bridge.findHolder(sessionId)) : findHolder,
     isHubSession,
     autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
