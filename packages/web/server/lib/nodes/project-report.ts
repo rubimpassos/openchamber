@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const projectSchema = z.object({
+export const projectSchema = z.object({
   projectId: z.string().optional(),
   directory: z.string(),
   name: z.string(),

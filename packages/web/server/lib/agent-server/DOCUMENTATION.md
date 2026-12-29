@@ -467,6 +467,9 @@ stay on the front door. Its Machines owner registration must omit workflow,
 satellite and local project execution. Executor node-self routes and Magic
 Prompts stay on the agent. Their explicit ownership ignores a carried Space
 directory: host project prompts and machine state cannot be read from a Space.
+Agents reach those machines through the front door, which polls the agent server
+for their requests and checks each against a closed list (*Machines for agents
+behind a front door* in [Machines](../nodes/DOCUMENTATION.md)).
 
 Account sync and sign-in inventory remain agent-owned while the front door's
 sync runtime is absent. This preserves the executor-only adapters but does not

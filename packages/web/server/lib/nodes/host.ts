@@ -39,7 +39,7 @@ export type NodeReach = 'checking' | 'online' | 'unreachable' | 'needs_update' |
 
 const healthSchema = z.object({ serverId: z.string().optional() }).passthrough();
 const slotsSchema = z.object({ total: z.number(), busy: z.number(), free: z.number() });
-const statusSchema = z.object({
+export const nodeLiveStatusSchema = z.object({
   icon: machineIcon.optional().catch(undefined),
   v: z.literal(1),
   serverId: z.string(),
@@ -53,7 +53,7 @@ const statusSchema = z.object({
   agentsOff: z.array(z.string()).optional().catch(undefined),
 });
 
-export type NodeLiveStatus = z.infer<typeof statusSchema>;
+export type NodeLiveStatus = z.infer<typeof nodeLiveStatusSchema>;
 export type { NodeProjectEntry, NodeSidebarEntry };
 
 interface NodeState {
@@ -250,7 +250,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const answer = await sendToNode(connection, { path: '/api/openchamber/node/status', headers: { authorization: `Bearer ${token}` }, timeoutMs, signal });
     if (answer.status === 404) return { connection, status: null, reach: 'needs_update' as const };
     if (answer.status === 401 || answer.status === 403) throw new NodeError('node_refused', 'The machine no longer accepts the hub\'s token; add it again');
-    const status = answer.status === 200 ? parseJsonAnswer(answer, statusSchema) : null;
+    const status = answer.status === 200 ? parseJsonAnswer(answer, nodeLiveStatusSchema) : null;
     if (!status) throw new NodeError('node_unreachable', `The machine answered its status with ${answer.status}`);
     if (status.serverId !== node.serverId) throw new NodeError('server_mismatch', 'A different OpenChamber answered the status request');
     return { connection, status, reach: 'online' as const };
@@ -437,7 +437,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     result.connection.expect?.(node.serverId);
     state.connections.set(JSON.stringify(result.route), result.connection);
     state.wantedAt = now();
-    const parsed = statusSchema.safeParse(result.status);
+    const parsed = nodeLiveStatusSchema.safeParse(result.status);
     const verified = parsed.success || result.status === null
       ? { node, route: result.route, token: result.enrollment.token, status: parsed.data ?? null }
       : undefined;
@@ -719,7 +719,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
 
   const acceptStatus = <Status,>(nodeId: string, value: Status) => {
     const state = states.get(nodeId);
-    const parsed = statusSchema.safeParse(value);
+    const parsed = nodeLiveStatusSchema.safeParse(value);
     if (!state || !parsed.success || state.reach !== 'online') return false;
     const node = known.nodes.find((entry) => entry.id === nodeId);
     if (node && parsed.data.serverId !== node.serverId) return false;

@@ -11,11 +11,11 @@ import { autoCandidates, passedOverText } from './auto.js';
 import type { AutoSources } from './auto.js';
 import type { Delegation } from './delegation.js';
 import { nodeKeyOf } from './paths.js';
-import type { NodeRecord } from './registry.js';
+import type { WorkNode } from './bridge-contract.js';
 import type { WorkflowAgentResults } from './result-delivery.js';
 
 const CALL_TIMEOUT_MS = 120_000;
-const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up', 'workflow-agent.pool-reply', 'workflow-agent.pool-notice']);
+export const NEW_WORK_ACTIONS: ReadonlySet<string> = new Set(['workflow-agent.start', 'workflow-agent.follow-up', 'workflow-agent.pool-reply', 'workflow-agent.pool-notice']);
 
 let port: MachineAgentPort | null = null;
 
@@ -63,7 +63,7 @@ const withFreeSlots = (sources: AutoSources): AutoSources => ({
 });
 
 export function createMachineAgentPort({ host, delegation, autoSources, localName, drain }: {
-  host: Pick<AutoSources, 'liveOf'> & { known(): Promise<NodeRecord[]>; isBlocked(): boolean };
+  host: Pick<AutoSources, 'liveOf'> & { known(): Promise<WorkNode[]>; isBlocked(): boolean };
   delegation: Pick<Delegation, 'resolveNodeForAgents' | 'callerIdentity' | 'projectsOf' | 'matchingFolders' | 'callJson'>;
   autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
   localName: () => string;
@@ -75,7 +75,7 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
     return identity;
   };
 
-  const placementOn = async (node: NodeRecord, identity: string): Promise<AgentPlacement> => {
+  const placementOn = async (node: WorkNode, identity: string): Promise<AgentPlacement> => {
     const folders = delegation.matchingFolders(await delegation.projectsOf(node.id), identity);
     const [only] = folders;
     if (folders.length === 1 && only) return { nodeId: node.id, name: node.name, directory: nodeKeyOf(node.id, only.directory) };
@@ -83,10 +83,10 @@ export function createMachineAgentPort({ host, delegation, autoSources, localNam
     throw new OpenChamberControlError(`${node.name} does not have this project`, 400);
   };
 
-  const updateRequired = (node: NodeRecord) => new OpenChamberControlError(
+  const updateRequired = (node: WorkNode) => new OpenChamberControlError(
     `Update OpenChamber on ${node.name} before retrying this Squad task. This machine needs support for worker reports and permissions.`,
     409, { code: 'squad_update_required' });
-  const requireSquad = async (node: NodeRecord) => {
+  const requireSquad = async (node: WorkNode) => {
     const status = await autoSources.askStatus(node.id, 5000).catch(() => null);
     if (!status) throw new OpenChamberControlError(`Could not check Squad support on ${node.name}. Reconnect the machine and retry.`, 503, { code: 'squad_status_unavailable' });
     if (!status.capabilities.includes(NODE_SQUAD_CAPABILITY)) throw updateRequired(node);

@@ -9,8 +9,9 @@ import { failureCode, isRouteRefusal } from './errors.js';
 import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS } from './agent-actions.js';
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
 import { nodeKeyOf, parseNodeKey } from './paths.js';
-import type { NodeRecord, NodeRoute } from './registry.js';
-import { parseJsonOrNull, readAnswerText, type StreamAnswer, type StreamRequest } from './transport.js';
+import type { WorkNode } from './bridge-contract.js';
+import type { NodeRoute } from './registry.js';
+import { parseJsonOrNull, readAnswerText, type StreamAnswer } from './transport.js';
 
 export type WorkTarget = { kind: 'local' } | { kind: 'node'; node: string } | { kind: 'auto' };
 export type ResolvedTarget = { kind: 'local' } | { kind: 'node'; nodeId: string; name: string; chosenBy: 'caller' | 'auto' };
@@ -53,10 +54,18 @@ type MachineCreateInput = z.infer<typeof forwardedCreateSchema> & { directory: s
 export const RESULT_PENDING_NOTE = 'The session runs on that machine in the background. Its answer will be delivered to you automatically as a message when its turn ends, and you will continue from there; every later answer of it comes the same way until it is archived. Do not poll, sleep, or call session.messages to wait for it; carry on with other work or end your turn.';
 export const RESULT_NOT_SCHEDULED = { status: 'not-scheduled', note: 'The machine did not dispatch the prompt, so no answer is scheduled for this request.' } as const;
 
+export interface DelegationRequest {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body: Buffer | null;
+  timeoutMs: number;
+}
+
 interface DelegationHost {
-  known(): Promise<NodeRecord[]>;
+  known(): Promise<WorkNode[]>;
   liveOf(nodeId: string): { reach: NodeReach; route: NodeRoute['kind'] | null; status: NodeLiveStatus | null; projects: NodeProjectEntry[] | null };
-  request(nodeId: string, request: StreamRequest): Promise<StreamAnswer>;
+  request(nodeId: string, request: DelegationRequest): Promise<Pick<StreamAnswer, 'status' | 'body'>>;
   want(nodeId: string): void;
 }
 
@@ -69,7 +78,7 @@ export class MachineCallError extends OpenChamberControlError {
   }
 }
 
-export const agentsOff = (node: Pick<NodeRecord, 'name'>) => new MachineCallError(
+export const agentsOff = (node: Pick<WorkNode, 'name'>) => new MachineCallError(
   `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`, 403, 'agents_off',
 );
 
@@ -77,13 +86,13 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
   host: DelegationHost;
   delegations: Delegations;
   readIdentity: (directory: string) => Promise<string | null>;
-  holderOf: (sessionId: string) => string | null;
+  holderOf: (sessionId: string) => string | null | Promise<string | null>;
   isHubSession: (sessionId: string) => Promise<boolean>;
   drain: (nodeId: string) => void;
 }) {
   const callJson = async (nodeId: string, request: { method: string; path: string; body?: object; timeoutMs: number }) => {
     host.want(nodeId);
-    let answer: StreamAnswer;
+    let answer: Pick<StreamAnswer, 'status' | 'body'>;
     let text: string;
     try {
       answer = await host.request(nodeId, {
@@ -136,7 +145,7 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
 
   const matchingFolders = (projects: readonly NodeProjectEntry[], identity: string) => projects.filter((project) => project.identity === identity);
 
-  const folderOn = async (node: NodeRecord, input: ControlInput, contextDirectory: string | null) => {
+  const folderOn = async (node: WorkNode, input: ControlInput, contextDirectory: string | null) => {
     const named = z.string().trim().min(1).safeParse(input.directory).data ?? null;
     const key = named ? parseNodeKey(named) : null;
     if (key) {
@@ -157,11 +166,11 @@ export function createDelegation({ host, delegations, readIdentity, holderOf, is
 
   const isKnownSession = async (nodeId: string, sessionId: string) => {
     if (await isHubSession(sessionId)) return true;
-    return (holderOf(sessionId) ?? nodeId) !== nodeId || delegations.nodeOf(sessionId) !== null;
+    return (await holderOf(sessionId) ?? nodeId) !== nodeId || delegations.nodeOf(sessionId) !== null;
   };
 
   const start = async ({ node, chosenBy, parentSessionId, input, contextDirectory, owned, requireSlot }: {
-    node: NodeRecord;
+    node: WorkNode;
     chosenBy: 'caller' | 'auto';
     parentSessionId: string | null;
     input: ControlInput;

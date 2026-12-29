@@ -3044,7 +3044,7 @@ async function main(options: WebUiServerOptions = {}) {
     hasPendingRequests: (id) => autoReviewRuntime?.holdsDelivery(id) === true || sessionRuntime.getPendingBlockingRequestsSnapshot()[id] !== undefined,
   });
   const machines = createMachinesRuntime({ getRelayIdentity: () => relayServiceInstance?.getRelayIdentity() ?? Promise.reject(new Error('This OpenChamber has no machine identity yet')),
-    executionRole: FRONT_DOOR ? 'owner' : 'executor',
+    executionRole: FRONT_DOOR ? 'owner' : 'executor', isAgentServer: AGENT_SERVER,
     publishedStatus: (...args) => sessionRuntime.confirmRemoteStatus(...args, sessionLead?.needsRemoteStatus),
     ...(watchRuntime ? { watchReports: watchRuntime.reports } : {}),
     onSessionReport: (id) => { void dispatchResultsRuntime?.flushWhenNobodyWorks(id); },

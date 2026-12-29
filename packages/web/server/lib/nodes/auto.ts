@@ -1,5 +1,6 @@
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
-import type { NodeRecord, NodeRoute } from './registry.js';
+import type { WorkNode } from './bridge-contract.js';
+import type { NodeRoute } from './registry.js';
 
 const AUTO_STATUS_MAX_AGE_MS = 10_000;
 const AUTO_STATUS_ASK_MS = 5_000;
@@ -8,7 +9,7 @@ const ROUTE_ORDER = { local: 0, direct: 1, ssh: 2, forward: 2, relay: 3 } satisf
 
 type AutoCandidate =
   | { kind: 'local'; free: number }
-  | { kind: 'node'; node: NodeRecord; free: number; route: NodeRoute['kind'] };
+  | { kind: 'node'; node: WorkNode; free: number; route: NodeRoute['kind'] };
 
 interface PassedOver {
   name: string;
@@ -24,7 +25,7 @@ export interface AutoLive {
 }
 
 export interface AutoSources {
-  nodes: () => Promise<NodeRecord[]>;
+  nodes: () => Promise<WorkNode[]>;
   liveOf: (nodeId: string) => AutoLive;
   askStatus: (nodeId: string, timeoutMs: number) => Promise<NodeLiveStatus | null>;
   local: () => Promise<{ included: boolean; free: number; total: number; models: string[] | null }>;
@@ -45,7 +46,7 @@ export async function autoCandidates(sources: AutoSources, { identity, model, lo
   const candidates: AutoCandidate[] = [];
   const passed: PassedOver[] = [];
 
-  const judge = async (node: NodeRecord): Promise<AutoCandidate | PassedOver> => {
+  const judge = async (node: WorkNode): Promise<AutoCandidate | PassedOver> => {
     if (!node.auto) return { name: node.name, reason: 'excluded from auto machine selection' };
     if (!identity) return { name: node.name, reason: 'this project has no git origin to find it by' };
     const live = sources.liveOf(node.id);

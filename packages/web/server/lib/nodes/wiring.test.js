@@ -12,7 +12,6 @@ const TEXT = 'the text of the agent';
 const closers = [];
 
 afterEach(async () => {
-  vi.useRealTimers();
   for (const close of closers.splice(0).reverse()) await close();
 });
 
@@ -21,7 +20,7 @@ afterEach(async () => {
  * computer's OpenCode. The machine has claimed `claimed` before the hub's index saw any of those ids, the registry
  * holds a row of the machine for each of `recorded`, and the machine's outbox holds `outbox`.
  */
-const hub = async ({ claimed = [], recorded = [], outbox = [], startAnswers = 'ses_new', openCodeAnswers = true, wiring = {} } = {}) => {
+const hub = async ({ claimed = [], recorded = [], outbox = [], startAnswers = 'ses_new', openCodeAnswers = true } = {}) => {
   const received = [];
   const posted = [];
   const server = http.createServer((req, res) => {
@@ -68,7 +67,7 @@ const hub = async ({ claimed = [], recorded = [], outbox = [], startAnswers = 's
     authenticateClientToken: async () => null, readSessionMetadata: async () => undefined, updateSessionMetadata: async () => ({ changed: false }),
     globalEventHub: { subscribeEvent: () => () => undefined, subscribeStatus: () => () => undefined, injectEvent: () => undefined },
     broadcastUiEvent: () => undefined, buildOpenCodeUrl: (route) => `http://127.0.0.1:${server.address().port}/opencode${route}`, getOpenCodeAuthHeaders: () => ({}),
-    isSpaceSessionId: (sessionId) => sessionId === 'ses_space', ...wiring,
+    isSpaceSessionId: (sessionId) => sessionId === 'ses_space',
   });
   closers.push(() => runtime.close());
   // A session list waits for the saved claims, so the claim is in the index before the action asks for it.
@@ -77,7 +76,7 @@ const hub = async ({ claimed = [], recorded = [], outbox = [], startAnswers = 's
   await runtime.loadTeam();
   const here = vi.fn(async () => ({ where: 'here' }));
   const route = (action, input) => machineWork.route(action, input, '/Users/me/app', { contextSessionId: 'ses_parent' }, here);
-  return { node, received, posted, here, route, runtime };
+  return { node, received, posted, here, route };
 };
 
 describe('an agent action by session id, against a machine that claimed the id', () => {
@@ -139,13 +138,12 @@ describe('a start on a machine, as the server wires it', () => {
     await expect(start(await hub({ startAnswers }))).rejects.toMatchObject({ statusCode: 502 });
   });
 
-  const early = {
-    id: 'msg_0000000000000000000001', hub: 'hub', recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_new',
-    text: 'Done', description: 'Quick', metadata: { source: 'openchamber-session', sessionID: 'ses_new', state: 'completed' },
-    wake: true, at: new Date().toISOString(), acked: false,
-  };
-
   it('delivers a result that came before the record at once, without a sweep', async () => {
+    const early = {
+      id: 'msg_0000000000000000000001', hub: 'hub', recipient: { kind: 'session', sessionId: 'ses_parent' }, sessionId: 'ses_new',
+      text: 'Done', description: 'Quick', metadata: { source: 'openchamber-session', sessionID: 'ses_new', state: 'completed' },
+      wake: true, at: new Date().toISOString(), acked: false,
+    };
     const machine = await hub({ outbox: [early] });
 
     await machine.route('session.create', { target: { kind: 'node', node: 'island' }, directory: `/nodes/${machine.node.id}/srv/app`, prompt: TEXT, ownWork: true });
@@ -155,30 +153,5 @@ describe('a start on a machine, as the server wires it', () => {
 
   it('takes a new id', async () => {
     await expect(start(await hub())).resolves.toMatchObject({ sessionId: 'ses_new' });
-  });
-});
-
-describe('a front door, which keeps the records while the agent keeps the sessions', () => {
-  it('delivers a result through the agent on its sweep, and does not wake a parent archived there', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const result = {
-      id: 'msg_0000000000000000000001', hub: 'hub', recipient: { kind: 'session', sessionId: 'ses_other' }, sessionId: 'ses_child',
-      text: 'Done', description: 'Quick', metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'completed' },
-      wake: true, at: new Date().toISOString(), acked: false,
-    };
-    const agentUpstream = {
-      buildUrl: (route) => `http://agent.test${route}`,
-      fetch: vi.fn(async (_url, init) => Response.json(init.method === 'POST' ? {} : { data: { id: 'ses_other', time: { archived: 2 } } })),
-    };
-    const isSessionArchived = () => { throw new Error('Session archive is unavailable in this server mode'); };
-    const machine = await hub({ recorded: ['ses_child'], outbox: [result], wiring: { executionRole: 'owner', agentUpstream, isSessionArchived } });
-    await machine.runtime.start();
-
-    const posts = () => agentUpstream.fetch.mock.calls.filter(([, init]) => init.method === 'POST');
-    await vi.waitFor(() => { vi.advanceTimersByTime(60_000); expect(posts().length).toBeGreaterThan(0); });
-    const [[url, { body }]] = posts();
-    expect(url).toContain('/api/session/ses_other/synthetic');
-    expect(JSON.parse(body)).toMatchObject({ id: result.id, resume: false });
-    expect(machine.posted).toEqual([]);
   });
 });

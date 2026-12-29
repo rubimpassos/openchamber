@@ -6,7 +6,7 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import type { Delegations } from './delegations.js';
 import { failureCode } from './errors.js';
 import type { NodeReach } from './host.js';
-import type { NodeRecord } from './registry.js';
+import type { WorkNode } from './bridge-contract.js';
 
 const OUTBOX_DRAIN_INTERVAL_MS = 60_000;
 const OUTBOX_TIMEOUT_MS = 15_000;
@@ -17,7 +17,7 @@ const ackSchema = z.object({ acknowledged: z.number().int().nonnegative() });
 export type Delivery = 'delivered' | 'parent-gone' | 'skipped';
 
 interface OutboxReaderHost {
-  known(): Promise<NodeRecord[]>;
+  known(): Promise<WorkNode[]>;
   reachOf(nodeId: string): NodeReach | null;
   want(nodeId: string): void;
 }
@@ -27,7 +27,7 @@ export function createOutboxReader({ host, delegations, pendingWorkflowNodes, ca
   pendingWorkflowNodes?: (() => Promise<Set<string>>) | undefined;
   delegations: Pick<Delegations, 'openFor' | 'close' | 'load'>;
   callJson: (nodeId: string, request: { method: string; path: string; body?: { ids: string[] }; timeoutMs: number }) => Promise<JsonValue | null>;
-  deliver: (entry: OutboxEntry, node: NodeRecord) => Promise<Delivery>;
+  deliver: (entry: OutboxEntry, node: WorkNode) => Promise<Delivery>;
   intervalMs?: number;
   logger?: { warn?: (message: string) => void };
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setInterval>;

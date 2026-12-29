@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -27,8 +28,9 @@ type DelegationRecord = z.infer<typeof delegationSchema>;
 
 const CLOSED_KEEP_MS = 7 * 24 * 60 * 60_000;
 
-export function createDelegations({ directory, now = Date.now, logger = console }: {
+export function createDelegations({ directory, onCommit = () => undefined, now = Date.now, logger = console }: {
   directory: string;
+  onCommit?: () => void;
   now?: () => number;
   logger?: { warn?: (message: string) => void };
 }) {
@@ -36,8 +38,13 @@ export function createDelegations({ directory, now = Date.now, logger = console 
   let items: DelegationRecord[] = [];
   let team: DelegationRecord[] = [];
   const open = new Map<string, DelegationRecord>();
+  const process = randomUUID();
+  let commits = 0;
+  let isStored = false;
   const commit = (records: DelegationRecord[]) => {
     items = records;
+    isStored = true;
+    commits += 1;
     team = records.filter(entry => entry.owned !== false && entry.recipient.kind === 'session');
     open.clear();
     for (const entry of records) {
@@ -45,7 +52,12 @@ export function createDelegations({ directory, now = Date.now, logger = console 
       const key = `${entry.nodeId}:${entry.sessionId}`;
       if (!open.has(key)) open.set(key, entry);
     }
+    onCommit();
   };
+  const parsedRecords = (raw: readonly unknown[]) => raw.flatMap((entry) => {
+    const parsed = delegationSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
   let loading: Promise<void> | null = null;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -57,10 +69,7 @@ export function createDelegations({ directory, now = Date.now, logger = console 
         logger.warn?.('[nodes] the delegation registry could not be read; it starts empty');
         return;
       }
-      commit(stored.data.delegations.flatMap((entry) => {
-        const parsed = delegationSchema.safeParse(entry);
-        return parsed.success ? [parsed.data] : [];
-      }));
+      commit(parsedRecords(stored.data.delegations));
     }, (error: Error) => {
       loading = null;
       throw error;
@@ -107,6 +116,23 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     result: undefined,
   }));
 
+  /** Takes over the records another server kept until now. Records of its own win: it takes none once it has any file. */
+  const adopt = async (raw: readonly unknown[]) => {
+    await load();
+    const records = parsedRecords(raw);
+    if (isStored || records.length === 0) return;
+    await change((current) => ({ next: isStored ? current : records, result: undefined }));
+  };
+
+  /** Follows the server that owns the records and answers the machines whose sessions got another parent. */
+  const mirror = (raw: readonly unknown[]) => change((current) => {
+    const next = parsedRecords(raw);
+    const parentsOf = (records: readonly DelegationRecord[]) => new Map(records.map((entry) => [`${entry.nodeId}:${entry.sessionId}`, entry.closedAt === null ? entry.parentSessionId : null]));
+    const before = parentsOf(current);
+    const changed = [...parentsOf(next)].filter(([key, parent]) => (before.get(key) ?? null) !== parent).map(([key]) => key.split(':', 1)[0] ?? '');
+    return { next, result: [...new Set(changed)] };
+  });
+
   const find = (nodeId: string, sessionId: string) => open.get(`${nodeId}:${sessionId}`) ?? null;
 
   const findClosed = (nodeId: string, sessionId: string) => items.find((entry) => entry.nodeId === nodeId && entry.sessionId === sessionId
@@ -118,6 +144,10 @@ export function createDelegations({ directory, now = Date.now, logger = console 
     close,
     reopen,
     enableDelivery,
+    adopt,
+    mirror,
+    all: (): readonly DelegationRecord[] => items,
+    revision: () => `${process}:${commits}`,
     find,
     findClosed,
     team: () => team,

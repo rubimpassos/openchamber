@@ -58,14 +58,8 @@ The hub side of other machines: the registry of machines this server knows, the 
   local workflow, project, outbox or satellite routes. Startup skips satellite
   restoration and result-outbox recovery. Registry and account persistence stay
   on the owner; executor credentials are never substituted with a hub bearer.
-  Sessions started on a machine before the server was split keep their records
-  there, so the owner's one-minute outbox sweep delivers their results. The
-  agent has no machines of its own and starts none. The owner asks the agent
-  whether the parent is archived and sends the result through `agentUpstream`.
-  While the agent cannot say, the result stays in the machine's outbox. This
-  route applies the agent's folder trust, so a parent whose folder is no longer
-  trusted gets its results once the person trusts it again. The Watch policy of
-  a parent does not apply here: every result goes out on its own.
+  The agents of the server behind it reach these machines as described in
+  *Machines for agents behind a front door*.
 - The hub's token is in no answer, log line or error text, and never in `nodes.json`.
 - One row per machine: a machine is identified by its `serverId`, and adding a machine whose `serverId` is registered updates that row's routes, client id and token. The token issued last replaced the earlier one on the machine (the machine's dedupe key for a hub is `hub:<hub serverId>`). A record can hold the window half, the hub half, or both. A window whose `serverId` is not known yet (a direct address saved by an older desktop) is its own row until linking learns the `serverId`; then it joins the row with that `serverId`, which keeps its id, so session keys `/nodes/<id>` stay valid. Joining keeps every window of both rows (a direct address and an SSH instance of the same server stay two ways in, each with its token, headers and SSH settings), so no host id a window or the start-up default names ever disappears.
 - `registry.list()` gives only records with a hub half (`clientId` and `serverId` set), so probing, sessions, events, the dispatcher and Auto never see a window-only record. `registry.machines()` gives every record, for the Settings list and the desktop shell.
@@ -394,6 +388,37 @@ Known residuals of delegation, each needing two faults or a narrow race:
 - A machine renamed between a delivery and its lost ack: the repeated delivery keeps the old name in the parent.
 - **Workflow agents** (`workflow-agents.ts`). The port the workflow router (`../workflows/machine-agents.ts`) uses: `candidates` resolves a target to a placement on a machine (the folder matched as for a session, Auto through `autoCandidates`, `null` for this computer), and answers an empty list while every candidate that fits is out of slots so the run waits; `call` posts `{ action, input }` to the machine's `/api/openchamber/node/workflow-agent`; `drain` collects its outbox. `workflowAgentResults` is the handler `../../runtime.ts` sets with `setWorkflowAgentResultHandler`: it reads the turn from the entry and answers only after the run has saved it. Unlike a session, every workflow agent on a machine takes a slot, since a run fans out many agents at once and the slot is what keeps them from overfilling the machine.
 - Small named hooks for the later steps: `setWorkflowAgentResultHandler` (hub side), `setSatelliteHooks({ stateOf })` (Auto).
+
+## Machines for agents behind a front door
+
+With a separate agent server (`../agent-server/DOCUMENTATION.md`) the front door owns the registry, the tokens, the
+connections and the session index, and the agent server owns everything about agents' work: the control actions, Auto,
+the delegation records, workflow agents, and collecting and delivering results. The bridge joins the two.
+
+- **Direction.** The front door calls, the agent server answers. `bridge-owner.ts` holds a poll open on
+  `/api/openchamber/machine-bridge/next`, does the work it gets and posts the answer; `bridge-agent.ts` keeps the queue
+  and gives the delegation code the same few functions of `host.ts` it uses in one process. The agent server gets no
+  way to call the front door, which it would need a credential for. `ownership.ts` refuses the route to browsers.
+- **What crosses to the agent server.** A `WorkNode` without route addresses, and the live state of machines whose
+  agents switch is on. Tokens, addresses and windows stay on the front door.
+- **What the agent server may ask.** `bridge-permissions.ts` is a closed list by method, exact path and action, checked
+  on the front door, because the agent server is not trusted. The front door also checks the machine's agents switch
+  there; collecting results and stopping a workflow agent stay allowed when it is off, as in one process.
+- **At most once.** A request that was handed out is never handed out again. A front door that connects again fails the
+  ones the former connection took, since the machine may have received them. One that nobody collects within
+  5 seconds of silence fails, so an agent learns at once that the machines are away.
+- **State is pulled.** `known()` reads the machines through the bridge at most once a second, and every caller of
+  `liveOf` calls it first. Pushing each change was the alternative; slot changes are announced to nobody, so agents
+  would have read old slots.
+- **Records.** The agent server's `delegations.json` is the authority. The front door writes a copy, sent with the next
+  poll after a change, and nests machine sessions from it. An agent server without a file takes over the front door's
+  records on the first connection, which moves the ones from before a split.
+- **Results.** The agent server collects and delivers them; the front door only passes on a machine's hint that its
+  outbox has something. Version 2.12.10 of the fork delivered from the front door instead, which skipped the parent's
+  Watch policy and workflow agents.
+- **Not covered.** The front door alone reads the machines' event streams, so a lead's team list on the agent server
+  has no live status or pending question of a session on a machine; its reports arrive. Satellites do not exist on a
+  split server.
 
 ## Decisions
 

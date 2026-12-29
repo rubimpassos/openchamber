@@ -3,12 +3,12 @@ import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } fro
 import type { OutboxEntry } from '../node-self/outbox.js';
 import type { Delegations } from './delegations.js';
 import type { Delivery } from './outbox-reader.js';
-import type { NodeRecord } from './registry.js';
+import type { WorkNode } from './bridge-contract.js';
 import type { WatchReports } from '../watch/contracts.js';
 
 const DELIVERY_TIMEOUT_MS = 15_000;
 
-export type WorkflowAgentResults = (entry: OutboxEntry, node: NodeRecord) => Promise<Delivery>;
+export type WorkflowAgentResults = (entry: OutboxEntry, node: WorkNode) => Promise<Delivery>;
 
 const hasStatusNumber = (value: unknown): value is { status: number } =>
   value !== null && typeof value === 'object' && 'status' in value && typeof value.status === 'number';
@@ -24,7 +24,7 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
   fetchImpl?: typeof fetch;
   logger?: { log?: (message: string) => void; warn?: (message: string) => void };
 }) {
-  return async (entry: OutboxEntry, node: NodeRecord): Promise<Delivery> => {
+  return async (entry: OutboxEntry, node: WorkNode): Promise<Delivery> => {
     const { recipient } = entry;
     if (recipient.kind === 'workflow-agent') return workflowAgents()?.(entry, node) ?? 'skipped';
     const record = delegations.find(node.id, entry.sessionId) ?? delegations.findClosed(node.id, entry.sessionId);
@@ -45,8 +45,8 @@ export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCod
     const deferred = await watchReports?.accept(parentId, entry.id, message, entry.wake);
     onSessionReport(parentId);
     if (deferred) return 'delivered';
-    // Not known: the result stays in the machine's outbox for the next sweep, so an archived parent is never woken.
-    const resume = !(await isSessionArchived(parentId)) && entry.wake;
+    const archived = await Promise.resolve(isSessionArchived(parentId)).catch(() => false);
+    const resume = entry.wake && archived !== true;
     try {
       await sendSyntheticWithConflictRecovery(entry.id, {
         send: async (id) => {

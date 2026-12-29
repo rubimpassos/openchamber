@@ -14,13 +14,13 @@ import type { Delegation, ResolvedTarget } from './delegation.js';
 import type { Delegations } from './delegations.js';
 import { NODE_SESSION_READ_TIMEOUT_MS } from './host.js';
 import { nodeKeyOf, parseNodeKey } from './paths.js';
-import type { NodeRecord } from './registry.js';
-import { HOLDER_AGENT_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS, NODE_AGENT_TOOLS_CAPABILITY, NODE_SCHEDULE_APPROVAL_CAPABILITY } from './agent-actions.js';
+import type { WorkNode } from './bridge-contract.js';
+import { HOLDER_AGENT_ACTIONS, SESSION_BY_ID_ACTIONS, TARGETED_AGENT_ACTIONS, SCHEDULER_ACTIONS, NODE_AGENT_TOOLS_CAPABILITY, NODE_SCHEDULE_APPROVAL_CAPABILITY } from './agent-actions.js';
 import { NODE_QUOTA_CAPABILITY } from '../node-self/status.js';
 
 export const MACHINE_ACTIONS = new Set(['machines.list']);
 const TARGETED_ACTIONS = new Set(['session.create', 'models.search', ...TARGETED_AGENT_ACTIONS]);
-const BY_ID_ACTIONS = new Set(['session.send', 'session.fork', 'session.status', 'session.messages', 'session.archive', ...HOLDER_AGENT_ACTIONS]);
+const BY_ID_ACTIONS = new Set([...SESSION_BY_ID_ACTIONS, ...HOLDER_AGENT_ACTIONS]);
 const STATUS_TIMEOUT_MS = 5_000;
 
 const createdSchema = z.object({ sessionId: z.string().min(1), promptDispatched: z.boolean().optional() }).passthrough();
@@ -49,7 +49,7 @@ interface MachineWorkContext {
 
 interface MachineWorkDependencies {
   host: {
-    known(): Promise<NodeRecord[]>;
+    known(): Promise<WorkNode[]>;
     liveOf(nodeId: string): AutoLive;
     isBlocked(): boolean;
   };
@@ -87,7 +87,7 @@ const textOf = (value: ControlInput['model']) => z.string().trim().min(1).safePa
 
 const CAPABILITY_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 const MAX_CAPABILITIES = 32;
-const lastReportedStatus = (node: NodeRecord) => (node.last?.platform ? node.last : null);
+const lastReportedStatus = (node: WorkNode) => (node.last?.platform ? node.last : null);
 const sanitizedCapabilities = (reported: readonly string[] | undefined) => {
   if (!reported) return null;
   return reported.filter((name) => name.length <= 64 && CAPABILITY_ID.test(name)).slice(0, MAX_CAPABILITIES);
@@ -102,14 +102,14 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     if (host.isBlocked()) throw new OpenChamberControlError(dependencies.blockedMessage, 403, { code: 'enterprise_mode' });
   };
 
-  const requireAgentTools = (node: NodeRecord, action: string) => {
+  const requireAgentTools = (node: WorkNode, action: string) => {
     const capabilities = host.liveOf(node.id).status?.capabilities ?? node.last?.capabilities;
     if (!capabilities?.includes(NODE_AGENT_TOOLS_CAPABILITY) || (action === 'usage.read' && !capabilities.includes(NODE_QUOTA_CAPABILITY))) {
       throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to use ${action} there`, 409, { code: 'needs_update' });
     }
   };
 
-  const requireScheduleApproval = async (node: NodeRecord) => {
+  const requireScheduleApproval = async (node: WorkNode) => {
     const status = machineStatusSchema.safeParse(await delegation.callJson(node.id, { method: 'GET', path: '/api/openchamber/node/status', timeoutMs: NODE_SESSION_READ_TIMEOUT_MS })).data;
     if (status?.serverId === node.serverId && status.capabilities.includes(NODE_SCHEDULE_APPROVAL_CAPABILITY)) return;
     throw new OpenChamberControlError(`Update OpenChamber on ${node.name} to turn its scheduled tasks on from here, or turn this task on in Scheduled tasks on ${node.name}`, 409, { code: 'needs_update' });
@@ -143,7 +143,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     };
   };
 
-  const createOn = (node: NodeRecord, chosenBy: 'caller' | 'auto', input: ControlInput, context: MachineWorkContext, requireSlot: boolean) => {
+  const createOn = (node: WorkNode, chosenBy: 'caller' | 'auto', input: ControlInput, context: MachineWorkContext, requireSlot: boolean) => {
     if (checkDispatchFlags('session.create', input)) throw new OpenChamberControlError('A lead runs on this computer; create it without target', 400);
     if (input.folder !== undefined) throw new OpenChamberControlError('Sidebar folders are kept on this computer; create a session on another machine without folder', 400);
     if (input.wait === true) throw new OpenChamberControlError('wait is not available for a session on another machine', 400);
@@ -267,7 +267,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     }
   };
 
-  const listMine = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>, node?: NodeRecord) => {
+  const listMine = async <Answer,>(input: ControlInput, context: MachineWorkContext, here: Here<Answer>, node?: WorkNode) => {
     const local = node ? { sessions: [], directory: textOf(input.directory), archived: input.all === true ? 'included' : 'excluded', limit: positiveInteger(input.limit, null, 'limit') } : await here();
     if (input.mine !== true || !context.contextSessionId || host.isBlocked()) return local;
     const owned = delegations.ownedBy(context.contextSessionId).filter((record) => !node || record.nodeId === node.id);

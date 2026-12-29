@@ -66,6 +66,7 @@ export const OWNERSHIP: readonly OwnershipRule[] = Object.freeze(([
   { methods: ['*'], path: '/api', family: true, upgrade: true, owner: 'refused' },
   { methods: ['*'], path: '/api/spaces', family: true, owner: 'space' },
   { methods: ['*'], path: '/api/openchamber/bot-services', family: true, owner: 'refused' },
+  { methods: ['*'], path: '/api/openchamber/machine-bridge', family: true, owner: 'refused' },
   { methods: ['*'], path: '/api', family: true, owner: 'agent' },
 ] satisfies readonly OwnershipRule[]).map((rule) => Object.freeze({ ...rule, methods: Object.freeze(rule.methods) })));
 

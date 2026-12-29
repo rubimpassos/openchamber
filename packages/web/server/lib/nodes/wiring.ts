@@ -82,7 +82,8 @@ import { createNodeSessions, nodeIdOfUpstreamKey } from './sessions.js';
 import { createSatelliteRuntime } from './satellites-wiring.js';
 import { createTurnMessages } from './turn-messages.js';
 import type { AgentUpstream } from '../agent-server/agent-upstream.js';
-import { createAgentSessionArchiveReader } from '../agent-server/session-archive-reader.js';
+import { createAgentMachineBridge } from './bridge-agent.js';
+import { createOwnerMachineBridge } from './bridge-owner.js';
 import { attachMachineAgentPort, createMachineAgentPort } from './workflow-agents.js';
 import type { DesktopForward } from './transport.js';
 
@@ -250,8 +251,10 @@ export interface MachinesExtension {
   hiddenSources?: readonly string[];
 }
 
-export function createMachinesRuntime<Settings>({ executionRole = 'executor', dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, agentUpstream = null, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend, cloudAgents }: {
+export function createMachinesRuntime<Settings>({ executionRole = 'executor', isAgentServer = false, dataDir, pendingWorkflowNodes, watchReports, onSessionReport, version, readSettings, readSessionStates, openCodeClient, getServerId, getRelayIdentity, authenticateClientToken, agentsOff, readSessionMetadata, updateSessionMetadata, globalEventHub, broadcastUiEvent, publishedStatus, seedPendingRequests = () => undefined, isSpaceSessionId = () => false, buildOpenCodeUrl, getOpenCodeAuthHeaders, agentUpstream = null, isSessionArchived = () => false, writeSlotSetting = async () => { throw new Error('This server cannot change its agent slots'); }, updateSettings = async () => { throw new Error('This server cannot register projects'); }, desktopForward = null, subscribeSettingsChanges = () => () => undefined, saveMachineIcon, chatsRoots = () => [], extend, cloudAgents }: {
   executionRole?: 'owner' | 'executor';
+  /** This server runs the agents of a front door, which holds the machines (see *Machines for agents behind a front door*). */
+  isAgentServer?: boolean;
   saveMachineIcon: SaveMachineIcon;
   watchReports?: Parameters<typeof createResultDelivery>[0]['watchReports'];
   onSessionReport?: Parameters<typeof createResultDelivery>[0]['onSessionReport'];
@@ -265,8 +268,8 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   cloudAgents?: CloudAgents | null;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  /** Set on a front door: the way to the agent, which holds OpenCode and the session archive. */
-  agentUpstream?: Pick<AgentUpstream, 'fetch' | 'buildUrl'> | null;
+  /** Set on a front door: the way to the server that runs the agents. */
+  agentUpstream?: Pick<AgentUpstream, 'request'> | null;
   isSessionArchived?: (sessionId: string) => boolean | Promise<boolean>;
   writeSlotSetting?: (total: number) => Promise<void>;
   authenticateClientToken: (token: string, req: HubCandidate) => Promise<ClientAuthentication>;
@@ -361,7 +364,10 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     if (executionRole === 'owner' || !change.changedKeys.includes('projects')) return;
     hubProjects.projectsSaved().catch((error: Error) => { console.warn(`[nodes] the hub's projects could not be read: ${error.message}`); });
   });
-  const delegations = createDelegations({ directory });
+  const delegations = createDelegations({ directory, onCommit: () => bridge?.recordsChanged() });
+  const bridge = isAgentServer ? createAgentMachineBridge({ delegations, isBlocked: areRemoteMachinesBlocked }) : null;
+  // The machines agent work runs on: the front door's, or the ones in this server's own registry.
+  const workHost = bridge?.host ?? host;
   const parentOn = (nodeId: string) => (sessionId: string) => delegations.find(nodeId, sessionId)?.parentSessionId ?? null;
 
   const hubHolds = (sessionId: string, signal: AbortSignal) => executionRole === 'owner' ? Promise.resolve(false) : Promise.resolve()
@@ -393,23 +399,19 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
   });
   const isHubSession = async (sessionId: string) => isSpaceSessionId(sessionId) || await hubHolds(sessionId, AbortSignal.timeout(METADATA_TIMEOUT_MS)) === true;
   const delegation = createDelegation({
-    host,
+    host: workHost,
     delegations,
-    holderOf: sessions.holderOf,
+    holderOf: bridge ? (sessionId) => bridge.holderOf(sessionId, false) : sessions.holderOf,
     isHubSession,
-    drain: (nodeId) => { void outboxReader.drain(nodeId); },
+    drain: (nodeId) => { void outboxReader?.drain(nodeId); },
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
   });
-  const outboxReader = createOutboxReader({
+  const outboxReader = executionRole === 'owner' ? null : createOutboxReader({
     pendingWorkflowNodes,
-    host,
+    host: workHost,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({
-      delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults,
-      fetchImpl: agentUpstream?.fetch ?? fetch,
-      isSessionArchived: agentUpstream ? createAgentSessionArchiveReader(agentUpstream) : async (id) => Promise.resolve(isSessionArchived(id)).catch(() => false),
-    }),
+    deliver: createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
@@ -430,7 +432,10 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       return changed;
     },
     publishedStatus,
-    onOutbox: (nodeId) => { if (executionRole === 'executor') void outboxReader.drain(nodeId); },
+    onOutbox: (nodeId) => {
+      if (ownerBridge) ownerBridge.announceOutbox(nodeId);
+      else void outboxReader?.drain(nodeId);
+    },
     broadcastUiEvent: (event) => broadcastUiEvent(event, { remote: true }),
     onTurnEnd: async (nodeId, turnEnd) => {
       if (turnEnd.hub !== await getServerId()) return;
@@ -458,24 +463,29 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       return { included: settings.autoIncludesLocal !== false, free: slots.free, total: slots.total, models };
     },
   };
-  const agentSources = { ...autoSources, agentsOf: getServerId };
+  const agentSources = { ...autoSources, ...(bridge && { askStatus: bridge.askStatus }), agentsOf: bridge?.hubId ?? getServerId };
+  const findHolder = async (sessionId: string) => (await sessions.findHolder(sessionId) === null || isSpaceSessionId(sessionId) ? null : sessions.confirmHolder(sessionId));
+  const rereadSessions = (nodeId: string) => {
+    sessions.invalidate(nodeId);
+    events.reread(nodeId);
+  };
+  const ownerBridge = agentUpstream ? createOwnerMachineBridge({
+    upstream: agentUpstream, host, hubId: getServerId, askStatus: autoSources.askStatus, holderOf: sessions.holderOf, findHolder, delegations, reread: rereadSessions,
+  }) : null;
   const machineWorkRouter = createMachineWork({
-    host,
+    host: workHost,
     delegation,
     delegations,
-    holderOf: async (sessionId) => (await sessions.findHolder(sessionId) === null || isSpaceSessionId(sessionId) ? null : sessions.confirmHolder(sessionId)),
+    holderOf: bridge ? async (sessionId) => (await isHubSession(sessionId) ? null : bridge.holderOf(sessionId, true)) : findHolder,
     isHubSession,
     autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,
     blockedMessage: REMOTE_MACHINES_BLOCKED_ERROR,
     ...(cloudAgents && { describeCloud: cloudAgents.describe }),
-    reread: (nodeId) => {
-      sessions.invalidate(nodeId);
-      events.reread(nodeId);
-    },
+    reread: rereadSessions,
   });
-  if (executionRole === 'executor') attachMachineAgentPort(createMachineAgentPort({ host, delegation, autoSources: agentSources, localName: readServerLabel, drain: (nodeId) => { void outboxReader.drain(nodeId); } }));
+  if (executionRole === 'executor') attachMachineAgentPort(createMachineAgentPort({ host: workHost, delegation, autoSources: agentSources, localName: readServerLabel, drain: (nodeId) => { void outboxReader?.drain(nodeId); } }));
   const clientOf = async (req: IncomingMessage) => {
     const token = getBearerTokenFromRequest(req);
     return token ? authenticateClientToken(token, req) : null;
@@ -619,6 +629,10 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     return { target: { kind: 'node' as const, nodeId: first.node.id, name: first.node.name }, directory: folder ? nodeKeyOf(first.node.id, folder.directory) : null, passed };
   };
 
+  const sweepOutboxes = async () => {
+    await outboxReader?.sweep().catch((error: Error) => { console.warn(`[nodes] the delegation registry could not be read: ${error.message}`); });
+  };
+
   let workflowAgents: ReturnType<typeof registerNodeWorkflowAgents> | undefined;
   const registerRoutes = (app: Application, express: ExpressFactory, tunnelScope: { classifyRequestScope: (req: Request) => string }, workflow?: Pick<NodeWorkflowAgentsOptions, 'sessions' | 'schemaEnabled' | 'holdAnswer' | 'poolMailbox'>) => {
     const agentsOffFor = async (req: Request) => (await clientOf(req))?.client?.agentsOff;
@@ -633,6 +647,10 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       readStatus: status.read, readProjects: projects, readSidebar: async () => nodeSidebarOf(await readSettings({ surface: process.env.OPENCHAMBER_RUNTIME === 'desktop' ? 'desktop' : 'web' })),
       isActiveClientToken: async (token, req) => Boolean(await authenticateClientToken(token, req)), hubOf: hubCallerOf, agentsOff: agentsOffFor, outbox, writeSlotSetting,
       writeIcon: async icon => { await saveMachineIcon(() => ({ nodeIcon: icon })); },
+    });
+    bridge?.registerRoutes(app, express, {
+      onConnect: () => { void sweepOutboxes(); },
+      onOutbox: (nodeId) => { void outboxReader?.drain(nodeId); },
     });
     if (cloudAgents) registerCloudAgentsRoutes(app, cloudAgents);
     registerNodesRoutes(app, {
@@ -666,7 +684,9 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     setHubIdentifier(null);
     attachMachineAgentPort(null);
     workflowAgents?.close();
-    outboxReader.close();
+    bridge?.close();
+    ownerBridge?.close();
+    outboxReader?.close();
     previews.closeAll();
     domainPreviews.close();
     closeSockets();
@@ -705,7 +725,7 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
     hubCallerOf,
     hubStandingOf: async (req) => hubStandingOf(await clientOf(req)),
     outbox,
-    hasMachinesForAgents: async () => !areRemoteMachinesBlocked() && (await host.known()).some((node) => node.agents),
+    hasMachinesForAgents: async () => !areRemoteMachinesBlocked() && (await workHost.known()).some((node) => node.agents),
   };
 
   openRuntimes.add(close);
@@ -743,7 +763,8 @@ export function createMachinesRuntime<Settings>({ executionRole = 'executor', da
       await satelliteRuntime?.start();
       await host.start();
       await events.follow();
-      if (executionRole === 'executor') await outboxReader.sweep().catch((error: Error) => { console.warn(`[nodes] the delegation registry could not be read: ${error.message}`); });
+      ownerBridge?.start();
+      await sweepOutboxes();
     },
     close,
   };
