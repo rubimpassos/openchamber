@@ -3093,7 +3093,7 @@ async function main(options: WebUiServerOptions = {}) {
         classify(req) === 'space' && spacesHost ? spacesHost.middleware(req, res, next) : next()
       )));
       const upstream = requireLocalRuntime(agentUpstream, 'Agent upstream');
-      frontDoorRuntime = createFrontDoor({ upstream, getSpacesHost: () => spacesHost, hub: globalMessageStreamHub, uiAuthController: auth, isRequestOriginAllowed });
+      frontDoorRuntime = createFrontDoor({ upstream, getSpacesHost: () => spacesHost, mergeMachineSessions, machineAwareHostLimit, hub: globalMessageStreamHub, uiAuthController: auth, isRequestOriginAllowed });
       app.use(frontDoorRuntime.middleware);
       app.get(['/api/global/event', '/api/event'], frontDoorRuntime.serveEvents);
       requireLocalRuntime(server, 'HTTP server').prependListener('upgrade', frontDoorRuntime.upgradeHandler);

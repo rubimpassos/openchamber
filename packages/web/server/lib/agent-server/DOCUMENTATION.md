@@ -11,8 +11,9 @@ runtimes exist; account permissions and hostd enforce filesystem authority.
 
 `ownership.ts` is the method/path authority. Unknown API routes go to the agent;
 an agent failure never enters an owner project handler. Static assets and auth
-remain local. The global session list uses the existing Spaces merge only when
-the request has neither a directory nor a cursor.
+remain local. The global session list merges the sessions of Spaces and of other
+machines, with the paging of a single server (`planSessionPage`), only when the
+request has neither a directory nor a cursor and does not come from a hub.
 
 ## Invariants
 

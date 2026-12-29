@@ -20,7 +20,7 @@ async function listen(server) {
   cleanup.push(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
   return `http://127.0.0.1:${server.address().port}`;
 }
-async function fixture(handle, { spaces = null, fromHub = false } = {}) {
+async function fixture(handle, { spaces = null, fromHub = false, mergeMachineSessions = async (payload) => payload, machineAwareHostLimit = (limit) => limit } = {}) {
   const agent = http.createServer((req, res) => {
     if (req.url === '/auth/session') {
       req.resume();
@@ -33,7 +33,7 @@ async function fixture(handle, { spaces = null, fromHub = false } = {}) {
   const app = express();
   const server = security.guardServer(http.createServer(app), () => true);
   const door = createFrontDoor({
-    upstream, getSpacesHost: () => spaces, hub: {},
+    upstream, getSpacesHost: () => spaces, mergeMachineSessions, machineAwareHostLimit, hub: {},
     uiAuthController: { enabled: true, ensureSessionToken: async (req) => req.headers.cookie === 'owner=authorized' ? 'owner' : null },
     isRequestOriginAllowed: (req) => req.headers.origin === 'http://owner.test',
   });
@@ -187,6 +187,27 @@ describe('agent forwarding through the space dispatcher', () => {
     // Then only sanitized records reach the existing merge function.
     expect(await response.json()).toEqual({ data: [{ id: 'ses_agent', title: 'Agent' }], cursor: { next: null }, mergedByOwner: true });
     expect(mergeSessionList).toHaveBeenCalledOnce();
+  });
+  it('adds the sessions of other machines to the global list, and leaves them room in the page', async () => {
+    const seen = [];
+    const mergeMachineSessions = vi.fn(async (payload, limit, machineId) => ({ ...payload, data: [...(machineId ? [] : payload.data), { id: 'ses_remote' }], limit }));
+    const options = { mergeMachineSessions, machineAwareHostLimit: (limit) => limit - 1 };
+    const answer = (req, res) => {
+      seen.push(req.url);
+      res.end(JSON.stringify({ data: [{ id: 'ses_agent' }], cursor: { next: 'more' } }));
+    };
+    const { fetchDoor } = await fixture(answer, options);
+
+    expect(await (await fetchDoor('/api/session?limit=50')).json()).toEqual({ data: [{ id: 'ses_agent' }, { id: 'ses_remote' }], cursor: { next: 'more' }, limit: 50 });
+    expect((await (await fetchDoor('/api/session?limit=50', { headers: { 'x-openchamber-machine-head': '14451656462e' } })).json()).data).toEqual([{ id: 'ses_remote' }]);
+    expect(seen).toEqual(['/api/session?limit=49', '/api/session?limit=1']);
+    expect(mergeMachineSessions).toHaveBeenLastCalledWith(expect.anything(), 50, '14451656462e');
+
+    // A hub merges this server's sessions into its own list, so it gets only the ones that live here.
+    mergeMachineSessions.mockClear();
+    const { fetchDoor: fetchFromHub } = await fixture(answer, { ...options, fromHub: true });
+    expect((await (await fetchFromHub('/api/session?limit=50')).json()).data).toEqual([{ id: 'ses_agent' }]);
+    expect(mergeMachineSessions).not.toHaveBeenCalled();
   });
   it('fails unreachable agent requests rather than using a local route', async () => {
     // Given an agent that has stopped after the fixture was created.

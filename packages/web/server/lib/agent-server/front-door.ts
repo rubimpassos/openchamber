@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createSpaceDispatcher, forwardRequestHeaders, requestedDirectories, stripCredentialQuery } from '../spaces/dispatcher.js';
 import { createSpaceWebSocketForwarder } from '../spaces/websocket.js';
 import { sanitizeSessionListItem, writeSseChunkWithBackpressure } from '../opencode/proxy.js';
+import { planSessionPage } from '../opencode/session-list-records.js';
 import { classify, normalizedRequestUrl } from './ownership.js';
 import { isAgentPayloadAllowed } from './session-boundary.js';
 import { stripProvenance } from './stream-fields.js';
@@ -15,6 +16,7 @@ import { isJsonObject } from '../event-stream/guards.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../event-stream/contracts.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
+import type { machineAwareHostLimit, mergeMachineSessions } from '../nodes/wiring.js';
 import type { createSpacesHost } from '../spaces/host.js';
 import type { AgentUpstream } from './agent-upstream.js';
 
@@ -23,6 +25,8 @@ type UpgradeArguments = Parameters<ReturnType<typeof createSpaceWebSocketForward
 type FrontDoorOptions = Pick<SocketOptions, 'uiAuthController' | 'isRequestOriginAllowed'> & {
   readonly upstream: AgentUpstream;
   readonly getSpacesHost: () => Pick<ReturnType<typeof createSpacesHost>, 'index' | 'middleware' | 'mergeSessionList'> | null;
+  readonly mergeMachineSessions: typeof mergeMachineSessions;
+  readonly machineAwareHostLimit: typeof machineAwareHostLimit;
   readonly hub: Pick<GlobalMessageStreamHub, 'start' | 'subscribeEvent'>;
   readonly maxEventQueueBytes?: number;
 };
@@ -42,7 +46,7 @@ export const frontDoorRequestGate: RequestHandler = (req, res, next) => {
   next();
 };
 
-export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController, isRequestOriginAllowed, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
+export function createFrontDoor({ upstream, getSpacesHost, mergeMachineSessions, machineAwareHostLimit, hub, uiAuthController, isRequestOriginAllowed, maxEventQueueBytes = 2 * 1024 * 1024 }: FrontDoorOptions) {
   const isSpaceSession = (id: string) => Boolean(getSpacesHost()?.index?.claimedBy(id));
   const dispatcher = createSpaceDispatcher({ upstream });
   const sockets = createSpaceWebSocketForwarder({
@@ -106,12 +110,13 @@ export function createFrontDoor({ upstream, getSpacesHost, hub, uiAuthController
     stampClientConnection(req);
     try {
       if (req.method === 'GET' && url.pathname.toLowerCase() === '/api/session') {
-        const payload = listSchema.parse(await upstream.json(`${url.pathname}${url.search}`, { headers: forwardRequestHeaders(req.headers, '', upstream.host) }));
+        const page = planSessionPage(req, `${url.pathname}${url.search}`, !requestedDirectories(req, url).some(Boolean), machineAwareHostLimit);
+        const payload = listSchema.parse(await upstream.json(page.path, { headers: forwardRequestHeaders(req.headers, '', upstream.host) }));
         const sanitize = (records: readonly JsonValue[]) => records.filter((record) => isAgentPayloadAllowed(record, isSpaceSession)).map(sanitizeSessionListItem);
         const clean = Array.isArray(payload) ? sanitize(payload) : { ...payload, data: sanitize(payload.data) };
-        const merge = !url.searchParams.has('cursor') && !requestedDirectories(req, url).some(Boolean);
+        if (!page.merge) return res.json(clean);
         const spaces = getSpacesHost();
-        return res.json(merge && spaces ? await spaces.mergeSessionList(clean) : clean);
+        return res.json(await mergeMachineSessions(spaces && !page.machineId ? await spaces.mergeSessionList(clean) : clean, page.limit, page.machineId));
       }
       if (req.method === 'GET' && /^\/api\/session\/[^/]+$/i.test(url.pathname)) {
         const payload = await upstream.json(`${url.pathname}${url.search}`, { headers: forwardRequestHeaders(req.headers, '', upstream.host) });
