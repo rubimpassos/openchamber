@@ -71,7 +71,7 @@ import { registerOpenChamberSessionRoutes } from '../openchamber-sessions/routes
 import { registerSessionInterruptionRoutes } from '../session-interruption/routes.js';
 import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { registerMarkdownImageGrantRoutes } from '../markdown-image-grants/routes.js';
-import { createMcpConfigRuntime } from '../opencode/mcp-config-runtime.js';
+import type { createMcpConfigRuntime } from '../opencode/mcp-config-runtime.js';
 import { registerProtectedMcpRoutes } from '../protected-mcp/routes.js';
 import { registerSkillRoutes } from '../opencode/skill-routes.js';
 import { registerPluginRoutes } from '../opencode/plugin-routes.js';
@@ -195,7 +195,7 @@ type RouteDependencies =
     autoResumeRuntime: Parameters<typeof registerSessionInterruptionRoutes>[1]['autoResumeRuntime'];
     prFixLoopRuntime?: NonNullable<Parameters<typeof registerSourceControlRoutes>[1]>['prFixLoopRuntime'] & Pick<ReturnType<typeof createFixLoopRuntime>, 'attachTracking'>;
     isOpenCodeRunning: Parameters<typeof registerSystemStatsRoutes>[1]['isOpenCodeRunning'];
-    isLocalMcpScopeSupported: Parameters<typeof createMcpConfigRuntime>[0]['isLocalScopeSupported'];
+    mcpConfigRuntime: ReturnType<typeof createMcpConfigRuntime>;
     isRequestOriginAllowed: GuestOptions['isRequestOriginAllowed'];
     fs: typeof import('node:fs');
     formatSettingsResponse: ReturnType<typeof createSettingsHelpers>['formatSettingsResponse'];
@@ -426,7 +426,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       globalEventHub,
       openchamberVersion,
       isOpenCodeRunning,
-      isLocalMcpScopeSupported,
+      mcpConfigRuntime,
       workflowRuntime = null,
     } = routeDependencies;
     const { readSettingsFromDisk, readSettingsFromDiskMigrated, persistSettings, persistResolvedSettings, takeSetAsideSettingsFiles } = settingsRuntime;
@@ -521,15 +521,10 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       getOpenCodeAuthHeaders,
     });
 
-    const mcpConfigRuntime = createMcpConfigRuntime({
-      dataDir: openchamberDataDir,
-      isLocalScopeSupported: isLocalMcpScopeSupported,
-    });
     if (!routeDependencies.agentServer) registerProtectedMcpRoutes(app, {
-      dataDir: openchamberDataDir,
-      resolveOptionalProjectDirectory,
+      dataDir: openchamberDataDir, resolveOptionalProjectDirectory,
       // Selections need the managed plugin, exactly like personal entries.
-      isSupported: isLocalMcpScopeSupported ?? (() => false),
+      isSupported: () => mcpConfigRuntime.getMcpCapabilities().projectLocal,
       listOrdinaryMcpNames: (directory) => mcpConfigRuntime.listMcpConfigs(directory).map((entry) => entry.name),
     });
     registerConfigEntityRoutes(app, {

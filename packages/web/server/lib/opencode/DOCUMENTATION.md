@@ -1381,9 +1381,18 @@ its own. Everywhere else the
 user pastes the address the browser landed on into the waiting sign-in, which
 OpenCode accepts since 2.2.6 (an attempt marked `paste`).
 
+The browser's address comes from `requestOrigin`. In a separated host install
+this code runs on the agent server, which sees only its front door's loopback
+hop, so it takes the address the front door stamped
+([agent-server](../agent-server/DOCUMENTATION.md)). Read from the request itself
+it would look like a browser on this machine, and every sign-in would end on the
+viewer's own `127.0.0.1`.
+
 The work happens at the start of a sign-in (`mcp-oauth.js`, wired in
 `proxy.js`), so an existing entry needs no edit and an entry nobody signs in to
-is never changed. `POST /api/integration/mcp_*/connect/oauth` reads the server's
+is never changed. Entries are read and written through `mcp-config-runtime.js`,
+so a personal entry of one project gets the same treatment as one in OpenCode's
+files. `POST /api/integration/mcp_*/connect/oauth` reads the server's
 name from OpenCode's integration and then takes one of these paths:
 
 | Situation | What happens |
@@ -1450,7 +1459,9 @@ servers over one data directory are not coordinated beyond that bind check.
 save that lands while a sign-in waits in the queue or allocates a port sends it
 back to planning, so a custom redirect saved at that moment stays and the
 sign-in goes to the proxy. After 3 rounds the start answers 503. The last check
-and both writes run with no await between them.
+and both writes run with no await between them for an entry in OpenCode's files.
+The write of a personal project entry waits for that store's file lock and
+replaces only `oauth`, so a save of any other field in between is kept.
 
 **The directory.** The route reads the folder by OpenCode's rule: the
 `location[directory]` query, then the `x-opencode-directory` header decoded once.

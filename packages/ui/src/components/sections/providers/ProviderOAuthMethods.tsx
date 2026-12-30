@@ -9,8 +9,8 @@ import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import { isLoopbackHttpUrl, openExternalUrl } from '@/lib/url';
-import { getRuntimeApiBaseUrl, isSshForwardedRuntime } from '@/lib/runtime-switch';
+import { openExternalUrl } from '@/lib/url';
+import { isSshForwardedRuntime } from '@/lib/runtime-switch';
 import { receiveOAuthRedirect } from '@/lib/oauth-redirect';
 import { normalizeOpencodeError } from '@/lib/opencode/client';
 import { getIntegrationClient } from '@/lib/opencode/integration-catalog';
@@ -25,6 +25,7 @@ import {
   extractUserCode,
   fieldLabel,
   loopbackCallbackMode,
+  reachesServerOnThisMachine,
   firstUnansweredField,
   isAnswerableField,
   shouldOpenAuthorizationUrl,
@@ -64,7 +65,7 @@ const IDLE: Flow = { phase: 'idle' };
 const returnsByItself = (authorizationUrl: string, directory: string | null | undefined): boolean => {
   if (!URL.parse(authorizationUrl)?.searchParams.has('redirect_uri')) return false;
   return loopbackCallbackMode(authorizationUrl) === null
-    || (!nodeIdOfLocation(directory) && !isSshForwardedRuntime() && isLoopbackHttpUrl(getRuntimeApiBaseUrl() || window.location.origin));
+    || (!nodeIdOfLocation(directory) && !isSshForwardedRuntime() && reachesServerOnThisMachine());
 };
 
 const STATUS_POLL_INTERVAL_MS = 1500;

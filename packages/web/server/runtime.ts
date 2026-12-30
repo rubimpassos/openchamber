@@ -86,7 +86,7 @@ import {
 import { registerOpenChamberRoutes } from './lib/self-update/openchamber-routes.js';
 import { createServerUtilsRuntime } from './lib/server-frame/server-utils-runtime.js';
 import { createMcpOAuthSignIn } from './lib/opencode/mcp-oauth.js';
-import { getMcpConfig, listMcpConfigs, updateMcpConfig } from './lib/opencode/mcp.js';
+import { createMcpConfigRuntime } from './lib/opencode/mcp-config-runtime.js';
 import { createOpenCodeTrust } from './lib/opencode-trust/index.js';
 import { registerMcpUpdateTrustGate } from './lib/opencode-trust/mcp-update-gate.js';
 import { registerSessionProjectRoutes } from './lib/projects/session-directory.js';
@@ -1828,14 +1828,14 @@ const processForwardedServerEvent = (payload: TranslatedEvent, emitSyntheticEven
 };
 
 
+const mcpConfigRuntime = createMcpConfigRuntime({ dataDir: OPENCHAMBER_DATA_DIR, isLocalScopeSupported: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START });
+
 const mcpOAuthSignIn = createMcpOAuthSignIn({
   storePath: path.join(OPENCHAMBER_DATA_DIR, 'mcp-oauth-assignments.json'),
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   resolveProjectDirectory,
-  getMcpConfig,
-  listMcpConfigs,
-  updateMcpConfig,
+  ...mcpConfigRuntime,
 });
 
 const serverUtilsRuntime = createServerUtilsRuntime({
@@ -3410,7 +3410,7 @@ async function main(options: WebUiServerOptions = {}) {
     sessionFoldersStore, sessionDraftsStore,
     openchamberVersion: OPENCHAMBER_VERSION,
     isOpenCodeRunning: () => Boolean(openCodePort && isOpenCodeReady && !isRestartingOpenCode),
-    isLocalMcpScopeSupported: () => !isExternalOpenCode && !ENV_SKIP_OPENCODE_START,
+    mcpConfigRuntime,
     onGuestDeactivated: async (event) => {
       guestSurfaceRuntime?.endForGuest(event.guestId);
       setGuestConfigurationNote(event.guestId, null);

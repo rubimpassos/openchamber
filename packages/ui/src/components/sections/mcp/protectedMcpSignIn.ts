@@ -1,6 +1,7 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
 import { useMcpStore } from '@/stores/useMcpStore';
+import { loopbackCallbackMode, reachesServerOnThisMachine } from '@/components/sections/providers/provider-oauth';
 import { startProtectedAwsSso, startProtectedOAuth, ProtectedMcpRequestError, type ProtectedConnectionView } from './protectedMcp';
 import { ERROR_KEYS, type ProtectedSignInFlow } from './protectedMcpPageTypes';
 
@@ -43,5 +44,6 @@ export const reconnectProtectedNames = async (names: readonly string[], director
 
 export const returnsToOpenChamber = (authorizationUrl: string): boolean => {
   const redirect = URL.parse(URL.parse(authorizationUrl)?.searchParams.get('redirect_uri') ?? '');
-  return redirect?.pathname.endsWith('/api/protected-mcp/oauth/callback') === true;
+  return redirect?.pathname.endsWith('/api/protected-mcp/oauth/callback') === true
+    && (loopbackCallbackMode(authorizationUrl) === null || reachesServerOnThisMachine());
 };

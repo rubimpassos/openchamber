@@ -11,6 +11,7 @@ import { carriesSecretValue, INSECURE_SECRET_ANSWER_ERROR } from '../openchamber
 import { writeSseChunkWithBackpressure } from '../opencode/proxy.js';
 import { isForwardingHeader, isSecureOrLocalConnection } from '../security/client-address.js';
 import { decodeDirectoryHeader } from '../shared/directory-header.js';
+import { isOAuthCallbackPath } from '../shared/oauth-callback.js';
 import type { Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import { readRequestBody } from '../upstreams/forwarder.js';
 import { SpaceError, spaceErrorProperty } from './errors.js';
@@ -513,6 +514,8 @@ export function createSpaceDispatcher({ transport, upstream: agentUpstream = nul
       && /(?:^|;)\s*sandbox\b/i.test(String(upstream.headers['content-security-policy'] ?? ''))) {
       // The owner sets the policy. The agent cannot add allow-same-origin or remove sandbox.
       res.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads');
+    } else if (agentUpstream && isOAuthCallbackPath(innerPath)) {
+      res.setHeader('content-security-policy', 'sandbox');
     } else if (contentType === '' || PAGE_CONTENT_TYPES.test(contentType)) {
       res.setHeader('content-type', 'text/plain; charset=utf-8');
     }

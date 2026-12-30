@@ -1,6 +1,7 @@
 import { NOTIFICATION_EMIT_PATH } from '../notifications/emit-route.js';
 import { FREE_PORT_PATH } from './free-port-route.js';
 import { trackRequestClientConnection } from '../client-auth/client-connections.js';
+import { isOAuthCallbackPath } from '../shared/oauth-callback.js';
 import type { NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
@@ -11,15 +12,7 @@ const requestPathname = (req: Request) => (req.originalUrl || '').split('?', 1).
 
 const routedApiPathname = (req: Request) => (req.baseUrl ? `/api${req.path}` : req.path);
 
-const isGuestOauthCallback = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/(?:guests\/[a-z][a-z0-9-]*|tracker\/ext-[a-z][a-z0-9-]*)\/oauth\/callback$/.test(pathname)
-);
-
-const isMcpOauthCallback = (req: Request, pathname: string) => (
-  req.method === 'GET'
-  && /^\/api\/mcp\/oauth\/[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\/callback$/.test(pathname)
-);
+const isOAuthCallback = (req: Request, pathname: string) => req.method === 'GET' && isOAuthCallbackPath(pathname);
 
 const isFilePreviewRead = (req: Request, pathname: string) => (
   req.method === 'GET'
@@ -68,7 +61,7 @@ export const createApiAuthGate = ({ tunnelAuthController, uiAuthController }: {
 }): RequestHandler => async (req, res, next) => {
   if (selfAuthenticatedApiPaths.has(requestPathname(req))) return next();
   const pathname = routedApiPathname(req);
-  if (isGuestOauthCallback(req, pathname) || isMcpOauthCallback(req, pathname) || isFilePreviewRead(req, pathname) || isGuestFrameFileRead(req, pathname)) {
+  if (isOAuthCallback(req, pathname) || isFilePreviewRead(req, pathname) || isGuestFrameFileRead(req, pathname)) {
     return next();
   }
   const requestScope = tunnelAuthController.classifyRequestScope(req);

@@ -4,6 +4,9 @@ import type { I18nKey, I18nParams } from '@/lib/i18n';
 import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { remoteDirectoryHeaders } from '@/lib/locations/location';
+import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
+import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
+import { isLoopbackHttpUrl } from '@/lib/url';
 
 export type OAuthCompletionMode = 'auto' | 'code';
 
@@ -40,6 +43,9 @@ export function loopbackCallbackMode(value: string): 'query' | 'fragment' | null
   const mode = url?.searchParams.get('response_mode');
   return mode === 'fragment' || (!mode && /(?:^|\s)(?:id_token|token)(?:$|\s)/.test(url?.searchParams.get('response_type') ?? '')) ? 'fragment' : 'query';
 }
+
+export const reachesServerOnThisMachine = (): boolean =>
+  !isRelayModeActive() && isLoopbackHttpUrl(getRuntimeApiBaseUrl() || window.location.origin);
 
 export const shouldOpenAuthorizationUrl = (providerId: string, url?: string): boolean =>
   Boolean(url) && providerId !== 'claude-code';

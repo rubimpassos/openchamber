@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { createLocalMcpStore } from './mcp-local.js';
 import { createMcpOAuthSignIn, isSameMachineUrl } from './mcp-oauth.js';
 import { normalizeForwardedDirectoryHeaders } from './proxy.js';
 
@@ -143,6 +144,7 @@ describe('MCP OAuth sign-in', () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
     fs.rmSync(storeDir, { recursive: true, force: true });
   });
@@ -204,6 +206,44 @@ describe('MCP OAuth sign-in', () => {
       expect(config.entry.oauth.redirect_uri).toBe(OWN_REDIRECT);
       expect(Number.isInteger(config.entry.oauth.callback_port)).toBe(true);
       expect(opencode.listener.address().port).toBe(config.entry.oauth.callback_port);
+    });
+
+    it('waits for the entry of one project to be saved before it starts', async () => {
+      const project = path.join(storeDir, 'project');
+      fs.mkdirSync(project);
+      const local = createLocalMcpStore({ dataDir: path.join(storeDir, 'data') });
+      await local.create('docs', { type: 'remote', url: 'https://mcp.example.com', oauth: {} }, project);
+      const saved = () => ({ ...local.read(project).servers.docs, name: 'docs' });
+      const { app, config, opencode } = await build({
+        entry: saved(),
+        signInOptions: {
+          getMcpConfig: saved,
+          listMcpConfigs: () => [saved()],
+          updateMcpConfig: async (name, updates, directory) => {
+            await local.update(name, updates, directory);
+            config.entry = saved();
+          },
+        },
+      });
+      config.directory = project;
+
+      const response = await startFromRemote(app).expect(200);
+
+      expect(new URL(response.body.data.url).searchParams.get('redirect_uri')).toBe(OWN_REDIRECT);
+      expect(saved().oauth.redirect_uri).toBe(OWN_REDIRECT);
+      expect(opencode.starts).toBe(1);
+    });
+
+    it.each([
+      ['an agent server', '1', 200, OWN_REDIRECT],
+      ['a server the browser reaches itself', '', 299, undefined],
+    ])('takes the address its front door names only on %s', async (_label, agent, status, redirect) => {
+      vi.stubEnv('OPENCHAMBER_AGENT_SERVER', agent);
+      const { app, config } = await build({ entry: remoteEntry() });
+
+      await request(app).post(START).set('x-openchamber-client-origin', REMOTE_ORIGIN).send({}).expect(status);
+
+      expect(config.entry.oauth?.redirect_uri).toBe(redirect);
     });
 
     it('keeps the other oauth fields of the entry it prepares', async () => {

@@ -127,12 +127,16 @@ export const isSameMachineRequest = (req: AddressRequest) => (
   && isLoopbackHostHeader(req.headers?.host)
 );
 
+// An agent server sees only the loopback hop from its front door, which stamps what it saw on what it forwards.
+export const frontDoorStamp = (req: AddressRequest, header: string) => (
+  isLoopbackAddress(normalizeAddress(req.socket?.remoteAddress)) && readAgentServerMode().agent ? firstHeader(req.headers?.[header]) : ''
+);
+
 export const isSecureOrLocalConnection = (req: AddressRequest & { socket?: { encrypted?: boolean } | undefined }) => {
   if (req.socket?.encrypted === true) return true;
   const peer = normalizeAddress(req.socket?.remoteAddress);
   if (isLoopbackAddress(peer) && hasRelayProvenance(req)) return true;
-  // An agent server sees only the loopback hop from its front door, which stamps its own verdict on what it forwards.
-  const stamped = isLoopbackAddress(peer) && readAgentServerMode().agent ? firstHeader(req.headers?.[CLIENT_CONNECTION_HEADER]) : '';
+  const stamped = frontDoorStamp(req, CLIENT_CONNECTION_HEADER);
   if (stamped) return stamped === 'secure';
   if (!isTrustedProxy(peer)) return false;
   if (!isForwarded(req.headers)) return isLoopbackAddress(peer) && isLoopbackHostHeader(req.headers?.host);

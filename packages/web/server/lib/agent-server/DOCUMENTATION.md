@@ -26,7 +26,10 @@ request has neither a directory nor a cursor and does not come from a hub.
 - The agent sees only the loopback hop, so `front-door.ts` stamps every forwarded
   request with whether the client's own connection is secure or local, replacing
   whatever the client sent. `isSecureOrLocalConnection` takes that verdict on an
-  agent server alone, and only from a loopback peer.
+  agent server alone, and only from a loopback peer. The same goes for the
+  address the client used, which `requestOrigin` returns on an agent server: an
+  MCP, extension or tracker sign-in that names its own loopback address sends the
+  browser to the viewer's machine.
 - Authentication is shared across HTTP, sockets and readers. The cookie stays
   in memory, renews at 90% of Max-Age and gets one fresh login after a 401.
   A consumed body is never replayed. Redirects are errors.
@@ -47,7 +50,10 @@ request has neither a directory nor a cursor and does not come from a hub.
   unfinished line and cumulative event, including chunks split across CRLF.
 - The dispatcher owns response header filtering and content neutralization.
   For already-sandboxed preview/guest routes it imposes its own sandbox policy;
-  an upstream cannot grant itself same-origin script authority.
+  an upstream cannot grant itself same-origin script authority. The page an
+  OAuth callback ends on (`isOAuthCallbackPath`) stays HTML under a bare
+  `sandbox`: it is what the person reads after signing in, and it needs no
+  script.
 - Agent control/notification types have explicit schemas. Parsed objects are
   reconstructed, unknown types dropped, and provenance removed recursively.
   Browser requests carry `origin: 'agent'`, `spaceId: null`. They are data for

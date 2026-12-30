@@ -10,6 +10,7 @@ import { PENDING_UPGRADE_PATH } from '../nodes/no-transit.js';
 import { CLAIMED_SOCKET_PATH } from '../nodes/sockets.js';
 import { HUB_REFUSAL } from '../environment/routes.js';
 import { stampClientConnection } from '../security/client-address.js';
+import { stampClientOrigin } from '../shared/oauth-callback.js';
 import { isHubRequest } from '../upstreams/own-origin.js';
 import { refuseUpgrade } from '../upstreams/sockets.js';
 import { isJsonObject } from '../event-stream/guards.js';
@@ -108,6 +109,7 @@ export function createFrontDoor({ upstream, getSpacesHost, mergeMachineSessions,
     if (isHubRequest(req) && /^\/api\/environment(?:\/|$)/i.test(url.pathname)) return res.status(403).json(HUB_REFUSAL);
     stripCredentialQuery(url);
     stampClientConnection(req);
+    stampClientOrigin(req);
     try {
       if (req.method === 'GET' && url.pathname.toLowerCase() === '/api/session') {
         const page = planSessionPage(req, `${url.pathname}${url.search}`, !requestedDirectories(req, url).some(Boolean), machineAwareHostLimit);

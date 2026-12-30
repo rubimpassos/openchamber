@@ -80,7 +80,7 @@ export interface McpOAuthDependencies {
   resolveProjectDirectory: (request: DirectoryRequest) => Promise<{ directory?: string | null; error?: string | null }>;
   getMcpConfig: (name: string, directory: string | null) => McpConfigEntry | null;
   listMcpConfigs: (directory: string | null) => McpConfigEntry[];
-  updateMcpConfig: (name: string, updates: { oauth: Omit<McpOAuth, 'callback_port'> & { callback_port?: number | undefined } }, directory: string | null) => void;
+  updateMcpConfig: (name: string, updates: { oauth: Omit<McpOAuth, 'callback_port'> & { callback_port?: number | undefined } }, directory: string | null) => Promise<{ path: string }>;
   allocatePort?: (ports: Set<number | undefined>) => Promise<number>;
   isPortFree?: (port: number | undefined) => Promise<boolean>;
   configPickupTimeoutMs?: number;
@@ -331,7 +331,7 @@ export const createMcpOAuthSignIn = ({
     if (current !== null) delete nextAssignments[String(current)];
     nextAssignments[String(port)] = { name, redirectUri };
     assignmentStore.write(nextAssignments);
-    updateMcpConfig(name, {
+    await updateMcpConfig(name, {
       oauth: { ...oauth, redirect_uri: redirectUri, callback_port: port },
     }, directory);
     return { redirectUri, port, written: true };
@@ -342,7 +342,7 @@ export const createMcpOAuthSignIn = ({
     const oauth = entry.oauth || undefined;
     if (!isDeepStrictEqual(getMcpConfig(name, directory), entry) || !ownsRouting(assignments, name, oauth)) return { replan: true };
     const { redirect_uri: _generatedRedirect, callback_port: port, ...kept } = requiredOAuth(oauth, 'callback_port');
-    updateMcpConfig(name, { oauth: kept }, directory);
+    await updateMcpConfig(name, { oauth: kept }, directory);
     const { [String(port)]: _released, ...remaining } = assignments;
     assignmentStore.write(remaining);
     return { replan: true };

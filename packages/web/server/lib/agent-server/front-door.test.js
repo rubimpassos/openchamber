@@ -127,6 +127,28 @@ describe('agent forwarding through the space dispatcher', () => {
     // When a request arrives. Then the front door's verdict travels with it.
     expect(await (await fetchDoor('/api/environment', { headers })).text()).toBe(expected);
   });
+  it.each([
+    ['this computer', {}, (url) => url],
+    ['a public address behind a proxy', { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'chamber.test' }, () => 'https://chamber.test'],
+    ['a caller naming its own address', { 'x-openchamber-client-origin': 'https://elsewhere.test' }, (url) => url],
+  ])('tells the agent the address the client used from %s', async (_name, headers, expected) => {
+    // Given an agent that sees only the front door's loopback hop.
+    const { url, fetchDoor } = await fixture((req, res) => res.end(req.headers['x-openchamber-client-origin']));
+    // When a request arrives. Then the address a sign-in must return to travels with it.
+    expect(await (await fetchDoor('/api/integration/mcp_abc/connect/oauth', { headers })).text()).toBe(expected(url));
+  });
+  it.each(['/api/mcp/oauth/docs/callback', '/api/guests/files/oauth/callback', '/api/tracker/ext-jira/oauth/callback'])('shows the page a sign-in ends on at %s, without scripts', async (route) => {
+    // Given an agent answering a sign-in callback with a page of its own.
+    const { fetchDoor } = await fixture((_req, res) => {
+      res.setHeader('content-type', 'text/html');
+      res.end('<h1>Signed in</h1>');
+    });
+    // When the browser returns from the provider.
+    const response = await fetchDoor(`${route}?code=1&state=2`);
+    // Then it reads as a page, and the owner's address runs nothing from it.
+    expect(response.headers.get('content-type')).toBe('text/html');
+    expect(response.headers.get('content-security-policy')).toBe('sandbox');
+  });
   it('refuses saved environment to a paired hub before the agent hears of it', async () => {
     // Given a hub's request, which would reach the agent under the front door's own sign-in.
     const handle = vi.fn((_req, res) => res.end('{}'));

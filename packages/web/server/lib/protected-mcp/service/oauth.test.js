@@ -218,6 +218,33 @@ describe('what the server declares about its sign-in', () => {
   });
 });
 
+describe('a registered client that authenticates with no secret', () => {
+  it('sends none, even when the registration answer carries one', async () => {
+    const { store, id } = await setup();
+    const asked = [];
+    const answers = {
+      'https://mcp.example.com/.well-known/oauth-protected-resource/mcp': { authorization_servers: ['https://as.example.com'] },
+      'https://as.example.com/.well-known/oauth-authorization-server': {
+        authorization_endpoint: 'https://as.example.com/authorize', token_endpoint: 'https://as.example.com/token', registration_endpoint: 'https://as.example.com/register',
+      },
+      'https://as.example.com/register': { client_id: 'public', client_secret: 'unused', token_endpoint_auth_method: 'none' },
+      'https://as.example.com/token': { access_token: 'at', token_type: 'Bearer' },
+    };
+    const oauth = createOAuth({ store, fetchImpl: async (url, init) => {
+      if (url === 'https://as.example.com/token') asked.push(new Request(url, init));
+      return new Response(JSON.stringify(answers[url] ?? {}), { status: answers[url] ? 200 : 404 });
+    } });
+    const { revision } = store.get(id);
+    const flow = await oauth.start({ id, expectedRevision: revision, redirectUri: 'https://app.example/callback' });
+
+    const { outcome } = await oauth.complete({ state: new URL(flow.url).searchParams.get('state'), code: 'code' });
+
+    expect(outcome).toBe('authorized');
+    expect(asked[0].headers.get('authorization')).toBeNull();
+    expect(new URLSearchParams(await asked[0].text()).get('client_id')).toBe('public');
+  });
+});
+
 describe('servers that accept only a loopback return address', () => {
   const start = async (http) => {
     const { store } = await setup();

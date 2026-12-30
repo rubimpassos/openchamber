@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createFeatureRoutesRuntime } from '../server-frame/feature-routes-runtime.js';
 import { createTrackerRegistry } from '../trackers/registry.js';
+import { createMcpConfigRuntime } from './mcp-config-runtime.js';
 
 const noop = () => {};
 
@@ -41,7 +42,7 @@ describe('feature-routes-runtime', () => {
       getOwnPorts: noop,
       buildOpenCodeUrl: noop,
       getOpenCodeAuthHeaders: noop,
-      isLocalMcpScopeSupported: () => false,
+      mcpConfigRuntime: createMcpConfigRuntime({ dataDir: '/tmp/opencode-ci-loop-test-data' }),
       getOpenCodePort: noop,
       waitForOpenCodeReady: noop,
       writeSseEvent: noop,
@@ -66,7 +67,6 @@ describe('feature-routes-runtime', () => {
       getOpenCodeCompatibility: noop,
       installOpenCodeV2: noop,
       resolveGitBinaryForSpawn: () => 'git',
-      isLocalMcpScopeSupported: () => false,
       sanitizeProjects: noop,
       sanitizeSkillCatalogs: noop,
       isUnsafeSkillRelativePath: noop,

@@ -541,7 +541,9 @@ origin, `<origin>/api/protected-mcp/oauth/callback`, using
 `x-forwarded-proto` and `x-forwarded-host` when present and the `Host` header
 otherwise; a request without a host answers 400 `origin_unknown`. The service
 discovers the authorization server, registers a client when the connection has
-none configured, and returns the authorization URL. The tokens are for the
+none configured, and returns the authorization URL. A registration answer that
+says `token_endpoint_auth_method: none` makes a client without a secret, even
+when the answer carries one, as Atlassian's does. The tokens are for the
 `resource` the server declares in its metadata (RFC 8707) when that covers the
 connection's URL: same origin, and the same path or a parent of it. Otherwise,
 and for a server that declares none, they are for the connection's URL. AWS
@@ -598,7 +600,10 @@ an English HTML page with `Cache-Control: no-store`:
 | `oauth_exchange_failed` | 502 | The sign-in server did not accept the code. Start the sign-in again in OpenChamber. |
 | The service does not answer | 503 | The protected MCP service is not answering. |
 
-**The paste fallback and `redirectUri`.** When the tab that finishes the
+**The paste fallback and `redirectUri`.** Settings asks for the address at once
+when the redirect is a loopback address and OpenChamber was not opened at one,
+as over the private relay, whose requests reach the server with a loopback host.
+The desktop app receives that redirect itself. When the tab that finishes the
 sign-in cannot reach OpenChamber, `POST /api/protected-mcp/oauth/complete`
 accepts the final address from the address bar as `{ address }` and sends its
 `state`, `code` and `error` to the service. It answers `{ outcome, name }`, and

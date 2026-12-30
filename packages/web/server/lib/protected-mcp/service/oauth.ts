@@ -130,7 +130,7 @@ export function createOAuth({ store, fetchImpl = fetch, now = Date.now, log = ()
       }),
     });
     if ((status !== 200 && status !== 201) || !isString(body?.client_id)) throw new ProtectedMcpError('oauth_registration_failed', { status: 502 });
-    return { clientId: body.client_id, clientSecret: isString(body.client_secret) ? body.client_secret : null, redirectUri };
+    return { clientId: body.client_id, clientSecret: body.token_endpoint_auth_method !== 'none' && isString(body.client_secret) ? body.client_secret : null, redirectUri };
   };
 
   const clientAuthentication = (definition: StoredDefinition, credentials: { readonly secrets: Readonly<JsonObject>; readonly oauth: JsonObject }, form: URLSearchParams): OAuthClientHeaders => {
