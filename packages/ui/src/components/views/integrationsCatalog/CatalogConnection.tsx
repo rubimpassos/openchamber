@@ -4,11 +4,12 @@ import { McpAdvanced } from '@/components/sections/mcp/McpAdvancedSection';
 import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
 import { McpStatusLabel } from '@/components/sections/mcp/McpServerControls';
 import { MCP_STATE_LABELS, type McpServerState } from '@/components/sections/mcp/mcpServerState';
-import { getProtectedConnection } from '@/components/sections/mcp/protectedMcp';
+import { getProtectedConnection, type ProtectedConnection } from '@/components/sections/mcp/protectedMcp';
 import { reconnectProtectedNames, startProtectedSignIn, useDescribeProtectedError } from '@/components/sections/mcp/protectedMcpSignIn';
 import { ProtectedSignInProgress } from '@/components/sections/mcp/ProtectedSignInProgress';
+import { useProtectedMcpAccount } from '@/hooks/useProtectedMcpAccount';
 import { useProtectedMcpSignIn, useProtectedMcpSignInState } from '@/hooks/useProtectedMcpSignIn';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import type { CatalogEntry, CatalogMcpComponent } from '@/lib/integrations-catalog/registry';
 import { useMcpStore } from '@/stores/useMcpStore';
 
@@ -26,17 +27,20 @@ type SignInProps = {
   readonly onActiveChange: (active: boolean) => void;
 };
 
-function ProtectedSignIn({ connectionId, name, directory, autoStart, label, primary, onActiveChange, onFinished }: SignInProps & {
+function ProtectedSignIn({ connectionId, name, directory, usedIn, autoStart, label, primary, onActiveChange, onFinished }: SignInProps & {
   readonly connectionId: string;
+  readonly usedIn: readonly string[];
   readonly onFinished: () => Promise<void>;
 }): React.ReactNode {
   const state = useProtectedMcpSignInState();
   const describeError = useDescribeProtectedError();
   const { alive } = state;
   const finished = React.useCallback(async (outcome: string) => {
-    if (outcome === 'authorized') await reconnectProtectedNames([name], directory, () => alive.current);
+    if (outcome === 'authorized') {
+      await Promise.all((usedIn.length ? usedIn : [directory]).map((used) => reconnectProtectedNames([name], used, () => alive.current)));
+    }
     await onFinished();
-  }, [alive, directory, name, onFinished]);
+  }, [alive, directory, name, onFinished, usedIn]);
   const signIn = useProtectedMcpSignIn(state, {
     begin: async (signal) => startProtectedSignIn(await getProtectedConnection(connectionId), signal),
     onFinished: finished,
@@ -58,17 +62,20 @@ type Props = {
   readonly state: McpServerState;
   readonly error: string | undefined;
   readonly inputs: Record<string, string> | null;
-  readonly connectionId: string | null;
+  readonly connection: ProtectedConnection | null;
+  readonly usedIn: { readonly directories: readonly string[]; readonly label: string | null } | null;
   readonly autoStart: boolean;
   readonly onProtectedChange: () => Promise<void>;
+  readonly change: { readonly labelKey: I18nKey; readonly onSelect: () => void } | null;
   readonly onManage: () => void;
   readonly children: React.ReactNode;
 };
 
 export function CatalogConnection({
-  entry, mcp, directory, state, error, inputs, connectionId, autoStart, onProtectedChange, onManage, children,
+  entry, mcp, directory, state, error, inputs, connection, usedIn, autoStart, onProtectedChange, change, onManage, children,
 }: Props): React.ReactNode {
   const { t } = useI18n();
+  const account = useProtectedMcpAccount(connection);
   const [signingIn, setSigningIn] = React.useState<'card' | 'advanced' | null>(null);
   const onCardActive = React.useCallback((active: boolean) => setSigningIn(active ? 'card' : null), []);
   const [advancedUsed, setAdvancedUsed] = React.useState(false);
@@ -102,8 +109,8 @@ export function CatalogConnection({
       directory, label, primary: place === 'card', autoStart: autoStart && place === 'card' && state === 'needs_sign_in',
       onActiveChange: place === 'card' ? onCardActive : onAdvancedActive,
     };
-    return connectionId
-      ? <ProtectedSignIn {...shared} name={entry.id} connectionId={connectionId} onFinished={onProtectedChange} />
+    return connection
+      ? <ProtectedSignIn {...shared} name={entry.id} connectionId={connection.id} usedIn={usedIn?.directories ?? []} onFinished={onProtectedChange} />
       : <McpOAuthSignIn {...shared} serverName={entry.id} connectLabel={label} showStartButton={signingIn !== place} onUnavailable={onSignInMissing} onConnected={() => { void connect(entry.id, directory); }} />;
   };
   const label = state === 'unknown' ? null : MCP_STATE_LABELS[state];
@@ -111,9 +118,13 @@ export function CatalogConnection({
 
   return <>
     <div className="flex items-center justify-between gap-3">
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">{entry.name}</span>
+      <span className="min-w-0 truncate text-sm font-medium text-foreground">{account ?? entry.name}</span>
       {label && signingIn !== 'card' ? <McpStatusLabel tone={label.tone}>{t(label.key)}</McpStatusLabel> : null}
     </div>
+    {usedIn?.label ? <div className="flex items-center justify-between gap-3">
+      <p className="min-w-0 text-sm text-muted-foreground">{usedIn.label}</p>
+      {change ? <Button size="sm" variant="ghost" className="-me-2.5 shrink-0" onClick={change.onSelect}>{t(change.labelKey)}</Button> : null}
+    </div> : null}
     {state === 'connected' && inputs && entry.connectedKey ? <p className="text-sm text-muted-foreground">{t(entry.connectedKey, inputs)}</p> : null}
     {state === 'failed' ? <p dir="auto" className="text-sm text-[var(--status-error-text)] wrap-anywhere">{error?.trim() || t('settings.mcp.page.status.description.failedDefault')}</p> : null}
     {signingIn === 'card' || (needsSignIn && signingIn === null) ? signIn('card', t(state === 'failed' ? 'settings.mcp.page.actions.signInAgain' : 'settings.mcp.page.actions.signIn')) : null}

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { localMcpReader } from './mcp-local-reader.js';
 import { setupLocalMcpPlugin } from './mcp-local-plugin-runtime.js';
 import { ensureLocalMcpDirectory, writeLocalMcpFile } from './mcp-local-files.js';
+import { PROJECT_PERMISSIONS_ANCHOR } from './permission-rules.js';
 import { protectedSelectionReader } from '../protected-mcp/selections-reader.js';
 import { resolveClientConfigPath } from '../protected-mcp/service-client.js';
 import { asNonEmptyString, isBoolean, isPlainObject, isString } from '../shared/guards.js';
@@ -27,7 +28,7 @@ export async function materializeLocalMcpPlugin({ dataDir, protectedClientConfig
     `const createReader = ${localMcpReader.toString()};`,
     `const createProtectedReader = ${protectedSelectionReader.toString()};`,
     `const setup = ${setupLocalMcpPlugin.toString()};`,
-    `export default { id: 'openchamber-project-local-mcp', setup: (ctx) => setup(ctx, { dataDir: ${JSON.stringify(dataDir)}, protectedClientConfig: ${JSON.stringify(protectedClientConfig)}, createReader, createProtectedReader, fs, path, createHash, homedir, asNonEmptyString, isBoolean, isPlainObject, isString }) };`,
+    `export default { id: 'openchamber-project-local-mcp', setup: (ctx) => setup(ctx, { dataDir: ${JSON.stringify(dataDir)}, protectedClientConfig: ${JSON.stringify(protectedClientConfig)}, anchor: ${JSON.stringify(PROJECT_PERMISSIONS_ANCHOR.action)}, createReader, createProtectedReader, fs, path, createHash, homedir, asNonEmptyString, isBoolean, isPlainObject, isString }) };`,
   ].join('\n');
   await writeLocalMcpFile(path.join(directory, 'index.js'), source);
   await writeLocalMcpFile(path.join(directory, 'package.json'), JSON.stringify({

@@ -186,6 +186,7 @@ export interface UIStore {
     | { readonly projectId?: string; readonly newBot: true; readonly itemId?: undefined; readonly botId?: undefined } | null;
   isArchivePageOpen: boolean;
   isIntegrationsCatalogOpen: boolean;
+  integrationsCatalogTarget: string | null;
   archivePageOpenCount: number;
   isUsageStatsPageOpen: boolean;
   isSourceBoardOpen: boolean;
@@ -495,7 +496,7 @@ export interface UIStore {
   setBotsPageOpen: (open: boolean) => void;
   setBotsPageTarget: (target: UIStore['botsPageTarget']) => void;
   setArchivePageOpen: (open: boolean) => void;
-  setIntegrationsCatalogOpen: (open: boolean) => void;
+  setIntegrationsCatalogOpen: (open: boolean, target?: string | null) => void;
   setUsageStatsPageOpen: (open: boolean) => void;
   setSourceBoardOpen: (open: boolean) => void;
   setOverviewOpen: (open: boolean) => void;

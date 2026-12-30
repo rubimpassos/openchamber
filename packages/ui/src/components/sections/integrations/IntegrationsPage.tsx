@@ -44,7 +44,7 @@ export const IntegrationsPage: React.FC = () => {
           className="shrink-0"
           data-settings-item="integrations.browse"
           title={t('settings.integrations.browse.hint')}
-          onClick={openCatalog}
+          onClick={() => openCatalog()}
         >
           <Icon name="apps-2-add" className="size-4" />
           {t('settings.integrations.browse.label')}

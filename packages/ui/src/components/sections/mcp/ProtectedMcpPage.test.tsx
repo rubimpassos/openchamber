@@ -29,10 +29,11 @@ const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
 const { useMcpStore } = await import('@/stores/useMcpStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useUIStore } = await import('@/stores/useUIStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { toast } = await import('@/components/ui');
 const { ProtectedMcpPage } = await import('./ProtectedMcpPage');
-const { chooseServerAction, openAdvanced } = await import('./mcpPage.fixture');
+const { chooseServerAction, openAdvanced, openTab } = await import('./mcpPage.fixture');
 const { useProtectedMcp } = await import('./protectedMcp');
 const { getProtectedConnection } = await import('./protectedMcp');
 const { definitionFromForm, formFromConnection } = await import('./protectedMcpForm');
@@ -126,6 +127,7 @@ const statusAnswer = () => ({
 const handleRequest = async (request: Request) => {
   const path = new URL(request.url).pathname;
   if (path === '/api/protected-mcp/status') return Response.json(statusAnswer());
+  if (path === '/api/protected-mcp/projects') return Response.json({ global: selections?.global ?? {}, projects: [{ directory: '/project', servers: selections?.project ?? {} }] });
   if (path === '/api/config/mcp-capabilities') return Response.json({ projectLocal: true });
   if (path === `/api/protected-mcp/connections/${id}` && request.method === 'GET') {
     getCount += 1;
@@ -142,6 +144,7 @@ const handleRequest = async (request: Request) => {
     }
     if (path === '/api/protected-mcp/oauth/complete') { authorized = completeOutcome === 'authorized'; return Response.json({ outcome: completeOutcome, name: definition.name }); }
     if (request.method === 'DELETE') return Response.json({ removed: true, selectionsNotUpdated: [] });
+    if (path.endsWith('/use')) return Response.json({ agentAccessUpdated: true, selectionsNotUpdated: ['/work/unreadable'] });
     if (path.endsWith('/revoke')) { secretsSet = false; authorized = false; }
     if (updatedDefinition) definition = updatedDefinition;
     revision += 1;
@@ -183,9 +186,14 @@ beforeEach(() => {
   useMcpConfigStore.setState(initialConfigState);
   useMcpStore.setState({ ...initialRuntimeState, refresh: async (options) => { refreshes.push(options?.directory); } });
   useProjectsStore.setState({ projects: [{ id: 'project', path: '/project' }], activeProjectId: 'project' });
+  useUIStore.setState({ isMobile: false });
   fetchSpy.mockImplementation(async (input, init) => handleRequest(new Request(input instanceof Request ? input : new URL(String(input), browser.location.href), init)));
 });
-afterEach(async () => { await act(async () => root.unmount()); jest.useRealTimers(); });
+afterEach(async () => {
+  await act(async () => root.unmount());
+  jest.useRealTimers();
+  Reflect.deleteProperty(window, '__OPENCHAMBER_API_BASE_URL__');
+});
 afterAll(() => {
   fetchSpy.mockRestore(); openSpy.mockRestore(); disconnectSpy.mockRestore(); connectSpy.mockRestore();
   clipboardSpy.mockRestore(); errorSpy.mockRestore(); successSpy.mockRestore(); browser.close();
@@ -199,8 +207,9 @@ function Harness({ create = false }: { readonly create?: boolean }) {
     : { kind: 'edit', id }} />;
 }
 const render = async (create = false) => { await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><Harness create={create} /></I18nProvider></ThemeSystemProvider>); }); };
-/** Renders the page with every field in view, including those behind "Advanced". */
-const mount = async (create = false) => { await render(create); await openAdvanced(container); };
+/** Renders a new server's page with "Advanced" open, or a saved one's on its first tab. */
+const mount = async (create = false) => { await render(create); if (create) await openAdvanced(container); };
+const showGeneral = () => openTab(container, dict['settings.projects.tab.general']);
 const button = (text: string, scope: ParentNode = container) => {
   const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text);
   if (!found) throw new Error(`Missing button ${text}`);
@@ -332,6 +341,7 @@ test('hidden tools autosave preserves the raw migrated destination, secret file 
   await mount();
   updatedDefinition = { ...migrated, policy: { ...migrated.policy, denyTools: ['danger_*'] } };
   // When the text field loses focus.
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'danger_*', true);
   // Then the update changes only policy and never submits credentials.
   const request = changedRequests()[0];
@@ -347,6 +357,7 @@ test('argument rules and instructions autosave over the raw definition, keeping 
   definition = withFuture;
   await mount();
   // When an argument rule is added and instructions are typed.
+  await openAdvanced(container);
   await click(button(dict['settings.mcp.protectedPage.addRule']));
   await edit(field(dict['settings.mcp.protectedPage.ruleTool']), 'list_*');
   await edit(field(dict['settings.mcp.protectedPage.ruleArgument']), 'org');
@@ -367,6 +378,7 @@ test('argument rules and instructions autosave over the raw definition, keeping 
 test('an invalid argument rule stays local with an inline error', async () => {
   // Given a rule whose value pattern contains an inner star.
   await mount();
+  await openAdvanced(container);
   await click(button(dict['settings.mcp.protectedPage.addRule']));
   await edit(field(dict['settings.mcp.protectedPage.ruleTool']), 'list');
   await edit(field(dict['settings.mcp.protectedPage.ruleArgument']), 'org');
@@ -377,6 +389,22 @@ test('an invalid argument rule stays local with an inline error', async () => {
   expect(changedRequests()).toHaveLength(0);
   expect(container.querySelector('[data-protected-field="policy.argumentPolicy.0.deny"] [role="alert"]')?.textContent)
     .toBe(dict['settings.mcp.protectedPage.argumentPolicyInvalid']);
+});
+
+test('Save on General opens Advanced when an argument rule there is not valid', async () => {
+  // Given an unfinished rule on Advanced and a changed destination on General.
+  await mount();
+  await openAdvanced(container);
+  await click(button(dict['settings.mcp.protectedPage.addRule']));
+  await showGeneral();
+  await edit(field('MODE'), 'write', true);
+  await edit(field('TOKEN_FILE'), 'synthetic-file-content');
+  // When
+  await click(button(dict['settings.mcp.protectedPage.actions.save']));
+  // Then
+  expect(changedRequests()).toHaveLength(0);
+  expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(dict['settings.mcp.page.advanced.title']);
+  expect(container.textContent).toContain(dict['settings.mcp.protectedPage.argumentPolicyInvalid']);
 });
 
 test('a destination edit names the stored secret and waits for retyping before explicit Save', async () => {
@@ -406,11 +434,13 @@ test('policy autosave uses the saved destination while destination edits and typ
   await edit(field('TOKEN_FILE'), 'synthetic-local-only');
   updatedDefinition = { ...migrated, policy: { ...migrated.policy, denyTools: ['new_tool'] } };
   // When a tool policy change autosaves.
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'new_tool', true);
   // Then only policy reaches the server and the destination remains dirty.
   const request = changedRequests()[0];
   if (!request) throw new Error('Missing policy save');
   expect(await request.json()).toEqual({ expectedRevision: 3, definition: updatedDefinition, secrets: {} });
+  await showGeneral();
   expect(field('MODE').value).toBe('write');
   expect(field('TOKEN_FILE').value).toBe('synthetic-local-only');
   expect(container.querySelector('[data-protected-save]')).not.toBeNull();
@@ -426,6 +456,7 @@ test('enabled writes its dedicated endpoint and the next policy save uses its re
   // When enabled changes and then the tool policy is edited.
   await click(toggle);
   updatedDefinition = { ...migrated, enabled: false, policy: { ...migrated.policy, denyTools: ['new_tool'] } };
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'new_tool', true);
   // Then both writes use the authoritative revision in sequence.
   const [enabled, policy] = changedRequests();
@@ -435,7 +466,7 @@ test('enabled writes its dedicated endpoint and the next policy save uses its re
   expect(await policy.json()).toEqual({ expectedRevision: 4, definition: updatedDefinition, secrets: {} });
 });
 
-test('an enabled connection no project uses reads as off, and its switch puts it in use', async () => {
+test('an enabled connection no project uses reads as off, and its switch puts it in use in the open project', async () => {
   // Given
   await mount();
   const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
@@ -445,8 +476,52 @@ test('an enabled connection no project uses reads as off, and its switch puts it
   await click(toggle);
   // Then
   const requests = changedRequests();
-  expect(requests.map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/selections/${migrated.name}`]);
-  expect(await requests[0]?.json()).toMatchObject({ scope: 'global', connection: id });
+  expect(requests.map((request) => { const { pathname, search } = new URL(request.url); return pathname + search; })).toEqual([`/api/protected-mcp/selections/${migrated.name}?directory=%2Fproject`]);
+  expect(await requests[0]?.json()).toEqual({ scope: 'project', connection: id });
+});
+
+test('Where to use moves a server from every project to the chosen ones', async () => {
+  // Given a connection every project uses, and a project whose choices cannot be read.
+  const warned = spyOn(toast, 'warning').mockImplementation(() => 'page-warning');
+  useUIStore.setState({ isMobile: true });
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/project', label: 'One' }, { id: 'other', path: '/other', label: 'Two' }], activeProjectId: 'project' });
+  selections = { global: { [migrated.name]: { connection: id } }, project: {}, effective: { [migrated.name]: { connection: id } } };
+  await mount();
+  const whereToUse = () => container.querySelector('[data-settings-item="mcp.use"]') ?? document;
+  const linked = () => [...whereToUse().querySelectorAll('li')].map((row) => row.textContent);
+  const pick = async (label: string) => {
+    const trigger = whereToUse().querySelector<HTMLElement>(`button[aria-label="${dict['settings.mcp.use.title']}"]`);
+    if (!trigger) throw new Error('Missing project selector');
+    await click(trigger);
+    await click(button(label, document.querySelector('[role="dialog"]') ?? container));
+  };
+  expect(linked()).toEqual(['Global']);
+  // When the person limits it to one project, then adds a second.
+  selections = { global: {}, project: { [migrated.name]: { connection: id } }, effective: { [migrated.name]: { connection: id } } };
+  await pick('One');
+  for (let turn = 0; turn < 20 && linked()[0] !== 'One'; turn += 1) await act(async () => {});
+  expect(linked()).toEqual(['One']);
+  await pick('Two');
+  // Then the first project keeps it.
+  const sent = changedRequests();
+  expect(sent.map((request) => new URL(request.url).pathname)).toEqual(Array(2).fill(`/api/protected-mcp/connections/${id}/use`));
+  expect(await Promise.all(sent.map((request) => request.json()))).toEqual([['/project'], ['/project', '/other']]
+    .map((directories) => ({ name: migrated.name, everywhere: false, directories })));
+  expect(warned.mock.calls.at(-1)?.[0]).toBe(dict['settings.mcp.use.notUpdated'].replace('{projects}', 'unreadable'));
+  warned.mockRestore();
+});
+
+test('Tools asks a signed-out connection for its sign-in in place of the list', async () => {
+  // Given
+  definition = oauth;
+  selections = { global: { [oauth.name]: { connection: id } }, project: {}, effective: { [oauth.name]: { connection: id } } };
+  await mount();
+  // When
+  await openTab(container, dict['settings.mcp.protectedPage.tools']);
+  // Then
+  expect(container.querySelector('[data-settings-item="mcp.tools"] [role="status"]')?.textContent).toBe(dict['settings.mcp.tools.signIn']);
+  await click(button(dict['settings.mcp.protectedPage.actions.signIn']));
+  expect(changedRequests().map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
 });
 
 test('Discard restores the saved destination and clears a typed secret', async () => {
@@ -556,15 +631,19 @@ test('signing in starts one attempt and keeps the settings closed', async () => 
   // Then one attempt starts, and nothing but the sign-in asks for attention.
   expect(changedRequests().map((request) => new URL(request.url).pathname)).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
   expect(openSpy).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('[data-settings-item="mcp.advanced"] button')?.getAttribute('aria-expanded')).toBe('false');
+  expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(dict['settings.projects.tab.general']);
 });
 
-for (const [redirect, returns] of [
-  ['https://chamber.test/api/protected-mcp/oauth/callback', true], ['http://127.0.0.1:19877/callback', false],
+for (const [redirect, server, returns] of [
+  ['https://chamber.test/api/protected-mcp/oauth/callback', 'https://chamber.test', true],
+  ['http://127.0.0.1:41731/api/protected-mcp/oauth/callback', 'http://127.0.0.1:41731', true],
+  ['http://127.0.0.1:41731/api/protected-mcp/oauth/callback', 'https://chamber.test', false],
+  ['http://127.0.0.1:19877/callback', 'https://chamber.test', false],
 ] as const) {
-  test(`a sign-in that returns to ${new URL(redirect).hostname} ${returns ? 'waits for it' : 'asks for the address'}`, async () => {
+  test(`a sign-in that returns to ${redirect} ${returns ? 'waits for it' : 'asks for the address'} from ${server}`, async () => {
     // Given
     definition = oauth;
+    Object.assign(window, { __OPENCHAMBER_API_BASE_URL__: server });
     authorizationUrl = `https://signin.test/authorize?state=fixture&redirect_uri=${encodeURIComponent(redirect)}`;
     const asksForAddress = () => container.querySelector(`[aria-label="${dict['settings.mcp.protectedPage.address']}"]`) !== null;
     await render();
@@ -699,6 +778,7 @@ test('V7-1: tools autosave after Forget preserves the configured OAuth client-se
   await click(button(dict['settings.mcp.protectedPage.actions.forget'], dialog));
   updatedDefinition = { ...oauthWithClientSecret, policy: { ...oauthWithClientSecret.policy, denyTools: ['danger_*'] } };
   // When Hidden tools autosaves.
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'danger_*', true);
   // Then the raw destination, including the missing client-secret slot, is unchanged.
   const request = changedRequests().find((entry) => entry.method === 'PUT');
@@ -799,6 +879,7 @@ test('an error naming an unrendered field remains visible in the page alert', as
   await mount();
   writeError = { code: 'invalid_definition', error: 'invalid_definition: future.setting', status: 400 };
   // When tools autosave fails.
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'bad_tool', true);
   // Then the error is visible even though no row matches it.
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(dict['settings.mcp.protectedPage.error.invalid_definition']);
@@ -822,7 +903,9 @@ test('Discard waits for an enabled write and retains current enabled and policy 
   const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
   if (!toggle) throw new Error('Missing Enabled switch');
   await click(toggle);
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'newer_tool');
+  await showGeneral();
   // When Discard is queued behind the write.
   await click(button(dict['settings.mcp.protectedPage.actions.discard']));
   const destinationWhileWriting = field('MODE').value;
@@ -830,8 +913,9 @@ test('Discard waits for an enabled write and retains current enabled and policy 
   // Then only destination and typed credentials revert to the completed baseline.
   expect(destinationWhileWriting).toBe('write');
   expect(field('MODE').value).toBe('read');
+  expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+  await openAdvanced(container);
   expect(field(dict['settings.mcp.protectedPage.hiddenTools']).value).toBe('newer_tool');
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(container.querySelector('[data-protected-save]')).toBeNull();
   expect(changedRequests()).toHaveLength(1);
 });
@@ -840,8 +924,9 @@ test('a failed tools autosave leaves focus on the field the person moved to', as
   // Given a tool policy the broker refuses and another field already focused.
   await mount();
   writeError = { code: 'invalid_definition', error: 'invalid_definition: policy.denyTools', status: 400 };
-  const destination = field('MODE');
-  await act(async () => { destination.focus(); });
+  await openAdvanced(container);
+  const instructions = field(dict['settings.mcp.protectedPage.instructions']);
+  await act(async () => { instructions.focus(); });
   const tools = field(dict['settings.mcp.protectedPage.hiddenTools']);
   // Observe a focus attempt without letting the regression create an endless blur/save loop.
   const focus = spyOn(tools, 'focus').mockImplementation(() => {});
@@ -851,7 +936,7 @@ test('a failed tools autosave leaves focus on the field the person moved to', as
     // Then the inline error leaves focus where the person put it.
     expect(container.querySelector('[data-protected-field="policy.denyTools"] [role="alert"]')).not.toBeNull();
     expect(focus.mock.calls).toEqual([]);
-    expect(document.activeElement).toBe(destination);
+    expect(document.activeElement).toBe(instructions);
   } finally { focus.mockRestore(); }
 });
 
@@ -1037,6 +1122,7 @@ for (const change of ['tools', 'disabled-destination'] as const) {
     // When policy alone saves, or a disabled destination saves.
     if (change === 'tools') {
       updatedDefinition = { ...migrated, policy: { denyTools: ['new_tool'] } };
+      await openAdvanced(container);
       await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'new_tool', true);
     } else {
       updatedDefinition = { ...migrated, enabled: false, stdio: { ...migrated.stdio, env: { ...migrated.stdio.env, MODE: 'write' } } };
@@ -1097,6 +1183,7 @@ test('V7-2: tools autosave preserves an explicitly empty header prefix without a
   await mount();
   updatedDefinition = { ...httpWithEmptyPrefix, policy: { ...httpWithEmptyPrefix.policy, denyTools: ['danger_*'] } };
   // When Hidden tools autosaves.
+  await openAdvanced(container);
   await edit(field(dict['settings.mcp.protectedPage.hiddenTools']), 'danger_*', true);
   // Then the PUT keeps the exact raw destination and optional-field presence.
   const request = changedRequests()[0];

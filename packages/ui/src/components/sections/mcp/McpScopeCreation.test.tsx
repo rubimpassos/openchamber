@@ -380,10 +380,10 @@ for (const ending of ['cancel', 'create'] as const) {
     const add = container.querySelector<HTMLButtonElement>('[data-settings-item="mcp.create"]');
     if (!add) throw new Error('Missing Add server card');
     await act(async () => { add.click(); });
-    // Then an ordinary Global draft mounts with protection off, never the protected editor.
+    // Then an ordinary draft for the project in view mounts with protection off, never the protected editor.
     expect(container.textContent).not.toContain(dict['settings.mcp.protectedPage.addHeader']);
     expect(protectToggle()?.getAttribute('aria-checked')).toBe('false');
-    expect(scopeTrigger().textContent).toContain(dict['settings.mcp.grid.scope.user']);
+    expect(scopeTrigger().textContent).toContain(dict['settings.mcp.grid.scope.local']);
     expect(capabilityReads).toBe(readsBeforeNextDraft);
   });
 }

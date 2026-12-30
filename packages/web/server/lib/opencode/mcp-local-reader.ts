@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { asNonEmptyString, isBoolean, isPlainObject, isString } from '../shared/guards.js';
 import type { McpEntity } from './config-v2.js';
+import type { PermissionRule } from './permission-rules.js';
 
 export type LocalMcpServer = McpEntity & Readonly<Record<string, unknown>>;
 export interface LocalMcpTarget {
@@ -11,6 +12,7 @@ export interface LocalMcpTarget {
 }
 export interface LocalMcpSnapshot extends LocalMcpTarget {
   readonly servers: Record<string, LocalMcpServer>;
+  readonly permissions: Record<string, PermissionRule['effect']>;
   readonly exists: boolean;
 }
 export interface LocalMcpReaderPlatform {
@@ -128,18 +130,22 @@ export function localMcpReader(dataDir: string, { fs, path, createHash, asNonEmp
     }
     return true;
   };
+  const validPermissions = (value: unknown): value is LocalMcpSnapshot['permissions'] => isPlainObject(value)
+    && Object.values(value).every((effect) => effect === 'allow' || effect === 'ask' || effect === 'deny');
   const readTarget = (target: LocalMcpTarget): LocalMcpSnapshot => {
     let content;
     try { content = fs.readFileSync(target.path, 'utf8'); }
     catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { ...target, servers: {}, exists: false };
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return { ...target, servers: {}, permissions: {}, exists: false };
       fail('MCP_LOCAL_UNREADABLE');
     }
     let document: unknown;
     try { document = JSON.parse(content); }
     catch { fail(); }
     if (!isPlainObject(document) || document.version !== 1 || document.identity !== target.identity || !validServers(document.servers)) fail();
-    return { ...target, servers: document.servers, exists: true };
+    const { permissions = {} } = document;
+    if (!validPermissions(permissions)) fail();
+    return { ...target, servers: document.servers, permissions, exists: true };
   };
   return { resolve, readTarget, read: (directory: string) => readTarget(resolve(directory)), parseServer, validateName };
 }

@@ -17,22 +17,29 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function app({ platform = 'linux', supported = true, ordinary = [], clientConfig } = {}) {
+async function app({ platform = 'linux', supported = true, ordinary = [], ordinaryIn = {}, clientConfig, extraProjects = [] } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'protected-mcp-routes-'));
   cleanups.push(() => fs.rm(root, { recursive: true, force: true }));
   const project = path.join(root, 'project');
   await fs.mkdir(project);
+  const others = extraProjects.map((name) => path.join(root, name));
+  for (const directory of others) await fs.mkdir(directory);
   const server = express();
   registerCommonRequestMiddleware(server, { express });
   registerProtectedMcpRoutes(server, {
     dataDir: path.join(root, 'data'),
     resolveOptionalProjectDirectory: async (req) => ({ directory: req.query.directory ?? null }),
     isSupported: () => supported,
-    listOrdinaryMcpNames: () => ordinary,
+    listProjectDirectories: async () => [project, ...others, path.join(root, 'gone')],
+    listOrdinaryMcpNames: (directory) => {
+      const names = ordinaryIn[directory && path.basename(directory)];
+      if (names === null) throw new Error('unreadable');
+      return names ?? ordinary;
+    },
     platform,
     env: { OPENCHAMBER_PROTECTED_MCP_CLIENT_CONFIG: clientConfig ?? path.join(root, 'missing.json') },
   });
-  return { http: request(server), project, root, dataDir: path.join(root, 'data') };
+  return { http: request(server), project, others, root, dataDir: path.join(root, 'data') };
 }
 
 async function runningService() {
@@ -93,6 +100,71 @@ describe('protected MCP routes', () => {
     expect(taken.status).toBe(409);
     const noProject = await http.put('/api/protected-mcp/selections/other').send({ scope: 'project', connection: connection.id });
     expect(noProject.status).toBe(400);
+  });
+
+  it('moves a connection between every project and chosen ones, and lets a second one answer to its name', async () => {
+    const { clientConfig, connection, fixture } = await runningService();
+    const { http, project, others: [second], root } = await app({ clientConfig, extraProjects: ['second'] });
+    const use = (id, body) => http.put(`/api/protected-mcp/connections/${id}/use`).send({ name: 'remote', everywhere: false, directories: [], ...body });
+    const uses = async () => {
+      const { global, projects } = (await http.get('/api/protected-mcp/projects').expect(200)).body;
+      return [global.remote?.connection, ...projects.map(({ servers }) => servers && (servers.remote?.connection ?? null))];
+    };
+    await use(connection.id, { everywhere: true }).expect(200);
+    expect(await uses()).toEqual([connection.id, null, null, null]);
+    await expect(fs.readdir(path.join(root, 'data', 'mcp-protected'))).resolves.toEqual(['global.json']);
+
+    const other = (await createAdminSocketClient(fixture.adminSocketPath).apply({ kind: 'create', definition: { name: 'remote-2', transport: 'http', http: { url: 'https://mcp.example.com/mcp' } } })).connection;
+    await use(other.id, { directories: [second] }).expect(200);
+    expect(await uses()).toEqual([connection.id, null, other.id, null]);
+    expect((await use(other.id, { everywhere: true }).expect(409)).body.code).toBe('selection_name_in_use');
+
+    await use(connection.id, { directories: [project] }).expect(200);
+    expect(await uses()).toEqual([undefined, connection.id, other.id, null]);
+    await use(connection.id, { everywhere: true }).expect(200);
+    expect(await uses()).toEqual([connection.id, null, other.id, null]);
+    await use(connection.id, { directories: ['/somewhere/else'] }).expect(400);
+    await use('pmcp_ffffffffffffffff', { directories: [project] }).expect(404);
+  });
+
+  it('never puts a connection over an ordinary server of a project', async () => {
+    const { clientConfig, connection } = await runningService();
+    const { http, dataDir } = await app({ clientConfig, extraProjects: ['second'], ordinaryIn: { second: ['remote'], project: null } });
+    const answer = await http.put(`/api/protected-mcp/connections/${connection.id}/use`).send({ name: 'remote', everywhere: true, directories: [] });
+    expect([answer.status, answer.body.code]).toEqual([409, 'name_in_use']);
+    await expect(fs.readdir(dataDir)).rejects.toThrow();
+  });
+
+  it('leaves every project as it was when a change cannot be saved', async () => {
+    const { clientConfig, connection, fixture } = await runningService();
+    const { http, project, others: [second, third], dataDir } = await app({ clientConfig, extraProjects: ['second', 'third'] });
+    const selections = createProtectedSelectionStore({ dataDir });
+    await selections.set({ scope: 'project', directory: project, name: 'remote', connection: connection.id });
+    const files = path.join(dataDir, 'mcp-protected');
+    const [kept] = await fs.readdir(files);
+    await selections.set({ scope: 'project', directory: second, name: 'remote', connection: connection.id });
+    const broken = (await fs.readdir(files)).find((name) => name !== kept);
+    await fs.writeFile(path.join(files, broken), '{');
+    const other = (await createAdminSocketClient(fixture.adminSocketPath).apply({ kind: 'create', definition: { name: 'remote-2', transport: 'http', http: { url: 'https://mcp.example.com/mcp' } } })).connection;
+    const use = (directories) => http.put(`/api/protected-mcp/connections/${other.id}/use`).send({ name: 'remote', everywhere: false, directories });
+
+    await use([project, second]).expect(400);
+    expect((await selections.read(project)).project).toEqual({ remote: { connection: connection.id } });
+
+    const elsewhere = await use([project, third]).expect(200);
+    expect(elsewhere.body.selectionsNotUpdated).toEqual([second]);
+    expect((await selections.read(project)).project).toEqual({ remote: { connection: other.id } });
+  });
+
+  it('turns a connection back on in a project that had it off', async () => {
+    const { clientConfig, connection } = await runningService();
+    const { http, project } = await app({ clientConfig });
+    const selection = `/api/protected-mcp/selections/remote?directory=${encodeURIComponent(project)}`;
+    await http.put(selection).send({ scope: 'global', connection: connection.id }).expect(200);
+    await http.put(selection).send({ scope: 'project', connection: connection.id, disabled: true }).expect(200);
+    await http.put(`/api/protected-mcp/connections/${connection.id}/use`).send({ name: 'remote', everywhere: true, directories: [] }).expect(200);
+    const status = await http.get(`/api/protected-mcp/status?directory=${encodeURIComponent(project)}`);
+    expect(status.body.selections).toMatchObject({ project: {}, effective: { remote: { connection: connection.id } } });
   });
 
   it('refuses a selection while the service is down instead of saving a guess', async () => {
@@ -164,6 +236,15 @@ describe('protected MCP administration boundary', () => {
     const answer = await http.post(`${endpoint}?directory=${encodeURIComponent(project)}`).send(createBody);
     expect(answer.status).toBe(409);
     expect(answer.body.code).toBe(kind === 'ordinary' ? 'name_in_use' : 'selection_name_in_use');
+    expect(fixture.service.status().connections).toHaveLength(1);
+  });
+  it('answers a taken name as a conflict and keeps no connection behind', async () => {
+    const { clientConfig, fixture, connection } = await runningService();
+    const { http, dataDir } = await app({ clientConfig });
+    await createProtectedSelectionStore({ dataDir }).set({ scope: 'global', name: 'created', connection: connection.id });
+    const answer = await http.post(endpoint).send({ ...createBody, use: { name: 'created', everywhere: true, directories: [] } });
+    expect(answer.status).toBe(409);
+    expect(answer.body).toMatchObject({ code: 'selection_name_in_use', connectionRemoved: true });
     expect(fixture.service.status().connections).toHaveLength(1);
   });
   it('rolls back creation when selection persistence fails', async () => {

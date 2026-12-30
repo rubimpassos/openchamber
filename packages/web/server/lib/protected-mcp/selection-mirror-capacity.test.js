@@ -52,6 +52,37 @@ it('serializes capacity checks across different project writes', async () => {
   expect((await readSelectionMirror(f.dataDir)).documents).toHaveLength(1024);
 });
 
+it('leaves projects as they were when a change fails and the agent stops answering', async () => {
+  // Given room for one more project document, and an agent that names each project once.
+  const { dataDir } = await fixture();
+  await replaceSelectionMirror(dataDir, snapshot(Array.from({ length: 1023 }, (_, index) => ({ version: 1, identity: `directory:/project${index}`, servers: { selected: { connection } } }))));
+  const before = await readSelectionMirror(dataDir);
+  const named = new Set();
+  const store = createProtectedSelectionStore({ dataDir, enforceMirrorCapacity: true, resolveProjectIdentity: async (directory) => {
+    if (named.has(directory)) throw new Error('agent_unreachable');
+    named.add(directory);
+    return `directory:${directory}`;
+  } });
+  // When a connection is chosen for two new projects.
+  const result = store.use({ name: 'selected', connection, everywhere: false, directories: ['/next-one', '/next-two'], projects: [] });
+  // Then the reason is reported, and neither project keeps the entry.
+  await expect(result).rejects.toMatchObject({ code: 'PROTECTED_SELECTION_CAPACITY' });
+  expect(await readSelectionMirror(dataDir)).toEqual(before);
+});
+
+it('reports the projects it could not reach, and not the ones that are gone', async () => {
+  // Given a project the agent cannot answer for, and one whose folder is gone.
+  const { dataDir } = await fixture();
+  const store = createProtectedSelectionStore({ dataDir, resolveProjectIdentity: async (directory) => {
+    if (directory === '/here') return `directory:${directory}`;
+    throw Object.assign(new Error('unavailable'), { code: directory === '/gone' ? 'ENOENT' : 'agent_unreachable' });
+  } });
+  // When
+  const result = await store.use({ name: 'selected', connection, everywhere: false, directories: [], projects: ['/here', '/gone', '/asleep'] });
+  // Then
+  expect(result).toEqual({ notUpdated: ['/asleep'] });
+});
+
 it('omits empty project documents from capacity and authoritative snapshots', async () => {
   // Given accumulated empty project documents left by ordinary removals.
   const f = await fixture();

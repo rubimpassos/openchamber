@@ -4,6 +4,7 @@ import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
 import { materializeSessionTitlePlugin } from './session-title-plugin.js';
 import { formatModelSelection } from './config-v2.js';
+import { PROJECT_PERMISSIONS_ANCHOR } from './permission-rules.js';
 import { MANAGED_CONFIG_FILE_NAME } from './instance-dir.js';
 import { titleModelOf, type TitleModelSettings } from '../small-model/title-model.js';
 import { materializePermissionHookPlugin } from '../permission-auto-accept/hook.js';
@@ -63,7 +64,7 @@ interface ManagedConfigFile {
   skills: string[];
   commands: Record<string, { description: string; template: string }>;
   agents?: { title: { model: string } };
-  permissions?: ReturnType<typeof managedPermissionRules>;
+  permissions: ReturnType<typeof managedPermissionRules>;
   policies?: Parameters<typeof appendManagedPolicies>[1];
 }
 
@@ -189,10 +190,9 @@ export const createManagedConfigRuntime = ({
   const writeConfigFile = async (targetDir: string, { disabled, directories, extensionPlugins, permissions, policies, skills, commands, titleModel }: Awaited<ReturnType<typeof materializeEnabledPlugins>>) => {
     const filePath = path.join(targetDir, MANAGED_CONFIG_FILE_NAME);
     await fsPromises.mkdir(targetDir, { recursive: true });
-    const config: ManagedConfigFile = { plugins: [...disabled, ...directories, ...extensionPlugins], skills, commands };
+    const config: ManagedConfigFile = { plugins: [...disabled, ...directories, ...extensionPlugins], skills, commands, permissions };
     if (titleModel) config.agents = { title: { model: titleModel } };
     if (policies.length > 0) config.policies = policies;
-    if (permissions.length > 0) config.permissions = permissions;
     const text = `${JSON.stringify(config, null, 2)}\n`;
     const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
     try {
@@ -223,10 +223,10 @@ export const createManagedConfigRuntime = ({
     const includeWorkflow = settings?.agentWorkflowToolEnabled === true;
 
     const directories = [await materializeLocalMcpPlugin({ dataDir })];
-    let permissions: ReturnType<typeof managedPermissionRules> = [];
+    const permissions: ReturnType<typeof managedPermissionRules> = [PROJECT_PERMISSIONS_ANCHOR];
     if (agentToolRuntime && (includeControl || includeSchedule || includeWeb || includeMemory || includeKnowledge || includeNotify || includeRender || includeImage || includeSecret || includeUsage || includeTerminal || includeActions || includeWorkflow || includeBot)) {
       directories.push(await agentToolRuntime.materializePlugin({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeNotify, includeRender, includeShare, includeImage, includeSecret, includeUsage, includeTerminal, includeActions, includeWorkflow, includeBot }, targetDir));
-      permissions = managedPermissionRules({ includeControl, includeWorkflow });
+      permissions.unshift(...managedPermissionRules({ includeControl, includeWorkflow }));
     }
     // Always: a limit that names its reset waits for it and retries, which has
     // to run even when account switching and the fallback model are both off.
@@ -337,7 +337,7 @@ export const createManagedConfigRuntime = ({
       content = appendManagedPlugin(content, entry, 'managed plugin');
     }
     if (enabled.policies.length > 0) content = appendManagedPolicies(content, enabled.policies);
-    if (agentToolRuntime) content = appendManagedPermissions(content, managedPermissionRules({ includeControl: true, includeWorkflow: true }));
+    content = appendManagedPermissions(content, [...(agentToolRuntime ? managedPermissionRules({ includeControl: true, includeWorkflow: true }) : []), PROJECT_PERMISSIONS_ANCHOR]);
     content = appendManagedSkills(content, enabled.skills);
     for (const [name, command] of Object.entries(enabled.commands)) content = appendManagedCommand(content, name, command);
     return { ...childEnv, OPENCODE_CONFIG_CONTENT: content };

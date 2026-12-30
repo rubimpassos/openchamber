@@ -681,7 +681,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     const encodedName = pathname.slice('/api/config/mcp/'.length);
     return mcpBridgeResponse({
       method,
-      name: encodedName ? decodeURIComponent(encodedName) : undefined,
+      encodedName,
       body: await extractJsonBody(input, init, method),
       directory: getRequestDirectoryHint(url, input, init),
     });

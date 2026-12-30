@@ -20,15 +20,17 @@ type Props = {
   readonly failure: FieldFailure | null;
   readonly revision?: number;
   readonly missing: readonly string[];
+  readonly leading?: React.ReactNode;
 };
 
 /** Destination fields retain local edits until explicit Save. */
-export function ProtectedMcpDefinitionFields({ form, setForm, failure, revision, missing }: Props) {
+export function ProtectedMcpDefinitionFields({ form, setForm, failure, revision, missing, leading }: Props) {
   const { t } = useI18n();
   const updateEnv = (index: number, patch: Partial<ProtectedForm['env'][number]>) => setForm((current) => ({ ...current, env: current.env.map((row, i) => i === index ? { ...row, ...patch } : row) }));
   const updateHeader = (index: number, patch: Partial<ProtectedForm['headers'][number]>) => setForm((current) => ({ ...current, headers: current.headers.map((row, i) => i === index ? { ...row, ...patch } : row) }));
   return <>
     <SettingsSection title={t('settings.mcp.page.connection.title')} contentClassName="space-y-4">
+      {leading}
       {form.transport === 'stdio' ? <>
         <SettingsFieldRow label={t('settings.mcp.protectedPage.command')}><SettingsChipGroup value={form.command.kind} onChange={(kind) => setForm({ ...form, command: kind === 'path' ? { kind, path: '' } : { kind, package: '', version: '', bin: '' } })} options={[
           { value: 'path', label: t('settings.mcp.protectedPage.executable') }, { value: 'package', label: t('settings.mcp.protectedPage.package') },

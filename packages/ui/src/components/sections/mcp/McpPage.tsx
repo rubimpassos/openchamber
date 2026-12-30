@@ -9,10 +9,7 @@ import {
   hasLoadedMcpConfigsForDirectory,
   selectMcpServersForDirectory,
   useMcpConfigStore,
-  envRecordToArray,
   MCP_PROTOCOLS,
-  codemodeChoiceOf,
-  poolChoiceOf,
   type McpCodemodeChoice,
   type McpPoolChoice,
   type McpDraft,
@@ -27,13 +24,19 @@ import {
 import { useMcpStore } from '@/stores/useMcpStore';
 import { McpOAuthSignIn } from './McpOAuthSignIn';
 import { useMcpOAuthIntegration } from './useMcpOAuthIntegration';
+import { useLocalProjects } from '@/hooks/useLocalProjects';
 import { useMcpSavedOAuthReconnect } from '@/hooks/useMcpSavedOAuthReconnect';
+import { useMcpTools } from '@/hooks/useMcpTools';
 import { McpActionsMenu, McpStatusLabel } from './McpServerControls';
 import { McpAdvancedSection } from './McpAdvancedSection';
+import { McpDetailTabs, type McpDetailTab } from './McpDetailTabs';
+import { McpTimeoutField } from './McpTimeoutField';
+import { McpToolsSection } from './McpToolsSection';
+import { configuredServerUse } from './mcpTools';
 import { configuredServerState, describeMcpServer, MCP_STATE_LABELS, mcpServerHost, readMcpStatusError } from './mcpServerState';
-import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName, readCarriedOAuth, type McpOAuthCarried } from './mcpDraft';
+import { MCP_DRAFT_OAUTH_UNSET, mcpDraftOf, normalizeMcpServerName, readCarriedOAuth, type McpOAuthCarried } from './mcpDraft';
 import { useIntegrationPolicyState } from '@/components/sections/shared/useIntegrationPolicyBlock';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { cn } from '@/lib/utils';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
@@ -78,9 +81,6 @@ import { Icon } from "@/components/icon/Icon";
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { useI18n } from '@/lib/i18n';
 import { CommandTextarea } from './McpCommandTextarea';
-
-const msField = (value: number | undefined): string =>
-  value === undefined ? '' : String(value);
 
 const formatDuration = (value: string): string | null => {
   const trimmed = value.trim();
@@ -387,6 +387,8 @@ export const McpPage: React.FC = () => {
 
   const [isTestingConnection, setIsTestingConnection] = React.useState(false);
   const [isAdvancedRemoteOptionsOpen, setIsAdvancedRemoteOptionsOpen] = React.useState(false);
+  const [picked, setPicked] = React.useState<{ readonly server: string | null; readonly tab: McpDetailTab }>({ server: null, tab: 'general' });
+  const tab = picked.server === selectedMcpName ? picked.tab : 'general';
   const [showImportDialog, setShowImportDialog] = React.useState(false);
   const [importJsonText, setImportJsonText] = React.useState('');
   const [importError, setImportError] = React.useState<string | null>(null);
@@ -529,61 +531,44 @@ export const McpPage: React.FC = () => {
     }
     if (selectedServer) {
       setDraftScope(selectedServer.scope ?? 'user');
-      const envArr = envRecordToArray(selectedServer.environment);
-      // SAFETY: `type` discriminates the union the MCP route answers with.
-      const remoteServer = selectedServer.type === 'remote' ? selectedServer : null;
-      const headersArr = envRecordToArray(remoteServer?.headers);
-      const serverType = selectedServer.type;
-      const cmd = serverType === 'local' ? (selectedServer.command ?? []) : [];
-      const nextCwd = serverType === 'local' ? (selectedServer.cwd ?? '') : '';
-      const u = remoteServer?.url ?? '';
-      const nextStartup = msField(selectedServer.timeout?.startup);
-      const nextCatalog = msField(selectedServer.timeout?.catalog);
-      const nextExecution = msField(selectedServer.timeout?.execution);
-      const nextCodemode = codemodeChoiceOf(selectedServer.codemode);
-      const nextPool = poolChoiceOf(selectedServer.pool);
-      const nextProtocol = selectedServer.protocol ?? 'auto';
-      const nextCarriedOAuth = readCarriedOAuth(remoteServer?.oauth);
-      const nextAuthServerMetadataUrl = remoteServer && remoteServer.oauth
-        ? remoteServer.oauth.auth_server_metadata_url ?? ''
-        : '';
-      const nextEnabled = selectedServer.disabled !== true;
-      setCarriedOAuth(nextCarriedOAuth);
+      const saved = mcpDraftOf(selectedServer);
+      setCarriedOAuth(readCarriedOAuth(selectedServer.type === 'remote' ? selectedServer.oauth : undefined));
       const dirty = savedRef.current !== null && JSON.stringify(savedRef.current) !== JSON.stringify(currentFormRef.current);
       if (hydratedSelectionRef.current === selectionKey && dirty) return;
       hydratedSelectionRef.current = selectionKey;
 
-      setMcpType(serverType);
-      setCommand(cmd);
-      setCwd(nextCwd);
-      setUrl(u);
-      setEnvEntries(envArr);
-      setHeaderEntries(headersArr);
-      setTimeoutStartup(nextStartup);
-      setTimeoutCatalog(nextCatalog);
-      setTimeoutExecution(nextExecution);
-      setCodemode(nextCodemode);
-      setPool(nextPool);
-      setProtocol(nextProtocol);
-      setOauthAuthServerMetadataUrl(nextAuthServerMetadataUrl);
-      setEnabled(nextEnabled);
-      setIsAdvancedRemoteOptionsOpen(false);
-      savedRef.current = {
-        mcpType: serverType,
-        command: cmd,
-        cwd: nextCwd,
-        url: u,
-        envEntries: envArr,
-        headerEntries: headersArr,
-        timeoutStartup: nextStartup,
-        timeoutCatalog: nextCatalog,
-        timeoutExecution: nextExecution,
-        codemode: nextCodemode,
-        pool: nextPool,
-        protocol: nextProtocol,
-        oauthAuthServerMetadataUrl: nextAuthServerMetadataUrl,
-        enabled: nextEnabled,
+      const form = {
+        mcpType: saved.type,
+        command: saved.command,
+        cwd: saved.cwd ?? '',
+        url: saved.url,
+        envEntries: saved.environment,
+        headerEntries: saved.headers,
+        timeoutStartup: saved.timeoutStartup,
+        timeoutCatalog: saved.timeoutCatalog,
+        timeoutExecution: saved.timeoutExecution,
+        codemode: saved.codemode,
+        pool: saved.pool ?? 'default',
+        protocol: saved.protocol,
+        oauthAuthServerMetadataUrl: saved.oauthAuthServerMetadataUrl,
+        enabled: !saved.disabled,
       };
+      setMcpType(form.mcpType);
+      setCommand(form.command);
+      setCwd(form.cwd);
+      setUrl(form.url);
+      setEnvEntries(form.envEntries);
+      setHeaderEntries(form.headerEntries);
+      setTimeoutStartup(form.timeoutStartup);
+      setTimeoutCatalog(form.timeoutCatalog);
+      setTimeoutExecution(form.timeoutExecution);
+      setCodemode(form.codemode);
+      setPool(form.pool);
+      setProtocol(form.protocol);
+      setOauthAuthServerMetadataUrl(form.oauthAuthServerMetadataUrl);
+      setEnabled(form.enabled);
+      setIsAdvancedRemoteOptionsOpen(false);
+      savedRef.current = form;
     }
   }, [selectedServer, selectedMcpName, currentDirectory, isNewServer, mcpDraft, selectionKey]);
 
@@ -780,6 +765,13 @@ export const McpPage: React.FC = () => {
   const runtimeStatus = selectedMcpName ? mcpStatus[selectedMcpName] : undefined;
   const runtimeStatusName = runtimeStatus?.status.status;
   const blocked = selectedMcpName ? isBlocked(`mcp:${selectedMcpName}`) : false;
+  const runtimeDiagnostic = selectedMcpName ? mcpDiagnostics[selectedMcpName] : undefined;
+  const serverState = configuredServerState({ enabled, blocked, status: runtimeStatus ? runtimeStatusName : runtimeDiagnostic?.status });
+  const localProjects = useLocalProjects();
+  const tools = useMcpTools({
+    server: selectedServer?.name ?? null, directory: currentDirectory, state: serverState,
+    use: configuredServerUse(effectiveScope, currentDirectory, localProjects),
+  });
   // external: #5934 Connected MCP transports can still require OAuth tool authorization.
   const oauthConfigured = selectedServer?.type === 'remote' && selectedServer.oauth !== false;
   const oauthIntegration = useMcpOAuthIntegration(
@@ -903,11 +895,9 @@ export const McpPage: React.FC = () => {
     }} />;
   }
   if (!selectedMcpName || selectionMissing) {
-    return <McpGrid protectedMcp={protectedMcp} />;
+    return <McpGrid protectedMcp={protectedMcp} newServerScope={localScopeUnavailable || !hasSettingsCheckout(currentDirectory) ? 'user' : 'local'} />;
   }
 
-  const runtimeDiagnostic = mcpDiagnostics[selectedMcpName];
-  const serverState = configuredServerState({ enabled, blocked, status: runtimeStatus ? runtimeStatusName : runtimeDiagnostic?.status });
   const effectiveStatusError = runtimeStatus ? readMcpStatusError(runtimeStatus) : runtimeDiagnostic?.error;
   const isConnected = runtimeStatusName === 'connected';
   const offersSignInAgain = serverState === 'failed' && oauthIntegration !== null;
@@ -935,7 +925,7 @@ export const McpPage: React.FC = () => {
   };
   const step = nextStep();
   const canReach = enabled && serverState !== 'blocked' && !reconnecting;
-  const { title: serverTitle, account } = describeMcpServer(selectedMcpName, selectedServer?.type === 'remote' ? selectedServer.url : undefined);
+  const { title: serverTitle, account, catalog: fromCatalog } = describeMcpServer(selectedMcpName, selectedServer?.type === 'remote' ? selectedServer.url : undefined);
   const serverSummary = account ? t(account.key, account.inputs)
     : mcpType === 'local' ? t('settings.mcp.list.localCommand') : mcpServerHost(url);
 
@@ -1021,6 +1011,129 @@ export const McpPage: React.FC = () => {
         )}
     </SettingsSection>
   ) : null;
+  const advancedFields = (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+        <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+          <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.protocol')}</span>
+          <SettingsInfoHint>{t('settings.mcp.page.advanced.protocolHint')}</SettingsInfoHint>
+        </div>
+        <Select
+          value={protocol}
+          onValueChange={(value) => {
+            const next = MCP_PROTOCOLS.find((option) => option === value);
+            if (!next) return;
+            setProtocol(next);
+            requestSave();
+          }}
+        >
+          <SelectTrigger
+            className="w-fit max-w-[16rem]"
+            aria-label={t('settings.mcp.page.advanced.protocol')}
+          >
+            <span className="truncate">{t(MCP_PROTOCOL_LABEL_KEYS[protocol])}</span>
+          </SelectTrigger>
+          <SelectContent>
+            {MCP_PROTOCOLS.map((option) => (
+              <SelectItem key={option} value={option}>
+                {t(MCP_PROTOCOL_LABEL_KEYS[option])}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-2">
+        {mcpType === 'local' ? (
+          <McpTimeoutField
+            label={t('settings.mcp.page.advanced.timeoutStartupMs')}
+            hint={t('settings.mcp.page.advanced.timeoutStartupHint')}
+            value={timeoutStartup}
+            onChange={setTimeoutStartup}
+            placeholder="5000"
+          />
+        ) : null}
+        <McpTimeoutField
+          label={t('settings.mcp.page.advanced.timeoutCatalogMs')}
+          hint={t('settings.mcp.page.advanced.timeoutCatalogHint')}
+          value={timeoutCatalog}
+          onChange={setTimeoutCatalog}
+          placeholder="30000"
+        />
+        <McpTimeoutField
+          label={t('settings.mcp.page.advanced.timeoutExecutionMs')}
+          hint={t('settings.mcp.page.advanced.timeoutExecutionHint')}
+          value={timeoutExecution}
+          onChange={setTimeoutExecution}
+          placeholder="30000"
+        />
+      </div>
+
+      <McpAdvancedSharingFields
+        mcpType={mcpType}
+        codemode={codemode}
+        onCodemodeChange={setCodemode}
+        pool={pool}
+        onPoolChange={setPool}
+        cwd={cwd}
+        onCwdChange={setCwd}
+        onCommit={requestSave}
+      />
+
+      {mcpType === 'remote' && (
+      <div>
+        <SettingsGroupTitle as="div" className="mb-2">
+          {t('settings.mcp.page.advanced.requestHeaders')}
+          {headerEntries.length > 0 && (
+            <span className="ms-1.5 typography-micro text-muted-foreground font-normal">({headerEntries.length})</span>
+          )}
+        </SettingsGroupTitle>
+        <EnvEditor
+          value={headerEntries}
+          onChange={setHeaderEntries}
+          onCommit={requestSave}
+          keyTransform={(value) => value.trimStart()}
+          keyPlaceholder={t('settings.mcp.page.advanced.headerNamePlaceholder')}
+          keyInputClassName="font-mono typography-meta"
+          pasteLabel={t('settings.mcp.page.advanced.pasteHeaders')}
+          pasteTitle={t('settings.mcp.page.advanced.pasteHeadersTitle')}
+          plainTextWarning={plainTextWarning}
+        />
+      </div>
+      )}
+
+      {mcpType === 'remote' && (
+      <div>
+        <SettingsGroupTitle as="div" className="mb-2">
+          {t('settings.mcp.page.advanced.oauth')}
+        </SettingsGroupTitle>
+        <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
+          <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
+            <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.oauthMetadataUrl')}</span>
+            <SettingsInfoHint>{t('settings.mcp.page.advanced.oauthMetadataUrlHint')}</SettingsInfoHint>
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
+            <Input
+              type="url"
+              value={oauthAuthServerMetadataUrl}
+              onChange={(e) => setOauthAuthServerMetadataUrl(e.target.value)}
+              placeholder={t('settings.mcp.page.advanced.oauthMetadataUrlPlaceholder')}
+              aria-label={t('settings.mcp.page.advanced.oauthMetadataUrl')}
+              aria-invalid={authServerMetadataUrlError ? true : undefined}
+              className="w-full max-w-[24rem] font-mono typography-meta px-2"
+              inputSize="compact"
+              data-bwignore="true"
+              data-1p-ignore="true"
+            />
+            {authServerMetadataUrlError && (
+              <p className="typography-micro text-[var(--status-error)]">{authServerMetadataUrlError}</p>
+            )}
+          </div>
+        </div>
+      </div>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -1060,6 +1173,7 @@ export const McpPage: React.FC = () => {
         ) : undefined}
       onBlurCapture={autosave.onBlurCapture}
     >
+        {isNewServer ? null : <McpDetailTabs active={tab} onSelect={(next) => setPicked({ server: selectedMcpName, tab: next })} tools={tools.kind !== 'unsupported'} />}
         {!isNewServer && selectedServer && effectiveScope !== 'local' && (
           <SettingsLegacyFormatNote legacy={selectedServer.legacy === true} path={selectedServer.path} />
         )}
@@ -1088,7 +1202,7 @@ export const McpPage: React.FC = () => {
           </SettingsSection>
         ) : null}
 
-        <SettingsSection
+        {isNewServer || tab === 'general' ? <SettingsSection
           title={t('settings.mcp.page.server.title')}
           settingsItem="mcp.server"
           contentClassName="space-y-0"
@@ -1149,178 +1263,27 @@ export const McpPage: React.FC = () => {
               ariaLabel={t('settings.mcp.page.server.enableAria')}
             />
 
-        </SettingsSection>
-
-        {isNewServer ? connectionSection : null}
-
-        {isNewServer ? environmentSection : null}
-
-        <McpAdvancedSection open={isAdvancedRemoteOptionsOpen} onOpenChange={setIsAdvancedRemoteOptionsOpen} summary={advancedSummary}>
-          {isNewServer ? null : connectionSection}
-          {isNewServer ? null : environmentSection}
-          <div className="space-y-4">
             {isNewServer ? null : (
               <SettingsFieldRow label={t('settings.mcp.page.scope.label')} info={t(MCP_SCOPE_INFO_KEYS[effectiveScope])}>
                 <span className="typography-meta text-muted-foreground">{t(MCP_SCOPE_LABEL_KEYS[effectiveScope])}</span>
               </SettingsFieldRow>
             )}
-            <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-              <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.protocol')}</span>
-                <SettingsInfoHint>{t('settings.mcp.page.advanced.protocolHint')}</SettingsInfoHint>
-              </div>
-              <Select
-                value={protocol}
-                onValueChange={(value) => {
-                  const next = MCP_PROTOCOLS.find((option) => option === value);
-                  if (!next) return;
-                  setProtocol(next);
-                  requestSave();
-                }}
-              >
-                <SelectTrigger
-                  className="w-fit max-w-[16rem]"
-                  aria-label={t('settings.mcp.page.advanced.protocol')}
-                >
-                  <span className="truncate">{t(MCP_PROTOCOL_LABEL_KEYS[protocol])}</span>
-                </SelectTrigger>
-                <SelectContent>
-                  {MCP_PROTOCOLS.map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {t(MCP_PROTOCOL_LABEL_KEYS[option])}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
 
-            <div className="space-y-2">
-              {mcpType === 'local' && (
-                <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                  <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                    <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutStartupMs')}</span>
-                    <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutStartupHint')}</SettingsInfoHint>
-                  </div>
-                  <Input
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={timeoutStartup}
-                    onChange={(e) => setTimeoutStartup(e.target.value)}
-                    placeholder="5000"
-                    className="w-32 font-mono px-2"
-                    inputSize="compact"
-                    data-bwignore="true"
-                    data-1p-ignore="true"
-                  />
-                </div>
-              )}
+        </SettingsSection> : null}
 
-              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutCatalogMs')}</span>
-                  <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutCatalogHint')}</SettingsInfoHint>
-                </div>
-                <Input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={timeoutCatalog}
-                  onChange={(e) => setTimeoutCatalog(e.target.value)}
-                  placeholder="30000"
-                  className="w-32 font-mono px-2"
-                  inputSize="compact"
-                  data-bwignore="true"
-                  data-1p-ignore="true"
-                />
-              </div>
+        {isNewServer || (tab === 'general' && !fromCatalog) ? connectionSection : null}
 
-              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.timeoutExecutionMs')}</span>
-                  <SettingsInfoHint>{t('settings.mcp.page.advanced.timeoutExecutionHint')}</SettingsInfoHint>
-                </div>
-                <Input
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={timeoutExecution}
-                  onChange={(e) => setTimeoutExecution(e.target.value)}
-                  placeholder="30000"
-                  className="w-32 font-mono px-2"
-                  inputSize="compact"
-                  data-bwignore="true"
-                  data-1p-ignore="true"
-                />
-              </div>
-            </div>
+        {isNewServer || tab === 'general' ? environmentSection : null}
 
-            <McpAdvancedSharingFields
-              mcpType={mcpType}
-              codemode={codemode}
-              onCodemodeChange={setCodemode}
-              pool={pool}
-              onPoolChange={setPool}
-              cwd={cwd}
-              onCwdChange={setCwd}
-              onCommit={requestSave}
-            />
+        {!isNewServer && tab === 'tools' ? <McpToolsSection server={selectedMcpName} catalog={tools} /> : null}
 
-            {mcpType === 'remote' && (
-            <div>
-              <SettingsGroupTitle as="div" className="mb-2">
-                {t('settings.mcp.page.advanced.requestHeaders')}
-                {headerEntries.length > 0 && (
-                  <span className="ms-1.5 typography-micro text-muted-foreground font-normal">({headerEntries.length})</span>
-                )}
-              </SettingsGroupTitle>
-              <EnvEditor
-                value={headerEntries}
-                onChange={setHeaderEntries}
-                onCommit={requestSave}
-                keyTransform={(value) => value.trimStart()}
-                keyPlaceholder={t('settings.mcp.page.advanced.headerNamePlaceholder')}
-                keyInputClassName="font-mono typography-meta"
-                pasteLabel={t('settings.mcp.page.advanced.pasteHeaders')}
-                pasteTitle={t('settings.mcp.page.advanced.pasteHeadersTitle')}
-                plainTextWarning={plainTextWarning}
-              />
-            </div>
-            )}
+        {!isNewServer && tab === 'advanced' && fromCatalog ? connectionSection : null}
 
-            {mcpType === 'remote' && (
-            <div>
-              <SettingsGroupTitle as="div" className="mb-2">
-                {t('settings.mcp.page.advanced.oauth')}
-              </SettingsGroupTitle>
-              <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-8">
-                <div className="flex min-w-0 flex-row items-center gap-1 @xl:w-56 shrink-0">
-                  <span className={SETTINGS_FIELD_LABEL_CLASS}>{t('settings.mcp.page.advanced.oauthMetadataUrl')}</span>
-                  <SettingsInfoHint>{t('settings.mcp.page.advanced.oauthMetadataUrlHint')}</SettingsInfoHint>
-                </div>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <Input
-                    type="url"
-                    value={oauthAuthServerMetadataUrl}
-                    onChange={(e) => setOauthAuthServerMetadataUrl(e.target.value)}
-                    placeholder={t('settings.mcp.page.advanced.oauthMetadataUrlPlaceholder')}
-                    aria-label={t('settings.mcp.page.advanced.oauthMetadataUrl')}
-                    aria-invalid={authServerMetadataUrlError ? true : undefined}
-                    className="w-full max-w-[24rem] font-mono typography-meta px-2"
-                    inputSize="compact"
-                    data-bwignore="true"
-                    data-1p-ignore="true"
-                  />
-                  {authServerMetadataUrlError && (
-                    <p className="typography-micro text-[var(--status-error)]">{authServerMetadataUrlError}</p>
-                  )}
-                </div>
-              </div>
-            </div>
-            )}
-
-          </div>
-        </McpAdvancedSection>
+        {isNewServer ? (
+          <McpAdvancedSection open={isAdvancedRemoteOptionsOpen} onOpenChange={setIsAdvancedRemoteOptionsOpen} summary={advancedSummary}>
+            {advancedFields}
+          </McpAdvancedSection>
+        ) : tab === 'advanced' ? <SettingsSection settingsItem="mcp.advanced">{advancedFields}</SettingsSection> : null}
 
         {isNewServer ? (
           <div className="flex items-center gap-2 pt-10 pb-8">

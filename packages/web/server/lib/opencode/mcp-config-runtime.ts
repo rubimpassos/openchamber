@@ -67,7 +67,8 @@ export const createMcpConfigRuntime = ({ dataDir, isLocalScopeSupported = () => 
         assertLocalScope(directory);
         localDirectory = directory;
       }
-      if (localEntry(name, directory) || fileConfig.getMcpConfig(name, directory ?? null)) {
+      const defined = fileConfig.getMcpConfig(name, directory ?? null);
+      if (scope === 'local' ? localEntry(name, directory) || defined?.scope === 'project' : defined) {
         throw Object.assign(new Error(`MCP server "${name}" already exists`), { status: 409 });
       }
       if (localDirectory !== null) {

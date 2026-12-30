@@ -81,6 +81,19 @@ describe('testConnection', () => {
       useDirectoryStore.setState({ currentDirectory: previous });
     }
   });
+  test('a change in the default location re-reads what Global shows, and one elsewhere does not', async () => {
+    const located = spyOn(opencodeClient, 'getLocation').mockResolvedValue({ directory: '/home/agent', project: { id: 'home', directory: '/home/agent', canonical: '/home/agent' } });
+    spies.push(located);
+    server = { status: 'pending' };
+    const store = useMcpStore.getState();
+    await store.refresh({ directory: null, silent: true });
+    server = { status: 'connected' };
+    await store.refreshIfHeld('/elsewhere');
+    expect(store.getStatusForDirectory(null).lab.status.status).toBe('pending');
+    await store.refreshIfHeld('/home/agent');
+    expect(store.getStatusForDirectory(null).lab.status.status).toBe('connected');
+    expect(located.mock.calls).toEqual([[null]]);
+  });
   const repairable: ServerState[] = [
     { status: 'failed', error: 'process exited with code 1' },
     { status: 'needs_auth', error: 'sign in required' },

@@ -32,12 +32,14 @@ for (const [key, value] of Object.entries({
 }
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { useMcpConfigStore } = await import('@/stores/useMcpConfigStore');
 const { useMcpStore } = await import('@/stores/useMcpStore');
 const { usePluginsStore } = await import('@/stores/usePluginsStore');
 const { useSkillsStore } = await import('@/stores/useSkillsStore');
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { toast } = await import('@/components/ui');
 const { definitionFromForm, emptyProtectedForm } = await import('@/components/sections/mcp/protectedMcpForm');
@@ -47,6 +49,8 @@ const initialMcpConfig = useMcpConfigStore.getState();
 const initialMcp = useMcpStore.getState();
 const initialPlugins = usePluginsStore.getState();
 const initialSkills = useSkillsStore.getState();
+const initialProjects = useProjectsStore.getState();
+const initialDirectory = useDirectoryStore.getState();
 /** Answers the protected MCP routes. Without one, the host has no protected service. */
 let protectedRoute: ((request: Request) => Response | Promise<Response>) | null;
 const fetchSpy = spyOn(globalThis, 'fetch');
@@ -91,6 +95,8 @@ afterEach(async () => {
   useMcpStore.setState(initialMcp);
   usePluginsStore.setState(initialPlugins);
   useSkillsStore.setState(initialSkills);
+  useProjectsStore.setState(initialProjects);
+  useDirectoryStore.setState(initialDirectory);
   document.body.replaceChildren();
 });
 
@@ -112,14 +118,14 @@ const openAdvanced = async () => {
 };
 test('the catalog lists entries, filters by category and opens a detail page on click', async () => {
   useMcpConfigStore.setState({
-    mcpServers: [{
+    serversByDirectory: { __default__: [{
       name: 'linear',
       type: 'remote',
       url: 'https://mcp.linear.app/mcp',
       scope: 'user',
-    }],
+    }] },
   });
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   const body = browser.document.body;
 
   expect(body.textContent?.includes('Linear')).toBe(true);
@@ -141,7 +147,7 @@ test('the catalog lists entries, filters by category and opens a detail page on 
 });
 
 test('the category filter narrows the grid', async () => {
-    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
     const body = browser.document.body;
     const codeChip = [...body.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Code'));
     if (!codeChip) throw new Error('Category chip missing');
@@ -152,14 +158,14 @@ test('the category filter narrows the grid', async () => {
 
 test('the rail lists installed integrations and opens one', async () => {
   useMcpConfigStore.setState({
-    mcpServers: [{
+    serversByDirectory: { __default__: [{
       name: 'atlassian',
       type: 'remote',
       url: 'https://mcp.atlassian.com/v2/mcp',
       scope: 'user',
-    }],
+    }] },
   });
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   const body = browser.document.body;
   const rail = body.querySelector('aside');
   if (!rail) throw new Error('Rail missing');
@@ -201,17 +207,17 @@ test('the catalog flag follows the mutually exclusive full-page surface contract
 
 test('a needs-auth server shows the sign-in state on its detail page', async () => {
   useMcpConfigStore.setState({
-    mcpServers: [{
+    serversByDirectory: { __default__: [{
       name: 'linear',
       type: 'remote',
       url: 'https://mcp.linear.app/mcp',
       scope: 'user',
-    }],
+    }] },
   });
   useMcpStore.setState({
     byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'needs_auth', error: 'Authorization required' } } } },
   });
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   expect(browser.document.body.querySelector('aside [aria-label="Needs sign-in"]')).not.toBeNull();
   const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
   if (!linearCard) throw new Error('Linear card missing');
@@ -232,12 +238,12 @@ test('a failed OAuth server offers a fresh sign-in on its detail page', async ()
     .map((client) => spyOn(client.integration, 'list').mockImplementation(async () => ({ location: { directory: '/repo' }, data: [linearSignIn] })));
   try {
     useMcpConfigStore.setState({
-      mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
+      serversByDirectory: { __default__: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }] },
     });
     useMcpStore.setState({
       byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'failed', error: 'Token refresh was rejected (access_denied)' } } } },
     });
-    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
     const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
     if (!linearCard) throw new Error('Linear card missing');
     await act(async () => linearCard.click());
@@ -264,12 +270,12 @@ test('a connected OAuth server asks for nothing and keeps its sign-in under Adva
     .map((client) => spyOn(client.integration, 'list').mockImplementation(async () => ({ location: { directory: '/repo' }, data: [linearSignIn] })));
   try {
     useMcpConfigStore.setState({
-      mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
+      serversByDirectory: { __default__: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }] },
     });
     useMcpStore.setState({
       byDirectory: { [useDirectoryStore.getState().currentDirectory || '__global__']: { linear: { name: 'linear', status: { status: 'connected' } } } },
     });
-    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
     const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
     if (!linearCard) throw new Error('Linear card missing');
     await act(async () => linearCard.click());
@@ -308,12 +314,12 @@ test('a started sign-in survives the server reconnecting as pending', async () =
   const statusKey = useDirectoryStore.getState().currentDirectory || '__global__';
   try {
     useMcpConfigStore.setState({
-      mcpServers: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }],
+      serversByDirectory: { __default__: [{ name: 'linear', type: 'remote', url: 'https://mcp.linear.app/mcp', scope: 'user' }] },
     });
     useMcpStore.setState({
       byDirectory: { [statusKey]: { linear: { name: 'linear', status: { status: 'needs_auth', error: 'Authorization required' } } } },
     });
-    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
     const linearCard = findClickable([...browser.document.body.querySelectorAll('[role="button"], button')], 'Linear');
     if (!linearCard) throw new Error('Linear card missing');
     await act(async () => linearCard.click());
@@ -356,7 +362,7 @@ test('installing an MCP integration neither restarts OpenCode nor reports a fail
   });
   const errors = spyOn(toast, 'error');
   try {
-    await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
     const body = browser.document.body;
     const card = findClickable([...body.querySelectorAll('main [role="button"]')], 'Redocly');
     if (!card) throw new Error('Redocly card missing');
@@ -381,7 +387,7 @@ test('a same-named skill outside the catalog folder does not count as installed'
       { id: 'pdf', name: 'pdf', path: '/repo/.agents/skills/pdf/SKILL.md', scope: 'project', source: 'agents' },
     ],
   });
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   const railText = () => browser.document.body.querySelector('aside')?.textContent ?? '';
   expect(railText().includes('Installed0')).toBe(true);
 
@@ -396,7 +402,7 @@ test('a same-named skill outside the catalog folder does not count as installed'
 });
 
 test('a detail page opens at its top and going back restores the browse scroll', async () => {
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   const body = browser.document.body;
   const scroller = body.querySelector('main');
   if (!scroller) throw new Error('Scroller missing');
@@ -418,14 +424,14 @@ test('uninstalling keeps its progress on the menu that started it after the serv
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => { finish = resolve; });
   useMcpConfigStore.setState({
-    mcpServers: [{ name: 'redocly', type: 'remote', url: 'https://redocly.com/mcp', scope: 'user' }],
+    serversByDirectory: { __default__: [{ name: 'redocly', type: 'remote', url: 'https://redocly.com/mcp', scope: 'user' }] },
     deleteMcp: async () => {
-      useMcpConfigStore.setState({ mcpServers: [] });
+      useMcpConfigStore.setState({ serversByDirectory: { __default__: [] } });
       await finished;
       return { ok: true };
     },
   });
-  await act(async () => root.render(<I18nProvider><IntegrationsCatalogView /></I18nProvider>));
+  await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
   const body = browser.document.body;
   const button = (name: string) => [...body.querySelectorAll('button')]
     .find((item) => item.getAttribute('aria-label') === name || item.textContent?.trim() === name);
@@ -448,7 +454,7 @@ test('uninstalling keeps its progress on the menu that started it after the serv
 });
 
 const openEntry = async (name: string) => {
-  await act(async () => root.render(<React.StrictMode><I18nProvider><IntegrationsCatalogView /></I18nProvider></React.StrictMode>));
+  await act(async () => root.render(<React.StrictMode><ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider></React.StrictMode>));
   const card = findClickable([...browser.document.body.querySelectorAll('main [role="button"]')], name);
   if (!card) throw new Error(`${name} card missing`);
   await act(async () => card.click());
@@ -497,7 +503,7 @@ test('where credentials are protected, Connect stores the server there and goes 
     // Then the service keeps it for every project, and the AWS page opens without another press.
     expect(created).toMatchObject({
       definition: { name: 'aws', transport: 'http', http: { url: 'https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize', oauth: {} } },
-      use: { scope: 'global' },
+      use: { name: 'aws', everywhere: true, directories: [] },
     });
     expect(ordinary).toEqual([]);
     expect(started).toEqual([`/api/protected-mcp/connections/${id}/oauth`]);
@@ -508,6 +514,7 @@ test('where credentials are protected, Connect stores the server there and goes 
   }
 });
 
+const EVERYWHERE_AWS = 'pmcp_00000000000000a1';
 const PROJECT_AWS = 'pmcp_00000000000000b2';
 /** AWS signed in under two connections: this project uses its own, every other project the first. */
 const twoAwsConnections = (answer: (request: Request) => Response | undefined) => (request: Request) => {
@@ -516,10 +523,13 @@ const twoAwsConnections = (answer: (request: Request) => Response | undefined) =
     target: { kind: 'url', label: 'https://aws-mcp.eu-west-1.api.aws/mcp' },
   });
   const form = emptyProtectedForm('aws-project', 'http');
-  const everywhere = { aws: { connection: 'pmcp_00000000000000a1' } };
+  const everywhere = { aws: { connection: EVERYWHERE_AWS } };
   const here = { aws: { connection: PROJECT_AWS } };
   const answered = answer(request);
   if (answered) return answered;
+  if (new URL(request.url).pathname.endsWith('/projects')) {
+    return Response.json({ global: everywhere, projects: [{ directory: '/project', servers: here }, { directory: '/other', servers: null }] });
+  }
   if (!new URL(request.url).pathname.endsWith('/status')) {
     return Response.json({ connection: {
       ...connection(PROJECT_AWS, 'aws-project'), secrets: {}, oauth: { authorized: true, expiresAt: null, scope: null },
@@ -530,7 +540,7 @@ const twoAwsConnections = (answer: (request: Request) => Response | undefined) =
     host: { supported: true },
     service: { state: 'available', status: {
       administration: 'separate', enforcement: { status: 'protected', findings: [] },
-      connections: [connection(PROJECT_AWS, 'aws-project'), connection('pmcp_00000000000000a1', 'aws')],
+      connections: [connection(PROJECT_AWS, 'aws-project'), connection(EVERYWHERE_AWS, 'aws')],
     } },
     selections: { global: everywhere, project: here, effective: here }, selectionsError: null,
   });
@@ -542,9 +552,191 @@ const press = async (name: string) => {
   await act(async () => found.click());
 };
 
-test('uninstalling removes the connection this project uses, not another of the same name', async () => {
-  // Given
+const pickProject = async (name: string) => {
+  await press('Where to use');
+  const row = [...browser.document.body.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent === name);
+  if (!(row instanceof HTMLElement)) throw new Error(`${name} missing`);
+  await act(async () => row.click());
+};
+
+test('the row button asks where a server goes, and connecting keeps it to that project', async () => {
+  // Given two projects, the first open, and one whose repository has the server already.
+  const created: Array<{ name: string; scope: string; directory: string | null | undefined }> = [];
+  const said = spyOn(toast, 'success').mockImplementation(() => '');
+  useMcpConfigStore.setState({ createMcp: async ({ name, scope }, directory) => { created.push({ name, scope, directory }); return { ok: true }; } });
+  fetchSpy.mockImplementation(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (pathname.startsWith('/api/protected-mcp/')) return new Response(null, { status: 501 });
+    return Response.json(pathname === '/api/config/mcp-capabilities' ? { projectLocal: true } : {});
+  });
+  useMcpConfigStore.setState({ serversByDirectory: { '/team': [{ name: 'redocly', type: 'remote', url: 'https://redocly.test/mcp', scope: 'project' }] } });
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/project', label: 'Here' }, { id: 'other', path: '/other', label: 'Other' }, { id: 'team', path: '/team', label: 'Team' }] });
+  useDirectoryStore.setState({ currentDirectory: '/project' });
+  useUIStore.setState({ isMobile: true });
+  try {
+    await act(async () => root.render(<ThemeSystemProvider><I18nProvider><IntegrationsCatalogView /></I18nProvider></ThemeSystemProvider>));
+    // When
+    await press('Connect Redocly');
+    // Then
+    const target = () => browser.document.body.querySelector('main button[aria-label="Where to use"]')?.textContent;
+    expect(created).toEqual([]);
+    expect(target()).toBe('Here');
+    await expect(pickProject('Team')).rejects.toThrow('Team missing');
+    await pickProject('Here');
+    // When
+    await pickProject('Other');
+    await act(async () => connectButton().click());
+    await pickProject('Global');
+    await act(async () => connectButton().click());
+    // Then
+    expect(created).toEqual([{ name: 'redocly', scope: 'local', directory: '/other' }, { name: 'redocly', scope: 'user', directory: '' }]);
+    expect(said.mock.calls.map(([message]) => message)).toEqual(['Redocly installed in Other', 'Redocly installed for all your projects']);
+  } finally {
+    said.mockRestore();
+  }
+});
+
+test('without protected storage, another account gets an address of its own and the same account goes to more projects', async () => {
+  // Given a project signed in to Atlassian, and two without it.
+  const created: Array<{ name: string; url: string; directory: string | null | undefined }> = [];
+  const said = spyOn(toast, 'success').mockImplementation(() => '');
+  const url = 'https://mcp.atlassian.com/v2/mcp';
+  const configuredIn = (directory: string, address: string) => ({ [directory]: [{ name: 'atlassian', type: 'remote' as const, url: address, scope: 'local' as const }] });
+  fetchSpy.mockImplementation(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (pathname.startsWith('/api/protected-mcp/')) return new Response(null, { status: 501 });
+    return Response.json(pathname === '/api/config/mcp-capabilities' ? { projectLocal: true } : {});
+  });
+  useMcpConfigStore.setState({
+    loadMcpConfigs: async () => true, serversByDirectory: configuredIn('/project', url),
+    createMcp: async (draft, directory) => {
+      created.push({ name: draft.name, url: draft.url, directory });
+      useMcpConfigStore.setState(({ serversByDirectory }) => ({ serversByDirectory: { ...serversByDirectory, ...configuredIn(directory ?? '', draft.url) } }));
+      return { ok: true };
+    },
+  });
+  useProjectsStore.setState({ projects: ['project', 'other', 'third'].map((id) => ({ id, path: `/${id}`, label: id })) });
+  useDirectoryStore.setState({ currentDirectory: '/project' });
+  useUIStore.setState({ isMobile: true });
+  try {
+    await openEntry('Atlassian');
+    // When
+    await press('Connect another account');
+    expect(connectButton().hasAttribute('disabled')).toBe(true);
+    await pickProject('other');
+    await act(async () => connectButton().click());
+    await press('Use in another project');
+    await pickProject('third');
+    await act(async () => connectButton().click());
+    // Then
+    expect(created).toEqual([{ name: 'atlassian', url: `${url}#account-2`, directory: '/other' }, { name: 'atlassian', url, directory: '/third' }]);
+    expect(said.mock.calls.map(([message]) => message)).toEqual(['Atlassian installed in third']);
+    const text = browser.document.body.querySelector('main')?.textContent ?? '';
+    expect(text).toContain('project and third');
+  } finally {
+    said.mockRestore();
+  }
+});
+
+test('an account for every project, beside the one this project has, goes on to its own sign-in', async () => {
+  // Given a project signed in to Atlassian, and no protected storage.
+  const url = 'https://mcp.atlassian.com/v2/mcp';
+  const server = (address: string, scope: 'local' | 'user') => ({ name: 'atlassian', type: 'remote' as const, url: address, scope });
+  fetchSpy.mockImplementation(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (pathname.startsWith('/api/protected-mcp/')) return new Response(null, { status: 501 });
+    return Response.json(pathname === '/api/config/mcp-capabilities' ? { projectLocal: true } : {});
+  });
+  useMcpConfigStore.setState({
+    serversByDirectory: { '/project': [server(url, 'local')] },
+    createMcp: async (draft) => {
+      useMcpConfigStore.setState(({ serversByDirectory }) => ({ serversByDirectory: { ...serversByDirectory, __default__: [server(draft.url, 'user')] } }));
+      return { ok: true };
+    },
+  });
+  // The open project runs its own server, so only the default location says how the new one is.
+  useMcpStore.setState({
+    byDirectory: { '/project': { atlassian: { name: 'atlassian', status: { status: 'connected' } } } },
+    refresh: async (options) => {
+      if (options?.directory !== null) return;
+      useMcpStore.setState(({ byDirectory }) => ({ byDirectory: { ...byDirectory, __global__: { atlassian: { name: 'atlassian', status: { status: 'needs_auth', error: '' } } } } }));
+    },
+  });
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/project', label: 'Here' }] });
+  useDirectoryStore.setState({ currentDirectory: '/project' });
+  useUIStore.setState({ isMobile: true });
+  await openEntry('Atlassian');
+  // When
+  await press('Connect another account');
+  await pickProject('Global');
+  await act(async () => connectButton().click());
+  // Then
+  const text = browser.document.body.querySelector('main')?.textContent ?? '';
+  expect(text).toContain('Needs sign-in');
+  expect(text).toContain('All other projects');
+});
+
+test('an account kept in the project config goes to another project as it is, also with protected storage', async () => {
+  // Given AWS signed in from this project's config, in a region of its own.
+  const server = {
+    name: 'aws', type: 'remote' as const, url: 'https://aws-mcp.eu-west-1.api.aws/mcp?oauth=initialize#account-2', scope: 'local' as const,
+    headers: { 'x-team': 'core' }, timeout: { execution: 90000 }, disabled: true,
+  };
+  const created: unknown[] = [];
+  const failed = spyOn(toast, 'error').mockImplementation(() => '');
+  const said = spyOn(toast, 'success').mockImplementation(() => '');
+  const noConnections = { global: {}, projects: [{ directory: '/project', servers: null }, { directory: '/other', servers: null }] };
+  fetchSpy.mockImplementation(async (input) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+    if (pathname.endsWith('/projects') && pathname.startsWith('/api/protected-mcp/')) return Response.json(noConnections);
+    if (pathname.startsWith('/api/protected-mcp/')) return Response.json({
+      host: { supported: true },
+      service: { state: 'available', status: { administration: 'separate', enforcement: { status: 'protected', findings: [] }, connections: [] } },
+      selections: { global: {}, project: {}, effective: {} }, selectionsError: null,
+    });
+    return Response.json(pathname === '/api/config/mcp-capabilities' ? { projectLocal: true } : {});
+  });
+  useMcpConfigStore.setState({
+    serversByDirectory: { '/project': [server] },
+    createMcp: async (draft, directory) => {
+      created.push([draft, directory]);
+      if (created.length === 1) throw new Error('MCP server "aws" already exists');
+      return { ok: true };
+    },
+  });
+  useProjectsStore.setState({ projects: ['project', 'other'].map((id) => ({ id, path: `/${id}`, label: id })) });
+  useDirectoryStore.setState({ currentDirectory: '/project' });
+  useUIStore.setState({ isMobile: true });
+  try {
+    await openEntry('AWS');
+    // When
+    await press('Use in another project');
+    // Then only the project is asked for: the region belongs to the account.
+    expect(browser.document.body.querySelector('main')?.textContent).not.toContain('Region');
+    // When
+    await pickProject('other');
+    await act(async () => connectButton().click());
+    await act(async () => connectButton().click());
+    // Then
+    const copy = [{
+      name: 'aws', url: server.url, scope: 'local', headers: [{ key: 'x-team', value: 'core' }], timeoutExecution: '90000', disabled: false,
+    }, '/other'];
+    expect(created).toMatchObject([copy, copy]);
+    expect(failed.mock.calls).toEqual([['Could not install AWS', { description: 'MCP server "aws" already exists' }]]);
+    expect(said.mock.calls.map(([message]) => message)).toEqual(['AWS installed in other']);
+  } finally {
+    failed.mockRestore();
+    said.mockRestore();
+  }
+});
+
+test('uninstalling says it removes every account the page lists, and does', async () => {
+  // Given two protected accounts, and one in the config of every project.
   const removed: string[] = [];
+  useMcpConfigStore.setState({
+    serversByDirectory: { __default__: [{ name: 'aws', type: 'remote', url: 'https://aws-mcp.us-east-1.api.aws/mcp', scope: 'user' }] },
+    deleteMcp: async (name, _directory, scope) => { removed.push(`${scope}:${name}`); return { ok: true }; },
+  });
   const warned = spyOn(toast, 'warning').mockImplementation(() => '');
   protectedRoute = twoAwsConnections((request) => {
     if (request.method !== 'DELETE') return undefined;
@@ -556,13 +748,47 @@ test('uninstalling removes the connection this project uses, not another of the 
     // When
     await press('More actions');
     await press('Uninstall');
-    expect(browser.document.body.textContent?.includes('every project stops using it')).toBe(true);
+    expect(browser.document.body.textContent?.includes('all 3 connected accounts')).toBe(true);
     await press('Remove');
     // Then the person learns that a project still points at it.
-    expect(removed).toEqual([`/api/protected-mcp/connections/${PROJECT_AWS}`]);
+    expect(removed).toEqual(['user:aws', ...[PROJECT_AWS, EVERYWHERE_AWS].map((id) => `/api/protected-mcp/connections/${id}`)]);
     expect(warned).toHaveBeenCalledTimes(1);
   } finally {
     warned.mockRestore();
+  }
+});
+
+test('another account is stored beside the first and answers to the same name in the chosen projects', async () => {
+  // Given two projects, the open one on its own account, and an unused connection with the next name.
+  const opened = spyOn(browser, 'open').mockImplementation(() => null);
+  const created: unknown[] = [];
+  protectedRoute = async (request) => {
+    const { pathname } = new URL(request.url);
+    if (request.method === 'POST' && pathname.endsWith('/connections')) created.push(await request.json());
+    const answer = twoAwsConnections(() => undefined)(request);
+    if (!pathname.endsWith('/status')) return answer;
+    const status = await answer.json();
+    const [connection] = status.service.status.connections;
+    status.service.status.connections.push({ ...connection, id: 'pmcp_00000000000000c3', name: 'aws-2' });
+    return Response.json(status);
+  };
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/project', label: 'Here' }, { id: 'other', path: '/other', label: 'Other' }] });
+  useDirectoryStore.setState({ currentDirectory: '/project' });
+  useUIStore.setState({ isMobile: true });
+  try {
+    await openEntry('AWS');
+    // When
+    await press('Connect another account');
+    // Then no project is taken from the account it already uses.
+    expect(connectButton().hasAttribute('disabled')).toBe(true);
+    // When the person picks the project without an account of its own.
+    await pickProject('Other');
+    await act(async () => connectButton().click());
+    await settleUntil(() => created.length > 0);
+    // Then
+    expect(created).toMatchObject([{ definition: { name: 'aws-3' }, use: { name: 'aws', everywhere: false, directories: ['/other'] } }]);
+  } finally {
+    opened.mockRestore();
   }
 });
 

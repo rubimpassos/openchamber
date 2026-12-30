@@ -492,7 +492,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
 
     registerSuggestedTaskRoutes(app, { suggestedTasksRuntime });
     botsServer?.registerRoutes(app);
-    registerMcpToolRoutes(app, { mcpToolsRuntime });
+    registerMcpToolRoutes(app, { mcpToolsRuntime, dataDir: openchamberDataDir, resolveOptionalProjectDirectory });
 
     registerSessionInterruptionRoutes(app, { autoResumeRuntime });
 
@@ -525,6 +525,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       dataDir: openchamberDataDir, resolveOptionalProjectDirectory,
       // Selections need the managed plugin, exactly like personal entries.
       isSupported: () => mcpConfigRuntime.getMcpCapabilities().projectLocal,
+      listProjectDirectories: async () => (sanitizeProjects((await readSettingsFromDiskMigrated())?.projects || []) ?? []).map((project) => project.path),
       listOrdinaryMcpNames: (directory) => mcpConfigRuntime.listMcpConfigs(directory).map((entry) => entry.name),
     });
     registerConfigEntityRoutes(app, {

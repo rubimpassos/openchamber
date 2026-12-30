@@ -92,6 +92,29 @@ stores own durable state and shared caches.
   sent right after the write races the watcher and answers "not found", which
   the catalog used to show as a failed connection.
 
+- A protected MCP entry can hold several accounts. Each is a connection of its own,
+  `atlassian` and `atlassian-2`, and all answer to the entry's name, so a project
+  chooses its account without the agent seeing another name. Accounts kept in
+  OpenCode's config are listed beside the protected ones, and Remove drops all of
+  them and says how many. An account that no project uses is matched
+  to its entry by address or package.
+- Without the protected service an account is OpenCode's own sign-in, which it keys by
+  server name and address, for every project at once. Another account of the same
+  service therefore keeps the name and gets `#account-2` after the address: OpenCode
+  drops that part from every request, and the project's entry decides which account
+  answers. `configuredMcpAccounts` groups the projects' entries by address. Use in
+  another project copies the whole entry, so the account keeps its settings, needs no
+  second sign-in and asks only for the project. It stays in OpenCode's config also
+  where new accounts are protected.
+- An MCP server always goes where the person says, so `+` on its row opens the
+  entry's page instead of installing. `integrationsCatalog/useCatalogAccounts.ts`
+  suggests the project Settings was showing when it opened the catalog, else the
+  open project, and Global only where there is no project to offer. A suggestion that
+  another account already holds is dropped, and Connect waits for a choice. Installing
+  for one project leaves the entry's skills out, because skills belong to the user
+  and reach every project; they stay on the page to install on their own. A project
+  whose repository already has the server is not offered, because a personal entry
+  would silently replace the one the team shares.
 - Parts of an integration install and uninstall one by one, so the installed state
   changes midway. The control that started the operation keeps its progress until
   the whole operation ends. An install with a null `componentKey` covers the

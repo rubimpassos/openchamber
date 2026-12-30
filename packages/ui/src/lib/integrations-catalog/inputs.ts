@@ -21,7 +21,7 @@ export const catalogEntryOfServer = (name: string, url: string | undefined): { e
   const entry = getCatalogEntry(name);
   const template = entry ? catalogMcpComponent(entry)?.remote?.url : undefined;
   if (!entry || !template || !url) return null;
-  const inputs = catalogTokensOf(template.split('?')[0], url.split('?')[0]);
+  const inputs = catalogTokensOf(template.split('?')[0], url.split(/[?#]/)[0]);
   return inputs ? { entry, inputs } : null;
 };
 

@@ -30,6 +30,7 @@ import {
   CONTROL_ONLY_PARAMETER_PROPERTIES,
 } from '../openchamber-control/actions.js';
 import { WORKFLOW_PARAMETER_PROPERTIES } from './workflow-guide.js';
+import { MCP_TOOLS_REPORT } from './mcp-tools-report.js';
 import { toolNamespaces, cardTool } from './card-tools.js';
 import { multiActionSchema, singleActionSchema, type ActionDefinition } from './action-schema.js';
 import { FETCH_WHEN_SERVER_ANSWERS, INTERIM_NOTE_ENTRY, MODEL_REQUEST_HOOKS, SQUAD_CLAIM, REPORT_PARAMETER_PROPERTIES, REPORT_SUBAGENT_HOOK, REPORT_TOOL_DESCRIPTION, SUBAGENT_CONTEXT_HOOK, WORKFLOW_ANSWER_PARAMETER_PROPERTIES, WORKFLOW_ANSWER_TOOL_DESCRIPTION } from './gated-tools.js';
@@ -716,38 +717,7 @@ ${entries.join('')}    })${includeRender || includeSecret ? `
       followUserPrompts(ctx.event.subscribe({ types: ["session.inbox.delivery.changed", "session.inbox.delivered", "session.inbox.cancelled", "session.deleted"] }))
         .catch((error) => console.warn("[openchamber-agent-tool] stopped following the user's prompts:", error?.message ?? error))
     }` : ''}${includeKnowledge ? `
-    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}${SUBAGENT_CONTEXT_HOOK}
-    const endpoint = process.env.OPENCHAMBER_AGENT_TOOL_URL
-    const token = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN
-    let previous = null
-    let pending = false
-    const report = async () => {
-      if (pending || controller.signal.aborted) return
-      pending = true
-      try {
-        const tools = (await ctx.tool.list())
-          .filter((tool) => tool.options?.namespace)
-          .map((tool) => ({ namespace: tool.options.namespace.replace(/[^A-Za-z0-9_-]/g, "_"), name: tool.name, description: tool.description }))
-          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
-        const snapshot = JSON.stringify(tools)
-        if (snapshot === previous || controller.signal.aborted) return
-        const response = await fetch(endpoint + "/mcp-tools", {
-          method: "POST",
-          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-          body: JSON.stringify({ directory: ctx.location.directory, tools }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        })
-        if (response.ok) previous = snapshot
-        await response.body?.cancel()
-      } catch {
-        // A failed read/report preserves the last acknowledged catalog and retries next tick.
-      } finally { pending = false }
-    }
-    if (!endpoint || !token) return () => controller.abort()
-    void report()
-    const timer = setInterval(report, 30_000)
-    timer.unref?.()
-    return () => { clearInterval(timer); controller.abort() }
+    for (const name of ${JSON.stringify(MODEL_REQUEST_HOOKS)}) await ctx.session.hook(name, notePlanSaves)` : ''}${includeControl ? POOL_CALL_NAMES_HOOK + REPORT_SUBAGENT_HOOK + LEAD_COMPACTION_HOOK : ''}${SUBAGENT_CONTEXT_HOOK}${MCP_TOOLS_REPORT}
   },
 }
 `;

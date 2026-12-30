@@ -493,7 +493,9 @@ status route answers 501 `unsupported_platform`, and with an external OpenCode
 | `GET /api/protected-mcp/status` | Redacted service state, the project's effective selections and their conflicts with ordinary entries |
 | `PUT` and `DELETE /api/protected-mcp/selections/:name` | Set or remove a selection for all projects or one project |
 | `GET /api/protected-mcp/connections/:id` | One connection view |
+| `GET /api/protected-mcp/projects` | The global selections and those of every registered project; `servers: null` for a project whose folder or file cannot be read |
 | `POST /api/protected-mcp/connections` | Create a connection from `{ definition, secrets?, use }` and select it |
+| `PUT /api/protected-mcp/connections/:id/use` | Select a connection for every project or for the listed ones, from `{ name, everywhere, directories }` |
 | `PUT /api/protected-mcp/connections/:id` | Update with `expectedRevision`, `definition` and the secrets the change asks for again |
 | `PUT /api/protected-mcp/connections/:id/enabled` | Enable or disable |
 | `POST /api/protected-mcp/connections/:id/revoke` | Drop the stored credentials and tokens |
@@ -524,6 +526,32 @@ without a way to select it. After the service creates the connection, the route
 writes the selection. If that write fails, the route removes the connection
 again and answers 500 `selection_not_saved` with `connectionRemoved` saying
 whether the rollback worked.
+
+`use` is either `{ scope }`, for the request's directory, or the same
+`{ name, everywhere, directories }` as the use route. The second form lets a
+second account of a service be stored under its own connection name and answer to
+the name the projects already know.
+
+**Use.** `PUT .../connections/:id/use` states where one name reaches one
+connection, and `selections.use` moves the global and project entries there.
+`everywhere: true` writes the global entry and drops this connection's project
+entries and the ones that turned the name off. `everywhere: false` writes an
+entry in each listed project and drops the global entry and the other projects'
+entries of this connection. An entry of another connection stays unless its
+project is listed, and `everywhere` answers 409 `selection_name_in_use` while
+another connection holds the name globally. A name an ordinary server already has
+in a project the change reaches answers 409 `name_in_use`. Only registered
+project directories are accepted.
+
+New entries are written before old ones are removed, so an interrupted change
+never leaves a listed project without the server. When a listed project or the
+global file cannot be written, the entries already written go back to what they
+were. That matters most when the connection was created in the same request,
+because the failed request removes it again. Each project's document is looked up
+once, before the first write: in a separated installation the agent names it, and
+the way back must not depend on the agent still answering. A project that only had
+to lose its entry and cannot be read stays as it is and comes back in
+`selectionsNotUpdated`. A project whose folder is gone is skipped.
 
 **Delete.** The route removes the connection and then every selection that points
 at it, in the global file and in every project file. It answers `removed`,
@@ -842,6 +870,14 @@ front door's data directory. Selection names and ids contain no credentials and
 grant no authority; the protected service enforces its own `agent` subject. A
 validated one-way copy gives the plugin its entries while authority remains
 computed from the front door's documents.
+
+### Why accounts share one MCP name
+
+Two accounts of one service are two connections, because a connection holds one
+credential. If each kept its own MCP name, prompts, permission rules and bots
+written for `atlassian` would stop matching in the projects that use the other
+account. Selections therefore give both the same name, and the project's entry
+decides which account answers.
 
 ### Why mirror replacement keeps the watched directory
 

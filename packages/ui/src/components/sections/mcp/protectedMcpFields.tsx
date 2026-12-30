@@ -61,14 +61,16 @@ export function StringRows({ label, path, values, onChange, onCommit, failure, m
   </Field>;
 }
 
-export function TextField({ path, label, value, onChange, info, failure }: {
+export function TextField({ path, label, value, onChange, info, failure, suggestions = [] }: {
   readonly path: string; readonly label: I18nKey; readonly value: string; readonly onChange: (value: string) => void;
-  readonly info?: string; readonly failure: FieldFailure | null;
+  readonly info?: string; readonly failure: FieldFailure | null; readonly suggestions?: readonly string[];
 }) {
   const { t } = useI18n();
+  const listId = React.useId();
   return <Field path={path} label={t(label)} failure={failure} info={info}>
-    <Input value={value} onChange={(event) => onChange(event.target.value)} aria-label={t(label)}
+    <Input value={value} onChange={(event) => onChange(event.target.value)} aria-label={t(label)} list={suggestions.length ? listId : undefined}
       aria-invalid={matchesField(failure, path) || undefined} dir="ltr" className="font-mono typography-meta" />
+    {suggestions.length ? <datalist id={listId}>{suggestions.map((suggestion) => <option key={suggestion} value={suggestion} />)}</datalist> : null}
   </Field>;
 }
 

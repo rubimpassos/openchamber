@@ -263,9 +263,38 @@ blank draft. A toolbar button opens the integrations catalog where it exists
 `mcp/mcpServerState.ts` reduces a server to one state, for ordinary and
 protected servers alike. The grid, both detail pages and the integrations
 catalog show that state. The pages and the catalog also derive the one next step
-from it, such as Sign in or Try again, and keep everything else in a menu. A
-detail page holds the command or link, environment and every other option under
-Advanced, which opens by itself when one of its fields needs an answer.
+from it, such as Sign in or Try again, and keep everything else in a menu.
+
+A saved server's page has three tabs (`mcp/McpDetailTabs.tsx`). General holds the
+switch, where the server is used and how it is reached: command or link,
+environment, credentials. Tools lists what it offers. Advanced holds the rest,
+such as timeouts, Code mode and call limits. A new server has nothing to list yet,
+so its form stays one page with Advanced collapsed; it opens by itself when one
+of its fields needs an answer.
+
+### MCP tools and permissions
+
+`mcp/McpToolsSection.tsx` lists the tools a server reports, in two groups, Read
+only and Can change data. Each tool and each group has one control: Allow, Ask or
+Block. A selector above the list says who the choices are for: one project that
+uses the server, or Global while every project does. It starts at the project
+Settings shows. A search hides the group controls, because they would also change
+tools that are out of sight. A server that lists nothing says why, and the page
+header's button is the way out, such as Sign in.
+
+`hooks/useMcpTools.ts` reads the list again when the server's state changes and, for a
+connected server without tools, for a few seconds more. A choice shows at once.
+The answer to the write replaces it, with a warning when a rule of the project
+still decides. A refused write reads the saved permissions again. The route and
+what it writes are in `packages/web/server/lib/mcp-tools/DOCUMENTATION.md`.
+
+#### Why permissions replaced the tool name lists
+
+Allowing or hiding a tool used to mean typing its exact name into one of several
+lists of a protected connection, without a way to see the names. The permission
+rules cover ordinary and protected servers alike and add Ask. The typed lists
+still filter inside the protected service, so Advanced keeps them for a
+connection that already has values there, and only then.
 
 The selected server is persisted, so it can outlive the server. `McpPage` shows
 the grid for a selection that matches nothing and clears it once the
@@ -295,8 +324,18 @@ shows a lock and Global, Local project, Off in this project or Not in use. The
 footer already says where a connection is off, so the pill of both reads Off.
 Off, blocked and busy cards are muted. State priority is Off, Off in this
 project, Missing credential, Needs sign-in, then the live OpenCode status when
-this name is effective for this connection; otherwise it is Ready. The page's
-Enabled switch selects an unused connection for every project.
+this name is effective for this connection; otherwise it is Ready. A connection
+that only other projects use says Used in other projects.
+
+`mcp/McpUseFields.tsx` is Where to use: a list of what the connection is linked
+to, Global or projects, each with a button to unlink it, and a selector to add
+another. Each change saves at once. Picking a project while the link is Global
+limits the server to that project. A project where another account answers to the
+name says so, and picking it moves the project to this account. Global is not
+offered while another account holds the name there. `mcp/protectedMcpUse.ts`
+derives all of it from `/api/protected-mcp/projects`. A page opened for a server
+the Settings project does not use shows its live status and tools from a project
+that does.
 
 A name whose global or project entry, turned off or not, points at
 a connection the service no longer has shows as an unavailable card. Its
@@ -310,7 +349,7 @@ unreadable selections. An uninstalled service stays quiet when no selection
 remains. Unverified and unprotected checks show their lead sentence and every
 finding, with its subject in monospace; unknown codes get a localized fallback.
 Shared administration alone leaves a passing protection check unchanged. A
-connection's own page names its protection under Advanced.
+connection's own page names its protection on the Advanced tab.
 
 Creation offers Protect credentials under the name and scope when the host
 supports it; installed services that cannot be reached show it disabled with

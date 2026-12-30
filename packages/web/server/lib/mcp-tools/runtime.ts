@@ -8,6 +8,7 @@ const toolSchema = z.object({
   namespace: identifier,
   name: identifier,
   description: z.string().max(16_384),
+  repeatable: z.boolean().optional(),
 });
 const reportSchema = z.object({ directory: directorySchema, tools: z.array(toolSchema).max(10_000) });
 const serversSchema = z.object({
@@ -27,12 +28,29 @@ type Tool = z.infer<typeof toolSchema>;
 export type McpToolReport = z.input<typeof reportSchema>;
 type ProjectToolsDependencies = {
   readonly resolveProjectDirectory: (projectId: string) => Promise<string | null>;
-  readonly createClient: (directory: string) => { readonly mcp: Pick<SessionClient['mcp'], 'list'> };
+  readonly createClient: (directory?: string) => {
+    readonly mcp: Pick<SessionClient['mcp'], 'list'>;
+    readonly location: Pick<SessionClient['location'], 'get'>;
+    readonly permission: { readonly saved: Pick<SessionClient['permission']['saved'], 'list' | 'remove'> };
+  };
   readonly isExternalOpenCode: () => boolean;
 };
 const failure = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
 
-const normalizeMcpNamespace = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '_');
+export const normalizeMcpNamespace = (value: string) => value.replace(/[^A-Za-z0-9_-]/g, '_');
+
+const READING_WORDS = new Set(['describe', 'fetch', 'find', 'get', 'list', 'lookup', 'query', 'read', 'search', 'show', 'view']);
+const CHANGING_WORDS = new Set([
+  'add', 'apply', 'archive', 'assign', 'close', 'create', 'delete', 'disable', 'edit', 'enable', 'move', 'patch', 'put', 'remove', 'rename',
+  'replace', 'reset', 'save', 'set', 'toggle', 'transition', 'update', 'upload', 'upsert', 'write',
+]);
+
+export const isReadOnlyTool = ({ name, repeatable = false }: Pick<Tool, 'name' | 'repeatable'>) => {
+  if (!repeatable) return false;
+  const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/);
+  const verb = words.find((word) => READING_WORDS.has(word) || CHANGING_WORDS.has(word));
+  return verb === undefined || READING_WORDS.has(verb);
+};
 
 export const createMcpToolsRuntime = ({ resolveProjectDirectory, createClient, isExternalOpenCode }: ProjectToolsDependencies) => {
   const catalogs = new Map<string, readonly Tool[]>();
@@ -69,5 +87,27 @@ export const createMcpToolsRuntime = ({ resolveProjectDirectory, createClient, i
     };
   };
 
-  return { report, getProjectTools, clear: () => catalogs.clear() };
+  const getServerTools = async (name: string, directory: string | null) => {
+    const list = await createClient(directory ?? undefined).mcp.list(directory ? { location: { directory } } : undefined);
+    const { location, data } = serversSchema.parse(list);
+    if (directory && location.directory !== directorySchema.parse(directory)) throw failure('MCP server list returned a different directory', 502);
+    const catalog = isExternalOpenCode() ? undefined : catalogs.get(location.directory);
+    const namespace = normalizeMcpNamespace(name);
+    return {
+      status: isExternalOpenCode() ? 'external' as const : catalog === undefined ? 'loading' as const : 'ready' as const,
+      server: data.find((server) => server.name === name)?.status.status ?? null,
+      tools: (catalog ?? []).filter((tool) => tool.namespace === namespace)
+        .map((tool) => ({ name: tool.name, description: tool.description, readOnly: isReadOnlyTool(tool) })),
+    };
+  };
+
+  const forgetApprovals = async (actions: ReadonlySet<string>, directory: string | null) => {
+    if (!actions.size) return;
+    const { location, permission: { saved } } = createClient();
+    const project = directory ? (await location.get({ location: { directory } })).project.id : null;
+    const approvals = (await saved.list()).filter(({ action, projectID }) => actions.has(action) && (!project || projectID === project));
+    await Promise.all(approvals.map(({ id }) => saved.remove({ id })));
+  };
+
+  return { report, getProjectTools, getServerTools, forgetApprovals, clear: () => catalogs.clear() };
 };

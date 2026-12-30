@@ -19,7 +19,7 @@ const directorySchema = z.string().min(1).max(4096).refine((directory) => {
   }
   return true;
 });
-const identityReply = z.object({ identity: projectIdentitySchema }).strict();
+const identityReply = z.object({ identity: projectIdentitySchema.nullable() }).strict();
 const namesReply = z.object({ names: z.array(mcpNameSchema).max(256) }).strict();
 
 type AgentMcpRouteOptions = {
@@ -32,21 +32,29 @@ export function registerAgentProtectedMcpRoutes(app: Application, { agentServer,
   if (!agentServer) return;
   const local = createLocalMcpReader(dataDir);
   const config = createMcpConfigRuntime({ dataDir });
-  const readRoute = <Schema extends typeof identityReply | typeof namesReply>(suffix: 'identity' | 'names', schema: Schema, read: (directory: string) => z.input<Schema>) => app.get(`${AGENT_PROTECTED_MCP_ROUTE}/${suffix}`, async (req, res) => {
+  const readRoute = <Schema extends typeof identityReply | typeof namesReply, Directory extends string | null>(
+    suffix: 'identity' | 'names', directoryQuery: z.ZodType<Directory>, schema: Schema, read: (directory: Directory) => z.input<Schema>,
+  ) => app.get(`${AGENT_PROTECTED_MCP_ROUTE}/${suffix}`, async (req, res) => {
     const query = new URL(req.originalUrl, 'http://localhost').searchParams;
-    const parsed = directorySchema.safeParse(query.get('directory'));
-    if (!parsed.success || query.getAll('directory').length !== 1 || [...query.keys()].some((key) => key !== 'directory')) {
+    const parsed = directoryQuery.safeParse(query.get('directory'));
+    if (!parsed.success || query.getAll('directory').length > 1 || [...query.keys()].some((key) => key !== 'directory')) {
       return res.status(400).json({ code: 'agent_mcp_invalid_request' });
     }
     try {
-      if (!(await listProjectDirectories()).includes(parsed.data)) return res.status(403).json({ code: 'agent_project_not_registered' });
+      if (parsed.data !== null && !(await listProjectDirectories()).includes(parsed.data)) return res.status(403).json({ code: 'agent_project_not_registered' });
       const result = schema.safeParse(await read(parsed.data));
       if (!result.success) return res.status(502).json({ code: 'agent_mcp_invalid_response' });
       return res.json(result.data);
     } catch { return res.status(502).json({ code: 'agent_mcp_unavailable' }); }
   });
-  readRoute('identity', identityReply, (directory) => ({ identity: local.resolve(directory).identity }));
-  readRoute('names', namesReply, (directory) => ({ names: config.listMcpConfigs(directory).map((entry) => entry.name) }));
+  readRoute('identity', directorySchema, identityReply, (directory) => {
+    try { return { identity: local.resolve(directory).identity }; }
+    catch (error) {
+      if (hasProperties(error) && error.code === 'ENOENT') return { identity: null };
+      throw error;
+    }
+  });
+  readRoute('names', directorySchema.nullable(), namesReply, (directory) => ({ names: config.listMcpConfigs(directory).map((entry) => entry.name) }));
   const parser = express.json({ limit: MAX_SELECTION_MIRROR_BYTES });
   app.put(`${AGENT_PROTECTED_MCP_ROUTE}/selections`, (req, res, next) => {
     parser(req, res, (error) => error ? res.status(hasProperties(error) && error.status === 413 ? 413 : 400).json({ code: 'agent_mcp_invalid_request' }) : next());
@@ -65,12 +73,14 @@ type McpUpstream = Pick<AgentUpstream, 'json'>;
 
 export async function readAgentProjectIdentity(upstream: McpUpstream, directory: string) {
   const query = new URLSearchParams({ directory: directorySchema.parse(directory) });
-  return identityReply.parse(await upstream.json(`${AGENT_PROTECTED_MCP_ROUTE}/identity?${query}`, { timeoutMs: 5000 })).identity;
+  const { identity } = identityReply.parse(await upstream.json(`${AGENT_PROTECTED_MCP_ROUTE}/identity?${query}`, { timeoutMs: 5000 }));
+  if (identity === null) throw Object.assign(new Error('Project directory does not exist'), { code: 'ENOENT' });
+  return identity;
 }
 
 export async function readAgentOrdinaryMcpNames(upstream: McpUpstream, directory: string | null | undefined) {
-  const query = new URLSearchParams({ directory: directorySchema.parse(directory) });
-  return namesReply.parse(await upstream.json(`${AGENT_PROTECTED_MCP_ROUTE}/names?${query}`, { timeoutMs: 5000 })).names;
+  const query = directory == null ? '' : `?${new URLSearchParams({ directory: directorySchema.parse(directory) })}`;
+  return namesReply.parse(await upstream.json(`${AGENT_PROTECTED_MCP_ROUTE}/names${query}`, { timeoutMs: 5000 })).names;
 }
 
 type MirrorFailure = 'selection_mirror_too_large' | 'selection_mirror_unavailable';

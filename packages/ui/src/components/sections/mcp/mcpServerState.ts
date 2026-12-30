@@ -64,6 +64,7 @@ export const describeMcpServer = (name: string, url: string | undefined) => {
   const added = catalogEntryOfServer(name, url);
   return {
     title: added?.entry.name ?? name,
+    catalog: added !== null,
     account: added?.entry.accountKey ? { key: added.entry.accountKey, inputs: added.inputs } : null,
   };
 };

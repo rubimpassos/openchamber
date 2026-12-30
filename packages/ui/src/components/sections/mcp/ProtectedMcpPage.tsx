@@ -6,18 +6,26 @@ import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from '@/components/ui';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SettingsBackButton, SettingsCardChip, SettingsCardPill } from '@/components/sections/shared/SettingsCards';
+import { SettingsBackButton, SettingsCardPill } from '@/components/sections/shared/SettingsCards';
 import { SettingsSection, SettingsFieldRow, SettingsChipGroup, SettingsCheckboxRow, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
+import { useLocalProjects } from '@/hooks/useLocalProjects';
+import { useMcpStatusElsewhere } from '@/hooks/useMcpStatusElsewhere';
+import { useMcpTools } from '@/hooks/useMcpTools';
 import { useI18n } from '@/lib/i18n';
+import { formatDirectoryName } from '@/lib/utils';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
 import { normalizeMcpServerName } from './mcpDraft';
 import { McpAdvancedSection } from './McpAdvancedSection';
 import { McpActionsMenu, McpStatusLabel } from './McpServerControls';
+import { McpDetailTabs, type McpDetailTab } from './McpDetailTabs';
 import { McpScopeSelect } from './McpScopeSelect';
+import { McpToolsSection } from './McpToolsSection';
+import { McpUseFields } from './McpUseFields';
 import { describeMcpServer, MCP_STATE_LABELS, mcpServerHost, protectedServerState, readMcpStatusError } from './mcpServerState';
-import { protectedScopeAvailability, type ProtectedConnectionView } from './protectedMcp';
-import { PROTECTED_USE_LABEL_KEYS, protectedCards, selectionActions, turnOnAction } from './protectedMcpCards';
+import { protectedScopeAvailability, setProtectedConnectionUse, type ProtectedConnectionView } from './protectedMcp';
+import { protectedCards, turnOnAction } from './protectedMcpCards';
+import { connectionUse, liveSelection, usedInProject, type McpUse } from './protectedMcpUse';
 import { matchesField, type ProtectedPageProps } from './protectedMcpPageTypes';
 import { useProtectedPageState } from './protectedMcpPageState';
 import { useProtectedPageActions } from './protectedMcpPageActions';
@@ -25,58 +33,83 @@ import { ProtectedMcpCredentials } from './protectedMcpOAuth';
 import { ProtectedMcpDefinitionFields } from './protectedMcpDefinitionFields';
 import { ProtectedMcpPolicyFields } from './protectedMcpPolicyFields';
 
-const summaryOf = (view: ProtectedConnectionView, t: ReturnType<typeof useI18n>['t']) => {
-  const url = view.editable.transport === 'http' ? view.editable.http.url : undefined;
-  const { title, account } = describeMcpServer(view.name, url);
-  return { title, summary: account ? t(account.key, account.inputs) : url ? mcpServerHost(url) : t('settings.mcp.list.localCommand') };
-};
-
 const hasStoredCredentials = (view: ProtectedConnectionView): boolean =>
   view.oauth?.authorized === true || view.awsSso?.authorized === true || Object.values(view.secrets).some((secret) => secret.set);
 
 /** Only redacted views and selection ids enter shared state. */
 export function ProtectedMcpPage(props: ProtectedPageProps) {
   const { mode, directory, protectedMcp } = props;
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const state = useProtectedPageState(mode);
-  const actions = useProtectedPageActions(props, state);
-  const { id, saved, form, setForm, failure, conflict, busy, confirm, setConfirm, rootRef, recordFailure, load } = state;
-  const { autosave, refreshRuntime, reconnectInUse, missing, controlsDisabled, canSave, configurationDirty, destinationDirty, typedSecrets,
-    renewals, retypeLabels, leave, save, confirmAction, discard } = actions;
-  const runtimeStatus = useMcpStore((store) => store.getStatusForDirectory(directory));
-  const runtimeDiagnostics = useMcpStore((store) => store.getDiagnosticForDirectory(directory));
-  const isBlocked = useIntegrationPolicyBlock(directory);
-  const availability = protectedScopeAvailability(protectedMcp.state);
+  const { id } = state;
   const status = protectedMcp.state.kind === 'ready' ? protectedMcp.state.status : null;
   const service = status?.service.state === 'available' ? status.service.status : null;
+  const { projects } = protectedMcp;
+  const cards = React.useMemo(() => status && service && id
+    ? protectedCards(status, service.connections, projects).filter((card) => card.connection.id === id) : [], [id, projects, service, status]);
+  const uses = React.useMemo(() => projects && id
+    ? [...new Set(cards.map((card) => card.name))].map((name) => connectionUse(projects, name, id)) : [], [cards, id, projects]);
+  const live = React.useMemo(() => liveSelection(status, projects, uses, id, directory), [directory, id, projects, status, uses]);
+  const [tab, setTab] = React.useState<McpDetailTab>('general');
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
+  const actions = useProtectedPageActions(props, state, live, () => { setTab('advanced'); setAdvancedOpen(true); });
+  const { saved, form, setForm, failure, conflict, busy, confirm, setConfirm, rootRef, recordFailure, load } = state;
+  const { autosave, refreshRuntime, reconnectInUse, missing, controlsDisabled, canSave, configurationDirty, destinationDirty, typedSecrets,
+    renewals, retypeLabels, leave, save, confirmAction, discard } = actions;
+  const runtimeStatus = useMcpStore((store) => store.getStatusForDirectory(live.directory));
+  const runtimeDiagnostics = useMcpStore((store) => store.getDiagnosticForDirectory(live.directory));
+  const isBlocked = useIntegrationPolicyBlock(live.directory);
+  const availability = protectedScopeAvailability(protectedMcp.state);
   const protectionKey = service?.enforcement.status ?? 'unverified';
   const protectionKeys = {
     protected: ['settings.mcp.protected.enforcement.protected', 'settings.mcp.protected.enforcement.protectedInfo'],
     unverified: ['settings.mcp.protected.enforcement.unverified', 'settings.mcp.protected.enforcement.unverifiedInfo'],
     unprotected: ['settings.mcp.protected.enforcement.unprotected', 'settings.mcp.protected.enforcement.unprotectedInfo'],
   } as const;
-  const cards = status && service && id ? protectedCards(status, service.connections).filter((card) => card.connection.id === id) : [];
-  const isEffective = (name: string) => {
-    const selection = status?.selections?.effective[name];
-    return selection?.connection === id && !selection.disabled;
-  };
   const liveStatus = (name: string) => runtimeStatus[name]?.status.status ?? runtimeDiagnostics[name]?.status;
-  const shown = cards.find((card) => isEffective(card.name)) ?? cards[0];
+  const shown = cards.find((card) => live.names.includes(card.name)) ?? cards[0];
+  const turnOn = shown ? turnOnAction(shown, status, directory) : null;
+  const inUse = shown !== undefined && !turnOn && live.names.includes(shown.name);
   const serverState = saved ? protectedServerState(
-    { connection: saved, use: shown?.use ?? 'unused' },
-    { effective: shown ? isEffective(shown.name) : false, blocked: shown ? isBlocked(`mcp:${shown.name}`) : false, status: shown ? liveStatus(shown.name) : undefined },
+    { connection: saved, use: inUse ? 'project' : shown?.use ?? 'unused' },
+    { effective: inUse, blocked: shown ? isBlocked(`mcp:${shown.name}`) : false, status: shown ? liveStatus(shown.name) : undefined },
   ) : 'unknown';
   const runtimeError = serverState === 'failed' && shown
     ? readMcpStatusError(runtimeStatus[shown.name]) || runtimeDiagnostics[shown.name]?.error || t('settings.mcp.page.status.description.failedDefault') : null;
-  const [advancedOpen, setAdvancedOpen] = React.useState(false);
-  const advancedNeeded = saved?.credential === 'missing' || destinationDirty || typedSecrets || Boolean(failure?.field && failure.field !== 'oauth.address');
-  if (advancedNeeded && !advancedOpen) setAdvancedOpen(true);
-  const applySelection = (action: ReturnType<typeof selectionActions>[number]) => {
-    void protectedMcp.change(action.name, action.request).then(refreshRuntime).catch((error) => { if (!(error instanceof Error)) throw error; toast.error(recordFailure(error)); });
+  useMcpStatusElsewhere(live.directory, directory);
+  const localProjects = useLocalProjects();
+  const shownUse = uses.find(({ name }) => name === shown?.name);
+  const tools = useMcpTools({
+    server: shown?.name ?? null, directory: live.directory, state: serverState,
+    use: {
+      everywhere: shownUse?.everywhere ?? false,
+      directories: shownUse ? localProjects.map(({ path }) => path).filter((path) => usedInProject(shownUse, path)) : [],
+    },
+  });
+  const [savingUse, setSavingUse] = React.useState(false);
+  const applyUse = async (name: string, { everywhere, directories }: McpUse) => {
+    if (!id) return;
+    setSavingUse(true);
+    try {
+      const notUpdated = await setProtectedConnectionUse(id, { name, everywhere, directories });
+      if (notUpdated.length) toast.warning(t('settings.mcp.use.notUpdated', { projects: new Intl.ListFormat(locale, { type: 'conjunction' }).format(notUpdated.map((path) => formatDirectoryName(path))) }));
+      await protectedMcp.reload();
+      refreshRuntime();
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      toast.error(recordFailure(error));
+    } finally { setSavingUse(false); }
   };
-  const turnOn = shown ? turnOnAction(shown, status) : null;
+  const turnOnServer = () => {
+    if (!turnOn) return;
+    if (turnOn.id === 'use-everywhere') {
+      void applyUse(turnOn.name, { everywhere: true, directories: [] });
+      return;
+    }
+    void protectedMcp.change(turnOn.name, turnOn.request).then(refreshRuntime).catch((error) => { if (!(error instanceof Error)) throw error; toast.error(recordFailure(error)); });
+  };
   const switchServer = (enabled: boolean) => {
-    if (enabled && turnOn) applySelection(turnOn);
+    if (enabled) turnOnServer();
     if (enabled === form.enabled) return;
     setForm({ ...form, enabled });
     autosave.requestSave();
@@ -88,30 +121,47 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
     await reconnectInUse(saved);
     setReconnecting(false);
   };
-  const described = saved ? summaryOf(saved, t) : null;
+  const url = saved?.editable.transport === 'http' ? saved.editable.http.url : undefined;
+  const described = saved ? describeMcpServer(shown?.name ?? saved.name, url) : null;
+  const summary = described?.account ? t(described.account.key, described.account.inputs) : url ? mcpServerHost(url) : t('settings.mcp.list.localCommand');
+  const fromCatalog = described?.catalog === true && saved?.credential !== 'missing';
   const typeRow = <SettingsFieldRow label={t('settings.mcp.protectedPage.type')}><SettingsChipGroup value={form.transport} onChange={(transport) => setForm({ ...form, transport })} options={[
     { value: 'stdio', label: t('settings.mcp.page.connection.kindCommand') }, { value: 'http', label: t('settings.mcp.page.connection.kindLink') },
   ]} /></SettingsFieldRow>;
+  const definitionFields = <ProtectedMcpDefinitionFields form={form} setForm={setForm} failure={failure} revision={saved?.revision} missing={missing} leading={mode.kind === 'edit' ? typeRow : null} />;
+  const policyFields = <>
+    <ProtectedMcpPolicyFields form={form} setForm={setForm} failure={failure} onCommit={autosave.requestSave} disabled={controlsDisabled}
+      control={mode.kind === 'create' ? 'checkbox' : 'switch'} toolNames={tools.tools.map((tool) => tool.name)} />
+    <SettingsSection contentClassName="space-y-2">
+      <SettingsCardPill tone={protectionKey === 'protected' ? 'neutral' : 'warning'}><Icon name="lock" className="inline size-3 me-1" />{t(protectionKeys[protectionKey][0])}</SettingsCardPill>
+      <p className={SETTINGS_HELPER_CLASS}>{t(protectionKeys[protectionKey][1])}</p>
+      {mode.kind === 'edit' && service?.administration === 'shared' ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.mcp.page.scope.sharedAdministration')}</p> : null}
+    </SettingsSection>
+  </>;
 
   return <SettingsPageLayout title={mode.kind === 'create' ? t('settings.mcp.page.header.newServer') : described?.title ?? id}
     titleLeading={<SettingsBackButton label={t('settings.mcp.page.back')} onClick={leave} />}
     titleAccessory={serverState === 'unknown' ? null : <McpStatusLabel tone={MCP_STATE_LABELS[serverState].tone}>{t(MCP_STATE_LABELS[serverState].key)}</McpStatusLabel>}
-    description={described?.summary}
+    description={saved ? summary : undefined}
     headerEnd={saved ? <McpActionsMenu label={t('settings.mcp.grid.actionsAria', { name: saved.name })} disabled={controlsDisabled || conflict} actions={[
       ...(hasStoredCredentials(saved) && state.signInState.flow.kind === 'idle' && !configurationDirty && !typedSecrets
         ? [{ label: t('settings.mcp.protectedPage.actions.forget'), icon: 'lock-unlock' as const, onSelect: () => setConfirm('revoke') }] : []),
       { label: t('settings.mcp.protectedPage.actions.delete'), icon: 'delete-bin', destructive: true, onSelect: () => setConfirm('delete') },
     ]} /> : undefined}
     onBlurCapture={autosave.onBlurCapture}>
+    {mode.kind === 'edit' && saved ? <McpDetailTabs active={tab} onSelect={setTab} tools={tools.kind !== 'unsupported'} /> : null}
     <div ref={rootRef}>
       {failure && !failure.field ? <p role="alert" className="typography-meta text-[var(--status-error-text)] pb-4">{failure.message}</p> : null}
       {conflict || (id && !saved && failure) ? <Button variant="outline" size="sm" onClick={() => void load()} disabled={busy}>{t('settings.mcp.protectedPage.actions.reload')}</Button> : null}
       {id && !saved ? <p className={SETTINGS_HELPER_CLASS}>{failure ? '' : t('settings.mcp.protectedPage.loading')}</p> : <>
-        {runtimeError ? <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)] p-3">
+        {runtimeError && tab !== 'advanced' ? <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)] p-3">
           <p dir="auto" className="min-w-0 flex-1 basis-60 typography-meta text-foreground wrap-anywhere">{runtimeError}</p>
           <Button variant="outline" size="sm" onClick={() => void reconnect()} disabled={reconnecting || controlsDisabled} aria-busy={reconnecting}><ButtonFeedback state={reconnecting ? 'pending' : null}>{t('settings.providers.page.actions.tryAgain')}</ButtonFeedback></Button>
         </div> : null}
-        <ProtectedMcpCredentials state={state} actions={actions} reloadProtected={protectedMcp.reload} />
+        <div hidden={tab === 'advanced' || (tab === 'tools' && serverState !== 'needs_sign_in' && state.signInState.flow.kind === 'idle')} className="pb-10 empty:hidden">
+          <ProtectedMcpCredentials state={state} actions={actions} reloadProtected={protectedMcp.reload} />
+        </div>
+        {tab === 'tools' && shown ? <div><McpToolsSection server={shown.name} catalog={tools} /></div> : null}
         <fieldset disabled={controlsDisabled} className="min-w-0">
           {mode.kind === 'create' ? <>
             <SettingsSection title={t('settings.mcp.page.server.title')} divider={false} contentClassName="space-y-4" titleAccessory={<span aria-hidden className="h-6" />}>
@@ -132,30 +182,21 @@ export function ProtectedMcpPage(props: ProtectedPageProps) {
               </div>
               {typeRow}
             </SettingsSection>
-            <ProtectedMcpDefinitionFields form={form} setForm={setForm} failure={failure} revision={saved?.revision} missing={missing} />
-          </> : <SettingsSection title={t('settings.mcp.page.server.title')} className="first:pt-10" contentClassName="space-y-4">
+            {definitionFields}
+            <McpAdvancedSection open={advancedOpen} onOpenChange={setAdvancedOpen}>{policyFields}</McpAdvancedSection>
+          </> : null}
+          {mode.kind === 'edit' && tab === 'general' ? <>
+          <SettingsSection title={t('settings.mcp.page.server.title')} contentClassName="space-y-4">
             <SettingsFieldRow label={t('settings.mcp.protectedPage.enabled')}><Switch checked={form.enabled && !turnOn} aria-label={t('settings.mcp.protectedPage.enabled')} onCheckedChange={switchServer} /></SettingsFieldRow>
             {form.transport === 'stdio' && form.command.kind === 'package' ? <p className={SETTINGS_HELPER_CLASS}>{t(saved?.runtime === 'installing' ? 'settings.mcp.protectedPage.runtime.installing' : saved?.runtime === 'ready' ? 'settings.mcp.protectedPage.runtime.ready' : saved?.runtime === 'failed' ? 'settings.mcp.protectedPage.runtime.failed' : 'settings.mcp.protectedPage.runtime.missing')}</p> : null}
-          </SettingsSection>}
-          <McpAdvancedSection open={advancedOpen} onOpenChange={setAdvancedOpen}>
-            {mode.kind === 'edit' ? <>
-              {cards.filter((card) => card.global || card.project).map((card) => <SettingsFieldRow key={card.name} label={t('settings.mcp.protectedPage.usedAs')}>
-                <span dir="ltr" className="truncate font-mono typography-meta" title={card.name}>{card.name}</span><SettingsCardChip>{t(PROTECTED_USE_LABEL_KEYS[card.use])}</SettingsCardChip>
-                <McpActionsMenu label={t('settings.mcp.grid.actionsAria', { name: card.name })} actions={selectionActions(card, directory).map((action) => ({
-                  label: t(action.labelKey), icon: action.icon, destructive: action.destructive,
-                  onSelect: () => applySelection(action),
-                }))} />
-              </SettingsFieldRow>)}
-              {typeRow}
-              <ProtectedMcpDefinitionFields form={form} setForm={setForm} failure={failure} revision={saved?.revision} missing={missing} />
-            </> : null}
-            <ProtectedMcpPolicyFields form={form} setForm={setForm} failure={failure} onCommit={autosave.requestSave} disabled={controlsDisabled} control={mode.kind === 'create' ? 'checkbox' : 'switch'} />
-            <div className="space-y-2">
-              <SettingsCardPill tone={protectionKey === 'protected' ? 'neutral' : 'warning'}><Icon name="lock" className="inline size-3 me-1" />{t(protectionKeys[protectionKey][0])}</SettingsCardPill>
-              <p className={SETTINGS_HELPER_CLASS}>{t(protectionKeys[protectionKey][1])}</p>
-              {mode.kind === 'edit' && service?.administration === 'shared' ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.mcp.page.scope.sharedAdministration')}</p> : null}
-            </div>
-          </McpAdvancedSection>
+          </SettingsSection>
+          {uses.map((use) => <SettingsSection key={use.name} settingsItem="mcp.use"
+            title={uses.length > 1 ? `${t('settings.mcp.use.title')} · ${use.name}` : t('settings.mcp.use.title')}>
+            <McpUseFields use={use} onChange={(next) => void applyUse(use.name, next)} projects={localProjects} disabled={savingUse || controlsDisabled} />
+          </SettingsSection>)}
+          {fromCatalog ? null : definitionFields}
+          </> : null}
+          {mode.kind === 'edit' && tab === 'advanced' ? <>{fromCatalog ? definitionFields : null}{policyFields}</> : null}
         </fieldset>
         {saved && (destinationDirty || typedSecrets) ? <div className="space-y-3 pt-6 pb-6" data-protected-save>
           <p className={SETTINGS_HELPER_CLASS}>{t(destinationDirty ? 'settings.mcp.protectedPage.save.destination' : 'settings.mcp.protectedPage.save.credentials')}</p>

@@ -1,16 +1,18 @@
 import type { IconName } from '@/components/icon/icons';
 import type { I18nKey } from '@/lib/i18n';
 import { MCP_SCOPE_LABEL_KEYS } from './mcpScope';
-import type { ProtectedConnection, ProtectedMcpStatus, ProtectedSelectionRequest } from './protectedMcp';
+import { catalogEntryOfServer } from '@/lib/integrations-catalog/inputs';
+import type { ProtectedConnection, ProtectedMcpStatus, ProtectedProjects, ProtectedSelectionRequest } from './protectedMcp';
 
 /** Where a connection is used under one MCP name, in the project Settings shows. */
-type ProtectedUse = 'global' | 'project' | 'off-here' | 'unused';
+type ProtectedUse = 'global' | 'project' | 'off-here' | 'elsewhere' | 'unused';
 
 /** A global selection reaches the same projects as the Global scope, and a project selection those of Local project. */
 export const PROTECTED_USE_LABEL_KEYS = {
   global: MCP_SCOPE_LABEL_KEYS.user,
   project: MCP_SCOPE_LABEL_KEYS.local,
   'off-here': 'settings.mcp.protected.use.offHere',
+  elsewhere: 'settings.mcp.use.elsewhere',
   unused: 'settings.mcp.protected.use.unused',
 } as const satisfies Record<ProtectedUse, I18nKey>;
 
@@ -40,8 +42,18 @@ const usageOf = (status: ProtectedMcpStatus, name: string, id: string): Protecte
   return 'unused';
 };
 
+const answeringName = ({ name, target }: ProtectedConnection): string => {
+  const service = name.replace(/-\d+$/, '');
+  return service !== name && catalogEntryOfServer(service, target.label) ? service : name;
+};
+
+const selectedNames = (projects: ProtectedProjects | null, id: string): string[] => (projects?.projects ?? [])
+  .flatMap(({ servers }) => Object.entries(servers ?? {}).filter(([, entry]) => entry.connection === id && !entry.disabled).map(([name]) => name));
+
 /** One card per connection and name it is selected under; an unselected connection shows under its own name. */
-export const protectedCards = (status: ProtectedMcpStatus, connections: readonly ProtectedConnection[]): ProtectedCard[] => {
+export const protectedCards = (
+  status: ProtectedMcpStatus, connections: readonly ProtectedConnection[], projects: ProtectedProjects | null = null,
+): ProtectedCard[] => {
   const global = status.selections?.global ?? {};
   const project = status.selections?.project ?? {};
   const cards: ProtectedCard[] = [];
@@ -52,14 +64,17 @@ export const protectedCards = (status: ProtectedMcpStatus, connections: readonly
         if (entry.connection === connection.id) names.add(name);
       }
     }
-    if (names.size === 0) names.add(connection.name);
+    const selectedHere = names.size > 0;
+    const elsewhere = selectedHere ? [] : selectedNames(projects, connection.id);
+    for (const name of elsewhere) names.add(name);
+    if (names.size === 0) names.add(answeringName(connection));
     for (const name of names) {
       cards.push({
         connection,
         name,
-        use: usageOf(status, name, connection.id),
+        use: elsewhere.length ? 'elsewhere' : usageOf(status, name, connection.id),
         global: global[name]?.connection === connection.id,
-        project: Boolean(project[name]),
+        project: selectedHere && Boolean(project[name]),
       });
     }
   }
@@ -119,6 +134,11 @@ const selectEverywhere = (name: string, connection: string): ProtectedSelectionA
   request: { method: 'PUT', body: { scope: 'global', connection } },
 });
 
+const selectHere = (name: string, connection: string): ProtectedSelectionAction => ({
+  id: 'use-here', labelKey: 'settings.mcp.protected.action.useHere', icon: 'folder', name,
+  request: { method: 'PUT', body: { scope: 'project', connection } },
+});
+
 const resetHere = (name: string): ProtectedSelectionAction => ({
   id: 'reset-here', labelKey: 'settings.mcp.protected.action.resetHere', icon: 'arrow-go-back', name,
   request: { method: 'DELETE', body: { scope: 'project' } },
@@ -138,13 +158,8 @@ export const selectionActions = ({ connection, name, use, global, project }: Pro
   const { id } = connection;
   const actions: ProtectedSelectionAction[] = [];
   if (use !== 'global' && use !== 'project') {
+    if (directory) actions.push(selectHere(name, id));
     actions.push(selectEverywhere(name, id));
-    if (directory) {
-      actions.push({
-        id: 'use-here', labelKey: 'settings.mcp.protected.action.useHere', icon: 'folder', name,
-        request: { method: 'PUT', body: { scope: 'project', connection: id } },
-      });
-    }
   }
   if (use === 'global' && directory) {
     actions.push({
@@ -157,9 +172,12 @@ export const selectionActions = ({ connection, name, use, global, project }: Pro
   return actions;
 };
 
-export const turnOnAction = ({ connection, name, use }: ProtectedCard, status: ProtectedMcpStatus | null): ProtectedSelectionAction | null => {
+export const turnOnAction = (
+  { connection, name, use }: ProtectedCard, status: ProtectedMcpStatus | null, directory: string | null,
+): ProtectedSelectionAction | null => {
   if (use === 'off-here') return status?.selections?.project?.[name]?.disabled ? resetHere(name) : null;
-  return use === 'unused' ? selectEverywhere(name, connection.id) : null;
+  if (use !== 'unused') return null;
+  return directory ? selectHere(name, connection.id) : selectEverywhere(name, connection.id);
 };
 
 /** Only the stale entries of an orphaned name go; one of the same name for a live connection stays on its own card. */

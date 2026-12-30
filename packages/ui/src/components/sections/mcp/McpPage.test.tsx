@@ -27,7 +27,7 @@ const { useMcpStore } = await import('@/stores/useMcpStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { McpPage } = await import('./McpPage');
 const { McpScopeSelect } = await import('./McpScopeSelect');
-const { chooseServerAction, openAdvanced, openServerActions } = await import('./mcpPage.fixture');
+const { chooseServerAction, openAdvanced } = await import('./mcpPage.fixture');
 const initialConfigState = useMcpConfigStore.getState();
 const initialRuntimeState = useMcpStore.getState();
 const container = document.createElement('div');
@@ -55,7 +55,6 @@ test('an MCP catalog echo preserves a newer draft before and after save completi
     }),
   });
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
-  await openAdvanced(container);
   const field = [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === server.url);
   if (!field) throw new Error('Missing MCP URL field');
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -93,7 +92,6 @@ test('an existing local entry autosaves with its owner while capability is unkno
     updateMcp: async (_name, config) => { scopes.push(config.scope); return { ok: true }; },
   });
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
-  await openAdvanced(container);
   const field = [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === server.url);
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   if (!field || !setter) throw new Error('Missing MCP URL field');
@@ -261,7 +259,6 @@ for (const scope of ['user', 'project', 'local'] as const) {
     useMcpConfigStore.setState({ selectedMcpName: server.name, serversByDirectory: { __default__: [server] } });
     // When the page renders the environment editor.
     await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
-    await openAdvanced(container);
     // Then it identifies the scope's actual storage location.
     const expected = dict[scope === 'local'
       ? 'settings.mcp.page.env.localPlainTextWarning'
@@ -287,6 +284,7 @@ const mountProtectedGrid = async () => {
     const request = new Request(input instanceof Request ? input : new URL(String(input), browser.location.href), init);
     const path = new URL(request.url).pathname;
     if (path === '/api/protected-mcp/status') { statusReads += 1; return Response.json(status); }
+    if (path === '/api/protected-mcp/projects') return Response.json({ global: status.selections?.global, projects: [{ directory: '/project', servers: status.selections?.project }] });
     if (path === '/api/protected-mcp/selections/protected-fixture') {
       status.selections = { global: {}, project: { 'protected-fixture': { connection: id } }, effective: { 'protected-fixture': { connection: id } } };
       return Response.json({});
@@ -321,13 +319,8 @@ test('using a protected grid card here is immediately reflected in its edit page
   const card = container.querySelector(`[title="${name}"]`)?.closest('button');
   if (!card) throw new Error('Missing protected card');
   await act(async () => { card.click(); });
-  await openAdvanced(container);
-  // Then the edit page shows the current usage and offers current selection actions.
-  expect(container.textContent).toContain(dict['settings.mcp.protectedPage.usedAs']);
-  expect(container.textContent).toContain(dict['settings.mcp.grid.scope.local']);
-  const usage = [...container.querySelectorAll('fieldset')][0];
-  if (!usage) throw new Error('Missing Used as row');
-  expect((await openServerActions(usage, name)).map((item) => item.textContent)).toContain(dict['settings.mcp.protected.action.resetHere']);
+  // Then the edit page shows the project as the one the server is used in.
+  expect([...container.querySelectorAll('[data-settings-item="mcp.use"] li')].map((row) => row.textContent)).toEqual(['project']);
 });
 
 test('removing a variable keeps the reveal state on the rows below it', async () => {
@@ -339,7 +332,6 @@ test('removing a variable keeps the reveal state on the rows below it', async ()
     });
   });
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
-  await openAdvanced(container);
   const typeOf = (value: string) => [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === value)?.type;
   await act(async () => { container.querySelectorAll<HTMLElement>('button[title="Show"]')[1]?.click(); });
   expect([typeOf('two'), typeOf('three')]).toEqual(['text', 'password']);
@@ -353,7 +345,6 @@ test('a link typed into the command box continues in the link field', async () =
     useMcpConfigStore.setState({ selectedMcpName: 'local', serversByDirectory: { __default__: [{ name: 'local', type: 'local', command: ['npx'] }] } });
   });
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><McpPage /></I18nProvider></ThemeSystemProvider>); });
-  await openAdvanced(container);
   const box = [...container.querySelectorAll<HTMLTextAreaElement>('textarea')].find((entry) => entry.value === 'npx');
   if (!box) throw new Error('Missing MCP command field');
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;

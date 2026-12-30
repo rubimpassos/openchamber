@@ -91,6 +91,25 @@ describe('project-local MCP store', () => {
     expect(await fs.readdir(project)).toEqual(['.git']);
   });
 
+  it('keeps tool permissions beside the servers and drops the ones taken back', async () => {
+    const { project, store } = await fixture();
+    await store.setPermissions(new Map([['tools_read', 'allow'], ['tools_write', 'deny']]), project);
+    await store.create('tools', local, project);
+    await store.setPermissions(new Map([['tools_read', null], ['tools_write', 'ask']]), project);
+    expect(store.read(project)).toMatchObject({ servers: { tools: local }, permissions: { tools_write: 'ask' } });
+    expect(Object.keys(store.read(project).permissions)).toEqual(['tools_write']);
+  });
+
+  it('reads a file from before tool permissions and refuses an unknown effect', async () => {
+    const { project, store } = await fixture();
+    const { path: filename } = await store.create('tools', local, project);
+    const { permissions: _permissions, ...before } = JSON.parse(await fs.readFile(filename, 'utf8'));
+    await fs.writeFile(filename, JSON.stringify(before));
+    expect(store.read(project).permissions).toEqual({});
+    await fs.writeFile(filename, JSON.stringify({ ...before, permissions: { tools_read: 'sometimes' } }));
+    expect(() => store.read(project)).toThrowError(expect.objectContaining({ code: 'MCP_LOCAL_INVALID' }));
+  });
+
   it.each([
     '{ broken secret',
     JSON.stringify({ version: 2, identity: 'wrong', servers: {} }),

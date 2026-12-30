@@ -55,7 +55,7 @@ it.each(['identity', 'names'])('bounds and validates query input on %s', async (
   // Given a running agent route.
   const f = await fixture();
   // When malformed, duplicate, oversized or extra query fields arrive.
-  const inputs = ['', '?directory=relative', '?directory=%2Fx%00', `?directory=/${'a'.repeat(4096)}`, '?directory=/a&directory=/b', '?directory=/a&extra=1'];
+  const inputs = [...(suffix === 'identity' ? [''] : []), '?directory=', '?directory=relative', '?directory=%2Fx%00', `?directory=/${'a'.repeat(4096)}`, '?directory=/a&directory=/b', '?directory=/a&extra=1'];
   const results = await Promise.all(inputs.map((query) => f.http.get(`${route}/${suffix}${query}`)));
   // Then every request fails at the input boundary.
   expect(results.map((result) => result.status)).toEqual(inputs.map(() => 400));
@@ -70,6 +70,27 @@ it('lists ordinary project and personal MCP entries from the agent configuration
   // Then the ordinary file entry is available for conflict detection.
   expect(result.status).toBe(200);
   expect(result.body.names).toContain('ordinary');
+});
+
+it('lists the servers of every project when no directory is named', async () => {
+  // Given a server in one project's configuration.
+  const f = await fixture();
+  await fs.writeFile(path.join(f.directory, 'opencode.json'), JSON.stringify({ mcp: { ordinary: { type: 'local', command: ['/synthetic'] } } }));
+  const upstream = { json: async (route) => { const answer = await f.http.get(route); return answer.body; } };
+  // When the front door asks for the names that apply everywhere.
+  const names = await readAgentOrdinaryMcpNames(upstream, null);
+  // Then that project's own server is not among them.
+  expect(names).not.toContain('ordinary');
+  expect(await readAgentOrdinaryMcpNames(upstream, f.directory)).toContain('ordinary');
+});
+
+it('tells a project folder that is gone from an agent that cannot answer', async () => {
+  // Given a registered project whose folder was removed.
+  const f = await fixture();
+  await fs.rm(f.directory, { recursive: true });
+  const upstream = { json: async (route) => { const answer = await f.http.get(route); return answer.body; } };
+  // When and then
+  await expect(readAgentProjectIdentity(upstream, f.directory)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 it.each([

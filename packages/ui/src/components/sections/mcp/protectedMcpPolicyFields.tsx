@@ -17,18 +17,22 @@ type Props = {
   readonly onCommit: () => void;
   readonly disabled: boolean;
   readonly control: 'switch' | 'checkbox';
+  readonly toolNames?: readonly string[];
 };
 
-export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, disabled, control }: Props) {
+export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, disabled, control, toolNames }: Props) {
   const { t } = useI18n();
   const updateRule = (index: number, rule: Rule) => setForm((current) => ({
     ...current, policy: { ...current.policy, argumentPolicy: current.policy.argumentPolicy.map((entry, i) => i === index ? rule : entry) },
   }));
+  const lists = (['allowTools', 'denyTools'] as const).filter((key) => form.policy[key].length > 0);
   return <>
-    <SettingsSection title={t('settings.mcp.protectedPage.tools')} info={t('settings.mcp.protectedPage.toolHelp')} contentClassName="space-y-4">
-      {(['allowTools', 'denyTools'] as const).map((key) => <StringRows key={key} path={`policy.${key}`}
+    {lists.length ? <SettingsSection title={t('settings.mcp.protectedPage.tools')} info={t('settings.mcp.protectedPage.toolHelp')} contentClassName="space-y-4">
+      {lists.map((key) => <StringRows key={key} path={`policy.${key}`}
         label={key === 'allowTools' ? 'settings.mcp.protectedPage.allowedTools' : 'settings.mcp.protectedPage.hiddenTools'}
         values={form.policy[key]} failure={failure} onChange={(values) => setForm({ ...form, policy: { ...form.policy, [key]: values } })} onCommit={onCommit} />)}
+    </SettingsSection> : null}
+    <SettingsSection>
       <Field path="policy.defaultArguments" label={t('settings.mcp.protectedPage.defaultArguments')} failure={failure}>
         {form.policy.defaultArguments.map((row, index) => <div key={index} className="flex min-w-0 items-center gap-2">
           {(['name', 'value'] as const).map((key) => <Input key={key} value={row[key]} aria-label={t(key === 'name' ? 'settings.mcp.page.env.key' : 'settings.mcp.page.env.value')} dir="ltr" className="font-mono typography-meta" onChange={(event) => setForm({ ...form, policy: { ...form.policy, defaultArguments: form.policy.defaultArguments.map((entry, i) => i === index ? { ...entry, [key]: event.target.value } : entry) } })} />)}
@@ -42,7 +46,7 @@ export function ProtectedMcpPolicyFields({ form, setForm, failure, onCommit, dis
       <Field path="policy.argumentPolicy" failure={failure} label={t('settings.mcp.protectedPage.argumentRules')}>
         {form.policy.argumentPolicy.map((rule, index) => <SettingsControlGroup key={index}
           title={t('settings.mcp.protectedPage.argumentRule', { number: index + 1 })}>
-          <TextField path={`policy.argumentPolicy.${index}.tool`} label="settings.mcp.protectedPage.ruleTool"
+          <TextField path={`policy.argumentPolicy.${index}.tool`} label="settings.mcp.protectedPage.ruleTool" suggestions={toolNames}
             value={rule.tool} failure={failure} onChange={(tool) => updateRule(index, { ...rule, tool })} />
           <TextField path={`policy.argumentPolicy.${index}.argument`} label="settings.mcp.protectedPage.ruleArgument"
             value={rule.argument} failure={failure} onChange={(argument) => updateRule(index, { ...rule, argument })} />

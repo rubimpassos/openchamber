@@ -96,7 +96,6 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "project-server"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "field", "on": "settings.field", "item": "mcp.command", "equals": "unused-command\n--flag"},
             {"do": "see", "on": "settings.checkedLabel", "label": "Enable server", "checked": "false"}
           ]
@@ -154,7 +153,6 @@
           {"do": "press", "key": "Backspace"},
           {"do": "see", "on": "mcp.card", "name": "beta"},
           {"do": "click", "on": "mcp.card", "name": "alpha"},
-          {"do": "click", "on": "mcp.advanced"},
           {"do": "field", "on": "settings.field", "item": "mcp.command", "equals": "alpha-command"}
         ]
       }]
@@ -280,7 +278,6 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "remote"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "click", "on": "settings.field", "item": "mcp.command", "clicks": 3},
             {"do": "type", "text": "http://localhost:1/edited"},
             {"do": "press", "key": "Tab"},
@@ -289,7 +286,6 @@
             {"do": "file.expect", "path": "opencode.json", "contains": "\"scope\":\"read\""},
             {"do": "click", "on": "mcp.back"},
             {"do": "click", "on": "mcp.card", "name": "remote"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "field", "on": "settings.field", "item": "mcp.command", "equals": "http://localhost:1/edited"},
             {"do": "gone", "on": "mcp.button", "text": "Connect", "exact": true}
           ]
@@ -304,7 +300,6 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "network.block", "urls": ["*/api/config/mcp/local*"]},
             {"do": "click", "on": "settings.field", "item": "mcp.command", "clicks": 3},
             {"do": "type", "text": "retained-edit"},
@@ -321,14 +316,14 @@
         {
           "id": "advanced",
           "kind": "path",
-          "title": "Timeout and Code mode autosave and remain summarized after reopening",
+          "title": "Timeout and Code mode autosave on the Advanced tab and survive reopening",
           "steps": [
             {"do": "file.write", "path": "opencode.json", "content": "{\"mcp\":{\"servers\":{\"local\":{\"type\":\"local\",\"command\":[\"unused\"],\"disabled\":true}}}}"},
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
+            {"do": "click", "on": "mcp.tab", "text": "Advanced", "exact": true},
             {"do": "click", "on": "mcp.startup"},
             {"do": "type", "text": "2000"},
             {"do": "press", "key": "Tab"},
@@ -338,8 +333,7 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "see", "on": "mcp.advanced", "text": "startup 2s"},
-            {"do": "click", "on": "mcp.advanced"},
+            {"do": "click", "on": "mcp.tab", "text": "Advanced", "exact": true},
             {"do": "field", "on": "mcp.startup", "equals": "2000"},
             {"do": "click", "on": "mcp.select", "label": "Code mode"},
             {"do": "click", "on": "mcp.option", "text": "Off", "exact": true},
@@ -349,8 +343,7 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "see", "on": "mcp.advanced", "text": "startup 2s"},
-            {"do": "click", "on": "mcp.advanced"},
+            {"do": "click", "on": "mcp.tab", "text": "Advanced", "exact": true},
             {"do": "field", "on": "mcp.startup", "equals": "2000"},
             {"do": "see", "on": "mcp.select", "label": "Code mode", "text": "Off"}
           ]
@@ -365,7 +358,7 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "remote"},
-            {"do": "click", "on": "mcp.advanced"},
+            {"do": "click", "on": "mcp.tab", "text": "Advanced", "exact": true},
             {"do": "click", "on": "mcp.metadata"},
             {"do": "type", "text": "not-an-address"},
             {"do": "press", "key": "Tab"},
@@ -385,7 +378,7 @@
       "id": "environment",
       "name": "Environment variables",
       "what": "Variables are masked, can be revealed, merged from .env and removed; malformed clipboard content is refused.",
-      "reach": "A server's Advanced > Environment variables section.",
+      "reach": "A server's General tab > Environment variables section.",
       "proof": "Show and Hide change masking, clipboard import updates duplicate keys, removal persists, and invalid clipboard data leaves the old value.",
       "scenarios": [
         {
@@ -398,7 +391,6 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "gone", "on": "mcp.envRevealed"},
             {"do": "click", "on": "mcp.envAction", "label": "Show"},
             {"do": "field", "on": "mcp.envRevealed", "equals": "old"},
@@ -416,7 +408,6 @@
             {"do": "file.expect", "path": "opencode.json", "contains": "\"LABEL\": \"two words\""},
             {"do": "click", "on": "mcp.back"},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "see", "on": "mcp.envKey", "count": 1},
             {"do": "field", "on": "mcp.envKey", "equals": "LABEL"}
           ]
@@ -431,7 +422,6 @@
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "clipboard", "set": "# comment\nno assignment"},
             {"do": "click", "on": "mcp.button", "text": "Paste .env", "exact": true},
             {"do": "see", "on": "toast", "text": "No KEY=VALUE pairs found"},
@@ -511,7 +501,6 @@
             {"do": "click", "on": "mcp.actions", "name": "unreachable"},
             {"do": "click", "on": "menu.item", "text": "Test connection", "exact": true},
             {"do": "see", "on": "toast.error", "count": 2},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "field", "on": "settings.field", "item": "mcp.command", "equals": "http://localhost:1/mcp"},
             {"do": "click", "on": "mcp.back"},
             {"do": "see", "on": "mcp.card", "name": "unreachable", "text": "Failed"},
@@ -546,8 +535,67 @@
             {"do": "click", "on": "mcp.refresh"},
             {"do": "see", "on": "mcp.refresh", "disabled": false},
             {"do": "click", "on": "mcp.card", "name": "local"},
-            {"do": "click", "on": "mcp.advanced"},
             {"do": "field", "on": "settings.field", "item": "mcp.command", "equals": "unused"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "name": "Tool permissions",
+      "sources": [
+        "packages/ui/src/components/sections/mcp/McpToolsSection.tsx",
+        "packages/ui/src/components/sections/mcp/mcpTools.ts",
+        "packages/ui/src/hooks/useMcpTools.ts",
+        "packages/web/server/lib/mcp-tools/runtime.ts",
+        "packages/web/server/lib/opencode/mcp-tool-permissions.ts"
+      ],
+      "what": "The Tools tab lists what a connected server offers and sets what the agent may do in one project with each tool or a whole group.",
+      "reach": "Settings > MCP > a configured server > Tools.",
+      "proof": "The tools a local server reports appear in their groups; a group and a single permission survive a reload.",
+      "scenarios": [
+        {
+          "id": "permissions",
+          "kind": "path",
+          "title": "A connected server lists its tools, and a group's and one tool's permission survive a reload",
+          "steps": [
+            {"do": "file.write", "path": "mcp-tools-fixture.cjs", "content": [
+              "const readline = require('node:readline');",
+              "const tool = (name, readOnly) => ({ name, description: name, inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: readOnly } });",
+              "readline.createInterface({ input: process.stdin }).on('line', (line) => {",
+              "  const request = JSON.parse(line);",
+              "  if (request.id === undefined) return;",
+              "  const result = request.method === 'initialize'",
+              "    ? { protocolVersion: request.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'behavior-net', version: '1.0.0' } }",
+              "    : request.method === 'tools/list' ? { tools: [tool('getIssue', true), tool('createIssue', false), tool('editIssue', false)] } : {};",
+              "  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }) + '\\n');",
+              "});"
+            ]},
+            {"do": "file.write", "path": "opencode.json", "content": "{\"mcp\":{\"servers\":{\"tracker\":{\"type\":\"local\",\"command\":[\"node\",\"mcp-tools-fixture.cjs\"]}}}}"},
+            {"do": "folder.trust"},
+            {"do": "open"},
+            {"do": "click", "on": "sidebar.settings"},
+            {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
+            {"do": "see", "on": "mcp.card", "name": "tracker", "text": "Connected"},
+            {"do": "click", "on": "mcp.card", "name": "tracker"},
+            {"do": "click", "on": "mcp.tab", "text": "Tools", "exact": true},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / getIssue", "text": "Allow"},
+            {"do": "click", "on": "mcp.toolEffect", "label": "Permission for Can change data", "text": "Ask"},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / createIssue", "text": "Ask"},
+            {"do": "click", "on": "mcp.toolEffect", "label": "Permission for tracker / editIssue", "text": "Block"},
+            {"do": "gone", "on": "mcp.toolEffectOn", "label": "Permission for Can change data"},
+            {"do": "gone", "on": "toast.error"},
+            {"do": "click", "on": "settings.close"},
+            {"do": "reload"},
+            {"do": "click", "on": "sidebar.settings"},
+            {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
+            {"do": "click", "on": "mcp.card", "name": "tracker"},
+            {"do": "click", "on": "mcp.tab", "text": "Tools", "exact": true},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / getIssue", "text": "Allow"},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / createIssue", "text": "Ask"},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / editIssue", "text": "Block"},
+            {"do": "click", "on": "mcp.toolEffect", "label": "Permission for Can change data", "text": "Allow"},
+            {"do": "see", "on": "mcp.toolEffectOn", "label": "Permission for tracker / editIssue", "text": "Allow"}
           ]
         }
       ]

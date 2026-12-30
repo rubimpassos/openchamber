@@ -70,6 +70,7 @@ export function registerFrontDoorLocalRoutes(app: Application, deps: LocalRouteD
   registerProtectedMcpRoutes(app, {
     dataDir: deps.openchamberDataDir,
     isSupported: () => true,
+    listProjectDirectories: async () => (await deps.listConfiguredProjects()).map((project) => project.path).filter((directory) => pathSchema.safeParse(directory).success),
     resolveOptionalProjectDirectory: async (req) => {
       const candidate = req.query.directory ?? req.get('x-opencode-directory');
       if (!candidate) return { directory: null };

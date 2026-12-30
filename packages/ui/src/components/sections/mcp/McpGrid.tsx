@@ -1,5 +1,6 @@
 import React from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
+import { GLOBAL_TARGET } from '@/components/sections/shared/projectTarget';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
@@ -28,7 +29,7 @@ import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn } from '@/lib/utils';
-import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
+import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore, type McpDraft, type McpScope } from '@/stores/useMcpConfigStore';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useOpenIntegrationsCatalog } from '@/components/sections/integrations/useOpenIntegrationsCatalog';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
@@ -114,7 +115,12 @@ const StatusPill: React.FC<{ readonly state: McpServerState }> = ({ state }) => 
 
 const isOff = (state: McpServerState): boolean => state === 'off' || state === 'off_here' || state === 'blocked';
 
-export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof useProtectedMcp> }> = ({ protectedMcp }) => {
+type Props = {
+  readonly protectedMcp: ReturnType<typeof useProtectedMcp>;
+  readonly newServerScope: McpScope;
+};
+
+export const McpGrid: React.FC<Props> = ({ protectedMcp, newServerScope }) => {
   const { t } = useI18n();
   const settingsDirectory = useSettingsDirectory();
   const openCatalog = useOpenIntegrationsCatalog();
@@ -136,7 +142,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [configFailed, setConfigFailed] = React.useState(false);
   const [query, setQuery] = React.useState('');
-  const { state: protectedState, change: changeProtected, reload: reloadProtected } = protectedMcp;
+  const { state: protectedState, projects: protectedProjects, change: changeProtected, reload: reloadProtected } = protectedMcp;
   const [busySelection, setBusySelection] = React.useState<string | null>(null);
   const [protectedDeleteTarget, setProtectedDeleteTarget] = React.useState<ProtectedConnection | null>(null);
   const [isDeletingProtected, setIsDeletingProtected] = React.useState(false);
@@ -161,7 +167,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
 
   const handleCreate = () => {
     const name = nextServerName(servers);
-    setMcpDraft(emptyMcpDraft(name));
+    setMcpDraft({ ...emptyMcpDraft(name), scope: newServerScope });
     setSelectedMcp(name);
   };
 
@@ -225,7 +231,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
   const protectedStatus = protectedState.kind === 'ready' && protectedState.status.host.supported && protectedState.status.service.state !== 'unsupported_platform'
     ? protectedState.status : null;
   const connections = protectedStatus?.service.state === 'available' ? protectedStatus.service.status.connections : [];
-  const cards = protectedStatus ? protectedCards(protectedStatus, connections) : [];
+  const cards = protectedStatus ? protectedCards(protectedStatus, connections, protectedProjects) : [];
   const orphans = protectedStatus ? orphanedSelections(protectedStatus, connections) : [];
 
   // external: #5935 Console MCP servers have no editable config entry. Wait for
@@ -272,7 +278,7 @@ export const McpGrid: React.FC<{ readonly protectedMcp: ReturnType<typeof usePro
             </Button>
             <SettingsProjectSelector className="min-w-0 w-56" />
             {openCatalog ? (
-              <Button variant="outline" size="sm" className="shrink-0" title={t('settings.integrations.browse.hint')} onClick={openCatalog}>
+              <Button variant="outline" size="sm" className="shrink-0" title={t('settings.integrations.browse.hint')} onClick={() => openCatalog(settingsDirectory ?? GLOBAL_TARGET)}>
                 <Icon name="apps-2-add" className="size-4" />
                 {t('settings.integrations.browse.label')}
               </Button>

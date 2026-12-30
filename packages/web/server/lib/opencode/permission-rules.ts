@@ -4,6 +4,8 @@ export interface PermissionRule {
   effect: 'allow' | 'deny' | 'ask';
 }
 
+export const PROJECT_PERMISSIONS_ANCHOR: PermissionRule = { action: 'openchamber_project_permissions', resource: '*', effect: 'deny' };
+
 // external: https://github.com/anomalyco/opencode/blob/v2.4.6/packages/core/src/util/wildcard.ts How OpenCode matches a rule's pattern.
 export const actionMatches = (action: string, pattern: string) => {
   let source = pattern.replaceAll('\\', '/').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');

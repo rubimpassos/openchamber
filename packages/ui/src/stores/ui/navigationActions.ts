@@ -224,13 +224,13 @@ export const createNavigationActions: UIStoreSlice<
     });
   },
 
-  setIntegrationsCatalogOpen: (open) => {
+  setIntegrationsCatalogOpen: (open, target = null) => {
     if (!open) {
       set({ isIntegrationsCatalogOpen: false });
       return;
     }
     guardGuestPageLeave(() => {
-      set({ isBotsPageOpen: false, botsPageTarget: null, isIntegrationsCatalogOpen: true, isArchivePageOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, isSuggestedTasksPageOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
+      set({ isBotsPageOpen: false, botsPageTarget: null, isIntegrationsCatalogOpen: true, integrationsCatalogTarget: target, isArchivePageOpen: false, isUsageStatsPageOpen: false, isSourceBoardOpen: false, isOverviewOpen: false, isScheduledTasksDialogOpen: false, isSuggestedTasksPageOpen: false, worktreesPageProjectId: null, spacesPageProjectId: null, runOverviewKey: null, openGuestPageId: null });
     });
   },
 

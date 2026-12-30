@@ -52,7 +52,7 @@ const statusWith = (connections: ProtectedConnection[]): ProtectedMcpStatus => (
 });
 function GridHarness() {
   const protectedMcp = useProtectedMcp('/project');
-  return <McpGrid protectedMcp={protectedMcp} />;
+  return <McpGrid protectedMcp={protectedMcp} newServerScope="local" />;
 }
 const renderGrid = async () => {
   await act(async () => { root.render(<ThemeSystemProvider><I18nProvider><GridHarness /></I18nProvider></ThemeSystemProvider>); });

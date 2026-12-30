@@ -159,8 +159,10 @@ request has neither a directory nor a cursor and does not come from a hub.
   codes only; their free-form text never reaches Spaces.
 
 - Agent-only `/api/openchamber/protected-mcp-agent/identity` and `/names` GETs
-  accept exactly one absolute, registered `directory`. Identity uses the same
-  git-common-directory resolver as the managed plugin. Both routes and their
+  accept one absolute, registered `directory`. Without one, `/names` lists the
+  servers of every project; identity always needs one, and answers null for a
+  folder that is gone. Identity uses the same git-common-directory resolver as the
+  managed plugin. Both routes and their
   front-door readers reconstruct bounded replies. Identities exclude control
   characters and have at most 4096 characters; names use the protected MCP name
   rule with at most 64 characters and 256 names per reply.

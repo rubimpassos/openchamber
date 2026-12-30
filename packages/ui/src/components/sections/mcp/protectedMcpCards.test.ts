@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { ProtectedConnection, ProtectedMcpStatus } from './protectedMcp';
+import type { ProtectedConnection, ProtectedMcpStatus, ProtectedProjects } from './protectedMcp';
 import { hasProtectedSelections, orphanActions, orphanedSelections, protectedCards, selectionActions } from './protectedMcpCards';
 
 const connection = (id: string, name: string): ProtectedConnection => ({
@@ -43,6 +43,27 @@ describe('protected connection cards', () => {
     expect(summary(cards)).toEqual([
       ['example-github', 'github', 'off-here', true, true],
       ['other-github', 'github', 'project', false, true],
+    ]);
+  });
+
+  test('a connection only other projects use shows under the name it answers to there', () => {
+    // Given a second account that one other project uses under the first one's name.
+    const current = status({ github: { connection: github.id } }, null);
+    const projects: ProtectedProjects = { global: current.selections?.global ?? {}, projects: [
+      { directory: '/here', servers: {} }, { directory: '/there', servers: { github: { connection: other.id } } }, { directory: '/unreadable', servers: null },
+    ] };
+    // Then
+    expect(summary(protectedCards(current, [github, other], projects))).toEqual([
+      ['example-github', 'github', 'global', true, false],
+      ['other-github', 'github', 'elsewhere', false, false],
+    ]);
+  });
+
+  test('an unused second account of a catalog service keeps the service\'s name', () => {
+    const account = { ...connection('pmcp_00000000000000d4', 'atlassian-2'), target: { kind: 'url' as const, label: 'https://mcp.atlassian.com/v2/mcp' } };
+    expect(summary(protectedCards(status({}, null), [account, connection('pmcp_00000000000000e5', 'sentry-2')]))).toEqual([
+      ['atlassian-2', 'atlassian', 'unused', false, false],
+      ['sentry-2', 'sentry-2', 'unused', false, false],
     ]);
   });
 
@@ -114,8 +135,8 @@ describe('card actions', () => {
 
   test('a connection turned off here can be used again, reset, or stopped everywhere', () => {
     expect(actionsOf(status({ github: { connection: github.id } }, { github: { connection: github.id, disabled: true } }), PROJECT)).toEqual([[
-      ['use-everywhere', 'github', { method: 'PUT', body: { scope: 'global', connection: github.id } }],
       ['use-here', 'github', { method: 'PUT', body: { scope: 'project', connection: github.id } }],
+      ['use-everywhere', 'github', { method: 'PUT', body: { scope: 'global', connection: github.id } }],
       ['reset-here', 'github', { method: 'DELETE', body: { scope: 'project' } }],
       ['stop-everywhere', 'github', { method: 'DELETE', body: { scope: 'global' } }],
     ]]);
@@ -123,8 +144,8 @@ describe('card actions', () => {
 
   test('an unused connection is offered under its own name, here only with a project', () => {
     expect(actionsOf(status({}, null), PROJECT, [plain])).toEqual([[
-      ['use-everywhere', 'sentry', { method: 'PUT', body: { scope: 'global', connection: plain.id } }],
       ['use-here', 'sentry', { method: 'PUT', body: { scope: 'project', connection: plain.id } }],
+      ['use-everywhere', 'sentry', { method: 'PUT', body: { scope: 'global', connection: plain.id } }],
     ]]);
     expect(actionsOf(status({}, null), null, [plain])).toEqual([[
       ['use-everywhere', 'sentry', { method: 'PUT', body: { scope: 'global', connection: plain.id } }],
@@ -135,8 +156,8 @@ describe('card actions', () => {
     const [card] = protectedCards(status({ github: { connection: github.id } }, { github: { connection: github.id, disabled: true } }), [github]);
     if (!card) throw new Error('expected a card');
     expect(selectionActions(card, PROJECT).map(({ id, labelKey, icon, destructive }) => [id, labelKey, icon, destructive ?? false])).toEqual([
-      ['use-everywhere', 'settings.mcp.protected.action.useEverywhere', 'global', false],
       ['use-here', 'settings.mcp.protected.action.useHere', 'folder', false],
+      ['use-everywhere', 'settings.mcp.protected.action.useEverywhere', 'global', false],
       ['reset-here', 'settings.mcp.protected.action.resetHere', 'arrow-go-back', false],
       ['stop-everywhere', 'settings.mcp.protected.action.stopEverywhere', 'close', true],
     ]);

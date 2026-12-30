@@ -574,7 +574,7 @@ describe('managed agent tool runtime', () => {
     const fetch = vi.fn(async () => new Response('{}'));
     vi.stubGlobal('fetch', fetch);
     vi.useFakeTimers();
-    const first = { id: 'my_server_find_issue', name: 'find.issue', description: 'Find issues', options: { namespace: 'my.server' } };
+    const first = { id: 'my_server_find_issue', name: 'find.issue', description: 'Find issues', options: { namespace: 'my.server', codemode: { idempotent: true } } };
     let registered = {};
     const list = vi.fn(async () => [first, { name: 'read', description: 'Built in' }, ...Object.values(registered)]);
     registered = await loadTools(dataDir, 'mcp-catalog', {}, [], [], { list, initialTools: [first] });
@@ -583,7 +583,7 @@ describe('managed agent tool runtime', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toBe(`${env.OPENCHAMBER_AGENT_TOOL_URL}/mcp-tools`);
     expect(fetch.mock.calls[0][1].headers.authorization).toBe(`Bearer ${env.OPENCHAMBER_AGENT_TOOL_TOKEN}`);
-    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ directory: '/work/project', tools: [{ namespace: 'my_server', name: 'find.issue', description: 'Find issues' }] });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ directory: '/work/project', tools: [{ namespace: 'my_server', name: 'find.issue', description: 'Find issues', repeatable: true }] });
     await vi.advanceTimersByTimeAsync(29_999);
     expect(list).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -606,6 +606,28 @@ describe('managed agent tool runtime', () => {
     const calls = list.mock.calls.length;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(list).toHaveBeenCalledTimes(calls);
+  });
+
+  it('reports a server as soon as OpenCode says its status changed', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const env = await prepareManagedEnv(runtime);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_URL', env.OPENCHAMBER_AGENT_TOOL_URL);
+    vi.stubEnv('OPENCHAMBER_AGENT_TOOL_TOKEN', env.OPENCHAMBER_AGENT_TOOL_TOKEN);
+    const reports = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => { reports.push(JSON.parse(init.body).tools.map((tool) => tool.name)); return new Response('{}'); }));
+    vi.useFakeTimers();
+    let changed = Promise.withResolvers();
+    const event = { subscribe: async function* ({ types }) {
+      if (types.join() !== 'mcp.status.changed') return;
+      while (true) { await changed.promise; changed = Promise.withResolvers(); yield { type: 'mcp.status.changed', data: { server: 'jira' } }; }
+    } };
+    const tools = [];
+    await loadTools(dataDir, 'mcp-changed', {}, [], [], { list: async () => tools, event });
+    await vi.advanceTimersByTimeAsync(0);
+    tools.push({ id: 'jira_find', name: 'find', description: '', options: { namespace: 'jira' } });
+    changed.resolve();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reports).toEqual([[], ['find']]);
   });
 
   it('authenticates MCP reports, rejects malformed replacements and clears reports on child rotation', async () => {

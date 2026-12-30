@@ -12,6 +12,7 @@ type ProtectedMcpRouteOptions = {
   readonly dataDir: string;
   readonly resolveOptionalProjectDirectory: (req: Request) => Promise<{ readonly directory?: string | null; readonly error?: string | null }>;
   readonly isSupported: () => boolean;
+  readonly listProjectDirectories: () => Promise<readonly string[]>;
   readonly listOrdinaryMcpNames: (directory: string | null | undefined) => Iterable<string> | Promise<Iterable<string>>;
   readonly resolveProjectIdentity?: Parameters<typeof createProtectedSelectionStore>[0]['resolveProjectIdentity'];
   readonly selectionMirror?: { readonly push: () => Promise<void> } | null;
@@ -37,7 +38,12 @@ const jsonBody: RequestHandler = (req, res, next) => parseJson(req, res, (error)
 const revisionSchema = z.object({ expectedRevision: z.number().int().safe() });
 const definitionSchema = z.object({ name: z.string() }).passthrough();
 const secretsSchema = z.record(z.string(), z.string()).optional();
-const createSchema = z.object({ definition: definitionSchema, secrets: secretsSchema, use: removalBodySchema });
+const useSchema = z.object({
+  name: z.string().max(64),
+  everywhere: z.boolean(),
+  directories: z.array(z.string().min(1).max(4096)).max(1024),
+});
+const createSchema = z.object({ definition: definitionSchema, secrets: secretsSchema, use: z.union([useSchema, removalBodySchema]) });
 const updateSchema = revisionSchema.extend({ definition: definitionSchema, secrets: secretsSchema });
 const enabledSchema = revisionSchema.extend({ enabled: z.boolean() });
 
@@ -45,6 +51,7 @@ export function registerProtectedMcpRoutes(app: Application, {
   dataDir,
   resolveOptionalProjectDirectory,
   isSupported,
+  listProjectDirectories,
   listOrdinaryMcpNames,
   resolveProjectIdentity,
   selectionMirror,
@@ -145,6 +152,56 @@ export function registerProtectedMcpRoutes(app: Application, {
     return res.json({ selections: await selections.read(directory), agentAccessUpdated: subject.ok });
   });
 
+  app.get('/api/protected-mcp/projects', supported, async (_req, res) => {
+    try {
+      const { global } = await selections.read();
+      const projects = await Promise.all((await listProjectDirectories()).map(async (directory) => {
+        try { return { directory, servers: (await selections.read(directory)).project }; }
+        catch { return { directory, servers: null }; }
+      }));
+      return res.json({ global, projects });
+    } catch { return fail(res, 500, 'selections_unreadable', 'The protected MCP selections could not be read'); }
+  });
+
+  const refuseUse = async (use: z.infer<typeof useSchema>) => {
+    const projects = await listProjectDirectories();
+    if (use.directories.some((directory) => !projects.includes(directory))) return { status: 400, code: 'invalid_directory', message: 'Project directory is not registered' };
+    if (use.everywhere) {
+      const shared = await ordinaryNames(null);
+      if (!shared) return { status: 500, code: 'ordinary_mcp_unreadable', message: 'The MCP configuration could not be read' };
+      if (shared.has(use.name)) return { status: 409, code: 'name_in_use', message: `An MCP server named "${use.name}" already exists in every project` };
+    }
+    const targets = use.everywhere ? projects : use.directories;
+    const names = await Promise.all(targets.map(ordinaryNames));
+    const taken = targets.find((_directory, index) => names[index]?.has(use.name));
+    return taken ? { status: 409, code: 'name_in_use', message: `An MCP server named "${use.name}" already exists in ${taken}` } : null;
+  };
+  const applyUse = async (connection: string, use: z.infer<typeof useSchema>) =>
+    selections.use({ ...use, connection, projects: await listProjectDirectories() });
+  const useFailure = (cause: unknown) => {
+    const code = hasProperties(cause) ? cause.code : undefined;
+    if (code === 'selection_name_in_use') return { status: 409, code, message: 'Another connection already uses this name in every project' };
+    return { status: code === 'PROTECTED_SELECTION_CAPACITY' ? 413 : code === 'PROTECTED_SELECTION_INVALID' ? 400 : 500, code: 'selection_not_saved', message: 'The selection could not be saved' };
+  };
+
+  app.put<unknown, { id: string }>('/api/protected-mcp/connections/:id/use', supported, jsonBody, async (req, res) => {
+    const body = useSchema.safeParse(req.body);
+    if (!body.success) return fail(res, 400, 'invalid_request', 'name, everywhere and directories are required');
+    const answer = await ask(res, { type: 'get', id: req.params.id });
+    if (!answer) return;
+    const refusal = await refuseUse(body.data);
+    if (refusal) return fail(res, refusal.status, refusal.code, refusal.message);
+    let applied: Awaited<ReturnType<typeof applyUse>>;
+    try { applied = await applyUse(req.params.id, body.data); }
+    catch (cause) {
+      const { status, code, message } = useFailure(cause);
+      return fail(res, status, code, message);
+    }
+    const subject = await agentSubject.push();
+    void selectionMirror?.push();
+    return res.json({ agentAccessUpdated: subject.ok, selectionsNotUpdated: applied.notUpdated });
+  });
+
   app.get<unknown, { id: string }>('/api/protected-mcp/connections/:id', supported, async (req, res) => {
     const answer = await ask(res, { type: 'get', id: req.params.id });
     if (answer) res.json({ connection: answer.connection });
@@ -155,23 +212,33 @@ export function registerProtectedMcpRoutes(app: Application, {
     const { directory, error } = await resolveOptionalProjectDirectory(req);
     if (error) return fail(res, 400, 'invalid_directory', error);
     const { definition, secrets, use } = body.data;
-    if (use.scope === 'project' && !directory) return fail(res, 400, 'project_required', 'A project selection needs a project directory');
-    const ordinary = directory ? await ordinaryNames(directory) : new Set();
-    if (!ordinary) return fail(res, 500, 'ordinary_mcp_unreadable', 'The MCP configuration could not be read');
-    if (ordinary.has(definition.name)) return fail(res, 409, 'name_in_use', 'An MCP server already uses this name here');
-    try {
-      if (Object.hasOwn((await selections.read(directory))[use.scope] ?? {}, definition.name)) return fail(res, 409, 'selection_name_in_use', 'A selection already uses this name');
-    } catch { return fail(res, 500, 'selections_unreadable', 'The protected MCP selections could not be read'); }
+    if ('scope' in use) {
+      if (use.scope === 'project' && !directory) return fail(res, 400, 'project_required', 'A project selection needs a project directory');
+      const ordinary = directory ? await ordinaryNames(directory) : new Set();
+      if (!ordinary) return fail(res, 500, 'ordinary_mcp_unreadable', 'The MCP configuration could not be read');
+      if (ordinary.has(definition.name)) return fail(res, 409, 'name_in_use', 'An MCP server already uses this name here');
+      try {
+        if (Object.hasOwn((await selections.read(directory))[use.scope] ?? {}, definition.name)) return fail(res, 409, 'selection_name_in_use', 'A selection already uses this name');
+      } catch { return fail(res, 500, 'selections_unreadable', 'The protected MCP selections could not be read'); }
+    } else {
+      const refusal = await refuseUse(use);
+      if (refusal) return fail(res, refusal.status, refusal.code, refusal.message);
+    }
     const answer = await ask(res, { type: 'apply', operation: { kind: 'create', definition, secrets } });
     if (!answer) return;
     const connection = answer.connection;
     if (!connection) return fail(res, 502, 'invalid_response', 'The protected MCP service did not return the new connection');
     try {
-      const target = use.scope === 'project' && directory ? { scope: 'project', directory } as const : { scope: 'global' } as const;
-      await selections.set({ ...target, name: definition.name, connection: connection.id });
-    } catch {
+      if ('scope' in use) {
+        const target = use.scope === 'project' && directory ? { scope: 'project', directory } as const : { scope: 'global' } as const;
+        await selections.set({ ...target, name: definition.name, connection: connection.id });
+      } else {
+        await applyUse(connection.id, use);
+      }
+    } catch (cause) {
       const rollback = await admin({ type: 'apply', operation: { kind: 'remove', id: connection.id, expectedRevision: connection.revision } });
-      return res.status(500).json({ code: 'selection_not_saved', error: 'The selection could not be saved', connectionRemoved: rollback.ok });
+      const { status, code, message } = useFailure(cause);
+      return res.status(status).json({ code, error: message, connectionRemoved: rollback.ok });
     }
     const subject = await agentSubject.push();
     void selectionMirror?.push();

@@ -78,8 +78,8 @@ const renderGrid = async (options?: {
   document.body.replaceChildren(container);
   root = createRoot(container);
   const page = root;
-  await act(async () => { page.render(<I18nProvider><ThemeSystemProvider><McpGrid protectedMcp={{
-    state: options?.protectedState ?? { kind: 'unsupported' }, reload: async () => {}, change: async () => {},
+  await act(async () => { page.render(<I18nProvider><ThemeSystemProvider><McpGrid newServerScope="local" protectedMcp={{
+    state: options?.protectedState ?? { kind: 'unsupported' }, projects: null, reload: async () => {}, change: async () => {},
   }} /></ThemeSystemProvider></I18nProvider>); });
   return container.textContent ?? '';
 };
@@ -147,8 +147,8 @@ test('a protected runtime alias waits for protected discovery before its editabl
   expect(document.querySelector('[title="github"]')).toBeNull();
   expect(document.querySelector('[title="opencode_console"]')).toBeNull();
   // When protected discovery completes for the same grid.
-  await act(async () => { root?.render(<I18nProvider><ThemeSystemProvider><McpGrid protectedMcp={{
-    state: { kind: 'ready', status: protectedStatus }, reload: async () => {}, change: async () => {},
+  await act(async () => { root?.render(<I18nProvider><ThemeSystemProvider><McpGrid newServerScope="local" protectedMcp={{
+    state: { kind: 'ready', status: protectedStatus }, projects: null, reload: async () => {}, change: async () => {},
   }} /></ThemeSystemProvider></I18nProvider>); });
   // Then the alias is editable through its protected connection and runtime-only rows appear.
   expect(document.querySelectorAll('[title="github"]')).toHaveLength(1);
@@ -177,12 +177,11 @@ test('the Add card starts a blank server, and the catalog has its own button', a
   // When
   await act(async () => { document.querySelector<HTMLButtonElement>('[data-settings-item="mcp.create"]')?.click(); });
   // Then
-  expect(useMcpConfigStore.getState().mcpDraft?.name).toBe('new-mcp-server');
+  expect(useMcpConfigStore.getState().mcpDraft).toMatchObject({ name: 'new-mcp-server', scope: 'local' });
   expect(useUIStore.getState().isIntegrationsCatalogOpen).toBe(false);
   // When
   const browse = [...document.querySelectorAll('button')].find((button) => button.textContent === dict['settings.integrations.browse.label']);
   await act(async () => { browse?.click(); });
   // Then
-  expect(useUIStore.getState().isIntegrationsCatalogOpen).toBe(true);
-  expect(useUIStore.getState().isSettingsDialogOpen).toBe(false);
+  expect(useUIStore.getState()).toMatchObject({ isIntegrationsCatalogOpen: true, integrationsCatalogTarget: '', isSettingsDialogOpen: false });
 });

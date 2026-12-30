@@ -74,6 +74,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'botsPageTarget'
   | 'isArchivePageOpen'
   | 'isIntegrationsCatalogOpen'
+  | 'integrationsCatalogTarget'
   | 'archivePageOpenCount'
   | 'isUsageStatsPageOpen'
   | 'isSourceBoardOpen'
@@ -341,6 +342,7 @@ export const createInitialUIState = (): Pick<UIStore,
   botsPageTarget: null,
   isArchivePageOpen: false,
   isIntegrationsCatalogOpen: false,
+  integrationsCatalogTarget: null,
   archivePageOpenCount: 0,
   isUsageStatsPageOpen: false,
   isSourceBoardOpen: false,

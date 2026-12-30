@@ -14,26 +14,27 @@ import { policyEditsSchema } from './protectedMcpSchemas';
 import { reconnectProtectedNames } from './protectedMcpSignIn';
 import type { useProtectedPageState } from './protectedMcpPageState';
 import type { ProtectedPageProps } from './protectedMcpPageTypes';
+import type { liveSelection } from './protectedMcpUse';
 
 const USE_BY_SCOPE = { user: 'global', local: 'project', project: null } as const;
 
-/** Revision-ordered writes and their effects on the current Settings directory. */
-export function useProtectedPageActions(props: ProtectedPageProps, state: ReturnType<typeof useProtectedPageState>) {
+/** Revision-ordered writes and their effects on the project the page shows live. */
+export function useProtectedPageActions(
+  props: ProtectedPageProps, state: ReturnType<typeof useProtectedPageState>, live: ReturnType<typeof liveSelection>,
+  showPolicy: () => void,
+) {
   const { mode, directory, protectedMcp } = props;
   const { id, saved, savedRef, form, setForm, setFailure, conflict, conflictRef, busy, setBusy, confirm, setConfirm,
     signInState, flowGeneration, alive, serialize, accept, recordFailure } = state;
   const { t } = useI18n();
   const refreshStatus = useMcpStore((store) => store.refresh);
-  const status = protectedMcp.state.kind === 'ready' ? protectedMcp.state.status : null;
   const refreshRuntime = React.useCallback(() => {
-    void refreshStatus({ directory, silent: true });
-  }, [directory, refreshStatus]);
+    void refreshStatus({ directory: live.directory, silent: true });
+  }, [live.directory, refreshStatus]);
   const reconnectInUse = React.useCallback(async (view: ProtectedConnectionView) => {
     if (!alive.current) return;
-    const names = view.enabled ? Object.entries(status?.selections?.effective ?? {})
-      .filter(([, selection]) => selection.connection === view.id && !selection.disabled).map(([name]) => name) : [];
-    await reconnectProtectedNames(names, directory, () => alive.current);
-  }, [alive, directory, status]);
+    await reconnectProtectedNames(view.enabled ? live.names : [], live.directory, () => alive.current);
+  }, [alive, live]);
   const validation = policyEditsSchema.safeParse(form);
   const validationFailure = validation.success ? null : {
     field: validation.error.issues[0]?.path.join('.') ?? 'policy.argumentPolicy',
@@ -108,7 +109,11 @@ export function useProtectedPageActions(props: ProtectedPageProps, state: Return
   };
   const save = async () => {
     if (!canSave) return;
-    if (validationFailure) { setFailure({ ...validationFailure, focus: true }); return; }
+    if (validationFailure) {
+      showPolicy();
+      setFailure({ ...validationFailure, focus: true });
+      return;
+    }
     setBusy(true);
     setFailure(null);
     try {

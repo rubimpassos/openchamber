@@ -1,10 +1,13 @@
+import { EventEmitter, on } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLocalMcpStore } from './mcp-local.js';
 import { materializeLocalMcpPlugin } from './mcp-local-plugin.js';
+import { PROJECT_PERMISSIONS_ANCHOR } from './permission-rules.js';
 import { createProtectedSelectionStore } from '../protected-mcp/selections.js';
 
 const cleanups = [];
@@ -30,7 +33,7 @@ async function fixture() {
 }
 
 // The driver replays every transform over fresh lower-layer state on each reload.
-function driver(plugin, directory, lower = {}) {
+function driver(plugin, directory, lower = {}, lowerAgents = {}) {
   const transforms = [];
   let state;
   let count = 0;
@@ -39,6 +42,33 @@ function driver(plugin, directory, lower = {}) {
     state = structuredClone(lower);
     for (const transform of transforms) transform({ set: (name, value) => { state[name] = value; } });
   };
+  // Like OpenCode: transforms run in registration order, its config registers after the plugins,
+  // and an unchanged catalog publishes nothing.
+  let agents = {};
+  let published;
+  const agentTransforms = new Set();
+  const events = new EventEmitter();
+  const agentListeners = new Set();
+  const publishAgents = () => {
+    agents = Object.fromEntries(Object.keys(lowerAgents).map((id) => [id, { permissions: [] }]));
+    for (const { run } of agentTransforms) run({
+      list: () => Object.keys(agents).map((id) => ({ id })),
+      update: (id, update) => update(agents[id]),
+    });
+    for (const listener of agentListeners) listener();
+    if (published === JSON.stringify(agents)) return;
+    published = JSON.stringify(agents);
+    events.emit('agent.updated');
+  };
+  const registerAgents = (run) => {
+    const registration = { run };
+    agentTransforms.add(registration);
+    publishAgents();
+    return { dispose: async () => { agentTransforms.delete(registration); publishAgents(); } };
+  };
+  const loadConfig = () => registerAgents((editor) => {
+    for (const { id } of editor.list()) editor.update(id, ({ permissions }) => permissions.push(...structuredClone(lowerAgents[id].permissions)));
+  });
   const ctx = { location: { directory }, mcp: {
     transform: (transform) => { transforms.push(transform); },
     reload: async () => {
@@ -46,10 +76,18 @@ function driver(plugin, directory, lower = {}) {
       count++;
       for (const resolve of waiters.splice(0)) resolve();
     },
+  }, agent: {
+    transform: async (transform) => registerAgents(transform),
+    list: async () => ({ data: Object.entries(agents).map(([id, agent]) => ({ id, ...structuredClone(agent) })) }),
+    reload: async () => publishAgents(),
+  }, event: {
+    subscribe: ({ types, signal }) => on(events, types[0], { signal }),
   } };
+  let config;
   const ready = Promise.resolve(plugin.setup(ctx)).then((cleanup) => {
     cleanups.push(cleanup);
     replay();
+    config = loadConfig();
     return cleanup;
   });
   return {
@@ -57,6 +95,16 @@ function driver(plugin, directory, lower = {}) {
     state: () => state,
     count: () => count,
     nextReload: () => new Promise((resolve) => waiters.push(resolve)),
+    agentsAre: (expected) => new Promise((resolve) => {
+      const check = () => {
+        if (!isDeepStrictEqual(agents, expected)) return;
+        agentListeners.delete(check);
+        resolve();
+      };
+      agentListeners.add(check);
+      check();
+    }),
+    reloadConfig: async () => { await config.dispose(); config = loadConfig(); },
   };
 }
 const local = { type: 'local', command: ['node', 'server.js'] };
@@ -111,6 +159,36 @@ describe('managed project-local MCP plugin', () => {
     // Then fresh replay exposes the original lower-layer entry.
     expect(active.state()).toEqual({ tools: lower });
     expect(isolated.count()).toBe(0);
+  });
+
+  it('puts a project\'s own tool permissions over the shared rules and under the rules of one agent', async () => {
+    const { project, other, store, plugin } = await fixture();
+    const shared = { action: 'atlassian_*', resource: '*', effect: 'ask' };
+    const own = { action: '*', resource: '*', effect: 'deny' };
+    const lowerAgents = {
+      build: { permissions: [shared, PROJECT_PERMISSIONS_ANCHOR] },
+      locked: { permissions: [shared, PROJECT_PERMISSIONS_ANCHOR, own] },
+      unconfigured: { permissions: [own] },
+    };
+    await store.setPermissions(new Map([['atlassian_search', 'allow']]), project);
+    const active = driver(plugin, project, {}, lowerAgents);
+    const isolated = driver(plugin, other, {}, lowerAgents);
+    await Promise.all([active.ready, isolated.ready]);
+    const allowed = { action: 'atlassian_search', resource: '*', effect: 'allow' };
+    const applied = {
+      build: { permissions: [shared, PROJECT_PERMISSIONS_ANCHOR, allowed] },
+      locked: { permissions: [shared, PROJECT_PERMISSIONS_ANCHOR, allowed, own] },
+      unconfigured: { permissions: [own] },
+    };
+    await active.agentsAre(applied);
+    await active.reloadConfig();
+    await active.agentsAre(applied);
+
+    await store.setPermissions(new Map([['atlassian_search', null]]), project);
+    await active.agentsAre(lowerAgents);
+    await store.setPermissions(new Map([['atlassian_search', 'allow']]), other);
+    await isolated.agentsAre(applied);
+    expect(active.count()).toBe(0);
   });
 
   it('preserves last valid data on malformed changes and logs no payload', async () => {

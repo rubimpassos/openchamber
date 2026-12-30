@@ -41,6 +41,10 @@ let statusRead = 0;
 const fullStatusReads = new Map<string, number>();
 const confirmedStatusReads = new WeakMap<McpServerStatus, number>();
 
+let defaultLocation: Promise<string | null> | null = null;
+const readDefaultLocation = () => defaultLocation ??= opencodeClient.getLocation(null)
+  .then(({ directory }) => normalizeDirectory(directory), () => { defaultLocation = null; return null; });
+
 function directoryWasRetired(key: string) {
   const generation = mcpGeneration;
   const forgotten = forgetGenerations.get(key);
@@ -85,6 +89,7 @@ export const useMcpStore = create<McpStore>()(
 
     resetForRuntimeSwitch: () => {
       mcpGeneration += 1;
+      defaultLocation = null;
       ensureFreshInFlight.clear();
       fullStatusReads.clear();
       set({
@@ -172,8 +177,13 @@ export const useMcpStore = create<McpStore>()(
 
     refreshIfHeld: async (directory) => {
       const normalized = normalizeDirectory(directory);
-      if (!normalized || !get().byDirectory[toKey(normalized)]) return;
-      await get().refresh({ directory: normalized, silent: true });
+      if (!normalized) return;
+      const isHeld = (place: string | null) => get().byDirectory[toKey(place)] !== undefined;
+      const read = (place: string | null) => get().refresh({ directory: place, silent: true });
+      await Promise.all([
+        isHeld(normalized) ? read(normalized) : undefined,
+        isHeld(null) ? readDefaultLocation().then((location) => location === normalized ? read(null) : undefined) : undefined,
+      ]);
     },
 
     forgetDirectory: (directory) => {

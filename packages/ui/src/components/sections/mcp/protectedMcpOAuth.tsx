@@ -37,7 +37,7 @@ export function ProtectedMcpCredentials({ state, actions, reloadProtected }: Pro
     onFinished, describeError, recordFailure,
   });
 
-  if (!saved) return null;
+  if (!saved || (!signsIn && saved.credential === 'none')) return null;
   const authorization = usesAwsSso(saved) ? saved.awsSso : saved.oauth;
   const credentialStatus = () => {
     switch (saved.credential) {
@@ -52,7 +52,7 @@ export function ProtectedMcpCredentials({ state, actions, reloadProtected }: Pro
     }
   };
   const account = saved.oauth?.authorized ? saved.oauth.account : null;
-  return <SettingsSection title={t('settings.mcp.protectedPage.credentials.title')} divider={false} contentClassName="space-y-3">
+  return <SettingsSection title={t(signsIn ? 'settings.mcp.account.title' : 'settings.mcp.protectedPage.credentials.title')} divider={false} contentClassName="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
         <p className={SETTINGS_HELPER_CLASS}>{credentialStatus()}</p>

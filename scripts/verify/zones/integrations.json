@@ -283,6 +283,28 @@
           {"do": "gone", "on": "settings.search"},
           {"do": "see", "on": "integrations.catalogSearch"}
         ]
+      }, {
+        "id": "project",
+        "kind": "path",
+        "title": "Connecting a server asks where to use it and keeps it to the open project",
+        "steps": [
+          {"do": "open"},
+          {"do": "click", "on": "sidebar.settings"},
+          {"do": "click", "on": "dialog.button", "text": "Integrations", "exact": true, "timeout": 60},
+          {"do": "click", "on": "dialog.button", "text": "Browse integrations", "exact": true},
+          {"do": "click", "on": "integrations.catalogSearch"},
+          {"do": "type", "text": "Redocly"},
+          {"do": "click", "on": "integrations.catalogRow", "label": "Connect Redocly"},
+          {"do": "see", "on": "integrations.catalogTarget", "text": "relay-desk"},
+          {"do": "click", "on": "integrations.catalogButton", "text": "Connect", "exact": true},
+          {"do": "click", "on": "sidebar.settings"},
+          {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},
+          {"do": "see", "on": "mcp.card", "name": "redocly", "text": "Local project"},
+          {"do": "click", "on": "mcp.card", "name": "redocly", "button": "right"},
+          {"do": "click", "on": "menu.item", "text": "Delete", "exact": true},
+          {"do": "click", "on": "dialog.button", "text": "Delete", "exact": true},
+          {"do": "gone", "on": "mcp.card", "name": "redocly"}
+        ]
       }]
     }
   ]

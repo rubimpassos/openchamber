@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PROJECT_PERMISSIONS_ANCHOR } from './permission-rules.js';
 import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from './managed-config-file.js';
 import { createThemeRuntime } from '../appearance/theme-runtime.js';
 
@@ -124,7 +125,7 @@ describe('managed OpenCode config file', () => {
       skills: [path.join(instanceDir, 'skills')],
       commands: { 'new-extension': { description: expect.any(String), template: expect.stringContaining(path.join(instanceDir, 'skills', 'openchamber-extensions', 'SKILL.md')) } },
       // The report tool is denied everywhere; a session another agent runs allows it.
-      permissions: [{ action: 'openchamber_report', resource: '*', effect: 'deny' }],
+      permissions: [{ action: 'openchamber_report', resource: '*', effect: 'deny' }, PROJECT_PERMISSIONS_ANCHOR],
     });
   });
 
@@ -780,6 +781,7 @@ describe('managed OpenCode config file', () => {
       permissions: [
         { action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' },
         { action: 'openchamber_report', resource: '*', effect: 'deny' },
+        PROJECT_PERMISSIONS_ANCHOR,
       ],
     });
 
@@ -855,7 +857,7 @@ describe('managed OpenCode config file', () => {
     await present.runtime.buildManagedChildEnv();
     expect(present.agentToolRuntime.materializePlugin.mock.lastCall?.[0]).toMatchObject({ includeWorkflow: true });
     // The answer tool is denied everywhere; a workflow agent's session allows it.
-    expect((await present.readConfigFile()).permissions).toEqual([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' }]);
+    expect((await present.readConfigFile()).permissions).toEqual([{ action: 'openchamber_workflow_answer', resource: '*', effect: 'deny' }, PROJECT_PERMISSIONS_ANCHOR]);
 
     present.current.settings = { ...toolsOff, agentWorkflowToolEnabled: false };
     await present.runtime.refreshManagedConfigFile();

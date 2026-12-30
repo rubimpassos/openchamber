@@ -1,7 +1,8 @@
-import { emptyMcpDraft } from '@/components/sections/mcp/mcpDraft';
+import { emptyMcpDraft, mcpDraftOf } from '@/components/sections/mcp/mcpDraft';
 import { definitionFromForm, emptyProtectedForm } from '@/components/sections/mcp/protectedMcpForm';
 import { interpolateCatalogTokens } from '@/lib/integrations-catalog/inputs';
 import type { CatalogEntry, CatalogMcpComponent } from '@/lib/integrations-catalog/registry';
+import type { McpServerWithScope } from '@/stores/mcpConfigResponse';
 import type { McpDraft } from '@/stores/useMcpConfigStore';
 
 type Remote = NonNullable<CatalogMcpComponent['remote']>;
@@ -29,10 +30,15 @@ export const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpC
   };
 };
 
+export const copyMcpDraft = (server: McpServerWithScope): McpDraft => {
+  const draft = mcpDraftOf(server);
+  return { ...draft, disabled: false, ...(draft.oauthClientId ? null : { oauthRedirectUri: '', oauthCallbackPort: '' }) };
+};
+
 export const buildCatalogProtectedDefinition = (
-  entry: CatalogEntry, component: CatalogMcpComponent & { remote: Remote }, values: Record<string, string>, token: string,
+  name: string, component: CatalogMcpComponent & { remote: Remote }, values: Record<string, string>, token: string,
 ): ReturnType<typeof definitionFromForm> => {
-  const form = emptyProtectedForm(entry.id, 'http');
+  const form = emptyProtectedForm(name, 'http');
   const header = tokenHeaderOf(component.remote, token.trim());
   return definitionFromForm({
     ...form,

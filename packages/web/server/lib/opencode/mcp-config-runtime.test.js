@@ -99,6 +99,28 @@ describe('personal project MCP routes', () => {
     expect(await fs.readFile(configPath, 'utf8')).toBe(shared);
   });
 
+  it('keeps one server for every project beside the one of a single project', async () => {
+    const { app, runtime, directory, otherDirectory } = await harness();
+    const create = (body) => request(app).post('/api/config/mcp/both').send(body);
+    const own = { ...server, url: 'https://own.invalid/mcp', scope: 'local' };
+    await create(own).expect(200);
+    await create(server).expect(200);
+    expect(runtime.getMcpConfig('both', directory)).toMatchObject({ scope: 'local', url: own.url });
+    expect(runtime.getMcpConfig('both', otherDirectory)).toMatchObject({ scope: 'user', url: server.url });
+    await create(own).expect(409);
+    await create(server).expect(409);
+    await runtime.createMcpConfig('both', own, otherDirectory, 'local');
+    expect(runtime.getMcpConfig('both', otherDirectory)).toMatchObject({ scope: 'local' });
+    await runtime.deleteMcpConfig('both', null, 'user');
+  });
+
+  it('puts no personal server over one the repository already has', async () => {
+    const { app, runtime, directory } = await harness();
+    await request(app).post('/api/config/mcp/team').send({ ...server, scope: 'project' }).expect(200);
+    await request(app).post('/api/config/mcp/team').send({ ...server, scope: 'local' }).expect(409);
+    expect(runtime.getMcpConfig('team', directory)).toMatchObject({ scope: 'project' });
+  });
+
   it('reveals the current shared definition when a personal entry is deleted', async () => {
     // Given a personal entry shadowing a new shared definition.
     const { app, runtime, directory } = await harness();

@@ -12,8 +12,15 @@ type SelectionServers = ReturnType<ReturnType<typeof protectedSelectionReader>['
 type SelectionScope =
   | { readonly scope: 'global'; readonly directory?: string | null | undefined }
   | { readonly scope: 'project'; readonly directory: string };
+type SelectionDocument = { readonly file: string; readonly identity: string | null };
 type SelectionName = { readonly name: string };
 type SelectionInput = SelectionScope & SelectionName & { readonly connection: unknown; readonly disabled?: boolean };
+type SelectionUse = SelectionName & {
+  readonly connection: string;
+  readonly everywhere: boolean;
+  readonly directories: readonly string[];
+  readonly projects: readonly string[];
+};
 type SelectionStoreOptions = {
   readonly dataDir: string;
   readonly resolveProjectIdentity?: ((directory: string) => string | Promise<string>) | undefined;
@@ -34,6 +41,9 @@ export function createProtectedSelectionStore({ dataDir, resolveProjectIdentity,
     return { global: globalFile, project: path.join(path.dirname(globalFile), selectionDocumentName({ identity })), identity };
   };
 
+  const resolveTarget = async (directory: string) =>
+    resolveProjectIdentity ? resolveRemoteTarget(directory) : reader.resolve(local.resolve(directory));
+
   const read = (directory?: string | null) => {
     if (!directory) {
       const global = reader.readDocument(globalFile, null).servers;
@@ -49,18 +59,20 @@ export function createProtectedSelectionStore({ dataDir, resolveProjectIdentity,
     return writeLocalMcpFile(file, `${JSON.stringify(document, null, 2)}\n`);
   };
 
-  const mutate = async ({ scope, directory }: SelectionScope, change: (servers: SelectionServers) => void) => {
-    let file = globalFile;
-    let identity: string | null = null;
-    if (scope === 'project') {
-      const target = resolveProjectIdentity ? await resolveRemoteTarget(directory) : reader.resolve(local.resolve(directory));
-      file = target.project;
-      identity = target.identity;
-    }
+  const globalDocument = { file: globalFile, identity: null };
+  const documentOf = async ({ scope, directory }: SelectionScope): Promise<SelectionDocument> => {
+    if (scope === 'global') return globalDocument;
+    const { project: file, identity } = await resolveTarget(directory);
+    return { file, identity };
+  };
+
+  const mutate = async ({ file, identity }: SelectionDocument, change: (servers: SelectionServers) => void) => {
     await ensureLocalMcpDirectory(path.dirname(file));
     const commit = () => withSourceControlFileLock(`${file}.lock`, async () => {
       const { servers } = reader.readDocument(file, identity);
+      const before = JSON.stringify(servers);
       change(servers);
+      if (JSON.stringify(servers) === before) return;
       if (enforceMirrorCapacity) {
         await assertSelectionMirrorWriteFits(dataDir, identity === null ? { version: 1, servers } : { version: 1, identity, servers });
       }
@@ -73,18 +85,72 @@ export function createProtectedSelectionStore({ dataDir, resolveProjectIdentity,
 
   return {
     read,
+    async use({ name, connection, everywhere, directories, projects }: SelectionUse) {
+      reader.validateName(name);
+      const entry = reader.parseEntry({ connection });
+      const shared = reader.readDocument(globalFile, null).servers[name];
+      const taken = shared !== undefined && shared.connection !== connection;
+      if (everywhere && taken) throw Object.assign(new Error('Another connection uses this name in every project'), { code: 'selection_name_in_use' });
+      const chosen = new Map<string, SelectionDocument>();
+      for (const directory of everywhere ? [] : directories) {
+        const document = await documentOf({ scope: 'project', directory });
+        chosen.set(document.file, document);
+      }
+      const notUpdated: string[] = [];
+      const others = new Map<string, { readonly document: SelectionDocument; readonly directory: string }>();
+      for (const directory of projects) {
+        try {
+          const document = await documentOf({ scope: 'project', directory });
+          if (!chosen.has(document.file)) others.set(document.file, { document, directory });
+        } catch (error) {
+          if (!hasProperties(error) || error.code !== 'ENOENT') notUpdated.push(directory);
+        }
+      }
+      const written: (() => Promise<void>)[] = [];
+      const put = async (document: SelectionDocument, next: typeof entry | null) => {
+        let previous: typeof entry | undefined;
+        const store = (value: typeof entry | null | undefined) => mutate(document, (servers) => {
+          previous = servers[name];
+          if (value) servers[name] = value;
+          else delete servers[name];
+        });
+        await store(next);
+        const restored = previous;
+        written.push(() => store(restored));
+      };
+      try {
+        if (everywhere) await put(globalDocument, entry);
+        for (const document of chosen.values()) await put(document, entry);
+        if (!everywhere && shared && !taken) await put(globalDocument, null);
+      } catch (error) {
+        for (const restore of written.reverse()) {
+          try { await restore(); }
+          catch { console.warn('[protected-mcp] selection_not_restored'); }
+        }
+        throw error;
+      }
+      for (const { document, directory } of others.values()) {
+        try {
+          await mutate(document, (servers) => {
+            const current = servers[name];
+            if (current?.connection === connection || (current?.disabled && !taken)) delete servers[name];
+          });
+        } catch { notUpdated.push(directory); }
+      }
+      return { notUpdated };
+    },
     async set(input: SelectionInput) {
       const { name, connection, disabled = false } = input;
       reader.validateName(name);
       const entry = reader.parseEntry(disabled ? { connection, disabled: true } : { connection });
-      await mutate(input, (servers) => {
+      await mutate(await documentOf(input), (servers) => {
         servers[name] = entry;
       });
     },
     async remove(input: SelectionScope & SelectionName) {
       const { name } = input;
       reader.validateName(name);
-      await mutate(input, (servers) => {
+      await mutate(await documentOf(input), (servers) => {
         delete servers[name];
       });
     },

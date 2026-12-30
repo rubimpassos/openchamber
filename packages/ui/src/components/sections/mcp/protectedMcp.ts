@@ -56,6 +56,13 @@ const statusSchema = z.object({
 });
 export type ProtectedMcpStatus = z.infer<typeof statusSchema>;
 
+const projectsSchema = z.object({
+  global: selectionMapSchema,
+  projects: z.array(z.object({ directory: z.string(), servers: selectionMapSchema.nullable() })),
+});
+export type ProtectedProjects = z.infer<typeof projectsSchema>;
+export type ProtectedUseRequest = { name: string; everywhere: boolean; directories: readonly string[] };
+
 /** A failed read is its own state, never an empty list. */
 type LoadState =
   | { kind: 'loading' }
@@ -121,7 +128,7 @@ export const getProtectedConnection = async (id: string) =>
   (await readAnswer(await runtimeFetch(connectionPath(id)), viewAnswerSchema)).connection;
 
 export const createProtectedConnection = async (
-  request: { definition: ProtectedDefinition; secrets: SecretValues; use: { scope: 'global' | 'project' } },
+  request: { definition: ProtectedDefinition; secrets: SecretValues; use: { scope: 'global' | 'project' } | ProtectedUseRequest },
   directory: string | null,
 ) => (await readAnswer(
   await runtimeFetch(`/api/protected-mcp/connections${query(directory)}`, sendJson('POST', JSON.stringify(request), directoryHeaders(directory))),
@@ -130,6 +137,10 @@ export const createProtectedConnection = async (
 
 export const updateProtectedConnection = async (id: string, request: Revision & { definition: ProtectedDefinition; secrets: SecretValues }) =>
   (await readAnswer(await runtimeFetch(connectionPath(id), sendJson('PUT', JSON.stringify(request))), viewAnswerSchema)).connection;
+
+export const setProtectedConnectionUse = async (id: string, use: ProtectedUseRequest) =>
+  (await readAnswer(await runtimeFetch(`${connectionPath(id)}/use`, sendJson('PUT', JSON.stringify(use))),
+    z.object({ agentAccessUpdated: z.boolean(), selectionsNotUpdated: z.array(z.string()).default([]) }))).selectionsNotUpdated;
 
 export const setProtectedConnectionEnabled = async (id: string, request: Revision & { enabled: boolean }) =>
   (await readAnswer(await runtimeFetch(`${connectionPath(id)}/enabled`, sendJson('PUT', JSON.stringify(request))), viewAnswerSchema)).connection;
@@ -169,6 +180,15 @@ export const loadProtectedMcpStatus = async (directory: string | null, signal?: 
   } catch (error) {
     if (signal?.aborted || !(error instanceof Error)) throw error;
     return { kind: 'failed' };
+  }
+};
+
+const loadProtectedProjects = async (signal?: AbortSignal): Promise<ProtectedProjects | null> => {
+  try {
+    return await readAnswer(await runtimeFetch('/api/protected-mcp/projects', { signal }), projectsSchema);
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof Error)) throw error;
+    return null;
   }
 };
 
@@ -231,9 +251,12 @@ export type ProtectedSelectionRequest = {
 
 export const useProtectedMcp = (directory: string | null, active = true) => {
   const [state, setState] = React.useState<LoadState>({ kind: 'loading' });
+  const [projects, setProjects] = React.useState<ProtectedProjects | null>(null);
   const load = React.useCallback(async (signal?: AbortSignal) => {
     try {
-      setState(await loadProtectedMcpStatus(directory, signal));
+      const [status, known] = await Promise.all([loadProtectedMcpStatus(directory, signal), loadProtectedProjects(signal)]);
+      setState(status);
+      setProjects(known);
     } catch (error) {
       if (signal?.aborted) return;
       throw error;
@@ -258,5 +281,5 @@ export const useProtectedMcp = (directory: string | null, active = true) => {
     await load();
   }, [directory, load]);
 
-  return { state, reload: load, change };
+  return { state, projects, reload: load, change };
 };
