@@ -28,7 +28,7 @@ import {
   fetchScheduledTasks,
   runScheduledTaskNow,
   ScheduledTaskBusyError,
-  setLoopScheduledTaskEnabled,
+  setScheduledTaskEnabled,
   upsertScheduledTask,
   type ScheduledTask,
   type ScheduledTaskStatus,
@@ -317,11 +317,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
     setMutating({ taskID: task.id, action: 'toggle' });
     setTasks((prev) => prev.map((item) => (item.id === task.id ? { ...item, enabled, loopApproval: undefined } : item)));
     try {
-      if (task.loopFile) {
-        await setLoopScheduledTaskEnabled(projectID, task.id, enabled);
-      } else {
-        await upsertScheduledTask(projectID, { ...task, enabled });
-      }
+      await setScheduledTaskEnabled(projectID, task, enabled);
       await reloadTasks(projectID, { silent: true });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('sessions.scheduledTasks.dialog.toast.updateFailed'));

@@ -16,14 +16,17 @@ import { SubagentsPanel } from '../subagents/SubagentsPanel';
 import { LeadSettings } from './LeadResults';
 import { useOverview } from './useOverview';
 import { LeadScope } from './LeadScope';
+import { useProjectSchedules } from '@/hooks/useLeadProject';
+import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useLeadView } from '@/hooks/useLeadView';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
 import { answeredQuestionKey } from '@/lib/sessionLead';
 import { cn } from '@/lib/utils';
 import { useSessionSelector } from '@/sync/live-session-hooks';
-import { useSessionRecordDemand } from '@/sync/use-sync';
 import type { Session } from '@/lib/opencode/model';
+import { useSessionRecordDemand } from '@/sync/use-sync';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { isDecided } from './leadDigestDraft';
 import { useLeadVisible, useVisibleDigest } from '@/hooks/useLeadOverview';
@@ -35,6 +38,8 @@ import { useLeadChildren, type LeadChild } from './leadTracks';
 import { CHAT_STRIP_BUTTON_CLASS, chatStripClass } from './chatStrip';
 import { useShownSession } from './useShownSession';
 import { ThreadHeader } from '../threads/ThreadHeader';
+import { LeadContext } from '../threads/LeadContext';
+import { LeadSchedules } from '../threads/LeadSchedules';
 import { LeadThreads } from '../threads/LeadThreads';
 import { useLeadThreads } from '../threads/useLeadThreads';
 
@@ -94,25 +99,34 @@ export const LeadContextPanel = React.memo(function LeadContextPanel({ directory
 });
 
 const THREADS_TAB = { id: 'threads', icon: 'list-check-2', labelKey: 'chat.threads.title' } as const;
+const CONTEXT_TAB = { id: 'context', icon: 'book-open', labelKey: 'contextPanel.mode.context' } as const;
+const SCHEDULED_TAB = { id: 'scheduled', icon: 'calendar-schedule', labelKey: 'chat.threads.scheduled' } as const;
 const LEAD_TABS = [
   THREADS_TAB,
+  CONTEXT_TAB,
+  SCHEDULED_TAB,
   { id: 'overview', icon: 'lead', labelKey: 'overview.title' },
   { id: 'agents', icon: 'ai-agent', labelKey: 'contextPanel.mode.subagents' },
 ] as const;
 const DRAWER_TABS = [
   THREADS_TAB,
+  CONTEXT_TAB,
+  SCHEDULED_TAB,
   { id: 'overview', icon: 'stack', labelKey: 'chat.questionCard.summaryTab' },
-  LEAD_TABS[2],
+  LEAD_TABS[4],
 ] as const;
 
-const selectTitle = (session: Session | undefined) => session?.title;
+const selectSession = (session: Session | undefined) => session;
 
 function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => void }) {
   const { t } = useI18n();
   const leaveWorkspace = useLeaveWorkStatus();
-  const title = useSessionSelector(props.sessionId, props.directory, selectTitle);
   const tab = useLeadTab(leadTabOf(props.owner));
   const agents = tab !== 'overview';
+  const project = useProjectContextOwner(props.directory);
+  const live = useSessionSelector(props.sessionId, props.directory, selectSession);
+  const listed = useGlobalSessionsStore((state) => state.entityById.get(props.sessionId));
+  const lead = live ?? listed;
   const visible = useLeadVisible();
   const state = useDigest(props.sessionId, props.directory, props.owner, visible && tab !== 'agents');
   const overview = useOverview({
@@ -120,10 +134,17 @@ function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => vo
     sent: state.current.sentAnswers.size + state.current.sentSuggestions.size,
   });
   const threads = useLeadThreads(props.sessionId, state.digest, state.openQuestions);
+  const sessions = React.useMemo(() => [...(lead ? [lead] : []), ...[...threads.values()].flatMap((group) => group.map(({ session }) => session))], [lead, threads]);
+  const schedules = useProjectSchedules(project?.id ?? null, visible, Math.max(0, ...sessions.map(({ time }) => time.updated)));
+  const tasks = React.useMemo(() => {
+    const ids = new Set([props.sessionId, ...sessions.map(({ id }) => id)]);
+    return schedules.tasks.filter(({ targetSessionId }) => targetSessionId !== undefined && ids.has(targetSessionId));
+  }, [props.sessionId, schedules.tasks, sessions]);
   const waiting = threads.get('waiting')?.length ?? 0;
+  const leave = onNavigate ?? leaveWorkspace ?? undefined;
+  const shownTabs = (leaveWorkspace ? DRAWER_TABS : LEAD_TABS).filter(({ id }) => id !== 'scheduled' || tasks.length > 0 || schedules.failed || tab === 'scheduled');
   const tabs = (
-    <PanelViewHeader tabs={leaveWorkspace ? DRAWER_TABS : LEAD_TABS} selected={tab} label={t('sessions.sidebar.session.leadMark')}
-      leading={!leaveWorkspace && title ? <span dir="auto" title={title} className="workflows-header__run-name hidden min-w-24 max-w-[40%] truncate typography-meta font-medium @min-[34rem]:block">{title}</span> : null}
+    <PanelViewHeader tabs={shownTabs} selected={tab} label={t('sessions.sidebar.session.leadMark')}
       badges={{ threads: waiting }}
       onSelect={(next) => useLeadTab.setState({ owner: props.owner, tab: next })}>
       <LeadSettings overview={overview} />
@@ -132,7 +153,10 @@ function LeadPanel({ onNavigate, ...props }: LeadProps & { onNavigate?: () => vo
   return (
     <PauseClock paused={!visible}>
       {onNavigate ? <div className="flex min-w-0 shrink-0 ps-2 pe-12 py-2">{tabs}</div> : <ContextPanelHeaderToolbar>{tabs}</ContextPanelHeaderToolbar>}
-      {tab === 'agents' ? <SubagentsPanel directory={props.directory} /> : tab === 'threads' ? <LeadThreads groups={threads} onNavigate={onNavigate ?? leaveWorkspace ?? undefined} directory={props.directory} /> : <Overview {...props} summaryTab={!!leaveWorkspace} state={state} overview={overview} onNavigate={onNavigate ?? leaveWorkspace ?? undefined} />}
+      {tab === 'agents' ? <SubagentsPanel directory={props.directory} /> : tab === 'threads' ? <LeadThreads groups={threads} onNavigate={leave} directory={props.directory} />
+        : tab === 'context' ? <LeadContext leadId={props.sessionId} directory={props.directory} project={project} sessions={sessions} onNavigate={leave} />
+        : tab === 'scheduled' ? <LeadSchedules tasks={tasks} failed={schedules.failed} projectId={project?.id ?? null} reload={schedules.reload} onNavigate={leave} />
+        : <Overview {...props} summaryTab={!!leaveWorkspace} state={state} overview={overview} onNavigate={leave} />}
     </PauseClock>
   );
 }

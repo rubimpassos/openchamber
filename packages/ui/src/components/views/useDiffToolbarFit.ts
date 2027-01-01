@@ -32,7 +32,7 @@ export const useToolbarFit = (ref: React.RefObject<HTMLElement | null>, fit: Too
       observedRef.current = container ? { container, release: observeResizes(container, () => fitRef.current) } : null;
     }
     if (!container) return;
-    const signature = `${container.childElementCount}\0${container.textContent ?? ''}`;
+    const signature = `${container.childElementCount}\0${container.textContent ?? ''}\0${container.querySelector('[aria-current]')?.textContent ?? ''}`;
     const fitted = fittedRef.current;
     if (fitted?.container === container && fitted.signature === signature) return;
     fittedRef.current = { container, signature };

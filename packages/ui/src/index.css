@@ -1542,7 +1542,8 @@ diffs-container {
 /* Workflows panel header: gives up room in steps while its row does not fit,
    as measured by useToolbarFit; each step keeps the ones before it. The view
    labels go first, then the run action's label, last the run's name. */
-[data-workflows-header-compact] .workflows-header__label,
+[data-workflows-header-compact] button:not([aria-current]) > .workflows-header__label,
+[data-workflows-header-icons] .workflows-header__label,
 [data-workflows-header-tight] .workflows-header__action-label,
 [data-workflows-header-narrow] .workflows-header__run-name {
   display: none;

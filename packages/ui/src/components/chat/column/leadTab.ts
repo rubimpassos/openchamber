@@ -6,7 +6,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-type LeadTab = 'threads' | 'overview' | 'agents';
+type LeadTab = 'threads' | 'context' | 'scheduled' | 'overview' | 'agents';
 type Selected = { owner: string | null; tab: LeadTab };
 
 export const useLeadTab = create<Selected>(() => ({ owner: null, tab: 'threads' }));

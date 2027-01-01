@@ -180,7 +180,7 @@ const getLoopFileEndpoint = (projectID: string, taskID: string): string => {
   return `/api/projects/${encodeURIComponent(safeProjectID)}/scheduled-tasks/${encodeURIComponent(safeTaskID)}/loop-file`;
 };
 
-export const setLoopScheduledTaskEnabled = async (projectID: string, taskID: string, enabled: boolean): Promise<void> => {
+const setLoopScheduledTaskEnabled = async (projectID: string, taskID: string, enabled: boolean): Promise<void> => {
   const response = await runtimeFetch(getLoopFileEndpoint(projectID, taskID), {
     method: 'PATCH',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
@@ -189,6 +189,13 @@ export const setLoopScheduledTaskEnabled = async (projectID: string, taskID: str
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response, 'Failed to update loop task'));
   }
+};
+
+export const setScheduledTaskEnabled = async (projectID: string, task: ScheduledTask, enabled: boolean): Promise<void> => {
+  const current = (await fetchScheduledTasks(projectID)).find(({ id }) => id === task.id);
+  if (!current) throw new Error(`Scheduled task not found: ${task.name}`);
+  if (current.loopFile) await setLoopScheduledTaskEnabled(projectID, current.id, enabled);
+  else await upsertScheduledTask(projectID, { ...current, enabled });
 };
 
 export const deleteScheduledTaskLoopFile = async (projectID: string, taskID: string): Promise<void> => {

@@ -27,7 +27,7 @@ import {
   type ProjectTodoItem,
 } from '@/lib/projectContextApi';
 
-interface ProjectContextEntry {
+export interface ProjectContextEntry {
   notes: ProjectNote[];
   todos: ProjectTodoItem[];
   plans: ProjectPlanLink[];
