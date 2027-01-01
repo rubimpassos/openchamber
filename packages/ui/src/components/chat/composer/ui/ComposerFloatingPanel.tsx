@@ -11,6 +11,7 @@ interface ComposerFloatingPanelProps {
     ariaLabel?: string;
     maxHeight?: number;
     holdReserve?: boolean;
+    surface?: 'glass' | 'card';
 }
 
 interface FloatingPanelEntry {
@@ -20,7 +21,7 @@ interface FloatingPanelEntry {
 
 const mountedPanels = new WeakMap<HTMLElement, FloatingPanelEntry[]>();
 
-export function ComposerFloatingPanel({ header, children, compact = false, role, ariaLabel, maxHeight, holdReserve = false }: ComposerFloatingPanelProps) {
+export function ComposerFloatingPanel({ header, children, compact = false, role, ariaLabel, maxHeight, holdReserve = false, surface = 'glass' }: ComposerFloatingPanelProps) {
     const panelRef = React.useRef<HTMLDivElement | null>(null);
     const holdReserveRef = React.useRef(holdReserve);
     holdReserveRef.current = holdReserve;
@@ -69,7 +70,7 @@ export function ComposerFloatingPanel({ header, children, compact = false, role,
     return (
         <div ref={panelRef} data-floating-panel-root="true" className="chat-input-column absolute bottom-full inset-s-0 inset-e-0 z-30 mb-3" role={role} aria-label={ariaLabel}>
             <GlassPopupMotion className="origin-bottom rounded-xl">
-            <div className={cn('oc-glass-popover oc-glass-floating w-full min-w-0 overflow-hidden rounded-xl', maxHeight !== undefined && 'flex flex-col')} style={{ maxHeight }}>
+            <div className={cn('w-full min-w-0 overflow-hidden rounded-xl', surface === 'card' ? 'bg-[var(--surface-subtle)] text-foreground' : 'oc-glass-popover oc-glass-floating', maxHeight !== undefined && 'flex flex-col')} style={{ maxHeight }}>
                 <div className={cn('flex shrink-0 items-center gap-2 px-3', compact ? 'min-h-8 py-0' : 'py-1.5')}>
                     {header}
                 </div>

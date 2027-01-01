@@ -130,6 +130,7 @@ export function createNativeAssistantFooter(touchActions: boolean) {
         update(showChangedFiles: boolean, turn: TurnGroupingContext | undefined, nextContext: NativeContext) {
             const nextFiles = showChangedFiles ? turn?.changedFiles ?? emptyFiles : emptyFiles;
             const nextLatest = turn?.isLatestTurn === true;
+            factsNode.classList.toggle('message-footer__facts--hover', nextContext.assistant?.quiet === true && !touchActions);
             const nextTurnId = turn?.snapshotTurnId;
             const newPresentation = context?.i18n !== nextContext.i18n
                 || context?.assistant?.theme?.metadata.variant !== nextContext.assistant?.theme?.metadata.variant;

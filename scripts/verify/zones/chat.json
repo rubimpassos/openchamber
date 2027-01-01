@@ -23,7 +23,7 @@
             {"do": "session.create", "as": "target", "title": "Sample session for the layout preview"},
             {"do": "open", "session": "lead", "phone": true},
             {"do": "see", "on": "phone.switcherToggle", "text": "Sample lead", "exact": true},
-            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Open overview"},
+            {"do": "see", "on": "chat.leadDigestCollapsed", "text": "Threads"},
             {"do": "click", "on": "phone.switcherToggle"},
             {"do": "see", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},
             {"do": "click", "on": "phone.switcherFirstTitle", "text": "Sample session for the layout preview", "exact": true},

@@ -141,6 +141,8 @@ A theme can bring up to two font files (WOFF2, WOFF, TTF or OTF, up to 8 MB each
 
 They become the interface and code fonts, unless you picked a font in **Settings → Appearance**, which wins. Check that a font's license lets you share it before you send the theme to others.
 
+To use fonts already installed on the device, or ones OpenChamber offers in **Settings → Appearance**, list their names in `fontNames` instead. The first one available is used: `"fontNames": { "ui": ["Hanken Grotesk"], "code": ["JetBrains Mono"] }`.
+
 If an option seems to do nothing, check its name and value: OpenChamber skips a value it cannot use and applies the rest of the theme.
 
 ## Theme location

@@ -74,6 +74,7 @@ const parts = z.object({
     failed: lenient(rowLook('failed'), 'parts.sessionRow.failed'),
   }), 'parts.sessionRow'),
 });
+const fontNames = z.array(z.string().trim().min(1).max(60).regex(/^[\p{L}\p{N} _.-]+$/u)).min(1).max(4);
 const windowTint = color.refine((value) => value === 'transparent' || toHexColor(value) !== null);
 const backgroundLayers = {
   dim: lenient(between(0, 1), 'background.dim'),
@@ -109,6 +110,7 @@ const definition = z.object({
   states: lenient(states, 'states'),
   backgroundImageRevision: z.string().min(1).optional(),
   fontFiles: z.object({ ui: z.string().optional(), code: z.string().optional() }).optional(),
+  fontNames: lenient(z.object({ ui: lenient(fontNames, 'fontNames.ui'), code: lenient(fontNames, 'fontNames.code') }), 'fontNames'),
   fontFileRevisions: z.object({ ui: z.string().min(1).optional(), code: z.string().min(1).optional() }).optional(),
 });
 
@@ -148,9 +150,10 @@ function resolveStates(variantName: 'light' | 'dark', base: Colors, source: z.ou
 }
 
 function resolveTheme(source: z.output<typeof definition>): Theme {
-  const { metadata, colors: c, config, corners, background, parts, states: authoredStates, backgroundImageRevision, fontFiles, fontFileRevisions } = source;
+  const { metadata, colors: c, config, corners, background, parts, states: authoredStates, backgroundImageRevision, fontFiles, fontNames: names, fontFileRevisions } = source;
   const theme: Theme = { metadata, colors: resolveColors(metadata.variant, c), config, corners, windowTint: source.windowTint, background, parts, states: resolveStates(metadata.variant, c, authoredStates) };
   if (background?.image && backgroundImageRevision) theme.backgroundImageRevision = backgroundImageRevision;
+  if (names?.ui || names?.code) theme.fontNames = names;
   if (fontFiles && (fontFiles.ui || fontFiles.code)) {
     theme.fontFiles = fontFiles;
     if (fontFileRevisions && (fontFileRevisions.ui || fontFileRevisions.code)) theme.fontFileRevisions = fontFileRevisions;

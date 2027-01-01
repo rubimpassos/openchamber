@@ -12,6 +12,12 @@ other.
 
 ## Boundaries
 
+`session-artifacts.ts` lists each HTML page a session showed in that session's metadata
+(`openchamber.artifacts`: call, message, title, time; the latest 24, one per title), so
+a lead's Threads panel can list pages of sessions whose transcripts are not loaded.
+Pages that ask, go to other people or draw reply blocks are left out. A failed write is
+logged and never fails the page.
+
 Session send and fork resolve the target session's directory from its record or
 the complete session list before using the caller's directory. This keeps calls
 to sessions in other worktrees on the instance that owns them.

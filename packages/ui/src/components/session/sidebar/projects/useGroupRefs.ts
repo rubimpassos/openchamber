@@ -1,4 +1,5 @@
 import React from 'react';
+import { prStateIcon } from '@/lib/source-control/prVisualState';
 import { useI18n } from '@/lib/i18n';
 import { getLinkedSidebarIssues, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
@@ -61,7 +62,7 @@ export const useGroupRefs = (group: SessionGroup, sessions: readonly Session[], 
   );
   const prLinks: SidebarRefLink[] = prSummary && prStatusLabel ? [{
     key: `pr:${prSummary.number}`,
-    icon: 'git-pull-request',
+    icon: prStateIcon(prSummary.visualState),
     label: prReference,
     status: prStatusLabel,
     text: `${prReference} · ${prStatusLabel}`,

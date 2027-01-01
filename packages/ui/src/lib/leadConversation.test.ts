@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { CompactionMessage, Message, Part, ToolPart } from './opencode/model';
-import { leadConversation, withLeadStream } from './leadConversation';
-import { compareLeadStream } from '@/components/chat/column/leadStream';
+import { leadConversation, nextLeadTurnAt, threadConversation, withLeadStream } from './leadConversation';
+import { compareLeadStream, compareThreadStream } from '@/components/chat/column/leadStream';
 import { getShownPages } from '@/components/chat/lib/turns/liveActivity';
 
 type Entry = { info: Message; parts: Part[] };
@@ -103,5 +103,52 @@ describe('lead conversation projection', () => {
         error: { type: 'aborted', message: 'Synthetic failure' },
       },
     ]);
+  });
+});
+
+describe('thread conversation projection', () => {
+  const user = (id: string, created: number) => entry({ id, sessionID: 'synthetic-session', role: 'user', time: { created } }, [text(id, id)]);
+  const tool = (messageID: string): ToolPart => ({
+    id: `${messageID}:tool`, sessionID: 'synthetic-session', messageID, type: 'tool', tool: 'read', callID: messageID,
+    state: { status: 'completed', input: {}, output: '', time: { start: 1, end: 2 }, metadata: {} },
+  });
+  const shown = (chat: ReturnType<typeof threadConversation>) => chat.messages.map(({ parts }) => (
+    parts.map((part) => part.type === 'text' ? part.text : part.type).join()
+  ));
+
+  test('keeps each prompt and the last thing said after it, without tools', () => {
+    const records = [
+      user('first', 1), assistant('a', 2, [text('a', 'looking'), tool('a')]), assistant('b', 3, [tool('b')]), assistant('c', 4, [text('c', 'found it')]),
+      user('second', 5), assistant('d', 6, [text('d', 'fixing'), tool('d')]),
+    ];
+    expect(shown(threadConversation(records))).toEqual(['first', 'found it', 'second', 'fixing']);
+  });
+
+  test('a streaming step replaces the previous one once it says something', () => {
+    const step = assistant('b', 3);
+    const chat = threadConversation([user('first', 1), assistant('a', 2, [text('a', 'looking')]), step], 'b');
+    expect(shown(withLeadStream(chat, [tool('b')]))).toEqual(['first', 'looking']);
+    expect(shown(withLeadStream(chat, [text('b', 'found it'), tool('b')]))).toEqual(['first', 'found it']);
+  });
+
+  test('a thread redraws for new text, not for the tool calls it leaves out', () => {
+    const same = compareThreadStream('step');
+    const tool = (output: string): ToolPart => ({ type: 'tool', id: 'read', tool: 'read', callID: 'read', sessionID: 'synthetic-session', messageID: 'step',
+      state: { status: 'completed', input: {}, output, time: { start: 1, end: 2 } } });
+    const shown = text('step', 'Done');
+    const before = { step: [shown, tool('a')] };
+    expect(same(before, { step: [shown, tool('b')] }, before)).toBe(true);
+    expect(same(before, { step: [text('step', 'Done.'), tool('a')] }, before)).toBe(false);
+  });
+
+  test('a lead turn ends at the next one Chat shows, a page in an unpublished background reply included', () => {
+    const wake: Message = { id: 'wake', sessionID: 'synthetic-session', role: 'synthetic', time: { created: 10 }, text: 'done', metadata: { source: 'openchamber-session' } };
+    const messages = [entry({ id: 'u', sessionID: 'synthetic-session', role: 'user', time: { created: 1 } }).info, assistant('a', 2).info, wake, assistant('quiet', 11).info, assistant('page', 12).info];
+    const page: ToolPart = { type: 'tool', id: 'page', tool: 'openchamber_render', callID: 'page', sessionID: 'synthetic-session', messageID: 'page',
+      state: { status: 'completed', input: { html: '<p>x</p>' }, output: '', metadata: { openchamber: { ok: true } }, time: { start: 12, end: 13 } } };
+    const partsOf = (id: string) => (id === 'page' ? [page] : []);
+    expect(nextLeadTurnAt(messages, 1, undefined, partsOf)).toBe(12);
+    expect(nextLeadTurnAt(messages, 1, { quiet: true }, partsOf)).toBe(11);
+    expect(nextLeadTurnAt(messages, 12, undefined, partsOf)).toBe(Number.POSITIVE_INFINITY);
   });
 });

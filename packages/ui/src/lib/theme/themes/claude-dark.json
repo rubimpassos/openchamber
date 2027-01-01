@@ -1,0 +1,153 @@
+{
+  "metadata": {
+    "id": "claude-dark",
+    "name": "Claude",
+    "variant": "dark",
+    "description": "Neutral charcoal workspace, a slightly raised sidebar and quiet gray cards, with a clay accent and warm message bubbles",
+    "version": "1.0.0",
+    "author": "OpenChamber",
+    "tags": [
+      "dark",
+      "clay"
+    ]
+  },
+  "colors": {
+    "primary": {
+      "base": "#d97757",
+      "foreground": "#1a1210",
+      "hover": "#e08a68",
+      "active": "#c6613f",
+      "muted": "#d9775780"
+    },
+    "surface": {
+      "background": "#191919",
+      "foreground": "#ececea",
+      "muted": "#202020",
+      "mutedForeground": "#a3a3a0",
+      "elevated": "#232323",
+      "elevatedForeground": "#ececea",
+      "subtle": "#252525",
+      "edge": "#343434"
+    },
+    "interactive": {
+      "border": "#2e2e2e",
+      "selection": "#ffffff24",
+      "borderHover": "#3d3d3c",
+      "borderFocus": "#4a4a49",
+      "focus": "#5a9eea",
+      "focusRing": "#5a9eea",
+      "cursor": "#ececea",
+      "hover": "#ffffff0d",
+      "active": "#ffffff17",
+      "selectionForeground": "#ffffff"
+    },
+    "status": {
+      "error": "#f28b82",
+      "errorBackground": "#2e1f1e",
+      "errorBorder": "#f28b8255",
+      "warning": "#d9a441",
+      "warningBackground": "#2a2419",
+      "warningBorder": "#d9a44155",
+      "success": "#6cc07a",
+      "successBackground": "#1d2a20",
+      "successBorder": "#6cc07a55",
+      "info": "#5a9eea",
+      "infoBackground": "#1c2733",
+      "infoBorder": "#5a9eea66"
+    },
+    "syntax": {
+      "base": {
+        "background": "#1f1f1f",
+        "comment": "#8a8a87",
+        "keyword": "#7cb3f0",
+        "string": "#86c98f",
+        "number": "#dfae63",
+        "function": "#c3a0e8",
+        "variable": "#dededb",
+        "type": "#73c2c6",
+        "operator": "#a3a3a0"
+      },
+      "tokens": {
+        "punctuation": "#a3a3a0",
+        "parameter": "#e8a5b6",
+        "constant": "#dfae63",
+        "tag": "#7cb3f0",
+        "tagAttribute": "#dfae63"
+      },
+      "highlights": {
+        "diffAdded": "#6cc07a",
+        "diffRemoved": "#f28b82",
+        "diffModified": "#5a9eea",
+        "lineNumber": "#6b6b69",
+        "lineNumberActive": "#c4c4c1"
+      }
+    },
+    "pr": {
+      "open": "#57b86a",
+      "draft": "#a3a3a0",
+      "blocked": "#d9a441",
+      "merged": "#a98bf0",
+      "closed": "#f28b82"
+    },
+    "chat": {
+      "background": "#191919",
+      "userMessageBackground": "#33271f",
+      "divider": "#2e2e2e"
+    },
+    "markdown": {
+      "link": "#7cb3f0",
+      "linkHover": "#a3cbf7",
+      "inlineCode": "#ececea",
+      "inlineCodeBackground": "#2b2b2b",
+      "blockquote": "#a3a3a0",
+      "blockquoteBorder": "#3d3d3c",
+      "listMarker": "#ececea",
+      "italic": "#ececea",
+      "hr": "#2e2e2e"
+    },
+    "tools": {
+      "border": "#2e2e2e",
+      "icon": "#a3a3a0",
+      "title": "#ececea",
+      "description": "#a3a3a0",
+      "edit": {
+        "addedBackground": "#6cc07a22",
+        "removedBackground": "#f28b8226",
+        "modifiedBackground": "#5a9eea1f",
+        "lineNumber": "#6b6b69"
+      }
+    }
+  },
+  "corners": 1,
+  "parts": {
+    "composer": {
+      "background": "#232323",
+      "border": {
+        "color": "#3a3a39"
+      },
+      "shadow": {
+        "color": "#00000040",
+        "y": 1,
+        "blur": 4
+      },
+      "focusBorderColor": "#4a4a49"
+    },
+    "workStatus": {
+      "background": "#202020"
+    },
+    "sessionRow": {
+      "selectedBackground": "#333333",
+      "selectedForeground": "#ffffff"
+    }
+  },
+  "fontNames": {
+    "ui": [
+      "Anthropic Sans",
+      "Hanken Grotesk"
+    ],
+    "code": [
+      "Anthropic Mono"
+    ]
+  },
+  "windowTint": "#202020"
+}

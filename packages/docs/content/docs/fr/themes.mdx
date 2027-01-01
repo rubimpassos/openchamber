@@ -143,6 +143,8 @@ Un thème peut apporter jusqu'à deux fichiers de police (WOFF2, WOFF, TTF ou OT
 
 Elles deviennent les polices de l'interface et du code, sauf si vous avez choisi une police dans **Paramètres → Apparence**, qui l'emporte. Vérifiez que la licence d'une police autorise son partage avant d'envoyer le thème à d'autres personnes.
 
+Pour utiliser des polices déjà installées sur l'appareil, ou celles proposées par OpenChamber dans les réglages d'apparence, indiquez leurs noms dans `fontNames`. La première disponible est utilisée : `"fontNames": { "ui": ["Hanken Grotesk"], "code": ["JetBrains Mono"] }`.
+
 Si une option semble sans effet, vérifiez son nom et sa valeur : OpenChamber ignore une valeur qu'il ne peut pas utiliser et applique le reste du thème.
 
 ## Emplacement des thèmes

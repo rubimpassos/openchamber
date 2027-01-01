@@ -1,6 +1,6 @@
 import type { I18nKey } from '@/lib/i18n';
 
-export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom';
+export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'hanken-grotesk' | 'system' | 'custom';
 
 export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom';
 
@@ -103,6 +103,12 @@ export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
         label: 'Manrope',
         stack: '"Manrope", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Manrope', packageName: '@fontsource-variable/manrope', filePrefix: 'manrope', weightRange: [200, 800] }
+    },
+    {
+        id: 'hanken-grotesk',
+        label: 'Hanken Grotesk',
+        stack: '"Hanken Grotesk", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        source: { family: 'Hanken Grotesk', packageName: '@fontsource-variable/hanken-grotesk', filePrefix: 'hanken-grotesk', weightRange: [100, 900] }
     },
     {
         id: 'system',

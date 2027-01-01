@@ -19,7 +19,7 @@ const reply = (minutesAgo: number): Message => ({
 });
 
 describe('lead return', () => {
-  test('keeps both digest exchanges around a session dispatch, its commands and a strategy review', () => {
+  test('keeps both digest exchanges and the prompt another session sent, without its reply, commands or a strategy review', () => {
     const answer = (minutesAgo: number) => synthetic(minutesAgo, {
       openchamberLeadAnswer: { answers: [{ question: 'Which?', answer: 'First' }], suggestions: [] },
     });
@@ -31,7 +31,7 @@ describe('lead return', () => {
       report(130, 'openchamber-strategy'), reply(129), report(120, 'openchamber-publish-reminder'), reply(119), second, reply(39), report(38, 'openchamber-watch'), reply(37),
     ];
     expect(leadConversation(messages.map((info) => ({ info, parts: [] }))).messages.map(({ info }) => info))
-      .toEqual([first, reply(199), second, reply(39)]);
+      .toEqual([first, reply(199), sent, second, reply(39)]);
     expect(readLeadReturn(messages.slice(0, -4), 0, NOW)?.turns).toBe(5);
     expect(readLeadReturn(messages, 0, NOW)?.turns).toBe(1);
   });

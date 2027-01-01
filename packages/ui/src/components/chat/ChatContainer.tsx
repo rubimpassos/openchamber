@@ -38,7 +38,7 @@ import { useConversationOwner } from '@/lib/voice/conversation';
 import { useConversationSpeech, useConversationSession } from '@/hooks/useConversation';
 import { ConversationProvider } from '@/components/dictation/ConversationProvider';
 import { useColumnHistory } from './column/useColumnHistory';
-import { useLeadView, useSeekLeadConversation } from '@/hooks/useLeadView';
+import { useConversationView, useSeekLeadConversation } from '@/hooks/useLeadView';
 import { requestMessageFocus } from '@/lib/router/messageFocus';
 import { LivePartsVisible } from '@/sync/session-message-hooks';
 import { MobileWorkspaceContext } from '@/lib/mobileWorkspaceTabs';
@@ -252,7 +252,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     });
     React.useImperativeHandle(savePlaceRef, () => captureOutgoingPosition, [captureOutgoingPosition]);
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
-    const leadView = useLeadView(currentSessionId, effectiveSessionDirectory);
+    const leadView = useConversationView(currentSessionId, effectiveSessionDirectory);
     const revealPinnedRef = React.useRef<(messageId: string) => void>(() => {});
     revealPinnedRef.current = (messageId) => {
         if (!currentSessionId) return;

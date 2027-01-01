@@ -1,4 +1,5 @@
 import { isDesktopLocalOriginActive } from '@/lib/desktop';
+import { loadNamedFonts } from '@/lib/fontLoader';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import type { Theme } from '@/types/theme';
@@ -47,11 +48,13 @@ function clear(slot: Slot): void {
   document.documentElement.style.removeProperty(VARIABLE[slot]);
 }
 
+const familyList = (families: readonly string[]) => families.map((family) => JSON.stringify(family)).join(', ');
+
 function load(theme: Theme, slot: Slot, revision: string, key: string): void {
   const state = loaded[slot];
   const controller = new AbortController();
   state.controller = controller;
-  document.documentElement.style.setProperty(VARIABLE[slot], `"${FAMILY[slot]}"`);
+  document.documentElement.style.setProperty(VARIABLE[slot], familyList([FAMILY[slot], ...theme.fontNames?.[slot] ?? []]));
   let attempt = 0;
   const failed = () => {
     if (controller.signal.aborted) return;
@@ -88,10 +91,15 @@ export function applyThemeFonts(theme: Theme, runtimeKey: string): void {
   if (!('FontFace' in globalThis) || !('fonts' in document)) return;
   for (const slot of SLOTS) {
     const revision = theme.fontFileRevisions?.[slot];
-    const key = revision ? JSON.stringify([runtimeKey, theme.metadata.id, slot, revision]) : null;
+    const names = theme.fontNames?.[slot];
+    const key = revision || names ? JSON.stringify([runtimeKey, theme.metadata.id, slot, revision, names]) : null;
     if (key === loaded[slot].key) continue;
     clear(slot);
     loaded[slot].key = key;
+    if (names) {
+      document.documentElement.style.setProperty(VARIABLE[slot], familyList(names));
+      loadNamedFonts(names);
+    }
     if (key !== null && revision !== undefined) load(theme, slot, revision, key);
   }
 }

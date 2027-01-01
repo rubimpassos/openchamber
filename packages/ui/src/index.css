@@ -1577,6 +1577,14 @@ diffs-container {
   overflow: hidden;
 }
 
+.group\/message:not(:hover) .message-footer__facts--hover:not(:focus-within) {
+  opacity: 0;
+}
+
+.message-footer__facts--hover {
+  transition: opacity 150ms;
+}
+
 /* Each fact carries its own leading separator and spacing. */
 .message-footer__fact {
   display: flex;

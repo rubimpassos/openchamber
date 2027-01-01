@@ -138,6 +138,7 @@ export interface Theme {
   states?: ThemeStates;
   backgroundImageRevision?: string;
   fontFiles?: { ui?: string; code?: string };
+  fontNames?: { ui?: string[]; code?: string[] };
   fontFileRevisions?: { ui?: string; code?: string };
 }
 

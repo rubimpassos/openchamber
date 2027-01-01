@@ -1,5 +1,6 @@
 import React from 'react';
 import { useOpenCodeTrustPaused } from '@/components/projects/useOpenCodeTrustPause';
+import { useThreadView } from '@/hooks/useLeadView';
 import { useWorktreeBootstrapPending } from '@/hooks/useWorktreeBootstrapPending';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -28,6 +29,7 @@ export const ReadOnlySessionRows: React.FC<{
     const { session, early } = useShownSession();
     const sessionId = early ? session.sessionId : columnSessionId;
     const transcriptDirectory = early ? session.directory ?? undefined : columnDirectory;
+    const thread = useThreadView(sessionId);
     const folderInBanner = !early && columnFolderInBanner;
     const sessionDirectory = useSessionUIStore(
         React.useCallback((state) => (sessionId ? state.getDirectoryForSession(sessionId) : null), [sessionId]),
@@ -41,13 +43,13 @@ export const ReadOnlySessionRows: React.FC<{
     );
     return (
         <>
-            <ReadOnlySessionMetaRow
+            {thread.conversation ? null : <ReadOnlySessionMetaRow
                 sessionId={sessionId}
                 directory={transcriptDirectory}
                 folderInBanner={folderInBanner}
                 archivedSpace={archivedSpace}
                 hideReturnToParent={hideReturnToParent}
-            />
+            />}
             {trustPaused && directory ? <SessionTrustPausedRow directory={directory} /> : null}
             {worktreeSetupPending ? <ComposerStatusStrip icon="loader-4" spin text={t('chat.worktreeSetup.running')} /> : null}
             <SessionGoalRow sessionId={sessionId} directory={directory} />

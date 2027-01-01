@@ -1,12 +1,12 @@
 import * as React from 'react';
 import type { IslandHub } from '@/components/chat/engine/native/islandHub';
-import { compareLeadStream } from '@/components/chat/column/leadStream';
+import { compareLeadStream, compareThreadStream } from '@/components/chat/column/leadStream';
 import { buildSameRows } from '@/components/chat/lib/turns/liveRowParts';
 import { buildLiveStreamingEntry } from '@/components/chat/lib/turns/streamingTailEntry';
 import type { LiveTailStore } from '@/components/chat/timeline/liveTailStore';
 import type { RenderEntry } from '@/components/chat/timeline/types';
 import type { ChatMessageEntry } from '@/components/chat/lib/turns/types';
-import { isLeadProjection, leadPublications } from '@/lib/leadConversation';
+import { isLeadProjection, isThreadProjection, leadPublications } from '@/lib/leadConversation';
 import type { Message, Part } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { LivePartsVisible } from '@/sync/session-message-hooks';
@@ -60,11 +60,12 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
         if (!hub.isDrawn() || !sameMessages(shownMessages, readMessages())) return false;
         const lead = messages.some((message) => isLeadProjection(message.info));
         if (lead && !samePublications(shownMetadata, publishedOf(sessionId))) return false;
+        const thread = messages.some((message) => isThreadProjection(message.info));
         const parts = readParts(ids);
         const changed = ids.filter((id) => parts[id] !== shownParts[id]);
         if (changed.length === 0) return true;
         const own = entry ? tailMessagesOf(entry).filter((message) => !isLeadProjection(message.info)).map((message) => message.info.id) : [];
-        const staysHidden = (id: string) => lead && !tailIds.includes(id) && compareLeadStream(id, true)(shownParts, parts, shownParts);
+        const staysHidden = (id: string) => lead && !tailIds.includes(id) && (thread ? compareThreadStream(id) : compareLeadStream(id, true))(shownParts, parts, shownParts);
         if (!changed.every((id) => own.includes(id) || staysHidden(id))) return false;
         if (!entry || !changed.some((id) => own.includes(id))) return true;
         if (!own.every((id) => buildSameRows({ [id]: shownParts[id] }, { [id]: parts[id] }))) return false;

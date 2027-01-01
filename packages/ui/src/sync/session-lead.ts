@@ -85,6 +85,10 @@ export async function sendLeadReply(sessionId: string, directory: string, reply:
   if (isCurrentVisit()) await postLeadAction("lead.answer", { sessionId, messageId, confirm: true }, directory, isCurrentVisit).catch(() => undefined)
 }
 
+export function markLeadQuestion(sessionId: string, directory: string, key: string, answered: boolean): Promise<void> {
+  return postLeadAction("lead.answer", { sessionId, [answered ? "add" : "remove"]: [key] }, directory)
+}
+
 function retryAnswerRollback(nodeId: string | null, spaceId: string | null, reconcile: () => Promise<boolean | null>) {
   let running = false
   let pending = false

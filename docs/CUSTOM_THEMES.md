@@ -233,6 +233,8 @@ A theme can bring up to two font files: put WOFF2, WOFF, TTF or OTF files of at 
 }
 ```
 
+To use fonts already installed on the device, or ones OpenChamber offers in its font settings, list their names in `fontNames` instead (`{ "ui": ["Hanken Grotesk"], "code": ["JetBrains Mono"] }`, up to four each). The first one available is used, and a file from `fontFiles` goes before them.
+
 ### Share a theme as one file
 
 A `.octheme` file is a zip archive with one theme JSON at its top level and the picture and font files that JSON names next to it. Other files in the archive are ignored. In **Settings → Appearance**, the download button beside a custom theme saves its `.octheme` file. To install one, drop it on the theme list or choose it with **Browse themes → Choose theme file**; OpenChamber switches to the theme. Installing a theme whose ID is already installed asks before replacing it.

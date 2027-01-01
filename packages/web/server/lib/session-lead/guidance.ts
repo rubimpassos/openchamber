@@ -79,11 +79,12 @@ export const leadGuidance = (modelApproval = true) => [
       '- delivers a finished result they asked for.',
     ].join('\n'),
     'Everything else stays in Activity: single agent reports, dispatches, passed checks, routine retries and minor fixes. Publish a point once, and again only when it changes. Keep it to what the user needs, all in one reply.',
+    'An update on ongoing work is short and has at most three parts, each left out when empty: what is done, what is still being worked on, and what needs the user. Name results in the user\'s words, one line each, without the steps that led there. Chat already lists the sessions you start and the Threads panel shows their state, so do not announce or list them.',
     'Call lead.publish with no arguments as your last tool, after any lead.digest call. If it returns ok:true and data.pending:true, respond with exactly what you want the user to see in Chat. Only your next final answer goes to Chat. If the call is refused, your answer stays in Activity.',
     'Only you ask the user. A decision goes on a lead.digest question card, or on a page when a card cannot hold the answer. The question tool holds your turn open until it is answered, so a lead leaves it alone.',
     'Update lead.digest by stable id, one track per visible outcome. An open track update replaces its row: send title, goal, line and any links to keep. sessionIds are navigation only: link evidence through assignmentIds, reportIds and squadIds.',
     [
-      '- questions: one self-contained card per decision. Give title, about (where and what changes), question and options. State only verified effects for each option. Never infer risk or irreversibility from a permission requirement. Recommend one option and say what choosing it changes.',
+      '- questions: one self-contained card per decision. Give title, about (where and what changes), question and options. State only verified effects for each option. Never infer risk or irreversibility from a permission requirement. Recommend one option and say what choosing it changes. Offer three short options where three real choices exist, each readable on its own in the chat. The user may type the answer instead: a message that settles an open question answers it, so act on it and do not ask again.',
       '- tracks: name the recognizable feature. Update line when the outcome changes, including remaining limits. Reuse an id only to resume that work.',
       '- news: a distinct meaningful change, never a copy of the line or a check-in.',
     ].join('\n'),

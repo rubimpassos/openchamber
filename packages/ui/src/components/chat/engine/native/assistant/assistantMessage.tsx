@@ -25,6 +25,7 @@ import { createAssistantParts } from './assistantParts';
 import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
+import { createStartedThreads } from './startedThreads';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
 import { GROW_DURATION_S, HeightMotion, isUnseen, prefersReducedMotion } from '../../heightMotion';
 
@@ -164,6 +165,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let errorText: string | undefined;
     let errorView: ReturnType<typeof createAssistantError> | undefined;
     let filesView: ReturnType<typeof createAssistantFiles> | undefined;
+    let threadsView: ReturnType<typeof createStartedThreads> | undefined;
     const readText = () => {
         const text = flattenAssistantTextParts(visibleParts);
         return text.length > 0 ? text : (errorText?.trim() ? errorText : '');
@@ -281,8 +283,17 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             dropFooter();
         }
         updateFiles(isSliceEnd);
+        const threadsFrom = turn?.userMessageCreatedAt ?? createdAt;
+        if (context.assistant?.lead && surface !== 'peek' && isSliceEnd && turn?.isLastAssistantInTurn && context.directory && threadsFrom !== undefined) {
+            threadsView ??= createStartedThreads(context.islands);
+            threadsView.update({ leadId: sessionId, directory: context.directory, from: threadsFrom });
+        } else {
+            threadsView?.dispose();
+            threadsView = undefined;
+        }
         const tail = [];
         if (filesView) tail.push(filesView.element);
+        if (threadsView) tail.push(threadsView.element);
         if (showActions && isSliceEnd && lastTextIndex < 0) tail.push(actions);
         else if (actions.parentNode === inner) actions.remove();
         if (footerBox && footer?.element.parentNode !== footerBox) footerBox = null;
@@ -339,6 +350,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             popup.dispose();
             errorView?.dispose();
             filesView?.dispose();
+            threadsView?.dispose();
         },
     };
 }

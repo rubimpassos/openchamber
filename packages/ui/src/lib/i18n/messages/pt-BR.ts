@@ -86,6 +86,7 @@ import { sidebarSectionsI18n } from './sidebar-sections.i18n';
 import { worktreeArchiveI18n } from './worktree-archive.i18n';
 import { operatorChildrenI18n } from './operator-children.i18n';
 import { leadI18n } from './lead.i18n';
+import { leadThreadsI18n } from './lead-threads.i18n';
 import { squadI18n } from './squad.i18n';
 import { syncedItemsI18n } from './synced-items.i18n';
 import { omniSearchI18n } from './omni-search.i18n';
@@ -400,6 +401,7 @@ export const dict: Record<I18nKey, string> = {
   ...worktreeArchiveI18n['pt-BR'],
   ...operatorChildrenI18n['pt-BR'],
   ...leadI18n['pt-BR'],
+  ...leadThreadsI18n['pt-BR'],
   ...squadI18n['pt-BR'],
   ...syncedItemsI18n['pt-BR'],
   ...omniSearchI18n['pt-BR'],

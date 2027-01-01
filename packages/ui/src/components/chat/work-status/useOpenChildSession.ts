@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { isMiniChatWindow } from '@/lib/miniChatWindow';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useUIStore } from '@/stores/useUIStore';
 import { useLeaveWorkStatus } from './leaveWorkStatus';
@@ -13,7 +14,7 @@ export const useOpenChildSession = (directory: string | null): ((childId: string
 
   return React.useCallback((childId: string, label: string, childDirectory?: string) => {
     if (!directory) return;
-    if (isMobile || isVSCodeRuntime()) {
+    if (isMobile || isVSCodeRuntime() || isMiniChatWindow()) {
       setCurrentSession(childId, childDirectory || directory);
       leaveWorkStatus?.();
       return;

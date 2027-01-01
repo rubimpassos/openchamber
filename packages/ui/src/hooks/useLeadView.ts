@@ -1,6 +1,7 @@
 import React from 'react';
 import { create } from 'zustand';
 import { isLeadSession } from '@/lib/sessionLead';
+import { operatorChildParentId } from '@/lib/sessionOperatorChild';
 import { leadInput } from '@/lib/leadConversation';
 import type { SessionMessageLoader } from '@/sync/session-message-loader';
 import type { Session } from '@/lib/opencode/model';
@@ -17,6 +18,25 @@ export function useLeadView(sessionId: string | null, directory?: string) {
   const key = sessionId && (live ?? listed) ? `${runtimeKey}\n${sessionId}` : null;
   const activity = useActivityKey((current) => key !== null && current === key);
   return { key, activity, conversation: key !== null && !activity, toggle: () => useActivityKey.setState(activity ? null : key) };
+}
+
+const useThreadActivityKey = create<string | null>(() => null);
+
+export function useThreadView(sessionId: string | null) {
+  const leadId = useGlobalSessionsStore((state) => {
+    const parentId = sessionId ? operatorChildParentId(state.entityById.get(sessionId)?.metadata) : undefined;
+    return parentId && isLeadSession(state.entityById.get(parentId)) ? parentId : null;
+  });
+  const { runtimeKey } = useSyncRuntime();
+  const key = sessionId && leadId ? `${runtimeKey}\n${sessionId}` : null;
+  const activity = useThreadActivityKey((current) => key !== null && current === key);
+  return { leadId, activity, conversation: key !== null && !activity, toggle: () => useThreadActivityKey.setState(activity ? null : key) };
+}
+
+export function useConversationView(sessionId: string | null, directory?: string) {
+  const lead = useLeadView(sessionId, directory);
+  const thread = useThreadView(sessionId);
+  return { ...(lead.key ? lead : thread), kind: lead.key ? 'lead' as const : thread.leadId ? 'thread' as const : null };
 }
 
 export function useSeekLeadConversation(sessionId: string | null, directory: string | undefined, cursor: string | undefined, loader: SessionMessageLoader) {

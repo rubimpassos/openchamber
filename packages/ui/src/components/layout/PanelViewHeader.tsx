@@ -13,13 +13,14 @@ const HEADER_FIT = {
 
 type View<Id extends string> = { id: Id; icon: IconName; labelKey: I18nKey; tooltipKey?: I18nKey };
 
-export function PanelViewHeader<Id extends string>({ tabs, selected, onSelect, label, leading, showLabels = true, children }: {
+export function PanelViewHeader<Id extends string>({ tabs, selected, onSelect, label, leading, showLabels = true, badges, children }: {
   tabs: readonly View<Id>[];
   selected: Id;
   onSelect: (id: Id) => void;
   label: string;
   leading?: React.ReactNode;
   showLabels?: boolean;
+  badges?: Partial<Record<Id, number>>;
   children: React.ReactNode;
 }) {
   const { t } = useI18n();
@@ -44,6 +45,7 @@ export function PanelViewHeader<Id extends string>({ tabs, selected, onSelect, l
               >
                 <Icon name={entry.icon} className="size-3.5 shrink-0" />
                 {showLabels ? <span className="workflows-header__label whitespace-nowrap typography-meta">{t(entry.labelKey)}</span> : null}
+                {badges?.[entry.id] ? <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--status-info)] px-1 typography-micro tabular-nums text-[var(--status-info-foreground)]">{badges[entry.id]}</span> : null}
               </button>
             </TooltipTrigger>
             <TooltipContent side="bottom" sideOffset={6}>{t(entry.tooltipKey ?? entry.labelKey)}</TooltipContent>

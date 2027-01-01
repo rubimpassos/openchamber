@@ -1,6 +1,6 @@
 import type { Part } from '@/lib/opencode/model';
 import { scriptCards } from '@/lib/opencode/script-cards';
-import { isLeadChatCard, mayHaveReplyBlock } from '@/lib/leadConversation';
+import { isLeadChatCard, mayHaveReplyBlock, threadKeepsPart } from '@/lib/leadConversation';
 import { isPartAppend } from '@/sync/part-appends';
 
 const hasCard = (part: Part) => part.type === 'tool' && part.state.status !== 'pending'
@@ -38,5 +38,13 @@ export function compareLeadStream(id: string, background: boolean) {
             } else if (changedBlock(left, right)) return false;
         }
         return true;
+    };
+}
+
+export function compareThreadStream(id: string) {
+    return (_shown: Record<string, Part[]>, next: Record<string, Part[]>, lastRead: Record<string, Part[]>) => {
+        const before = lastRead[id].filter(threadKeepsPart);
+        const after = next[id].filter(threadKeepsPart);
+        return before.length === after.length && before.every((part, index) => part === after[index]);
     };
 }

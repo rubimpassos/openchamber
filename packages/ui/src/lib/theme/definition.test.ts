@@ -46,6 +46,12 @@ describe('compact theme definitions', () => {
     }
   });
 
+  test('a font name that could carry CSS is dropped with the rest of its slot', () => {
+    const theme = requireTheme({ ...minimal, fontNames: { ui: ['Hanken Grotesk', 'x"; color: red'], code: ['JetBrains Mono'] } });
+    expect(theme.fontNames?.ui).toBeUndefined();
+    expect(theme.fontNames?.code).toEqual(['JetBrains Mono']);
+  });
+
   test('keeps the look and its states through the cached-theme parse', () => {
     const authored = {
       ...minimal,

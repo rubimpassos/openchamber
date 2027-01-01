@@ -143,6 +143,8 @@ Ein Theme kann bis zu zwei Schriftdateien mitbringen (WOFF2, WOFF, TTF oder OTF,
 
 Sie werden zu den Schriften für Oberfläche und Code, außer du hast unter **Einstellungen → Erscheinungsbild** eine Schrift gewählt; die hat dann Vorrang. Prüfe, ob die Lizenz einer Schrift das Weitergeben erlaubt, bevor du das Theme an andere schickst.
 
+Für Schriften, die auf dem Gerät installiert sind oder die OpenChamber unter **Einstellungen → Erscheinungsbild** anbietet, gib stattdessen ihre Namen in `fontNames` an. Die erste verfügbare wird verwendet: `"fontNames": { "ui": ["Hanken Grotesk"], "code": ["JetBrains Mono"] }`.
+
 Wenn eine Option scheinbar nichts bewirkt, prüf ihren Namen und Wert: OpenChamber überspringt einen Wert, den es nicht verwenden kann, und wendet den Rest des Themes an.
 
 ## Speicherort der Themes

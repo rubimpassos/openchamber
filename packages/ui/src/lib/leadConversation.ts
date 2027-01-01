@@ -59,7 +59,20 @@ const publicationSchema = z.object({ openchamber: z.object({ leadPublished: z.re
 export const leadPublications = (metadata?: Metadata) =>
   parseMetadata(publicationSchema, metadata).data?.openchamber.leadPublished;
 
+export function nextLeadTurnAt(messages: readonly Message[], from: number, published: ReturnType<typeof leadPublications>, partsOf: (id: string) => readonly Part[] | undefined): number {
+  const observe = createLeadRun();
+  for (const message of messages) {
+    const input = leadInput(message);
+    const background = observe(message, input);
+    if (message.time.created <= from) continue;
+    if (input === 'human') return message.time.created;
+    if (background && message.role === 'assistant' && (published?.[message.id] === true || partsOf(message.id)?.some(hasLeadChatCard))) return message.time.created;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 type Entry = { info: Message; parts: Part[] };
+type Stream = { record: Entry; index: number; count: number; background: boolean; full: boolean; main?: boolean };
 const boundaries = new WeakSet<Message>();
 const replyBoundaries = new WeakMap<Entry, Entry>();
 type Blocks = (text: string) => string;
@@ -140,7 +153,7 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
   let hasHuman = false;
   let context: Entry[] = [];
   const messages: Entry[] = [];
-  let stream: { record: Entry; index: number; count: number; background: boolean; full: boolean } | undefined;
+  let stream: Stream | undefined;
   for (const record of records) {
     const message = record.info;
     const input = leadInput(message);
@@ -152,6 +165,7 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
       hasHuman = true;
     } else if (input === 'background') {
       context = [];
+      if (readPromptOrigin(message)) messages.push(record);
     } else if (message.role === 'compaction') {
       messages.push(record);
     } else if (message.role === 'assistant' || message.role === 'idle') {
@@ -170,10 +184,70 @@ export function leadConversation(records: Entry[], published?: ReturnType<typeof
   return { messages, hasHuman, background, stream };
 }
 
+const hasLeadChatCard = (part: Part): boolean => part.type === 'tool' && (isLeadChatCard(part) || scriptCards(part).some(isLeadChatCard));
+
+const threadEntries = new WeakSet<Message>();
+export const isThreadProjection = (info: Message) => threadEntries.has(info);
+export const threadKeepsPart = (part: Part): boolean => (part.type === 'tool'
+  ? hasLeadChatCard(part)
+  : part.type === 'file' || (part.type === 'text' && part.text.trim() !== ''));
+
+const mainEntries = new WeakMap<Entry, Entry | null>();
+
+function mainEntry(record: Entry): Entry | null {
+  const cached = mainEntries.get(record);
+  if (cached !== undefined) return cached;
+  const parts = record.parts.flatMap((part): Part[] => {
+    if (!threadKeepsPart(part)) return [];
+    return part.type === 'tool' && !isLeadChatCard(part) ? scriptCards(part).filter(isLeadChatCard) : [part];
+  });
+  const entry = parts.length > 0 ? { info: { ...record.info }, parts } : record.info.role === 'assistant' && record.info.error ? record : null;
+  if (entry && entry !== record) {
+    projected.add(entry.info);
+    threadEntries.add(entry.info);
+  }
+  mainEntries.set(record, entry);
+  return entry;
+}
+
+const keepsCards = (entry: Entry) => entry.parts.some((part) => part.type === 'tool');
+
+export function threadConversation(records: Entry[], streamingId?: string | null): ReturnType<typeof leadConversation> {
+  const messages: Entry[] = [];
+  let latest: Entry | null = null;
+  let stream: Stream | undefined;
+  const settle = () => {
+    if (latest) messages.push(latest);
+    latest = null;
+  };
+  for (const record of records) {
+    const message = record.info;
+    if (message.role === 'assistant') {
+      if (latest && keepsCards(latest)) settle();
+      latest = mainEntry(record) ?? latest;
+      if (message.id === streamingId) {
+        stream = { record, index: messages.length, count: latest ? 1 : 0, background: true, full: true, main: true };
+      }
+    } else {
+      settle();
+      if (message.role !== 'synthetic' || leadInput(message) !== 'background') messages.push(record);
+    }
+  }
+  settle();
+  return { messages, hasHuman: true, background: false, stream };
+}
+
 export function withLeadStream(base: ReturnType<typeof leadConversation>, parts: Part[], blocks?: Blocks) {
   const slot = base.stream;
   if (!slot || (slot.record.parts === parts && !blocks)) return base;
   const record = { ...slot.record, parts };
+  if (slot.main) {
+    const entry = mainEntry(record);
+    if (!entry) return base;
+    const messages = base.messages.slice();
+    messages.splice(slot.index, slot.count, entry);
+    return { ...base, messages };
+  }
   const entries = slot.background ? publication(record, slot.full, blocks) : [directEntry(record)];
   if (!entries.length && !slot.count) return base;
   const messages = base.messages.slice();

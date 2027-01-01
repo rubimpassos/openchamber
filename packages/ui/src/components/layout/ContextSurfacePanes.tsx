@@ -7,6 +7,9 @@ import { ServerBrowserView } from '@/components/browser/ServerBrowserView';
 import { BUILTIN_BROWSER_PROVIDER } from '@/lib/guests/browser-providers';
 import { ChatView } from '@/components/views/ChatView';
 import { BeforeChatLeaves } from './BeforeChatLeaves';
+import { useThreadView } from '@/hooks/useLeadView';
+import { openLeadThreads } from '@/components/chat/column/leadTab';
+import { ThreadHeader } from '@/components/chat/threads/ThreadHeader';
 import { SideChatSessionLine } from './SideChatSessionLine';
 import { Icon } from '@/components/icon/Icon';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -278,6 +281,7 @@ export const ContextSurfacePanes: React.FC = () => {
   });
   const mountedChatTab = chatMounted ? lastChatTab : null;
   const mountedChatSessionID = mountedChatTab ? lastChatSessionID : null;
+  const mountedThread = useThreadView(mountedChatSessionID).leadId;
   const mountedChatDirectory = React.useMemo(() => (
     mountedChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(mountedChatTab.targetDirectory) : ''
   ) || directoryKey || null, [directoryKey, mountedChatTab?.targetDirectory]);
@@ -579,7 +583,9 @@ export const ContextSurfacePanes: React.FC = () => {
             aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: mountedChatSessionID })}
             className="flex h-full flex-col"
           >
-            <SideChatSessionLine sessionId={mountedChatSessionID} directory={mountedChatDirectory} />
+            {mountedThread ? (
+              <ThreadHeader sessionId={mountedChatSessionID} directory={mountedChatDirectory ?? directoryKey} onBack={(leadId) => openLeadThreads(leadId, directoryKey, true)} />
+            ) : <SideChatSessionLine sessionId={mountedChatSessionID} directory={mountedChatDirectory} />}
             <div className="min-h-0 flex-1">
               <ChatView
                 active={chatZone.isOpen}

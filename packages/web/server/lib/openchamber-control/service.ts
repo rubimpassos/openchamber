@@ -35,7 +35,7 @@ import { resolveUploadFiles, UploadRefusedError } from '../browser-control/uploa
 import type { SessionInfo, PermissionReplyInput, SessionFormCancelInput, FormInfo } from '@opencode/client';
 import type { ControlClient } from './opencode-client.js';
 import type { FormValues } from './form-answer.js';
-import type { ControlInput, ControlOptions, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
+import type { ArtifactsPatch, ControlInput, ControlOptions, PendingRequests, PublicSessionStatus, SessionActionResult, SessionMessagesResult, SessionStatusResult, StoredSessionMetadata } from './contracts.js';
 export type { ControlOptions } from './contracts.js';
 import type { ControlErrorFields } from './error.js';
 import type { ReportPatch } from './session-report.js';
@@ -96,7 +96,7 @@ export interface ControlDependencies {
   scheduledTaskService: ReturnType<typeof createScheduledTaskService>;
   chatsScope?: { root: string } | null;
   chatRoots?: string[];
-  updateSessionMetadata?: ((sessionId: string, update: (metadata: StoredSessionMetadata | undefined) => ReturnType<typeof userStatePatch> | ReportPatch, options: { directory: string }) => Promise<{ changed: boolean }>) | null;
+  updateSessionMetadata?: ((sessionId: string, update: (metadata: StoredSessionMetadata | undefined) => ReturnType<typeof userStatePatch> | ReportPatch | ArtifactsPatch, options: { directory: string }) => Promise<{ changed: boolean }>) | null;
   isWorktreePinned?: (directory: string) => Promise<boolean>;
   browserControl?: ReturnType<typeof createBrowserControlRouter> | null;
   browserUploads?: ReturnType<typeof createUploadStore> | null;
@@ -330,7 +330,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     resolveDirectory: (input) => sessionService.resolveDirectory(input),
   });
 
-  const pages = createPageControl({ getClient, isEnabled: isRenderToolEnabled, onPageWaitChange, laterPages, sharePages, artifacts: dependencies.artifacts });
+  const pages = createPageControl({ getClient, isEnabled: isRenderToolEnabled, onPageWaitChange, laterPages, sharePages, artifacts: dependencies.artifacts, updateSessionMetadata, now });
   const { hasUnreadChat, readSession, readPageProjection, recoverPage, answerPage } = pages;
   const secretRequests = createSecretRequests({ isEnabled: isSecretToolEnabled, files: secretFiles, saved: savedSecrets, onWaitChange: onPageWaitChange, hasUnreadChat });
   const generateImage = createImageGenerationAction({

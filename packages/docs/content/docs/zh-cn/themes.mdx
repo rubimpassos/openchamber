@@ -143,6 +143,8 @@ mkdir -p ~/.config/openchamber/themes
 
 它们会成为界面和代码字体，除非你在**设置 → 外观**中选择了字体，此时以你的选择为准。把主题发给别人之前，请确认字体的许可证允许分享。
 
+要使用设备上已安装的字体，或 OpenChamber 外观设置中提供的字体，请改在 `fontNames` 中列出名称，并使用第一个可用的字体：`"fontNames": { "ui": ["Hanken Grotesk"], "code": ["JetBrains Mono"] }`。
+
 如果某个选项看起来不起作用，请检查它的名称和取值：OpenChamber 会跳过无法使用的值，并应用主题的其余部分。
 
 ## 主题位置

@@ -21,6 +21,8 @@ import { useGuestLinkRules } from '@/lib/guests/links';
 import { useGuestInlineWidgetRules } from '@/lib/guests/inline-widgets';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
+import { useConversationView } from '@/hooks/useLeadView';
+import { isLeadSession } from '@/lib/sessionLead';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useContextStore } from '@/stores/contextStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -44,11 +46,13 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const openNoticeLink = useOpenChatLink(useEffectiveDirectory() ?? '');
     const openAttachment = useOpenAttachment(undefined);
     const sourceControlDescriptorOf = useSourceControlDescriptorOf();
+    const lead = useGlobalSessionsStore((state) => isLeadSession(state.entityById.get(sessionId)));
+    const quiet = useConversationView(sessionId).conversation;
     const controls = useAssistantActionsEnvironment(sessionId, theme);
     return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
-        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls }),
+        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, lead, quiet }),
         [providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
-            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls]);
+            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, lead, quiet]);
 }
 
 function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefined) {

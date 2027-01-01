@@ -44,7 +44,7 @@ import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getDetectedUpstreamContextKey, loadDetectedUpstreamRepo } from './detectedUpstreamRepo';
 import type { ChangeRequest } from '@/lib/source-control/types';
-import { prVisualStateOf, type PrVisualState } from '@/lib/source-control/prVisualState';
+import { prStateIcon, prVisualStateOf, type PrVisualState } from '@/lib/source-control/prVisualState';
 import {
   hasUnknownMutationOutcomeCode,
   reconcileUnknownMutationOutcome,
@@ -954,13 +954,7 @@ export const PullRequestSection: React.FC<{
   const providerName = noticeIdentity ? descriptorOf(noticeIdentity.provider).label : null;
   const prVisualState = getPrVisualState(status);
   const prColorVar = prVisualState ? `var(--pr-${prVisualState})` : 'var(--status-info)';
-  const prStateIconName = prVisualState === 'draft'
-    ? 'git-pr-draft'
-    : prVisualState === 'merged'
-      ? 'git-merge'
-      : prVisualState === 'closed'
-        ? 'git-close-pull-request'
-        : 'git-pull-request';
+  const prStateIconName = prStateIcon(prVisualState);
   const openOnProviderLabel = providerName
     ? t('gitView.pr.actions.openOnProviderAria', { provider: providerName })
     : t('gitView.header.openPullRequest');

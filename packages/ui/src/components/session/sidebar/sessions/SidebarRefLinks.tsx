@@ -16,6 +16,8 @@ export type SidebarRefLink = {
   title: string | null;
   color?: string | null;
   url: string | null;
+  state?: string;
+  checks?: string;
 };
 
 // external: https://react.dev/reference/react-dom/createPortal Portal events bubble through the React tree, so tooltip links stop row interactions.

@@ -3,6 +3,7 @@ import { useI18n } from '@/lib/i18n';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues, type LinkedSidebarChange, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import type { Session } from '@/lib/opencode/model';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
+import { prStateIcon } from '@/lib/source-control/prVisualState';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { useFreshestSourceControlVisualSummaryForBranch, type PrVisualSummary } from '@/stores/useGitHubPrStatusStore';
@@ -72,7 +73,9 @@ export function useSessionRefLines(session: Session, worktree: WorktreeMetadata 
         const reference = formatChangeRequestReference(descriptor, summary.number);
         return {
           key: `${summary.provider ?? ''}:${summary.repo?.owner ?? ''}/${summary.repo?.repo ?? ''}#${summary.number}`,
-          icon: 'git-pull-request',
+          icon: prStateIcon(summary.visualState),
+          state: summary.visualState,
+          checks: summary.checks?.state,
           label: reference,
           color: `var(--pr-${summary.visualState})`,
           url: summary.url,

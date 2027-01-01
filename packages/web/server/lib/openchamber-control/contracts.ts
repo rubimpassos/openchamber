@@ -6,6 +6,7 @@ import type { TextMessage } from './session-text-messages.js';
 import type { FolderRef } from './session-folders.js';
 import type { JsonValue } from '../shared/json-values.js';
 
+export type { ArtifactsPatch } from './session-artifacts.js';
 export type { SessionMetadata as StoredSessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 
 export interface ControlOptions {
