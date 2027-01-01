@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/electron",
-  "version": "2.12.15",
+  "version": "2.12.16",
   "private": true,
   "description": "Electron desktop runtime for OpenChamber",
   "author": "OpenChamber",

@@ -1,6 +1,6 @@
 {
   "name": "@openchamber/sdk",
-  "version": "2.12.15",
+  "version": "2.12.16",
   "description": "Contract for OpenChamber guests: manifest parse and iframe host bridge.",
   "private": false,
   "license": "MIT",
