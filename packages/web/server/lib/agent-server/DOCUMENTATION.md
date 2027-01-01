@@ -98,6 +98,10 @@ request has neither a directory nor a cursor and does not come from a hub.
   capability from the agent's `/api/version`, because OpenCode runs beside the
   agent and the front door has no OpenCode address to probe. A pending or
   failed answer stays unknown, never unsupported.
+- `agent-upstream.json` always needs a body, so it drops `If-None-Match` and
+  `If-Modified-Since`. A forwarded browser tag let the agent answer 304 for an
+  unchanged session, which the front door turned into a 502. Express still
+  answers the browser's own revalidation with 304.
 - Tracked-item answers use the bounded authenticated `agent-upstream.json`
   transport and `trackedItemEventSchema`. Keys must match their items. Unknown
   fields are stripped and states outside the union are excluded. Typed state

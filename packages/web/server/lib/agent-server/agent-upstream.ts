@@ -167,7 +167,8 @@ export function createAgentUpstream({ url, token, now = Date.now, maxBytes = 4 *
     return response;
   };
   const json = async (path: string, options: Omit<AgentRequestOptions, 'path'> = {}): Promise<JsonValue> => {
-    const response = await request({ ...options, path });
+    const { 'if-none-match': _tag, 'if-modified-since': _since, ...headers } = options.headers ?? {};
+    const response = await request({ ...options, headers, path });
     const body = await readBoundedBody(response, maxBytes);
     if (response.statusCode < 200 || response.statusCode >= 300) throw new AgentUpstreamError('agent_unreachable');
     try { return JSON.parse(body); } catch (error) {

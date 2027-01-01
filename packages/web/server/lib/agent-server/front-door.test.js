@@ -87,6 +87,22 @@ describe('agent forwarding through the space dispatcher', () => {
     expect(await echoed).toBe('machine-input');
   });
 
+  it.each([
+    ['/api/session/ses_one', { id: 'ses_one', title: 'Kept' }],
+    ['/api/session', [{ id: 'ses_one', title: 'Kept' }]],
+  ])('answers a browser that revalidates an unchanged %s', async (path, payload) => {
+    // Given an agent that tags its answers the way Express does.
+    const agentApp = express();
+    agentApp.get(path, (_req, res) => res.json(payload));
+    const { fetchDoor } = await fixture((req, res) => agentApp(req, res));
+    const first = await fetchDoor(path);
+    const etag = first.headers.get('etag');
+    expect(await first.json()).toEqual(payload);
+    expect(etag).toBeTruthy();
+    // When the browser asks again with the tag it holds. Then its copy is confirmed.
+    const second = await fetchDoor(path, { headers: { 'if-none-match': etag, 'cache-control': 'max-age=0' } });
+    expect(second.status).toBe(304);
+  });
   it('keeps owner authentication ahead of forwarding', async () => {
     // Given an authenticated front door and an uncalled agent.
     const handle = vi.fn((_req, res) => res.end('{}'));
