@@ -19,6 +19,7 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { machineAwareHostLimit, mergeMachineSessions } from '../nodes/wiring.js';
 import type { createSpacesHost } from '../spaces/host.js';
+import { AgentAnsweredError } from './agent-upstream.js';
 import type { AgentUpstream } from './agent-upstream.js';
 
 type SocketOptions = Parameters<typeof createSpaceWebSocketForwarder>[0];
@@ -36,7 +37,7 @@ const listSchema = z.union([
   z.array(z.object({ id: z.string() }).catchall(z.json())),
   z.object({ data: z.array(z.object({ id: z.string() }).catchall(z.json())), cursor: z.object({ next: z.string().nullish() }).nullish() }),
 ]);
-const upstreamFailure = z.object({ code: z.enum(['agent_login_failed', 'agent_session_expired', 'agent_redirected']) });
+const upstreamFailure = z.object({ code: z.enum(['agent_login_failed', 'agent_session_expired', 'agent_redirected', 'agent_invalid_response', 'agent_response_too_large']) });
 
 export const frontDoorRequestGate: RequestHandler = (req, res, next) => {
   const url = normalizedRequestUrl(req);
@@ -128,7 +129,14 @@ export function createFrontDoor({ upstream, getSpacesHost, mergeMachineSessions,
       await dispatcher.forwardRequest(req, res, url.pathname, url.search);
     } catch (error) {
       if (res.headersSent) { res.destroy(); return; }
-      const code = upstreamFailure.safeParse(error).data?.code ?? 'agent_unreachable';
+      if (error instanceof AgentAnsweredError) {
+        const { agentStatus, payload } = error;
+        if (payload !== undefined && isAgentPayloadAllowed(payload, isSpaceSession)) return res.status(agentStatus).json(stripProvenance(payload));
+        console.warn(`[front-door] ${req.method} ${url.pathname} failed: agent_error ${agentStatus}`);
+        return res.status(agentStatus).json({ error: 'agent_error', code: 'agent_error' });
+      }
+      const code = upstreamFailure.safeParse(error).data?.code ?? (error instanceof z.ZodError ? 'agent_invalid_response' : 'agent_unreachable');
+      console.warn(`[front-door] ${req.method} ${url.pathname} failed: ${code}`);
       res.status(code === 'agent_session_expired' ? 503 : 502).json({ error: code, code });
     }
   };

@@ -102,6 +102,13 @@ request has neither a directory nor a cursor and does not come from a hub.
   `If-Modified-Since`. A forwarded browser tag let the agent answer 304 for an
   unchanged session, which the front door turned into a 502. Express still
   answers the browser's own revalidation with 304.
+- An error the agent answered reaches the client with its own status and JSON
+  body on the session list and detail reads, after the same Space checks as a
+  successful answer. 502 is left for an agent that did not answer or answered
+  something unreadable. The front door logs each 502 and each error body it
+  withholds. Internal callers of `agent-upstream.json` still see
+  `agent_unreachable`. The error holds the agent's status as `agentStatus`,
+  because fix-loop routes answer with any `status` they find on an error.
 - Tracked-item answers use the bounded authenticated `agent-upstream.json`
   transport and `trackedItemEventSchema`. Keys must match their items. Unknown
   fields are stripped and states outside the union are excluded. Typed state

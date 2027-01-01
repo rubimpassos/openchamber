@@ -247,6 +247,38 @@ describe('agent forwarding through the space dispatcher', () => {
     expect((await (await fetchFromHub('/api/session?limit=50')).json()).data).toEqual([{ id: 'ses_agent' }]);
     expect(mergeMachineSessions).not.toHaveBeenCalled();
   });
+  it.each(['/api/session/ses_gone', '/api/session?limit=5'])('passes on the error the agent answered for %s', async (path) => {
+    const failure = { _tag: 'SessionNotFoundError', message: 'Session not found' };
+    const { fetchDoor } = await fixture((_req, res) => { res.statusCode = 404; res.end(JSON.stringify({ ...failure, spaceId: 'forged' })); });
+    const response = await fetchDoor(path);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual(failure);
+  });
+  it.each([
+    ['a page instead of JSON', '<html>private</html>'],
+    ['a Space folder', JSON.stringify({ message: 'private', directory: '/spaces/012345abcdef/repo' })],
+  ])('keeps the status but not the body when the agent error holds %s', async (_name, body) => {
+    const { fetchDoor } = await fixture((_req, res) => { res.statusCode = 503; res.end(body); });
+    const response = await fetchDoor('/api/session/ses_one');
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'agent_error', code: 'agent_error' });
+  });
+  it('keeps the status an agent chose out of the errors owner routes answer with', async () => {
+    const { upstream } = await fixture((_req, res) => { res.statusCode = 404; res.end('{}'); });
+    const error = await upstream.json('/api/session/ses_one').catch((failure) => failure);
+    expect(error).toMatchObject({ code: 'agent_unreachable' });
+    expect(error).not.toHaveProperty('status');
+    expect(error).not.toHaveProperty('statusCode');
+  });
+  it.each([
+    ['/api/session/ses_one', 'not json'],
+    ['/api/session', '{"data":"not a list"}'],
+  ])('names an unreadable agent answer for %s instead of calling the agent unreachable', async (path, body) => {
+    const { fetchDoor } = await fixture((_req, res) => res.end(body));
+    const response = await fetchDoor(path);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ code: 'agent_invalid_response' });
+  });
   it('fails unreachable agent requests rather than using a local route', async () => {
     // Given an agent that has stopped after the fixture was created.
     const { agent, fetchDoor } = await fixture((_req, res) => res.end('{}'));

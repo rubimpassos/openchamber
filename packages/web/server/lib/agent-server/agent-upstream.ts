@@ -43,6 +43,19 @@ export class AgentUpstreamError extends Error {
   constructor(code: AgentUpstreamErrorCode) { super(code); this.code = code; }
 }
 
+export class AgentAnsweredError extends AgentUpstreamError {
+  readonly agentStatus: number;
+  readonly payload: JsonValue | undefined;
+  constructor(agentStatus: number, payload: JsonValue | undefined) { super('agent_unreachable'); this.agentStatus = agentStatus; this.payload = payload; }
+}
+
+function parseAgentJson(body: string): JsonValue | undefined {
+  try { return JSON.parse(body); } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
+}
+
 export function boundedEventStream(source: Readable, cap: number): Transform {
   let eventBytes = 0;
   let lineBytes = 0;
@@ -170,11 +183,11 @@ export function createAgentUpstream({ url, token, now = Date.now, maxBytes = 4 *
     const { 'if-none-match': _tag, 'if-modified-since': _since, ...headers } = options.headers ?? {};
     const response = await request({ ...options, headers, path });
     const body = await readBoundedBody(response, maxBytes);
+    const payload = parseAgentJson(body);
+    if (response.statusCode >= 400) throw new AgentAnsweredError(response.statusCode, payload);
     if (response.statusCode < 200 || response.statusCode >= 300) throw new AgentUpstreamError('agent_unreachable');
-    try { return JSON.parse(body); } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      throw new AgentUpstreamError('agent_invalid_response');
-    }
+    if (payload === undefined) throw new AgentUpstreamError('agent_invalid_response');
+    return payload;
   };
   const fetchAdapter = async (input: string | URL | Request, options: AgentFetchOptions = {}): Promise<Response> => {
     const incomingRequest = input instanceof Request ? input : null;
